@@ -3,6 +3,14 @@
 All notable changes to classeur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.53.0] - 2026-11-30 21:17
+
+### Added
+- **Binary cache for `nix run`**: `nix run github:sachahjkl/classeur` downloads the built program from https://cache.froment.software instead of building it.
+
+### Changed
+- **Updated gui_toolkit to v0.371.0**: Paper Mono is the default fixed-width font, with a font picker in Appearance › Text, and a new Appearance › Diagrams setting; drawing does less work on the graphics card.
+
 ## [0.52.2] - 2026-11-28 15:48
 
 ### Changed
@@ -779,6 +787,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   window per person: a second `classeur <folder>` opens a tab in it.
 - Options (Ctrl+,): the theme, the font size, hidden files, extensions, folders first, single click, the measures.
 
+[0.53.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.53.0
 [0.52.2]: https://github.com/sachahjkl/classeur/releases/tag/v0.52.2
 [0.52.1]: https://github.com/sachahjkl/classeur/releases/tag/v0.52.1
 [0.52.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.52.0
