@@ -3,6 +3,14 @@
 All notable changes to classeur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.54.0] - 2026-12-01 13:05
+
+### Changed
+- **The logo is the desktop icon.** The title bar and About Classeur show the same picture as the system; the caret glides to its new place, and buttons and pills are a few pixels narrower (gui_toolkit v0.372.0).
+
+### Fixed
+- **A URI typed in the path field opens it.** sftp://user@host/ and the other shares typed in the path field or in Go to folder go to that share, not to the first suggestion or to a folder of the current one.
+
 ## [0.53.0] - 2026-11-30 21:17
 
 ### Added
@@ -787,6 +795,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   window per person: a second `classeur <folder>` opens a tab in it.
 - Options (Ctrl+,): the theme, the font size, hidden files, extensions, folders first, single click, the measures.
 
+[0.54.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.54.0
 [0.53.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.53.0
 [0.52.2]: https://github.com/sachahjkl/classeur/releases/tag/v0.52.2
 [0.52.1]: https://github.com/sachahjkl/classeur/releases/tag/v0.52.1
