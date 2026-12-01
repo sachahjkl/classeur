@@ -82,7 +82,7 @@ about_diagnostics :: proc(app: ^App) -> string {
 	return strings.to_string(b)
 }
 
-// About Classeur: toolkit's generic modal with drawn logo, built-in "What's new" jumping to Settings, links via launch,
+// About Classeur: toolkit's generic modal with the program's logo (ui.set_logo), built-in "What's new" jumping to Settings, links via launch,
 // and non-blocking diagnostics.
 @(private = "file")
 about_build :: proc(app: ^App) {
@@ -92,8 +92,6 @@ about_build :: proc(app: ^App) {
 		version      = APP_VERSION,
 		licence      = "MIT",
 		copyright    = "© 2026 Froment Software",
-		logo_draw    = logo_draw,
-		logo_user    = logo_draw_data(),
 		on_whats_new = proc(user: rawptr) { options_show((^App)(user), prefs_page.CHANGELOG_PAGE) },
 		website_url  = SITE_URL,
 		releases_url = REPOSITORY_URL + "/releases",

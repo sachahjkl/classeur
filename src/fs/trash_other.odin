@@ -20,3 +20,8 @@ trash_record :: proc(in_trash: string, allocator := context.temp_allocator) -> s
 list_trash :: proc(l: ^Listing, path: string) -> (e: Error, done: bool) { return .None, false }
 
 trash_title :: proc(path: string) -> string { return "" }
+
+// No trash: no folder holds its files, and trash:/// stands for none.
+trash_files_dir :: proc(allocator := context.temp_allocator) -> string { return "" }
+
+trash_path :: proc(rest: string, allocator := context.allocator) -> string { return "" }

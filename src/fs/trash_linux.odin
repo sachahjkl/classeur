@@ -5,6 +5,7 @@ package fs
 // (<top>/.Trash-<uid>). Beside it in info/ a <name>.trashinfo says where it was and when it went, so that the desktop's
 // trash can put it back. The file is renamed, never copied: a trash is always on the file's volume.
 
+import "gt:location"
 import "core:fmt"
 import "core:os"
 import "core:strings"
@@ -87,7 +88,7 @@ info_origin :: proc(text: string) -> string {
 	text := text
 	to := ""
 	for line in strings.split_lines_iterator(&text) {
-		if strings.has_prefix(line, "Path=") { to = percent_decode(strings.trim_space(line[len("Path="):])) }
+		if strings.has_prefix(line, "Path=") { to = location.percent_decode(strings.trim_space(line[len("Path="):])) }
 	}
 	return to
 }
@@ -110,6 +111,18 @@ cpath_t :: proc(path: string) -> cstring { return strings.clone_to_cstring(path,
 
 home_trash :: proc(allocator := context.allocator) -> string {
 	return join(platform.user_dir(.Data, "", context.temp_allocator), "Trash", allocator)
+}
+
+// The home trash's folder of the files in it.
+trash_files_dir :: proc(allocator := context.temp_allocator) -> string {
+	return join(home_trash(context.temp_allocator), "files", allocator)
+}
+
+// The folder trash:///<rest> stands for: `rest` under the trash's files.
+trash_path :: proc(rest: string, allocator := context.allocator) -> string {
+	r := strings.trim(rest, "/")
+	if r == "" { return trash_files_dir(allocator) }
+	return join(trash_files_dir(), r, allocator)
 }
 
 // The folder at the top of the volume that holds `path`: the last folder up the path still on device `dev`.

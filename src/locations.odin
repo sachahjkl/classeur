@@ -1,6 +1,7 @@
 package classeur
 
-// The places that are not plain paths (fs/locations.odin): a file's URI, the trash, a share of the network. Whatever
+// The places that are not plain paths: a file's URI and a share of the network (gt:location), and classeur's own
+// trash:/// (fs.trash_path), read first. Whatever
 // opens a folder (the command line, a second start, the address bar, GoTo, a bookmark) goes through tab_go and tab_open,
 // which read them here. A share is found on a worker (Linux reads gvfs's folder and the mount table), and mounted there
 // when it is not (Linux: gvfs, which may ask for a password through the session's agent); the tab goes there once it
@@ -8,6 +9,7 @@ package classeur
 
 import "core:strings"
 import "gt:i18n"
+import "gt:location"
 import tasks "gt:tasks"
 import "gt:ui"
 import "fs"
@@ -15,19 +17,25 @@ import "fs"
 // The path `text` stands for; ok = false: a share being found or mounted (tab `tab` goes there when it is) or a place
 // this system does not reach (said).
 location_path :: proc(app: ^App, text: string, tab: u64) -> (path: string, ok: bool) {
+	u, is_uri := location.uri_parse(text)
+	if is_uri && u.scheme == "trash" {
+		p := fs.trash_path(u.path, context.temp_allocator)
+		if p == "" { location_say(app, text, .Unsupported) }
+		return p, p != ""
+	}
 	// (a share: its folder is asked of the mounts, which this thread never reads)
-	if u, is_uri := fs.uri_parse(text); is_uri && fs.is_network_scheme(u.scheme) {
+	if is_uri && location.is_network_scheme(u.scheme) {
 		share_open_start(app, strings.trim_space(text), tab)
 		return "", false
 	}
-	r, e := fs.location_resolve(text, context.temp_allocator)
+	r, e := location.resolve(text, context.temp_allocator)
 	location_say(app, text, e)
 	return r.path, e == .None
 }
 
 // Why a place is not reached, said.
 @(private = "file")
-location_say :: proc(app: ^App, text: string, e: fs.Location_Error) {
+location_say :: proc(app: ^App, text: string, e: location.Error) {
 	switch e {
 	case .None, .Not_Mounted:
 	case .Unsupported:
@@ -43,7 +51,7 @@ Share_Open :: struct {
 	text:    string,   // owned: the URI asked
 	tab:     u64,
 	path:    string,   // owned: its folder ("": not reached)
-	e:       fs.Location_Error,
+	e:       location.Error,
 	mounted: bool,     // mounted by this task (the sidebar's shares read again)
 	why:     string,   // owned: why the mount failed
 }
@@ -59,14 +67,14 @@ share_open_start :: proc(app: ^App, text: string, tab: u64) {
 	m^ = {app = app, text = strings.clone(text), tab = tab}
 	tasks.add(&app.pool, proc(data: rawptr) {
 		m := (^Share_Open)(data)
-		r, e := fs.location_resolve(m.text, context.temp_allocator)
+		r, e := location.resolve(m.text, context.temp_allocator)
 		if e == .Not_Mounted {
 			// (the interface says it connects: a mount can take long, or wait for a password)
 			_ = ui.post(&m.app.main.state, share_connecting, m, 0)
-			ok, why := fs.share_mount(r.uri, context.temp_allocator)
+			ok, why := location.mount(r.uri, context.temp_allocator)
 			if ok {
 				m.mounted = true
-				r, e = fs.location_resolve(m.text, context.temp_allocator)
+				r, e = location.resolve(m.text, context.temp_allocator)
 				if e == .Not_Mounted { why = i18n.tr("it is mounted, but Classeur finds no folder for it") }
 			}
 			m.why = strings.clone(why)

@@ -763,15 +763,6 @@ fr Compressé
 en Encrypted
 fr Chiffré
 
-en gio is not there: gvfs mounts the shares
-fr gio est introuvable : gvfs en a besoin pour monter les partages
-
-en gio mount failed
-fr échec de gio mount
-
-en shares are not supported on this system yet
-fr les partages ne sont pas encore pris en charge sur ce système
-
 en Computer
 fr Ordinateur
 

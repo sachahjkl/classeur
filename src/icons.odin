@@ -265,32 +265,3 @@ path_icon :: proc(app: ^App, path: string, folder: bool, width: f32) {
 entry_glyph :: proc(app: ^App, dir: string, e: fs.Entry, width: f32) {
 	path_icon(app, fs.join(dir, e.name, context.temp_allocator), e.kind == .Directory, width)
 }
-
-// The colours of the logo (sRGB): a folder in the logo's blues.
-LOGO_BACK  :: 0x1f4f8aff
-LOGO_FRONT :: 0x4f97e0ff
-
-Logo_Draw :: struct { back, front: ui.Color }
-
-logo_draw_data :: proc() -> ^Logo_Draw {
-	d := ui.frame_new(Logo_Draw)
-	d^ = {draw.hex(LOGO_BACK), draw.hex(LOGO_FRONT)}
-	return d
-}
-
-// classeur's mark, drawn: a folder, its back with the tab, its front lower.
-logo_icon :: proc(width: f32) {
-	ui.next({width = ui.px(width), height = ui.pct(1)})
-	ui.custom("###logo", logo_draw, logo_draw_data())
-}
-
-logo_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
-	d := (^Logo_Draw)(user)
-	r := b.rect
-	s := min(r.max.x - r.min.x, r.max.y - r.min.y) * 0.72
-	o := (r.min + r.max) * 0.5 - s * 0.5
-	rad := max(1, s * 0.08)
-	draw.rect(dc, {{o.x, o.y + s * 0.10}, {o.x + s * 0.45, o.y + s * 0.30}}, d.back, radius = rad)
-	draw.rect(dc, {{o.x, o.y + s * 0.20}, {o.x + s, o.y + s * 0.90}}, d.back, radius = rad)
-	draw.rect(dc, {{o.x, o.y + s * 0.34}, {o.x + s, o.y + s * 0.90}}, d.front, radius = rad)
-}

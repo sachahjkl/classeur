@@ -18,6 +18,7 @@ import "gt:devtools"
 import "gt:font"
 import "gt:host"
 import "gt:i18n"
+import "gt:location"
 import "gt:instance"
 import lucide "gt:lucide"
 import "gt:platform"
@@ -206,7 +207,7 @@ App :: struct {
 	prefs_words:    vmem.Arena,     // the standard preferences' descriptions (the registry keeps them: settings.odin)
 	crash_bar:      crash_bar.Bar,  // the report of the last session, which did not end cleanly: a bar at the top
 	mounting:     [dynamic]string,  // owned: the shares being found or mounted on a worker (locations.odin)
-	shares:       []fs.Share,       // the shares of the network mounted now (the sidebar's Network section)
+	shares:       []location.Share, // the shares of the network mounted now (the sidebar's Network section)
 	devices:      []fs.Network_Device,   // the devices of the network that share files, as last found (network.odin)
 	devices_asked: u64,             // the last search asked (an older answer is dropped)
 	devices_searching: bool,        // a search runs
@@ -534,6 +535,8 @@ app_open :: proc(o: Open_Options) -> ^App {
 
 	app.check_ms = CHECK_ANIM_MS
 	debug_panels_register(&app.main.state, app)
+	// (the desktop icon's own pictures: the title bar and About draw the same mark the system shows)
+	ui.set_logo(&app.main.state, {ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[4].png})
 	pools_start(app)
 	licence_open(app)
 	palette_start(app)

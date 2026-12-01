@@ -7,6 +7,7 @@ import "base:runtime"
 import "core:os"
 import "core:strings"
 import "core:testing"
+import "gt:location"
 import "gt:testkit"
 import "gt:testkit/session"
 import "gt:testkit/unwatched"
@@ -187,7 +188,7 @@ test_network_section :: proc(t: ^testing.T) {
 		context.allocator = runtime.heap_allocator()
 		// (the sections above it closed: its rows on the screen)
 		app.side_open[.Bookmarks], app.side_open[.Storage], app.side_open[.Places] = false, false, false
-		if app.shares != nil { fs.shares_destroy(app.shares) }
+		if app.shares != nil { location.shares_destroy(app.shares) }
 		app.shares = nil
 		session.frames(s, 3)
 		testing.expect(t, session.find_text(s, "Network") != nil, "the section, with no share mounted")
@@ -241,5 +242,36 @@ test_network_device_opens :: proc(t: ^testing.T) {
 		testing.expect(t, session.find_text(s, "Backups") != nil, "the share's folders")
 		session.click(s, "device0", .Right)
 		testing.expect(t, session.find_text(s, "Open sftp://shelf.local/") != nil && session.find_text(s, "Open ftp://shelf.local/") != nil, "its menu: each service")
+	})
+}
+
+// A URI typed in the path field goes to its share as it is: neither the first suggestion nor a path joined to the
+// current folder (Linux: a share gvfs mounted, in a runtime folder made for the test).
+@(test)
+test_address_uri :: proc(t: ^testing.T) {
+	when ODIN_OS != .Linux { return }
+	unwatched.run(t, proc(t: ^testing.T) {
+		context.allocator = runtime.heap_allocator()
+		run := strings.clone(testkit.temp_folder(t, "classeur_run"))
+		defer delete(run)
+		share := fs.join(run, "gvfs/sftp:host=workhorse,user=sacha")
+		defer delete(share)
+		_ = os.make_directory_all(share)
+		before := strings.clone(os.get_env("XDG_RUNTIME_DIR", context.temp_allocator))
+		defer { os.set_env("XDG_RUNTIME_DIR", before); delete(before) }
+		os.set_env("XDG_RUNTIME_DIR", run)
+		files := FIXTURE
+		dir := make_fixture(t, files[:])
+		s, app := start(t, {dir}, size = {1100, 700})
+		context.allocator = runtime.heap_allocator()
+		tab := current_tab(app)
+		session.key(s, .L, {.Ctrl})
+		session.frames(s, 1)
+		session.key(s, .A, {.Ctrl})
+		session.type_text(s, "sftp://sacha@workhorse/")
+		session.frames(s, 2)
+		session.key(s, .Return)
+		wait_read(s)
+		testing.expect_value(t, tab.path, share)
 	})
 }

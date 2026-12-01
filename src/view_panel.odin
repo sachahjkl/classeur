@@ -14,6 +14,7 @@ import "gt:draw"
 import "gt:i18n"
 import lucide "gt:lucide"
 import "gt:timefmt"
+import "gt:location"
 import "gt:ui"
 import "fs"
 
@@ -361,10 +362,11 @@ address_field :: proc(app: ^App, t: ^Tab, em: f32) {
 			// to the folder that holds it)
 			t.address_open = false
 			t.focus_due = .List
-			// (the suggestion chosen; else an absolute path as typed; else the best row; else the text from this folder)
+			// (the suggestion chosen; else a URI or an absolute path as typed; else the best row; else the text from this folder)
 			to := text
 			switch {
 			case t.address_moved && n > 0: to = rows[t.address_sel].path
+			case location.is_uri(text):     to = text   // (sftp://, trash:///: tab_go reads it; no path is joined to it)
 			case fs.looks_like_path(text):  to = expand_home(app, text)
 			case n > 0:                     to = rows[0].path
 			case text != "":                to = fs.join(t.path, text, context.temp_allocator)

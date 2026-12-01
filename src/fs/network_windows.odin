@@ -4,6 +4,7 @@ package fs
 // Windows: the computers of the network neighbourhood (WNetOpenEnum of RESOURCE_CONTEXT), each an SMB host, beside
 // those multicast DNS found: a Windows computer shares its folders without announcing them that way.
 
+import "gt:location"
 import "core:strings"
 import win "core:sys/windows"
 
@@ -48,7 +49,7 @@ system_devices_add :: proc(list: ^[dynamic]Network_Device, allocator := context.
 			remote, _ := win.wstring_to_utf8(cstring16(r.lpRemoteName), -1, context.temp_allocator)
 			name := strings.trim_prefix(remote, "\\\\")
 			if name == "" { continue }
-			uri := uri_text({scheme = "smb", host = name, path = "/"}, context.temp_allocator)
+			uri := location.uri_text({scheme = "smb", host = name, path = "/"}, context.temp_allocator)
 			device_add(list, name, name, "", "smb", uri, allocator)
 		}
 	}

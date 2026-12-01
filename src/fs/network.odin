@@ -1,6 +1,6 @@
 // The file servers of the local network, found by asking: one query of multicast DNS (DNS-SD, RFC 6762 and 6763) for
 // the services that share files, the answers taken for a moment. A device is a host with its services, each with the
-// URI that opens it (location_resolve reads them).
+// URI that opens it (gt:location reads them).
 //
 //   network_devices()        asks the network (blocks NETWORK_ASK_FOR: call it on a worker); Windows adds the
 //                            computers its network neighbourhood knows (network_windows.odin)
@@ -13,6 +13,7 @@
 // (ASK_WAYS).
 package fs
 
+import "gt:location"
 import "core:net"
 import "core:strings"
 import "core:sync"
@@ -249,7 +250,7 @@ devices_from_records :: proc(list: ^[dynamic]Network_Device, records: []Dns_Reco
 			address = a6.address
 		}
 		port := srv.port == st.port ? 0 : srv.port
-		uri := uri_text({scheme = st.scheme, host = host, port = port, path = path}, context.temp_allocator)
+		uri := location.uri_text({scheme = st.scheme, host = host, port = port, path = path}, context.temp_allocator)
 		device_add(list, r.instance, host, address, st.scheme, uri, allocator)
 	}
 }
@@ -302,8 +303,8 @@ device_add :: proc(list: ^[dynamic]Network_Device, name, host, address, scheme, 
 @(private = "file")
 same_service :: proc(a, b: string) -> bool {
 	if a == b { return true }
-	ua, a_ok := uri_parse(a)
-	ub, b_ok := uri_parse(b)
+	ua, a_ok := location.uri_parse(a)
+	ub, b_ok := location.uri_parse(b)
 	return a_ok && b_ok && ua.scheme == ub.scheme && ua.port == ub.port && ua.path == ub.path && ua.user == ub.user && host_same(ua.host, ub.host)
 }
 

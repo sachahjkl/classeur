@@ -8,6 +8,7 @@ import "core:strings"
 import "core:sync"
 import "core:time"
 import "gt:i18n"
+import "gt:location"
 import tasks "gt:tasks"
 import "gt:ui"
 import "fs"
@@ -171,7 +172,7 @@ tab_title :: proc(app: ^App, t: ^Tab) -> string {
 // a share not mounted yet: the tab goes there once it is). The place left goes to the history unless `history` is false.
 tab_go :: proc(app: ^App, t: ^Tab, path: string, history := true) {
 	path := path
-	if fs.is_uri(path) {
+	if location.is_uri(path) {
 		p, ok := location_path(app, path, t.id)
 		if !ok { return }
 		path = p
@@ -262,7 +263,7 @@ Load_Job :: struct {
 	ms:      f64,
 	space:   fs.Space,
 	has_space: bool,
-	share_root, share_uri, share_label: string,   // owned: the share the path is under (fs.share_root reads the mounts)
+	share_root, share_uri, share_label: string,   // owned: the share the path is under (location.share_root reads the mounts)
 	in_archive: bool,   // the path is in an archive (fs.archive_holds stats the parts named like one)
 }
 
@@ -314,8 +315,8 @@ load_run :: proc(data: rawptr) {
 	job.ms = time.duration_milliseconds(time.tick_since(start))
 	folder_prepare(&job.view, &job.listing)
 	job.space, job.has_space = fs.space(job.path)
-	if root, uri, ok := fs.share_root(job.path); ok {
-		job.share_root, job.share_uri, job.share_label = root, uri, fs.share_label(uri)
+	if root, uri, ok := location.share_root(job.path); ok {
+		job.share_root, job.share_uri, job.share_label = root, uri, location.share_label(uri)
 	}
 	// (an entry of the folder is in the archive when the folder is one or in one)
 	job.in_archive = fs.archive_holds(fs.join(job.path, "x", context.temp_allocator))
@@ -509,8 +510,8 @@ current_panel :: proc(app: ^App) -> ^Panel {
 
 tab_open :: proc(app: ^App, p: ^Panel, path: string, at := -1) {
 	// (a place that stands for a path: the tab opens on the home folder and goes there, once mounted for a share)
-	t := tab_new(app, fs.is_uri(path) ? app.home : path)
-	if fs.is_uri(path) { tab_go(app, t, path, history = false) }
+	t := tab_new(app, location.is_uri(path) ? app.home : path)
+	if location.is_uri(path) { tab_go(app, t, path, history = false) }
 	i := at < 0 ? len(p.tabs) : min(at, len(p.tabs))
 	inject_at(&p.tabs, i, t)
 	p.active = i

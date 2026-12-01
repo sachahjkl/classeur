@@ -32,6 +32,12 @@ foreign advapi32 {
 // The path a tab shows the Recycle Bin at: no folder of the disk (every write in it fails), the same on every drive.
 RECYCLE_BIN :: `\\?\Recycle Bin`
 
+// The Recycle Bin, read from every drive.
+trash_files_dir :: proc(allocator := context.temp_allocator) -> string { return RECYCLE_BIN }
+
+// trash:///<rest>: the Recycle Bin itself (no folder of it is a path to go to).
+trash_path :: proc(rest: string, allocator := context.allocator) -> string { return strings.clone(RECYCLE_BIN, allocator) }
+
 // The folders read in place of each drive's $Recycle.Bin\<SID>: a test's own, never the person's. nil: the drives'.
 recycle_bins_override: []string
 

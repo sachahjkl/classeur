@@ -206,7 +206,7 @@ build_top :: proc(app: ^App, em: f32) {
 			ui.next({width = ui.px(head), height = ui.pct(1)})
 			if ui.row(.Center, {}, "###head") {
 				ui.space(ui.SPACE_2)
-				if with_logo { logo_icon(em * 1.8) }
+				if with_logo { ui.logo("logo", em * 1.8) }
 				ui.spacer(ui.fill())
 				if icon_action(app, "sidebar", sidebar_shown(app) ? lucide.PANEL_LEFT : lucide.PANEL_RIGHT, command_tip(app, "sidebar"), em, command = "sidebar") { act_toggle_sidebar(app) }
 				ui.space(ui.SPACE_1)

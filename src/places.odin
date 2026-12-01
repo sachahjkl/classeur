@@ -6,6 +6,7 @@ package classeur
 
 import "core:strings"
 import "gt:i18n"
+import "gt:location"
 import "gt:platform"
 import tasks "gt:tasks"
 import "gt:ui"
@@ -38,7 +39,7 @@ Places_Read :: struct {
 	home:    string,   // owned
 	places:  [dynamic]Place,
 	volumes: []fs.Volume,
-	shares:  []fs.Share,
+	shares:  []location.Share,
 	space:   [dynamic]fs.Space,
 }
 
@@ -71,7 +72,7 @@ places_run :: proc(data: rawptr) {
 		append(&r.places, Place{name = strings.clone(sp.name), path = strings.clone(sp.path)})
 	}
 	r.volumes = fs.volumes()
-	r.shares = fs.network_shares()
+	r.shares = location.shares()
 	for v in r.volumes {
 		sp, _ := fs.space(v.path)
 		append(&r.space, sp)
@@ -103,7 +104,7 @@ places_read_free :: proc(r: ^Places_Read) {
 	}
 	delete(r.places)
 	if r.volumes != nil { fs.volumes_destroy(r.volumes) }
-	if r.shares != nil { fs.shares_destroy(r.shares) }
+	if r.shares != nil { location.shares_destroy(r.shares) }
 	delete(r.space)
 	delete(r.home)
 	free(r)
@@ -117,6 +118,6 @@ places_free :: proc(app: ^App) {
 	clear(&app.places)
 	if app.volumes != nil { fs.volumes_destroy(app.volumes) }
 	app.volumes = nil
-	if app.shares != nil { fs.shares_destroy(app.shares) }
+	if app.shares != nil { location.shares_destroy(app.shares) }
 	app.shares = nil
 }

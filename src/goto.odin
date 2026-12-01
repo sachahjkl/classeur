@@ -17,6 +17,7 @@ import "core:strings"
 import "gt:i18n"
 import lucide "gt:lucide"
 import tasks "gt:tasks"
+import "gt:location"
 import "gt:ui"
 import "fs"
 
@@ -346,6 +347,7 @@ goto_view :: proc(v: ^ui.View, app: ^App) {
 					// (the path as typed when it is whole, else the row chosen, else the path typed as it is: from the
 					// current folder when it is not absolute)
 					switch {
+					case location.is_uri(text) && !g.moved:     go_to = text   // (a URI goes as typed: tab_go reads it)
 					case typed_is_whole(app, text) && !g.moved: go_to = expand_home(app, text)
 					case n > 0:                                 go_to = rows[g.sel].path
 					case fs.looks_like_path(text):              go_to = expand_home(app, text)

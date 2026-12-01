@@ -96,11 +96,15 @@ This file keeps, per layer, the decisions that the code does not explain. The pl
     `ui.tab_strip_start`, `ui.tab_line_draw`; `src/view.odin`, `src/view_panel.odin`, `src/tab_drag.odin`): fixed-width
     tabs, drags, drop zones and close buttons stay classeur's, while the Folder silhouette, concave feet, strip line,
     hover fill and focused-panel top accent (`mark`) come from the toolkit. Refused: keeping a local `tab_paint` copy.
-  - About Classeur (`Shift+F1`, `src/dialogs.odin`, `src/program_actions.odin`) uses `ui.about_modal`: classeur's
-    drawn folder logo, version, toolkit version, licence, prioritized built-in "What's new" button (opening Settings >
+  - About Classeur (`Shift+F1`, `src/dialogs.odin`, `src/program_actions.odin`) uses `ui.about_modal`: the logo given
+    once with `ui.set_logo` (the desktop icon's PNGs, also drawn by `ui.logo` in the title bar), version, toolkit version, licence, prioritized built-in "What's new" button (opening Settings >
     What's new), Website, Online release notes, Copy version, and Copy diagnostics (renderer adapter and theme from
     in-memory state, never blocking). Links open through `launch` so workers, elevation restrictions and headless tests
     stay unified.
+- **Places that are not paths** (`src/locations.odin`): `gt:location` reads a file's URI and the network's shares
+  (resolve, mount, share_root, shares). classeur keeps only `trash:///` (`fs.trash_path`), read before it asks the
+  toolkit. A URI typed in the path field or GoTo goes to `tab_go` as typed: a path test (`fs.looks_like_path`) is false
+  for it, and the first suggestion or a join with the current folder would replace it.
 - **One window per person** (`gt:instance` `serve_start`), the session (`src/session.odin`).
 - Back and Forward come back to the row and the scroll left (`Visit`, `src/tab.odin`). A refused rename keeps its name.
 - The letters typed go to the panel's filter (`no_typeahead`), not to a jump in the list.
