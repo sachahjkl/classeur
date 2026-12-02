@@ -3,6 +3,15 @@
 All notable changes to classeur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.55.0] - 2026-12-02 14:58
+
+### Changed
+- **Updated gui_toolkit to v0.373.0.** Linux draws directly with Vulkan without wgpu-native; Windows draws with Direct3D 12 (with embedded Agility SDK and runtime Vulkan fallback), shows a CPU-rendered first frame, pauses animations when covered, and fixes AltGr on European keyboard layouts.
+
+### Fixed
+- **SFTP and SSH URIs in the path field and GoTo.** `ssh://` URIs now resolve through SFTP, the path field displays the share's URI instead of the raw mount path when inside a network share, typing a URI no longer searches the local folder, going up stops at the share's root, and opening a new tab on a URI leaves its history clean.
+- **Open with always offers Choose an application….** A file of a type no application declares no longer shows an empty list: Choose an application… lists every application, with a search and Always use for this type. Windows shows its own Open with dialog.
+
 ## [0.54.0] - 2026-12-01 13:05
 
 ### Changed
@@ -795,6 +804,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   window per person: a second `classeur <folder>` opens a tab in it.
 - Options (Ctrl+,): the theme, the font size, hidden files, extensions, folders first, single click, the measures.
 
+[0.55.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.55.0
 [0.54.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.54.0
 [0.53.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.53.0
 [0.52.2]: https://github.com/sachahjkl/classeur/releases/tag/v0.52.2
