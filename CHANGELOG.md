@@ -3,6 +3,11 @@
 All notable changes to classeur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.56.0] - 2026-12-02 23:10
+
+### Changed
+- **Updated gui_toolkit to v0.375.0.** Setting rows stay on one line with descriptions shown in delayed hover tooltips instead of inline paragraphs, and Linux builds strip unused native code with `--gc-sections` for smaller binaries.
+
 ## [0.55.0] - 2026-12-02 14:58
 
 ### Changed
@@ -804,6 +809,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   window per person: a second `classeur <folder>` opens a tab in it.
 - Options (Ctrl+,): the theme, the font size, hidden files, extensions, folders first, single click, the measures.
 
+[0.56.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.56.0
 [0.55.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.55.0
 [0.54.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.54.0
 [0.53.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.53.0
