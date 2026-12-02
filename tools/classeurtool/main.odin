@@ -73,12 +73,15 @@ I18N := toolbox.I18n_Catalogues{dirs = {"src"}, folder = "i18n"}
 // The commands (main_test checks them).
 commands :: proc() -> []toolbox.Command {
 	p := project()
-	r := release.commands({project = p, dist = "build/dist", files = RELEASE_FILES[:], check = proc() -> cli.Exit { return toolbox.ended(toolbox.program_check(build_options())) }, update = classeur_update.PRODUCT})
+	r := release.commands({project = p, dist = "build/dist", files = RELEASE_FILES[:], check = proc() -> cli.Exit { return toolbox.ended(check_all()) }, update = classeur_update.PRODUCT})
 	l := toolbox.licence_commands(LICENCE_TOOL)
 	b := toolbox.build_commands(build_options())
 	list := make([dynamic]toolbox.Command, context.temp_allocator)
 	append(&list,
-		b[0], b[1], b[2],
+		b[0],
+		toolbox.Command{name = "prepare", usage = ": builds the native library and Windows runtime assets (for CI caching)", run = run_prepare},
+		toolbox.Command{name = "test", usage = "[names]: runs src tests sharded across processes, then src/fs and the tool", run = run_test},
+		toolbox.Command{name = "check", usage = ": checks changelog, scopes, i18n, flake, odin check, tests, and release build", run = run_check},
 		toolbox.logo_command(logo()),
 		r[0], r[1], r[2],
 		toolbox.Command{name = "update", usage = "keygen <file> | pubkey | manifest <program> <version> - <out> | verify <manifest> -: classeur's update key and manifests", run = proc(args: []string) -> cli.Exit { return toolbox.update_command(classeur_update.PRODUCT, args) }},

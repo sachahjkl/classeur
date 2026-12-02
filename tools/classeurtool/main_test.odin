@@ -12,3 +12,10 @@ the_commands_have_names_of_their_own :: proc(t: ^testing.T) {
 		seen[c.name] = true
 	}
 }
+
+@(test)
+discover_src_tests_finds_suite :: proc(t: ^testing.T) {
+	tests := discover_src_tests("src")
+	// (guard against silently skipping tests if a test file's syntax changes)
+	testing.expect(t, len(tests) >= 180, "discovers all src @(test) procedures")
+}
