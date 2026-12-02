@@ -68,9 +68,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: dist-linux
-          path: |
-            build/dist/*
-            build/notes.md
+          path: build/dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: build/notes.md
 
   release-windows:
     name: Windows x64
@@ -144,14 +146,19 @@ jobs:
         with:
           name: dist-windows
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+          path: notes
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          mv dist/notes.md notes.md
+          ls -la dist notes
           if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
             gh release upload "${{ github.ref_name }}" dist/* --clobber
-            gh release edit "${{ github.ref_name }}" --draft=false --latest --notes-file notes.md
+            gh release edit "${{ github.ref_name }}" --draft=false --latest --notes-file notes/notes.md
           else
-            gh release create "${{ github.ref_name }}" dist/* --title "classeur ${GITHUB_REF_NAME#v}" --notes-file notes.md --latest
+            gh release create "${{ github.ref_name }}" dist/* --title "classeur ${GITHUB_REF_NAME#v}" --notes-file notes/notes.md --latest
           fi
