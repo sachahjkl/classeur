@@ -103,8 +103,14 @@ This file keeps, per layer, the decisions that the code does not explain. The pl
     stay unified.
 - **Places that are not paths** (`src/locations.odin`): `gt:location` reads a file's URI and the network's shares
   (resolve, mount, share_root, shares). classeur keeps only `trash:///` (`fs.trash_path`), read before it asks the
-  toolkit. A URI typed in the path field or GoTo goes to `tab_go` as typed: a path test (`fs.looks_like_path`) is false
-  for it, and the first suggestion or a join with the current folder would replace it.
+  toolkit, and maps `ssh://` to `sftp://` (as gvfs does). A URI typed in the path field or GoTo skips local deep search
+  and goes to `tab_go` as typed: a path test (`fs.looks_like_path`) is false for it, and the first suggestion or a join
+  with the current folder would replace it. Inside a share, the path field opens with the share's URI
+  (`tab_display_path`, derived from the cached `share_root` and `share_uri` with no mount I/O), and `tab_up` stops at
+  the share's root rather than escaping into gvfs's mount folder.
+- **Open with** (`src/menu.odin`): the toolkit's `ui.Open_With`. Its last item, "Choose an application…", opens the
+  toolkit's chooser, which the toolkit builds itself. The file opens with the application chosen through `launch`
+  (`Open_With.on_chosen`), as from the submenu, so the tests see it in `app.opened`.
 - **One window per person** (`gt:instance` `serve_start`), the session (`src/session.odin`).
 - Back and Forward come back to the row and the scroll left (`Visit`, `src/tab.odin`). A refused rename keeps its name.
 - The letters typed go to the panel's filter (`no_typeahead`), not to a jump in the list.

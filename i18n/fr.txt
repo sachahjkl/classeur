@@ -796,6 +796,9 @@ fr Favori
 en Place
 fr Emplacement
 
+en Enter goes to this location.
+fr Entrée ouvre cet emplacement.
+
 en Nothing there has these letters. Enter goes to the path typed.
 fr Rien ici ne contient ces lettres. Entrée ouvre le chemin saisi.
 

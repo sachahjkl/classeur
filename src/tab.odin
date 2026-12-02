@@ -168,12 +168,25 @@ tab_title :: proc(app: ^App, t: ^Tab) -> string {
 	return b != "" ? b : t.path
 }
 
+// What the path field shows for a tab: the share's URI (with its subpath) when under a share, else its path.
+// Pure, from what the folder's read cached (t.share_root, t.share_uri): never reads the mounts on this thread.
+tab_display_path :: proc(t: ^Tab, allocator := context.temp_allocator) -> string {
+	if t.share_root == "" || t.share_uri == "" { return t.path }
+	if t.path == t.share_root { return t.share_uri }
+	if strings.has_prefix(t.path, t.share_root) && len(t.path) > len(t.share_root) && fs.is_separator(t.path[len(t.share_root)]) {
+		rest := t.path[len(t.share_root) + 1:]
+		if fs.SEPARATOR != '/' { rest, _ = strings.replace_all(rest, fs.SEPARATOR_STRING, "/", context.temp_allocator) }
+		return strings.concatenate({strings.trim_suffix(t.share_uri, "/"), "/", location.percent_encode(rest, context.temp_allocator)}, allocator)
+	}
+	return t.path
+}
+
 // Goes to `path` (made clean): a path, or a place that stands for one (a file's URI, trash:///, smb://...: locations.odin;
 // a share not mounted yet: the tab goes there once it is). The place left goes to the history unless `history` is false.
 tab_go :: proc(app: ^App, t: ^Tab, path: string, history := true) {
 	path := path
-	if location.is_uri(path) {
-		p, ok := location_path(app, path, t.id)
+	if is_uri(path) {
+		p, ok := location_path(app, path, t.id, history)
 		if !ok { return }
 		path = p
 	}
@@ -213,7 +226,14 @@ tab_go :: proc(app: ^App, t: ^Tab, path: string, history := true) {
 	tab_load(app, t)
 }
 
+// Whether the tab has a parent folder to go up to (stops at a share's root, never escaping into gvfs's mount folder).
+tab_can_up :: proc(t: ^Tab) -> bool {
+	if t.share_root != "" && t.path == t.share_root { return false }
+	return fs.parent(t.path) != ""
+}
+
 tab_up :: proc(app: ^App, t: ^Tab) {
+	if !tab_can_up(t) { return }
 	p := fs.parent(t.path)
 	if p != "" { tab_go(app, t, p) }
 }
@@ -510,11 +530,12 @@ current_panel :: proc(app: ^App) -> ^Panel {
 
 tab_open :: proc(app: ^App, p: ^Panel, path: string, at := -1) {
 	// (a place that stands for a path: the tab opens on the home folder and goes there, once mounted for a share)
-	t := tab_new(app, location.is_uri(path) ? app.home : path)
-	if location.is_uri(path) { tab_go(app, t, path, history = false) }
+	uri := is_uri(path)
+	t := tab_new(app, uri ? app.home : path)
 	i := at < 0 ? len(p.tabs) : min(at, len(p.tabs))
 	inject_at(&p.tabs, i, t)
 	p.active = i
+	if uri { tab_go(app, t, path, history = false) }
 }
 
 // Moves an existing tab (from another window in this process) into panel `p` of `app`, keeping its loaded listing,

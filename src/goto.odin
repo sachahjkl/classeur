@@ -17,7 +17,6 @@ import "core:strings"
 import "gt:i18n"
 import lucide "gt:lucide"
 import tasks "gt:tasks"
-import "gt:location"
 import "gt:ui"
 import "fs"
 
@@ -160,6 +159,7 @@ goto_read_done :: proc(data: rawptr, word: u64) {
 // entries, or the places its letters find, then the deep search's rows. A frame goes through the places (a few dozen)
 // and the rows of the last answers, never through a folder's entries.
 goto_rows :: proc(app: ^App, root, text: string) -> (out: Goto_Rows) {
+	if is_uri(text) { return }   // (a URI goes to tab_go as typed: do not search the local folder for its letters)
 	g := &app.goto
 	rows := make([dynamic]Goto_Row, context.temp_allocator)
 	if fs.looks_like_path(text) {
@@ -253,6 +253,7 @@ goto_rows :: proc(app: ^App, root, text: string) -> (out: Goto_Rows) {
 // What GoTo and the path field say when no row has the letters.
 goto_none_text :: proc(text: string, found: Goto_Rows) -> string {
 	switch {
+	case is_uri(text):             return i18n.tr("Enter goes to this location.")
 	case fs.looks_like_path(text): return i18n.tr("Nothing there has these letters. Enter goes to the path typed.")
 	case found.reading:            return i18n.tr("Searching below this folder…")
 	}
@@ -347,7 +348,7 @@ goto_view :: proc(v: ^ui.View, app: ^App) {
 					// (the path as typed when it is whole, else the row chosen, else the path typed as it is: from the
 					// current folder when it is not absolute)
 					switch {
-					case location.is_uri(text) && !g.moved:     go_to = text   // (a URI goes as typed: tab_go reads it)
+					case is_uri(text) && !g.moved:              go_to = text   // (a URI goes as typed: tab_go reads it)
 					case typed_is_whole(app, text) && !g.moved: go_to = expand_home(app, text)
 					case n > 0:                                 go_to = rows[g.sel].path
 					case fs.looks_like_path(text):              go_to = expand_home(app, text)

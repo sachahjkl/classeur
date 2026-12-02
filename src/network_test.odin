@@ -275,3 +275,83 @@ test_address_uri :: proc(t: ^testing.T) {
 		testing.expect_value(t, tab.path, share)
 	})
 }
+
+// SFTP and SSH URIs with subpaths, display URI in the path field, GoTo, tab_up boundary at the share root, and
+// tab_open history (Linux: a share gvfs mounted, in a runtime folder made for the test).
+@(test)
+test_sftp_ssh_uri_navigation :: proc(t: ^testing.T) {
+	when ODIN_OS != .Linux { return }
+	unwatched.run(t, proc(t: ^testing.T) {
+		context.allocator = runtime.heap_allocator()
+		run := strings.clone(testkit.temp_folder(t, "classeur_run"))
+		defer delete(run)
+		share := fs.join(run, "gvfs/sftp:host=workhorse,user=sacha")
+		defer delete(share)
+		home_sub := fs.join(share, "home/sacha")
+		defer delete(home_sub)
+		etc_sub := fs.join(share, "etc")
+		defer delete(etc_sub)
+		_ = os.make_directory_all(home_sub)
+		_ = os.make_directory_all(etc_sub)
+		before := strings.clone(os.get_env("XDG_RUNTIME_DIR", context.temp_allocator))
+		defer { os.set_env("XDG_RUNTIME_DIR", before); delete(before) }
+		os.set_env("XDG_RUNTIME_DIR", run)
+		files := FIXTURE
+		dir := make_fixture(t, files[:])
+		s, app := start(t, {dir}, size = {1100, 700})
+		context.allocator = runtime.heap_allocator()
+		tab := current_tab(app)
+
+		// 1. SFTP URI with subpath typed in the path field skips deep search and navigates to the subpath.
+		session.key(s, .L, {.Ctrl})
+		session.frames(s, 1)
+		session.key(s, .A, {.Ctrl})
+		session.type_text(s, "sftp://sacha@workhorse/home/sacha")
+		session.frames(s, 2)
+		testing.expect(t, session.find_text(s, "Enter goes to this location.") != nil, "URI hint in path field")
+		session.key(s, .Return)
+		wait_read(s)
+		testing.expect_value(t, tab.path, home_sub)
+		crumbs := home_crumbs(app, tab)
+		testing.expect(t, len(crumbs) == 3 && crumbs[0].name == "sftp://sacha@workhorse/" && crumbs[1].name == "home" && crumbs[2].name == "sacha", "crumbs under SFTP share")
+
+		// 2. Ctrl+L inside the share displays its URI, not the raw gvfs FUSE path.
+		session.key(s, .L, {.Ctrl})
+		session.frames(s, 1)
+		testing.expect_value(t, tab_display_path(tab), "sftp://sacha@workhorse/home/sacha")
+
+		// 3. ssh:// alias with surrounding spaces resolves through sftp://.
+		session.key(s, .A, {.Ctrl})
+		session.type_text(s, " ssh://sacha@workhorse/etc ")
+		session.frames(s, 2)
+		session.key(s, .Return)
+		wait_read(s)
+		testing.expect_value(t, tab.path, etc_sub)
+
+		// 4. Going up reaches the share root and stops there (never escapes into gvfs/).
+		testing.expect(t, tab_can_up(tab), "can go up from subfolder")
+		tab_up(app, tab)
+		wait_read(s)
+		testing.expect_value(t, tab.path, share)
+		testing.expect(t, !tab_can_up(tab), "stops at share root")
+		tab_up(app, tab)
+		wait_read(s)
+		testing.expect_value(t, tab.path, share)
+
+		// 5. GoTo (Ctrl+G) accepts a URI without local fuzzy rows.
+		session.key(s, .G, {.Ctrl})
+		session.frames(s, 2)
+		session.type_text(s, "ssh://sacha@workhorse/home/sacha")
+		session.frames(s, 2)
+		session.key(s, .Return)
+		wait_read(s)
+		testing.expect_value(t, tab.path, home_sub)
+
+		// 6. Opening a new tab directly on a share URI leaves its back history empty.
+		tab_open(app, current_panel(app), "sftp://sacha@workhorse/etc")
+		wait_read(s)
+		opened := current_tab(app)
+		testing.expect_value(t, opened.path, etc_sub)
+		testing.expect_value(t, len(opened.back), 0)
+	})
+}

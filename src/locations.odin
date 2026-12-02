@@ -14,22 +14,33 @@ import tasks "gt:tasks"
 import "gt:ui"
 import "fs"
 
+// Whether `text` (ignoring surrounding space) is a URI ("scheme://...").
+is_uri :: proc(text: string) -> bool {
+	return location.is_uri(strings.trim_space(text))
+}
+
 // The path `text` stands for; ok = false: a share being found or mounted (tab `tab` goes there when it is) or a place
-// this system does not reach (said).
-location_path :: proc(app: ^App, text: string, tab: u64) -> (path: string, ok: bool) {
-	u, is_uri := location.uri_parse(text)
-	if is_uri && u.scheme == "trash" {
+// this system does not reach (said). `history` is preserved across the async mount so tab_open leaves no bogus entry.
+location_path :: proc(app: ^App, text: string, tab: u64, history := true) -> (path: string, ok: bool) {
+	trimmed := strings.trim_space(text)
+	u, ok_uri := location.uri_parse(trimmed)
+	if ok_uri && u.scheme == "trash" {
 		p := fs.trash_path(u.path, context.temp_allocator)
-		if p == "" { location_say(app, text, .Unsupported) }
+		if p == "" { location_say(app, trimmed, .Unsupported) }
 		return p, p != ""
 	}
+	// (gvfs aliases ssh:// to sftp://; normalize before handing off to gt:location so ssh:// works everywhere)
+	if ok_uri && u.scheme == "ssh" {
+		u.scheme = "sftp"
+		trimmed = location.uri_text(u, context.temp_allocator)
+	}
 	// (a share: its folder is asked of the mounts, which this thread never reads)
-	if is_uri && location.is_network_scheme(u.scheme) {
-		share_open_start(app, strings.trim_space(text), tab)
+	if ok_uri && location.is_network_scheme(u.scheme) {
+		share_open_start(app, trimmed, tab, history)
 		return "", false
 	}
-	r, e := location.resolve(text, context.temp_allocator)
-	location_say(app, text, e)
+	r, e := location.resolve(trimmed, context.temp_allocator)
+	location_say(app, trimmed, e)
 	return r.path, e == .None
 }
 
@@ -50,6 +61,7 @@ Share_Open :: struct {
 	app:     ^App,
 	text:    string,   // owned: the URI asked
 	tab:     u64,
+	history: bool,
 	path:    string,   // owned: its folder ("": not reached)
 	e:       location.Error,
 	mounted: bool,     // mounted by this task (the sidebar's shares read again)
@@ -59,12 +71,12 @@ Share_Open :: struct {
 // Finds a share's folder on a worker, mounting it first when it is not, then brings tab `tab` there (one task per URI
 // at a time).
 @(private = "file")
-share_open_start :: proc(app: ^App, text: string, tab: u64) {
+share_open_start :: proc(app: ^App, text: string, tab: u64, history: bool) {
 	for u in app.mounting { if u == text { return } }
 	append(&app.mounting, strings.clone(text))
 	app.answers_due += 1
 	m := new(Share_Open)
-	m^ = {app = app, text = strings.clone(text), tab = tab}
+	m^ = {app = app, text = strings.clone(text), tab = tab, history = history}
 	tasks.add(&app.pool, proc(data: rawptr) {
 		m := (^Share_Open)(data)
 		r, e := location.resolve(m.text, context.temp_allocator)
@@ -125,6 +137,6 @@ share_opened :: proc(data: rawptr, word: u64) {
 		location_say(app, m.text, m.e)
 		return
 	}
-	if t := find_tab(app, m.tab); t != nil { tab_go(app, t, m.path) }
+	if t := find_tab(app, m.tab); t != nil { tab_go(app, t, m.path, history = m.history) }
 	app_frames(app)
 }

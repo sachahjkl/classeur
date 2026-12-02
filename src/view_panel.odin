@@ -14,7 +14,6 @@ import "gt:draw"
 import "gt:i18n"
 import lucide "gt:lucide"
 import "gt:timefmt"
-import "gt:location"
 import "gt:ui"
 import "fs"
 
@@ -224,7 +223,7 @@ toolbar :: proc(app: ^App, p: ^Panel, t: ^Tab, index: int, em: f32) {
 		if ui.tags("weak") {
 			if icon_action(app, "back", lucide.ARROW_LEFT, command_tip(app, "back"), em, len(t.back) > 0, command = act(focused, "back")) { tab_back(app, t) }
 			if icon_action(app, "forward", lucide.ARROW_RIGHT, command_tip(app, "forward"), em, len(t.forward) > 0, command = act(focused, "forward")) { tab_forward(app, t) }
-			if icon_action(app, "up", lucide.ARROW_UP, command_tip(app, "up"), em, fs.parent(t.path) != "", command = act(focused, "up")) { tab_up(app, t) }
+			if icon_action(app, "up", lucide.ARROW_UP, command_tip(app, "up"), em, tab_can_up(t), command = act(focused, "up")) { tab_up(app, t) }
 			if icon_action(app, "history", lucide.CHEVRON_DOWN, i18n.tr("The folders before"), em, len(t.back) > 0) {
 				app.focus = index
 				history_menu_open(app, t, ui.parent_box().rect)
@@ -315,8 +314,9 @@ address_field :: proc(app: ^App, t: ^Tab, em: f32) {
 	// below this folder that the letters find (read on workers); Up and Down choose one, Tab completes the path to it,
 	// Enter goes there, a click too. Until the text is changed, the path shown is the tab's: no suggestion.
 	text := strings.clone(ui.line_edit_string(&t.address), context.temp_allocator)
+	shown := tab_display_path(t)
 	found: Goto_Rows
-	if text != t.path { found = goto_rows(app, t.path, text) }
+	if text != shown { found = goto_rows(app, t.path, text) }
 	rows := found.rows
 	n := min(len(rows), ADDRESS_ROWS)
 	key: ui.Key
@@ -366,16 +366,16 @@ address_field :: proc(app: ^App, t: ^Tab, em: f32) {
 			to := text
 			switch {
 			case t.address_moved && n > 0: to = rows[t.address_sel].path
-			case location.is_uri(text):     to = text   // (sftp://, trash:///: tab_go reads it; no path is joined to it)
-			case fs.looks_like_path(text):  to = expand_home(app, text)
-			case n > 0:                     to = rows[0].path
-			case text != "":                to = fs.join(t.path, text, context.temp_allocator)
+			case is_uri(text):             to = text   // (sftp://, ssh://, trash:///: tab_go reads it; no path is joined to it)
+			case fs.looks_like_path(text): to = expand_home(app, text)
+			case n > 0:                    to = rows[0].path
+			case text != "":               to = fs.join(t.path, text, context.temp_allocator)
 			}
 			tab_go(app, t, to)
 			t.address_moved = false
 		}
 	}
-	if !t.address_open || (n == 0 && (text == "" || text == t.path)) { return }
+	if !t.address_open || (n == 0 && (text == "" || text == shown)) { return }
 	if ui.popover(popover_id, frame, frame.max.x - frame.min.x, .Below, false) {
 		if n == 0 {
 			if ui.tags("weak") {
@@ -431,7 +431,7 @@ address_field :: proc(app: ^App, t: ^Tab, em: f32) {
 address_open :: proc(app: ^App, t: ^Tab) {
 	goto_fresh(app)
 	t.address_open = true
-	ui.line_edit_set(&t.address, t.path)
+	ui.line_edit_set(&t.address, tab_display_path(t))
 	ui.line_edit_select_all(&t.address)
 	t.focus_due = .Address
 }

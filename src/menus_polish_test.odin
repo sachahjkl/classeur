@@ -4,6 +4,7 @@ package classeur
 // does, on folders made for the test (and a trash of the test's own, never the person's).
 
 import "base:runtime"
+import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
@@ -250,5 +251,59 @@ test_shell_context_menu_async :: proc(t: ^testing.T) {
 		session.frames(s, 2)
 		testing.expect_value(t, app.menu.shell_invoked, u32(42))
 		testing.expect(t, !app.menu.shell.ready, "menu close clears shell session")
+	})
+}
+
+// "Open with" on a file the system knows no application for: the submenu still has "Choose an application…", whose
+// chooser lists every application; the one chosen opens the file through classeur's own start. On Windows, the item
+// asks the system's own dialog (stubbed here so a test never opens a system modal).
+@(test)
+test_open_with_no_application :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := fixture(t)
+		s, app := start(t, {dir}, size = {1200, 1000})
+		context.allocator = runtime.heap_allocator()
+		tab := current_tab(app)
+		point_at(t, tab, "notes.txt")
+		app.menu.open_with.handlers_of = proc(path: string, allocator: runtime.Allocator) -> []desktop.Handler { return make([]desktop.Handler, 0, allocator) }
+		app.menu.open_with.applications_of = proc(allocator: runtime.Allocator) -> []desktop.Handler {
+			out := make([]desktop.Handler, 2, allocator)
+			out[0] = {id = strings.clone("editor.desktop", allocator), name = strings.clone("Editor", allocator)}
+			out[1] = {id = strings.clone("hex.desktop", allocator), name = strings.clone("Hex Viewer", allocator)}
+			return out
+		}
+		when desktop.OPEN_WITH_DIALOG {
+			app.menu.open_with.dialog = proc(path: string) -> bool {
+				return os.write_entire_file(fmt.tprintf("%s.dialog", path), transmute([]byte)string("x")) == nil
+			}
+		}
+		session.frames(s, 2)
+		entry_menu_open(app, tab, {300, 20}, on_entry = true)
+		session.frames(s, 2)
+		row: ^ui.Box
+		for rank in 0 ..< 64 { if row = session.find(s, fmt.tprintf("mi_%d_open_with", rank)); row != nil { break } }
+		if !testing.expect(t, row != nil, "the submenu's row") { return }
+		session.move(s, session.center(row))
+		session.advance(s, f64(s.state.feel.menu_hover_ms) + 40)
+		session.wait_until(s, proc(s: ^session.Session) -> bool { return session.find_text(s, "Choose an application…") != nil }, "Choose an application…")
+		testing.expect(t, session.find_text(s, "No application") == nil, "no empty line")
+		when SHOTS { session.save_png(s, "open_with_menu.png") }
+		session.click_text(s, "Choose an application…")
+		when desktop.OPEN_WITH_DIALOG {
+			Asked :: struct { path: string }
+			marker := fmt.tprintf("%s.dialog", fs.join(dir, "notes.txt", context.temp_allocator))
+			session.wait_until(s, Asked{marker}, proc(s: ^session.Session, a: Asked) -> bool { return os.exists(a.path) }, "the system's dialog")
+			testing.expect(t, s.state.open_with_chooser == nil, "no chooser of the toolkit")
+			return
+		}
+		session.wait_until(s, proc(s: ^session.Session) -> bool { return session.find_text(s, "Hex Viewer") != nil }, "the applications listed")
+		session.type_text(s, "hex")
+		session.frames(s, 2)
+		testing.expect(t, session.find_text(s, "Editor") == nil, "the search narrows them")
+		when SHOTS { session.save_png(s, "open_with_chooser.png") }
+		session.click(s, "owc_open")
+		session.frames(s, 2)
+		testing.expect_value(t, len(app.opened), 1)
+		if len(app.opened) == 1 { testing.expect(t, strings.has_prefix(app.opened[0], "hex.desktop:") && strings.has_suffix(app.opened[0], "notes.txt"), "opened with the one chosen") }
 	})
 }

@@ -7,6 +7,7 @@ package classeur
 import "core:fmt"
 import "core:strings"
 import "core:time"
+import "gt:desktop"
 import "gt:i18n"
 import lucide "gt:lucide"
 import "gt:ui"
@@ -75,6 +76,7 @@ shell_menu_ask :: proc(app: ^App, t: ^Tab, on_entry: bool) {
 entry_menu_open :: proc(app: ^App, t: ^Tab, pos: ui.Vec2, from_keyboard := false, on_entry := true) {
 	m := &app.menu
 	m.tab, m.on_entry = t.id, on_entry
+	m.open_with.on_chosen, m.open_with.user = open_with_chosen, app
 	if on_entry {
 		if e := folder_cursor_entry(&t.folder); e != nil && e.kind != .Directory { ui.open_with_ask(&m.open_with, &app.main.state, entry_path(t, e)) }
 	}
@@ -420,10 +422,17 @@ panel_menu_build :: proc(app: ^App, em: f32) {
 	}
 }
 
-// "Open with": the applications the system knows for the file, its default first.
+// The application chosen in the toolkit's chooser ("Choose an application…"): classeur's own start, as from the
+// submenu.
+@(private = "file")
+open_with_chosen :: proc(user: rawptr, path: string, h: desktop.Handler) {
+	launch((^App)(user), .Open_With, path, h.id, h.name)
+}
+
+// "Open with": the applications the system knows for the file, its default first, then "Choose an application…".
 @(private = "file")
 open_with_menu :: proc(app: ^App, path: string) {
-	if ui.menu_submenu(i18n.tr("Open with"), icon = lucide.APP_WINDOW) {
+	if ui.menu_submenu(fmt.tprintf("%s###open_with", i18n.tr("Open with")), icon = lucide.APP_WINDOW) {
 		ow := &app.menu.open_with
 		// (classeur's own start: on a worker, said when it fails, noted by the tests)
 		if ui.open_with_items(ow, "ow") {
