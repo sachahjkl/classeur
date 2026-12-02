@@ -38,10 +38,19 @@ project :: proc() -> toolbox.Project {
 }
 
 // What goes beside the program in a release's archive.
-@(rodata)
-RELEASE_FILES := [?][2]string{
-	{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
-	{"ext/gui_toolkit/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
+when ODIN_OS == .Windows {
+	@(rodata)
+	RELEASE_FILES := [?][2]string{
+		{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
+		{"ext/gui_toolkit/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
+		{"ext/gui_toolkit/build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"},
+	}
+} else {
+	@(rodata)
+	RELEASE_FILES := [?][2]string{
+		{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
+		{"ext/gui_toolkit/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
+	}
 }
 
 // classeur's licences (docs/licence.md of gui_toolkit). DEV_SEED is the development pair's private half, public on

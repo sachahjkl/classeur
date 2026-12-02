@@ -14,7 +14,23 @@ import toolbox "gt:toolbox"
 
 build_options :: proc() -> toolbox.Build_Options {
 	p := project()
-	return {project = p, changelog_command = changelog.command(p), tests = TESTS[:], catalogues = I18N, checks = CHECKS[:]}
+	return {project = p, changelog_command = changelog.command(p), tests = TESTS[:], catalogues = I18N, checks = CHECKS[:], prepare = prepare_warp}
+}
+
+// Windows: keep WARP 1.0.22 (Shader Model 6.9, fetched by tk fetch_d3d12) beside build/test_*.exe so headless tests on
+// GPU-less runners (whose system WARP stops at SM 6.8) initialize Direct3D 12. Never packaged in release archives.
+prepare_warp :: proc(p: toolbox.Project) -> bool {
+	when ODIN_OS == .Windows {
+		src := fmt.tprintf("%s/build/d3d10warp.dll", toolbox.toolkit_dir(p))
+		dst := "build/d3d10warp.dll"
+		if !os.exists(src) { return true }
+		_ = os.make_directory_all("build")
+		if err := os.copy_file(dst, src); err != nil && !os.exists(dst) {
+			fmt.eprintfln("prepare_warp: %s cannot be written: %v", dst, err)
+			return false
+		}
+	}
+	return true
 }
 
 // Windows: the file system's code of the other system (the program is written for both; Linux checks Windows itself).
