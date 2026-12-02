@@ -31,6 +31,7 @@ jobs:
       - uses: ./.github/actions/setup-odin-linux
       - name: Build and test
         run: |
+          mkdir -p build
           odin build tools/classeurtool -collection:gt=ext/gui_toolkit/src -out:build/classeurtool -vet
           build/classeurtool check
       - name: Package

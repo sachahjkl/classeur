@@ -39,6 +39,7 @@ jobs:
           key: native-linux-${{ hashFiles('ext/gui_toolkit/native/gt/**', 'ext/gui_toolkit/native/text/**', 'ext/gui_toolkit/native/webp/**', 'ext/gui_toolkit/native/filesearch/**') }}
       - name: classeurtool check
         run: |
+          mkdir -p build
           odin build tools/classeurtool -collection:gt=ext/gui_toolkit/src -out:build/classeurtool -vet
           build/classeurtool check
 
