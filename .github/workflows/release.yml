@@ -1,8 +1,8 @@
 name: Release
 
-# A version tag vX.Y.Z (classeurtool ship makes it) builds classeur for Linux and Windows in parallel, keeping fat LTO
-# and codegen-units = 1 for shipping binaries, then publishes both archives, SHA-256 sums, standalone binaries, and
-# signed update manifests in one GitHub release. The tag must match APP_VERSION (classeurtool package checks).
+# A version tag vX.Y.Z (classeurtool ship makes it) builds classeur for Linux and Windows in parallel using prebuilt
+# gui_toolkit gt-native release archives (full fat LTO, glibc 2.36 on Linux), then publishes both archives, SHA-256
+# sums, standalone binaries, and signed update manifests in one GitHub release.
 on:
   push:
     tags: ['v*']
@@ -28,34 +28,14 @@ jobs:
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: ./.github/actions/setup-odin-linux
 
-      - name: Restore native library cache (release fat LTO)
-        id: native-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ext/gui_toolkit/build/native/libgt_native.a
-            ext/gui_toolkit/build/native/STAMP
-          key: native-release-linux-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
-
-      - name: Build classeurtool and native library
+      # tk build_native auto-fetches prebuilt gt-native-linux-x64.tar.gz (glibc 2.36, fat LTO) from gui_toolkit releases.
+      - name: Check and package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           mkdir -p build
           odin build tools/classeurtool -collection:gt=ext/gui_toolkit/src -out:build/classeurtool -vet
-          build/classeurtool prepare
-
-      - name: Save native library cache (release fat LTO)
-        if: always() && steps.native-cache.outputs.cache-hit != 'true' && hashFiles('ext/gui_toolkit/build/native/STAMP') != ''
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ext/gui_toolkit/build/native/libgt_native.a
-            ext/gui_toolkit/build/native/STAMP
-          key: native-release-linux-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
-
-      - name: Check and package
-        env:
-          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
-        run: |
           build/classeurtool check
           build/classeurtool package ${{ github.ref_name }}
           build/classeurtool notes ${{ github.ref_name }} > build/notes.md
@@ -77,15 +57,6 @@ jobs:
           submodules: recursive
       - uses: ./ext/gui_toolkit/.github/actions/setup-odin
 
-      - name: Restore native library cache (release fat LTO)
-        id: native-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ext/gui_toolkit/build/native/gt_native.lib
-            ext/gui_toolkit/build/native/STAMP
-          key: native-release-windows-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
-
       - name: Restore Direct3D 12 runtime cache
         id: d3d12-cache
         uses: actions/cache/restore@v4
@@ -96,23 +67,17 @@ jobs:
             ext/gui_toolkit/build/LICENSE-WARP.txt
           key: d3d12-windows-${{ hashFiles('ext/gui_toolkit/tools/tk/d3d12_runtime.odin') }}
 
-      - name: Build classeurtool and native library
+      # tk build_native auto-fetches prebuilt gt-native-windows-x64.zip (fat LTO) from gui_toolkit releases.
+      - name: Build classeurtool and prepare prebuilt assets
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
           odin build tools/classeurtool -collection:gt=ext/gui_toolkit/src -out:build/classeurtool.exe -vet
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           build/classeurtool.exe prepare
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-
-      - name: Save native library cache (release fat LTO)
-        if: always() && steps.native-cache.outputs.cache-hit != 'true' && hashFiles('ext/gui_toolkit/build/native/STAMP') != ''
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ext/gui_toolkit/build/native/gt_native.lib
-            ext/gui_toolkit/build/native/STAMP
-          key: native-release-windows-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
 
       - name: Save Direct3D 12 runtime cache
         if: always() && steps.d3d12-cache.outputs.cache-hit != 'true' && hashFiles('ext/gui_toolkit/build/D3D12/D3D12Core.dll.zlib') != ''
@@ -127,6 +92,7 @@ jobs:
       - name: Check and package
         shell: pwsh
         env:
+          GH_TOKEN: ${{ github.token }}
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           build/classeurtool.exe check

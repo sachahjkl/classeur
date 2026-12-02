@@ -21,10 +21,6 @@ jobs:
     name: Linux x64
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    env:
-      # Fast parallel Rust builds in CI; shipping releases (release.yml, flake.nix) keep fat LTO + codegen-units = 1.
-      CARGO_PROFILE_RELEASE_LTO: "off"
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,57 +31,27 @@ jobs:
         with:
           server-url: https://cache.froment.software
 
-      - name: Restore native library cache
-        id: native-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ext/gui_toolkit/build/native/libgt_native.a
-            ext/gui_toolkit/build/native/STAMP
-          key: native-ci-linux-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
-
-      - name: Build classeurtool and native library
+      # nix develop provides pinned Odin, Mesa 26 lavapipe, and GT_NATIVE_PREBUILT from cache.froment.software (no Cargo).
+      - name: classeurtool check
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           nix develop --command bash -c '
             set -e
             mkdir -p build
             odin build tools/classeurtool -collection:gt=ext/gui_toolkit/src -out:build/classeurtool -vet
-            build/classeurtool prepare
+            build/classeurtool check
           '
-
-      - name: Save native library cache
-        if: always() && steps.native-cache.outputs.cache-hit != 'true' && hashFiles('ext/gui_toolkit/build/native/STAMP') != ''
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ext/gui_toolkit/build/native/libgt_native.a
-            ext/gui_toolkit/build/native/STAMP
-          key: native-ci-linux-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
-
-      - name: classeurtool check
-        run: nix develop --command build/classeurtool check
 
   windows:
     name: Windows x64
     runs-on: windows-2025
     timeout-minutes: 25
-    env:
-      CARGO_PROFILE_RELEASE_LTO: "off"
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
       - uses: ./ext/gui_toolkit/.github/actions/setup-odin
-
-      - name: Restore native library cache
-        id: native-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ext/gui_toolkit/build/native/gt_native.lib
-            ext/gui_toolkit/build/native/STAMP
-          key: native-ci-windows-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
 
       - name: Restore Direct3D 12 runtime cache
         id: d3d12-cache
@@ -97,23 +63,17 @@ jobs:
             ext/gui_toolkit/build/LICENSE-WARP.txt
           key: d3d12-windows-${{ hashFiles('ext/gui_toolkit/tools/tk/d3d12_runtime.odin') }}
 
-      - name: Build classeurtool and native library
+      # tk build_native auto-fetches prebuilt gt-native-windows-x64.zip from gui_toolkit releases (no Cargo).
+      - name: Build classeurtool and prepare prebuilt assets
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
           odin build tools/classeurtool -collection:gt=ext/gui_toolkit/src -out:build/classeurtool.exe -vet
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           build/classeurtool.exe prepare
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-
-      - name: Save native library cache
-        if: always() && steps.native-cache.outputs.cache-hit != 'true' && hashFiles('ext/gui_toolkit/build/native/STAMP') != ''
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ext/gui_toolkit/build/native/gt_native.lib
-            ext/gui_toolkit/build/native/STAMP
-          key: native-ci-windows-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
 
       - name: Save Direct3D 12 runtime cache
         if: always() && steps.d3d12-cache.outputs.cache-hit != 'true' && hashFiles('ext/gui_toolkit/build/D3D12/D3D12Core.dll.zlib') != ''
@@ -127,6 +87,8 @@ jobs:
 
       - name: classeurtool check
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           build/classeurtool.exe check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
