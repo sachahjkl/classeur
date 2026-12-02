@@ -1,25 +1,50 @@
 name: Release
 
-# A version tag vX.Y.Z (classeurtool ship makes it) builds classeur for Linux and Windows in parallel using prebuilt
-# gui_toolkit gt-native release archives (full fat LTO, glibc 2.36 on Linux), then publishes both archives, SHA-256
-# sums, standalone binaries, and signed update manifests in one GitHub release.
+# A version tag vX.Y.Z (classeurtool ship makes it) runs Linux verification (Nix / Mesa 26), Linux glibc-2.36 release
+# packaging (Debian bookworm), and Windows check + packaging in parallel using prebuilt gui_toolkit gt-native release
+# archives, then publishes both platforms' archives, SHA-256 sums, standalone binaries, and signed update manifests in
+# one GitHub release.
 on:
   push:
     tags: ['v*']
 
 permissions:
   contents: write
+  id-token: write
 
 jobs:
+  check-linux:
+    name: Check Linux x64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: DeterminateSystems/nix-installer-action@v16
+      - uses: Mic92/niks3-action@v1
+        with:
+          server-url: https://cache.froment.software
+      - name: classeurtool check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          nix develop --command bash -c '
+            set -e
+            mkdir -p build
+            odin build tools/classeurtool -collection:gt=ext/gui_toolkit/src -out:build/classeurtool -vet
+            build/classeurtool check
+          '
+
   release-linux:
-    name: Linux x64
+    name: Package Linux x64 (glibc 2.36)
     runs-on: ubuntu-24.04
     container: debian:bookworm
-    timeout-minutes: 40
+    timeout-minutes: 20
     steps:
       # Debian 12 (bookworm): glibc 2.36 is the oldest a shipped Linux binary then requires.
       - name: Debian's packages
-        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates curl jq xz-utils zstd unzip clang lld libfontconfig-dev mesa-vulkan-drivers libvulkan1 libxkbcommon0 librsvg2-2 >/dev/null
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates curl jq xz-utils zstd unzip clang lld libfontconfig-dev >/dev/null
 
       - uses: actions/checkout@v4
         with:
@@ -29,14 +54,14 @@ jobs:
       - uses: ./.github/actions/setup-odin-linux
 
       # tk build_native auto-fetches prebuilt gt-native-linux-x64.tar.gz (glibc 2.36, fat LTO) from gui_toolkit releases.
-      - name: Check and package
+      - name: Build and package
         env:
           GH_TOKEN: ${{ github.token }}
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           mkdir -p build
           odin build tools/classeurtool -collection:gt=ext/gui_toolkit/src -out:build/classeurtool -vet
-          build/classeurtool check
+          build/classeurtool build release
           build/classeurtool package ${{ github.ref_name }}
           build/classeurtool notes ${{ github.ref_name }} > build/notes.md
 
@@ -50,7 +75,7 @@ jobs:
   release-windows:
     name: Windows x64
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -107,7 +132,7 @@ jobs:
 
   publish:
     name: Publish GitHub release
-    needs: [release-linux, release-windows]
+    needs: [check-linux, release-linux, release-windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
