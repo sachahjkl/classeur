@@ -1,0 +1,518 @@
+module test_classeur
+
+// Comprehensive headless test suite for pure-Formula Classeur (`src_fm/`).
+// Runs in both debug and `--release` modes with ZERO OS windows opened.
+
+import "formula:compress"
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:sevenz"
+import "formula:tar"
+import "formula:zip"
+import "gt:base"
+import "gt:host"
+import "gt:platform"
+import "gt:tasks"
+import "gt:ui"
+import "gt:undo"
+import cl "../src_fm"
+
+@(private)
+make_test_dir :: proc(arena: ^memory.Arena, tag: string) -> (dir_path: string, ok: bool) {
+	ns := os.monotonic_nanoseconds()
+	fargs := [2]format.Value{format.value(tag), format.value(ns)}
+	p, fok := format.format_arena(arena, "/tmp/classeur_fm_test_{0}_{1}", fargs[:])
+	if !fok do return "", false
+	if !os.make_directory(p) do return "", false
+	return p, true
+}
+
+@(private)
+write_test_file :: proc(arena: ^memory.Arena, dir_path: string, rel_name: string, content: string) -> (full: string, ok: bool) {
+	joined, jok := path.join(arena, dir_path, rel_name)
+	if !jok do return "", false
+	if !os.write_entire_file(joined, transmute([]u8)content) do return "", false
+	return joined, true
+}
+
+@(private)
+pump_pool_inline :: proc(pool: ^tasks.Task_Pool, pane: ^cl.Pane, max_steps: int = 16) -> int {
+	handled := 0
+	for _ in 0 ..< max_steps {
+		if !tasks.pool_step_inline(pool) do break
+		for {
+			res, has := tasks.pool_poll(pool)
+			if !has do break
+			if cl.pane_on_task_result(pane, res) do handled += 1
+		}
+	}
+	return handled
+}
+
+// ============================================================================
+// 1. Real Temp Directory Listing via gt:fsx + gt:tasks, History & Cancellation
+// ============================================================================
+
+// run: test_async_dir_listing_history_and_cancellation() == 1
+test_async_dir_listing_history_and_cancellation :: proc() -> int {
+	buf: [65536]u8
+	arena := memory.arena_make(buf[:])
+
+	root, ok_r := make_test_dir(&arena, "dir")
+	if !ok_r do return 10
+	defer _ = os.remove_tree(root)
+
+	sub, ok_s := path.join(&arena, root, "sub_folder")
+	if !ok_s || !os.make_directory(sub) do return 11
+	_, ok_f1 := write_test_file(&arena, root, "beta.fm", "module beta\n")
+	_, ok_f2 := write_test_file(&arena, root, "alpha.md", "# Hello\n\nWorld\n")
+	_, ok_f3 := write_test_file(&arena, root, ".hidden_cfg", "secret=1\n")
+	_, ok_f4 := write_test_file(&arena, sub, "nested.txt", "inside sub\n")
+	if !ok_f1 || !ok_f2 || !ok_f3 || !ok_f4 do return 12
+
+	pool: tasks.Task_Pool
+	pane: cl.Pane
+	if !cl.pane_init(&pane, 1, 1) do return 13
+	defer cl.pane_destroy(&pane)
+
+	// Navigate to root asynchronously via inline step (no OS window, no UI thread I/O).
+	if !cl.pane_navigate(&pane, &pool, root, true) || !pane.loading do return 14
+	if pump_pool_inline(&pool, &pane) != 1 do return 15
+	if pane.loading || !pane.loaded do return 16
+
+	// Hidden file excluded by default: sub_folder + alpha.md + beta.fm = 3 items, dir first.
+	if pane.view_count != 3 do return 17
+	if !pane.entries[pane.view_keys[0].row_index].is_directory do return 18
+	if pane.entries[pane.view_keys[1].row_index].name != "alpha.md" do return 19
+	if pane.entries[pane.view_keys[2].row_index].name != "beta.fm" do return 20
+
+	// Toggle show_hidden -> 4 entries including `.hidden_cfg`.
+	pane.show_hidden = true
+	if !cl.pane_reload(&pane, &pool) do return 21
+	if pump_pool_inline(&pool, &pane) != 1 do return 22
+	if pane.view_count != 4 do return 23
+
+	// Navigate into `sub_folder`, then test atomic serial cancellation by issuing
+	// a stale navigation followed immediately by a superseding one on the same channel!
+	if !cl.pane_navigate(&pane, &pool, root, false) do return 24 // queued (stale)
+	if !cl.pane_navigate(&pane, &pool, sub, true) do return 25   // supersedes previous!
+	_ = pump_pool_inline(&pool, &pane)
+	if cl.path_buf_str(&pane.current_path) != sub do return 26
+	if pane.view_count != 1 || pane.entries[pane.view_keys[0].row_index].name != "nested.txt" do return 27
+	if pool.dropped_stale.load(.Acquire) < 1 do return 28
+
+	// Back / Forward / Up history navigation.
+	if !cl.pane_can_back(&pane) do return 29
+	if !cl.pane_go_back(&pane, &pool) do return 30
+	_ = pump_pool_inline(&pool, &pane)
+	if cl.path_buf_str(&pane.current_path) != root do return 31
+	if !cl.pane_can_forward(&pane) do return 32
+	if !cl.pane_go_forward(&pane, &pool) do return 33
+	_ = pump_pool_inline(&pool, &pane)
+	if cl.path_buf_str(&pane.current_path) != sub do return 34
+
+	if !cl.pane_go_up(&pane, &pool) do return 35
+	_ = pump_pool_inline(&pool, &pane)
+	if cl.path_buf_str(&pane.current_path) != root do return 36
+
+	return 1
+}
+
+// ============================================================================
+// 2. 50,000-Entry Sorting (Name/Size/Kind) & Instant Cached Fuzzy Filtering
+// ============================================================================
+
+// run: test_50k_sort_and_fuzzy_filter() == 1
+test_50k_sort_and_fuzzy_filter :: proc() -> int {
+	pane: cl.Pane
+	if !cl.pane_init(&pane, 2, 2) do return 10
+	defer cl.pane_destroy(&pane)
+
+	N :: 50_000
+	if !cl.pane_seed_synthetic(&pane, N) do return 11
+	if pane.view_count != N || len(pane.entries) != N do return 12
+
+	// Default sort is Name Asc with dirs first.
+	first_e := pane.entries[pane.view_keys[0].row_index]
+	last_e := pane.entries[pane.view_keys[N - 1].row_index]
+	if !first_e.is_directory || last_e.is_directory do return 13
+
+	// Sort by Size Desc (hodgepodge_sort) -> verify files are monotonically non-increasing in size.
+	cl.pane_set_sort(&pane, .Size, true)
+	prev_sz := i64(1 << 60)
+	saw_files := 0
+	for i in 0 ..< N {
+		e := pane.entries[pane.view_keys[i].row_index]
+		if e.is_directory do continue
+		if e.size_bytes > prev_sz do return 14
+		prev_sz = e.size_bytes
+		saw_files += 1
+	}
+	if saw_files < 40_000 do return 15
+
+	// Sort by Size Asc -> verify files are monotonically non-decreasing in size.
+	cl.pane_set_sort(&pane, .Size, false)
+	prev_sz = -1
+	for i in 0 ..< N {
+		e := pane.entries[pane.view_keys[i].row_index]
+		if e.is_directory do continue
+		if e.size_bytes < prev_sz do return 16
+		prev_sz = e.size_bytes
+	}
+
+	// Sort by Kind Asc -> verify kind enum order within files.
+	cl.pane_set_sort(&pane, .Kind, false)
+	prev_k := -1
+	for i in 0 ..< N {
+		e := pane.entries[pane.view_keys[i].row_index]
+		if e.is_directory do continue
+		if int(e.kind) < prev_k do return 17
+		prev_k = int(e.kind)
+	}
+
+	// Instant fuzzy filter: filter to "cls000" (matches `classeur_000xx.*`).
+	ui.line_edit_set(&pane.filter_edit, "cls000")
+	cl.pane_rebuild_view(&pane)
+	if pane.view_count == 0 || pane.view_count >= 500 do return 18
+	for i in 0 ..< pane.view_count {
+		_, matched := ui.fuzzy_score("cls000", pane.entries[pane.view_keys[i].row_index].name)
+		if !matched do return 19
+	}
+
+	// Clearing filter restores all 50,000 entries.
+	ui.line_edit_clear(&pane.filter_edit)
+	cl.pane_rebuild_view(&pane)
+	if pane.view_count != N do return 20
+
+	return 1
+}
+
+// ============================================================================
+// 3. Pure-Formula Archive Inspection (.tar, .tar.gz, .zip, .7z)
+// ============================================================================
+
+// run: test_archive_inspection_tar_tgz_zip_7z() == 1
+test_archive_inspection_tar_tgz_zip_7z :: proc() -> int {
+	slab, ok_m := os.memory_allocate(2 * 1024 * 1024)
+	if !ok_m do return 10
+	defer _ = os.memory_free(slab)
+	arena := memory.arena_make(slab)
+
+	root, ok_r := make_test_dir(&arena, "arc")
+	if !ok_r do return 11
+	defer _ = os.remove_tree(root)
+
+	payload_a := transmute([]u8)string("module hello\nmain :: proc() -> int { return 0 }\n")
+	payload_b := transmute([]u8)string("# Archive Readme\n\nInspecting without shelling out!\n")
+
+	// 1) Build .tar in memory via `formula:tar`
+	tw := tar.tar_writer_init(&arena)
+	if tar.tar_write_entry(&tw, tar.Tar_Entry{name = "src/hello.fm", mode = 0o644, entry_type = .Regular, data = payload_a}) != .None do return 12
+	if tar.tar_write_entry(&tw, tar.Tar_Entry{name = "README.md", mode = 0o644, entry_type = .Regular, data = payload_b}) != .None do return 13
+	tar_bytes, tar_err := tar.tar_writer_finish(&tw)
+	if tar_err != .None do return 14
+
+	// Direct in-memory inspect of .tar
+	t_entries, t_total, t_ok := cl.archive_inspect_bytes(&arena, .Tar, tar_bytes, "sample.tar")
+	if !t_ok || len(t_entries) != 2 do return 15
+	if t_total != i64(len(payload_a) + len(payload_b)) do return 16
+	if t_entries[0].kind != .Code || t_entries[1].kind != .Markdown do return 17
+
+	// 2) Build .tar.gz in memory via `formula:compress.gzip_compress`
+	tgz_bytes, gz_err := compress.gzip_compress(&arena, tar_bytes)
+	if gz_err != .None do return 18
+	tgz_entries, tgz_total, tgz_ok := cl.archive_inspect_bytes(&arena, .Tar_Gz, tgz_bytes, "sample.tar.gz")
+	if !tgz_ok || len(tgz_entries) != 2 || tgz_total != t_total do return 19
+
+	// 3) Build .zip in memory via `formula:zip`
+	zw := zip.zip_writer_init(&arena)
+	if zip.zip_write_entry(&zw, "src/hello.fm", payload_a, .Deflated) != .None do return 20
+	if zip.zip_write_entry(&zw, "README.md", payload_b, .Stored) != .None do return 21
+	zip_bytes, zip_err := zip.zip_writer_finish(&zw)
+	if zip_err != .None do return 22
+	z_entries, z_total, z_ok := cl.archive_inspect_bytes(&arena, .Zip, zip_bytes, "sample.zip")
+	if !z_ok || len(z_entries) != 2 || z_total != t_total do return 23
+
+	// 4) Build .7z in memory via `formula:sevenz`
+	szw := sevenz.sevenz_writer_init(&arena)
+	if sevenz.sevenz_write_entry(&szw, "src/hello.fm", payload_a, .Lzma2) != .None do return 24
+	if sevenz.sevenz_write_entry(&szw, "README.md", payload_b, .Copy) != .None do return 25
+	sz_bytes, sz_err := sevenz.sevenz_writer_finish(&szw)
+	if sz_err != .None do return 26
+	s_entries, s_total, s_ok := cl.archive_inspect_bytes(&arena, .Sevenz, sz_bytes, "sample.7z")
+	if !s_ok || len(s_entries) != 2 || s_total != t_total do return 27
+
+	// 5) Write .zip and .7z to temp dir and navigate a Pane asynchronously into them via `gt:tasks`!
+	zip_path, ok_zp := path.join(&arena, root, "bundle.zip")
+	sz_path, ok_sp := path.join(&arena, root, "bundle.7z")
+	tgz_path, ok_gp := path.join(&arena, root, "bundle.tar.gz")
+	if !ok_zp || !ok_sp || !ok_gp do return 28
+	if !os.write_entire_file(zip_path, zip_bytes) do return 29
+	if !os.write_entire_file(sz_path, sz_bytes) do return 30
+	if !os.write_entire_file(tgz_path, tgz_bytes) do return 31
+
+	pool: tasks.Task_Pool
+	pane: cl.Pane
+	if !cl.pane_init(&pane, 3, 3) do return 32
+	defer cl.pane_destroy(&pane)
+
+	if !cl.pane_navigate(&pane, &pool, zip_path, true) do return 33
+	_ = pump_pool_inline(&pool, &pane)
+	if pane.mode != .Archive || pane.archive_format != .Zip || pane.view_count != 2 do return 34
+
+	if !cl.pane_navigate(&pane, &pool, sz_path, true) do return 35
+	_ = pump_pool_inline(&pool, &pane)
+	if pane.mode != .Archive || pane.archive_format != .Sevenz || pane.view_count != 2 do return 36
+
+	if !cl.pane_navigate(&pane, &pool, tgz_path, true) do return 37
+	_ = pump_pool_inline(&pool, &pane)
+	if pane.mode != .Archive || pane.archive_format != .Tar_Gz || pane.view_count != 2 do return 38
+
+	return 1
+}
+
+// ============================================================================
+// 4. Batch Rename Preview + Conflict Check + Apply + gt:undo Undo/Redo
+// ============================================================================
+
+// run: test_batch_rename_apply_and_undo() == 1
+test_batch_rename_apply_and_undo :: proc() -> int {
+	buf: [65536]u8
+	arena := memory.arena_make(buf[:])
+	root, ok_r := make_test_dir(&arena, "batch")
+	if !ok_r do return 10
+	defer _ = os.remove_tree(root)
+
+	p1, ok1 := write_test_file(&arena, root, "photo_a.txt", "one")
+	p2, ok2 := write_test_file(&arena, root, "photo_b.txt", "two")
+	p3, ok3 := write_test_file(&arena, root, "photo_c.txt", "three")
+	if !ok1 || !ok2 || !ok3 do return 11
+
+	pool: tasks.Task_Pool
+	pane: cl.Pane
+	if !cl.pane_init(&pane, 4, 4) do return 12
+	defer cl.pane_destroy(&pane)
+
+	if !cl.pane_navigate(&pane, &pool, root, true) do return 13
+	_ = pump_pool_inline(&pool, &pane)
+	if pane.view_count != 3 do return 14
+
+	// Select all 3 files in the bitset.
+	ui.table_select_range(&pane.table_state, 0, 2)
+
+	br: cl.Batch_Rename
+	cl.batch_rename_init(&br)
+	if cl.batch_rename_prepare(&br, &pane) != 3 do return 15
+
+	// First test conflict detection: replacing unique suffixes so all targets collide.
+	ui.line_edit_set(&br.find_edit, "photo_a")
+	ui.line_edit_set(&br.replace_edit, "photo_b")
+	cl.batch_rename_rebuild_preview(&br)
+	if br.conflict_count < 2 do return 151
+	if _, conf_ok := cl.batch_rename_apply(&br, nil); conf_ok do return 152
+
+	// Configure valid rename: find/replace + prefix + suffix + zero-padded numbering.
+	ui.line_edit_set(&br.find_edit, "photo_")
+	ui.line_edit_set(&br.replace_edit, "img_")
+	ui.line_edit_set(&br.prefix_edit, "2026_")
+	ui.line_edit_set(&br.suffix_edit, "_ok")
+	br.use_numbering = true
+	br.start_number = 1
+	br.pad_width = 2
+	cl.batch_rename_rebuild_preview(&br)
+	if br.conflict_count != 0 || br.changed_count != 3 do return 16
+	if cl.path_buf_str(&br.items[0].new_name) != "2026_img_a_ok_01.txt" do return 17
+	if cl.path_buf_str(&br.items[2].new_name) != "2026_img_c_ok_03.txt" do return 18
+
+	// Apply rename as one grouped `gt:undo` transaction.
+	undo_slab: [8192]u8
+	us: undo.Stack
+	undo.stack_init(&us, undo_slab[:])
+
+	renamed, app_ok := cl.batch_rename_apply(&br, &us)
+	if !app_ok || renamed != 3 do return 19
+	if os.path_exists(p1) || os.path_exists(p2) || os.path_exists(p3) do return 20
+	if !os.path_exists(cl.path_buf_str(&br.items[0].new_path)) do return 21
+	if !os.path_exists(cl.path_buf_str(&br.items[2].new_path)) do return 22
+
+	// Single Undo reverses the entire group!
+	undone, u_ok := cl.file_ops_undo_or_redo(&us, false)
+	if !u_ok || undone != 3 do return 23
+	if !os.path_exists(p1) || !os.path_exists(p2) || !os.path_exists(p3) do return 24
+	if os.path_exists(cl.path_buf_str(&br.items[0].new_path)) do return 25
+
+	// Single Redo re-applies the entire group!
+	redone, r_ok := cl.file_ops_undo_or_redo(&us, true)
+	if !r_ok || redone != 3 do return 26
+	if !os.path_exists(cl.path_buf_str(&br.items[0].new_path)) do return 27
+	if os.path_exists(p1) do return 28
+
+	return 1
+}
+
+// ============================================================================
+// 5. Non-Blocking Recursive Deep Find via gt:fsx Glob + gt:tasks
+// ============================================================================
+
+// run: test_deep_find_async() == 1
+test_deep_find_async :: proc() -> int {
+	buf: [65536]u8
+	arena := memory.arena_make(buf[:])
+	root, ok_r := make_test_dir(&arena, "deep")
+	if !ok_r do return 10
+	defer _ = os.remove_tree(root)
+
+	d1, ok_d1 := path.join(&arena, root, "a")
+	d2, ok_d2 := path.join(&arena, d1, "b")
+	if !ok_d1 || !ok_d2 || !os.make_directory_all(d2) do return 11
+
+	_, ok1 := write_test_file(&arena, root, "top.fm", "module top\n")
+	_, ok2 := write_test_file(&arena, d1, "mid.txt", "ignore me\n")
+	_, ok3 := write_test_file(&arena, d2, "leaf.fm", "module leaf\n")
+	if !ok1 || !ok2 || !ok3 do return 12
+
+	pool: tasks.Task_Pool
+	pane: cl.Pane
+	if !cl.pane_init(&pane, 5, 5) do return 13
+	defer cl.pane_destroy(&pane)
+
+	if !cl.pane_navigate(&pane, &pool, root, true) do return 14
+	_ = pump_pool_inline(&pool, &pane)
+
+	if !cl.pane_start_deep_find(&pane, &pool, "*.fm") do return 15
+	_ = pump_pool_inline(&pool, &pane)
+	if pane.mode != .Deep_Find || pane.view_count != 2 do return 16
+
+	return 1
+}
+
+// ============================================================================
+// 6. Dual-Pane, Multi-Tab, Preview & Headless UI Synthetic Input Test
+// ============================================================================
+
+// run: test_dual_pane_tabs_and_headless_ui() == 1
+test_dual_pane_tabs_and_headless_ui :: proc() -> int {
+	buf: [65536]u8
+	arena := memory.arena_make(buf[:])
+	root, ok_r := make_test_dir(&arena, "ui")
+	if !ok_r do return 10
+	defer _ = os.remove_tree(root)
+
+	md_path, ok1 := write_test_file(&arena, root, "notes.md", "# Classeur\n\nPure **Formula** file manager.\n")
+	fm_path, ok2 := write_test_file(&arena, root, "code.fm", "module demo\nmain :: proc() -> int { return 0 }\n")
+	if !ok1 || !ok2 do return 11
+
+	app_bytes, alloc_ok := os.memory_allocate(size_of(cl.Classeur_App))
+	if !alloc_ok do return 12
+	defer _ = os.memory_free(app_bytes)
+	app := (^cl.Classeur_App)(raw_data(app_bytes))
+
+	if !cl.classeur_init(app, root) do return 13
+	defer cl.classeur_destroy(app)
+
+	opts := host.Window_Options{
+		title    = "Classeur Headless Test",
+		size     = base.vec2(1024.0, 640.0),
+		headless = true,
+		preset   = .Dark,
+	}
+	if !host.host_open(&app.main, &app.shared, opts, cl.classeur_build, rawptr(app)) do return 14
+	defer host.shared_destroy(&app.shared)
+	defer host.host_close(&app.main)
+	if app.main.win.backend != .Headless do return 15
+
+	p0 := cl.classeur_open_tab(app, 0, root, app.shared.pool)
+	if p0 == nil do return 16
+	_ = tasks.pool_step_inline(app.shared.pool)
+	_ = cl.classeur_poll_tasks(app, app.shared.pool)
+	if p0.view_count != 2 do return 17
+
+	// Active startup toast animates its expiry bar between frames; once cleared,
+	// consecutive steady-state frames must produce identical deterministic checksums.
+	if ui.toast_active_count(&app.toasts) != 1 do return 18
+	if !host.host_frame(&app.main) do return 18
+	app.toasts = ui.Toast_Host{}
+	platform.window_advance_clock(&app.main.win, 16_666_667)
+	if !host.host_frame(&app.main) do return 19
+	sum1 := host.host_checksum(&app.main)
+	platform.window_advance_clock(&app.main.win, 16_666_667)
+	if !host.host_frame(&app.main) do return 19
+	sum2 := host.host_checksum(&app.main)
+	if sum1 == 0 || sum1 != sum2 do return 20
+
+	// Synthetic click on "Dual Pane" toolbar button toggles dual-pane mode!
+	dx := app.btn_dual_rect.x + app.btn_dual_rect.width * 0.5
+	dy := app.btn_dual_rect.y + app.btn_dual_rect.height * 0.5
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Down, position = base.vec2(dx, dy), button = .Left})
+	if !host.host_frame(&app.main) do return 21
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Up, position = base.vec2(dx, dy), button = .Left})
+	if !host.host_frame(&app.main) do return 22
+	if !app.dual_pane || app.panels[1].tab_count != 1 do return 23
+	for tasks.pool_step_inline(app.shared.pool) {}
+	_ = cl.classeur_poll_tasks(app, app.shared.pool)
+
+	// Synthetic click on "+ Tab" adds a second tab to active panel.
+	nx := app.btn_newtab_rect.x + app.btn_newtab_rect.width * 0.5
+	ny := app.btn_newtab_rect.y + app.btn_newtab_rect.height * 0.5
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Down, position = base.vec2(nx, ny), button = .Left})
+	if !host.host_frame(&app.main) do return 24
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Up, position = base.vec2(nx, ny), button = .Left})
+	if !host.host_frame(&app.main) do return 25
+	if app.panels[0].tab_count != 2 || app.panels[0].active_tab != 1 do return 26
+
+	// Close the second tab while its directory read is still queued -> must cancel cleanly!
+	if !cl.classeur_close_tab(app, 0, 1) || app.panels[0].tab_count != 1 do return 27
+
+	// Async preview of Markdown file + Formula code file.
+	cl.preview_request(&app.preview, app.shared.pool, cl.File_Entry{name = "notes.md", full_path = md_path, kind = .Markdown, size_bytes = 42}, false)
+	for tasks.pool_step_inline(app.shared.pool) {}
+	_ = cl.classeur_poll_tasks(app, app.shared.pool)
+	if app.preview.kind != .Markdown do return 28
+	if !host.host_frame(&app.main) do return 29
+
+	cl.preview_request(&app.preview, app.shared.pool, cl.File_Entry{name = "code.fm", full_path = fm_path, kind = .Code, size_bytes = 48}, false)
+	for tasks.pool_step_inline(app.shared.pool) {}
+	_ = cl.classeur_poll_tasks(app, app.shared.pool)
+	if app.preview.kind != .Text || app.preview.language != .Formula do return 30
+	if !host.host_frame(&app.main) do return 31
+
+	// Synthetic Ctrl+K opens Command Palette, Escape closes it!
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .K, modifiers = base.Modifiers{ctrl = true}})
+	if !host.host_frame(&app.main) do return 32
+	if !app.palette.open do return 33
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .Escape})
+	if !host.host_frame(&app.main) do return 34
+	if app.palette.open do return 35
+
+	// Synthetic Ctrl+, opens Settings modal (gt:prefs_page), Escape closes it!
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .Comma, modifiers = base.Modifiers{ctrl = true}})
+	if !host.host_frame(&app.main) do return 36
+	if !app.settings_open do return 37
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .Escape})
+	if !host.host_frame(&app.main) do return 38
+	if app.settings_open do return 39
+
+	// Synthetic F2 opens Batch Rename modal with live preview, Escape closes it!
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .F2})
+	if !host.host_frame(&app.main) do return 391
+	if !app.batch.open || app.batch.item_count != 2 do return 392
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .Escape})
+	if !host.host_frame(&app.main) do return 393
+	if app.batch.open do return 394
+
+	// Synthetic right-click opens Context Menu, Escape closes it!
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Down, position = base.vec2(320.0, 220.0), button = .Right})
+	if !host.host_frame(&app.main) do return 395
+	if !app.ctx_menu.open do return 396
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .Escape})
+	if !host.host_frame(&app.main) do return 397
+	if app.ctx_menu.open do return 398
+
+	// Bookmark current folder updates sidebar tree.
+	prev_rows := app.tree_row_count
+	if !cl.classeur_add_bookmark(app, root) || app.tree_row_count != prev_rows + 1 do return 40
+
+	return 1
+}

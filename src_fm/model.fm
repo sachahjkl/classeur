@@ -1,0 +1,1570 @@
+module classeur_fm
+
+// Pure-Formula Classeur data model: non-blocking panes, history stacks,
+// async directory listing & recursive deep-find via `gt:fsx` + `gt:tasks`,
+// in-memory `.tar`/`.tar.gz`/`.zip`/`.7z` archive inspection via Formula stdlib,
+// cached fuzzy filtering + `formula:sort` sorting, batch rename planner with
+// `gt:undo` support, and async file preview. Zero globals, zero UI-thread I/O.
+
+import "base:intrinsics"
+import "base:target"
+import "formula:compress"
+import "formula:format"
+import "formula:linux"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:sevenz"
+import "formula:sort"
+import "formula:strings"
+import "formula:tar"
+import "formula:zip"
+import "gt:fsx"
+import "gt:markdown"
+import "gt:syntax"
+import "gt:tasks"
+import "gt:ui"
+import "gt:undo"
+
+LINUX_SYS_RENAME :: uintptr(82)
+
+MAX_PANELS           :: 2
+MAX_TABS_PER_PANEL   :: 8
+HISTORY_CAP          :: 32
+MAX_PANE_ENTRIES     :: 65536
+BITSET_WORDS         :: (MAX_PANE_ENTRIES + 63) / 64
+LIST_ARENA_BYTES     :: 2 * 1024 * 1024
+ARCHIVE_ARENA_BYTES  :: 4 * 1024 * 1024
+WALK_ARENA_BYTES     :: 2 * 1024 * 1024
+PREVIEW_MAX_BYTES    :: 65536
+PREVIEW_ARENA_BYTES  :: 512 * 1024
+PREVIEW_MAX_LINES    :: 512
+BATCH_MAX_ITEMS      :: 128
+MAX_BOOKMARKS        :: 16
+
+CHANNEL_DEEP_FIND    :: u32(48)
+CHANNEL_PREVIEW      :: u32(49)
+CHANNEL_CONFIG_SAVE  :: u32(50)
+
+UNDO_KIND_RENAME     :: u16(1)
+
+Path_Buf :: struct {
+	buf: [512]u8,
+	len: int,
+}
+
+path_buf_set :: proc "contextless" (dst: ^Path_Buf, text: string) {
+	if dst == nil do return
+	n := len(text)
+	if n > len(dst.buf) do n = len(dst.buf)
+	if n > 0 do _ = memory.bytes_copy(dst.buf[:n], (transmute([]u8)text)[:n])
+	dst.len = n
+}
+
+path_buf_str :: proc "contextless" (p: ^Path_Buf) -> string {
+	if p == nil || p.len <= 0 do return ""
+	return transmute(string)(p.buf[:p.len])
+}
+
+path_buf_equal :: proc "contextless" (p: ^Path_Buf, text: string) -> bool {
+	return path_buf_str(p) == text
+}
+
+Entry_Kind :: enum u8 {
+	Directory = 0,
+	Code      = 1,
+	Markdown  = 2,
+	Text      = 3,
+	Archive   = 4,
+	Binary    = 5,
+}
+
+Archive_Format :: enum u8 {
+	None   = 0,
+	Tar    = 1,
+	Tar_Gz = 2,
+	Zip    = 3,
+	Sevenz = 4,
+}
+
+Pane_Mode :: enum u8 {
+	Directory = 0,
+	Archive   = 1,
+	Deep_Find = 2,
+	Synthetic = 3,
+}
+
+Sort_Column :: enum u8 {
+	Name = 0,
+	Size = 1,
+	Kind = 2,
+}
+
+File_Entry :: struct {
+	name:         string,
+	full_path:    string,
+	extension:    string,
+	size_bytes:   i64,
+	is_directory: bool,
+	kind:         Entry_Kind,
+}
+
+entry_kind_label :: proc "contextless" (k: Entry_Kind) -> string {
+	switch k {
+	case .Directory: return "Folder"
+	case .Code:      return "Code"
+	case .Markdown:  return "Markdown"
+	case .Text:      return "Text"
+	case .Archive:   return "Archive"
+	case .Binary:    return "Binary"
+	}
+	return "File"
+}
+
+archive_format_label :: proc "contextless" (f: Archive_Format) -> string {
+	switch f {
+	case .None:   return ""
+	case .Tar:    return "TAR"
+	case .Tar_Gz: return "TAR.GZ"
+	case .Zip:    return "ZIP"
+	case .Sevenz: return "7Z"
+	}
+	return ""
+}
+
+has_suffix_ci :: proc "contextless" (text: string, suffix: string) -> bool {
+	if len(suffix) > len(text) do return false
+	return strings.ascii_equal_fold(text[len(text) - len(suffix):], suffix)
+}
+
+detect_archive_format :: proc "contextless" (file_path: string) -> Archive_Format {
+	if has_suffix_ci(file_path, ".tar.gz") || has_suffix_ci(file_path, ".tgz") do return .Tar_Gz
+	if has_suffix_ci(file_path, ".tar") do return .Tar
+	if has_suffix_ci(file_path, ".zip") do return .Zip
+	if has_suffix_ci(file_path, ".7z") do return .Sevenz
+	return .None
+}
+
+classify_entry_kind :: proc "contextless" (name: string, is_directory: bool) -> Entry_Kind {
+	if is_directory do return .Directory
+	if detect_archive_format(name) != .None do return .Archive
+	ext := path.extension(name)
+	if strings.ascii_equal_fold(ext, ".md") || strings.ascii_equal_fold(ext, ".markdown") {
+		return .Markdown
+	}
+	if syntax.language_from_path(name) != .Plain {
+		return .Code
+	}
+	if strings.ascii_equal_fold(ext, ".txt") ||
+		strings.ascii_equal_fold(ext, ".log") ||
+		strings.ascii_equal_fold(ext, ".toml") ||
+		strings.ascii_equal_fold(ext, ".yaml") ||
+		strings.ascii_equal_fold(ext, ".yml") ||
+		strings.ascii_equal_fold(ext, ".ini") ||
+		strings.ascii_equal_fold(ext, ".cfg") ||
+		strings.ascii_equal_fold(ext, ".csv") {
+		return .Text
+	}
+	return .Binary
+}
+
+// ============================================================================
+// Pure-Formula Archive Inspection (.tar, .tar.gz, .zip, .7z)
+// ============================================================================
+
+@(private)
+archive_copy_string :: proc "contextless" (arena: ^memory.Arena, text: string) -> string {
+	if len(text) == 0 do return ""
+	buf, ok := memory.arena_allocate_bytes(arena, len(text), 1)
+	if !ok do return ""
+	_ = memory.bytes_copy(buf, transmute([]u8)text)
+	return transmute(string)buf
+}
+
+@(private)
+archive_join_virtual_path :: proc "contextless" (arena: ^memory.Arena, archive_path: string, member_name: string) -> string {
+	sb := strings.builder_make(arena)
+	_ = strings.builder_append_string(&sb, archive_path)
+	_ = strings.builder_append_string(&sb, "::")
+	_ = strings.builder_append_string(&sb, member_name)
+	return strings.builder_to_string(&sb)
+}
+
+// Inspects an archive directly from raw bytes in memory using Formula stdlib
+// (`formula:tar`, `formula:compress`, `formula:zip`, `formula:sevenz`).
+archive_inspect_bytes :: proc "contextless" (
+	arena:        ^memory.Arena,
+	fmt_kind:     Archive_Format,
+	raw_bytes:    []u8,
+	archive_path: string = "",
+) -> (entries: []File_Entry, total_uncompressed: i64, ok: bool) {
+	if arena == nil || fmt_kind == .None || len(raw_bytes) == 0 do return nil, 0, false
+
+	switch fmt_kind {
+	case .None:
+		return nil, 0, false
+
+	case .Tar, .Tar_Gz:
+		tar_bytes := raw_bytes
+		if fmt_kind == .Tar_Gz {
+			decompressed, _, gz_err := compress.gzip_decompress(arena, raw_bytes)
+			if gz_err != .None do return nil, 0, false
+			tar_bytes = decompressed
+		}
+		// Pass 1: count entries so we allocate one exact slice.
+		count_reader := tar.tar_reader_init(tar_bytes)
+		entry_count := 0
+		for {
+			_, has, err := tar.tar_reader_next(&count_reader, arena)
+			if err != .None do return nil, 0, false
+			if !has do break
+			entry_count += 1
+		}
+		out, a_ok := memory.arena_allocate_slice(arena, File_Entry, entry_count)
+		if !a_ok do return nil, 0, false
+
+		reader := tar.tar_reader_init(tar_bytes)
+		idx := 0
+		total := i64(0)
+		for idx < entry_count {
+			te, has, err := tar.tar_reader_next(&reader, arena)
+			if err != .None || !has do break
+			is_dir := te.entry_type == .Directory || (len(te.name) > 0 && te.name[len(te.name) - 1] == '/')
+			name_copy := archive_copy_string(arena, te.name)
+			full := archive_join_virtual_path(arena, archive_path, name_copy) if len(archive_path) > 0 else name_copy
+			sz := i64(te.size)
+			if !is_dir do total += sz
+			out[idx] = File_Entry{
+				name         = name_copy,
+				full_path    = full,
+				extension    = "" if is_dir else path.extension(name_copy),
+				size_bytes   = sz,
+				is_directory = is_dir,
+				kind         = classify_entry_kind(name_copy, is_dir),
+			}
+			idx += 1
+		}
+		return out[:idx], total, true
+
+	case .Zip:
+		za, zerr := zip.zip_open(arena, raw_bytes)
+		if zerr != .None do return nil, 0, false
+		out, a_ok := memory.arena_allocate_slice(arena, File_Entry, len(za.entries))
+		if !a_ok do return nil, 0, false
+		total := i64(0)
+		for i in 0 ..< len(za.entries) {
+			ze := za.entries[i]
+			is_dir := len(ze.name) > 0 && ze.name[len(ze.name) - 1] == '/'
+			name_copy := archive_copy_string(arena, ze.name)
+			full := archive_join_virtual_path(arena, archive_path, name_copy) if len(archive_path) > 0 else name_copy
+			sz := i64(ze.uncompressed_size)
+			if !is_dir do total += sz
+			out[i] = File_Entry{
+				name         = name_copy,
+				full_path    = full,
+				extension    = "" if is_dir else path.extension(name_copy),
+				size_bytes   = sz,
+				is_directory = is_dir,
+				kind         = classify_entry_kind(name_copy, is_dir),
+			}
+		}
+		return out, total, true
+
+	case .Sevenz:
+		sza, serr := sevenz.sevenz_open(arena, raw_bytes)
+		if serr != .None do return nil, 0, false
+		out, a_ok := memory.arena_allocate_slice(arena, File_Entry, len(sza.entries))
+		if !a_ok do return nil, 0, false
+		total := i64(0)
+		for i in 0 ..< len(sza.entries) {
+			se := sza.entries[i]
+			is_dir := se.is_directory || (len(se.name) > 0 && se.name[len(se.name) - 1] == '/')
+			name_copy := archive_copy_string(arena, se.name)
+			full := archive_join_virtual_path(arena, archive_path, name_copy) if len(archive_path) > 0 else name_copy
+			sz := i64(se.uncompressed_size)
+			if !is_dir do total += sz
+			out[i] = File_Entry{
+				name         = name_copy,
+				full_path    = full,
+				extension    = "" if is_dir else path.extension(name_copy),
+				size_bytes   = sz,
+				is_directory = is_dir,
+				kind         = classify_entry_kind(name_copy, is_dir),
+			}
+		}
+		return out, total, true
+	}
+	return nil, 0, false
+}
+
+// ============================================================================
+// Safe Filesystem Rename (Never Overwrites Existing Target)
+// ============================================================================
+
+@(private)
+path_to_cstr :: proc "contextless" (s: string, dst: []u8) -> bool {
+	if len(s) + 1 > len(dst) do return false
+	if len(s) > 0 do _ = memory.bytes_copy(dst[:len(s)], transmute([]u8)s)
+	dst[len(s)] = 0
+	return true
+}
+
+// Renames `old_path` to `new_path` without overwriting an existing destination.
+fs_rename_safe :: proc(old_path: string, new_path: string) -> bool {
+	if len(old_path) == 0 || len(new_path) == 0 do return false
+	if old_path == new_path do return true
+	if !os.path_exists(old_path) do return false
+	if os.path_exists(new_path) do return false
+
+	when target.OS == .Linux {
+		old_c: [4096]u8
+		new_c: [4096]u8
+		if !path_to_cstr(old_path, old_c[:]) || !path_to_cstr(new_path, new_c[:]) do return false
+		rc := i64(intrinsics.syscall(LINUX_SYS_RENAME, uintptr(&old_c[0]), uintptr(&new_c[0])))
+		return rc == 0
+	} else {
+		backing: [65536]u8
+		arena := memory.arena_make(backing[:])
+		if !os.copy_file(&arena, old_path, new_path) do return false
+		return os.remove_file(old_path)
+	}
+}
+
+// ============================================================================
+// Non-Blocking Async Jobs (Directory, Archive, Deep Find)
+// ============================================================================
+
+Job_Kind :: enum u8 {
+	List      = 0,
+	Archive   = 1,
+	Deep_Find = 2,
+}
+
+Async_Pane_Job :: struct {
+	kind:               Job_Kind,
+	slot_index:         int,
+	path:               Path_Buf,
+	pattern:            Path_Buf,
+	include_hidden:     bool,
+	archive_format:     Archive_Format,
+	arena_backing:      []u8,
+	entries:            []File_Entry,
+	total_uncompressed: i64,
+	ok:                 bool,
+	running:            Atomic(u32),
+}
+
+@(private)
+pane_job_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Result) {
+	ctx := context_default()
+	push_context ctx {
+		job := (^Async_Pane_Job)(user_data)
+		if job == nil || len(job.arena_backing) == 0 {
+			res.ok = false
+			return
+		}
+		job.running.store(1, .Release)
+		defer job.running.store(0, .Release)
+		arena := memory.arena_make(job.arena_backing)
+		target_path := path_buf_str(&job.path)
+
+		switch job.kind {
+		case .List:
+			raw_entries, ok := fsx.list_directory_sorted(&arena, target_path, job.include_hidden, true, .Name)
+			if !ok {
+				job.entries = nil
+				job.ok = false
+				res.ok = false
+				res.value_ptr = user_data
+				return
+			}
+			out, a_ok := memory.arena_allocate_slice(&arena, File_Entry, len(raw_entries))
+			if !a_ok {
+				job.entries = nil
+				job.ok = false
+				res.ok = false
+				res.value_ptr = user_data
+				return
+			}
+			for i in 0 ..< len(raw_entries) {
+				re := raw_entries[i]
+				out[i] = File_Entry{
+					name         = re.name,
+					full_path    = re.full_path,
+					extension    = re.extension,
+					size_bytes   = re.size_bytes,
+					is_directory = re.is_directory,
+					kind         = classify_entry_kind(re.name, re.is_directory),
+				}
+			}
+			job.entries = out
+			job.ok = true
+			res.ok = true
+			res.value_int = i64(len(out))
+			res.value_ptr = user_data
+
+		case .Archive:
+			file_bytes, r_ok := os.read_entire_file(&arena, target_path)
+			if !r_ok {
+				job.entries = nil
+				job.ok = false
+				res.ok = false
+				res.value_ptr = user_data
+				return
+			}
+			entries, total_u, a_ok := archive_inspect_bytes(&arena, job.archive_format, file_bytes, target_path)
+			job.entries = entries
+			job.total_uncompressed = total_u
+			job.ok = a_ok
+			res.ok = a_ok
+			res.value_int = i64(len(entries))
+			res.value_ptr = user_data
+
+		case .Deep_Find:
+			pat := path_buf_str(&job.pattern)
+			if len(pat) == 0 do pat = "*"
+			matches, w_ok := fsx.walk_glob(&arena, target_path, pat, 8, 4096, job.include_hidden)
+			if !w_ok {
+				job.entries = nil
+				job.ok = false
+				res.ok = false
+				res.value_ptr = user_data
+				return
+			}
+			out, a_ok := memory.arena_allocate_slice(&arena, File_Entry, len(matches))
+			if !a_ok {
+				job.entries = nil
+				job.ok = false
+				res.ok = false
+				res.value_ptr = user_data
+				return
+			}
+			for i in 0 ..< len(matches) {
+				mp := matches[i]
+				bn := path.base_name(mp)
+				sz := i64(0)
+				if fsz, ok_s := os.file_size(mp); ok_s do sz = fsz
+				// Show relative path from search root when possible.
+				disp := mp
+				if strings.has_prefix(mp, target_path) && len(mp) > len(target_path) {
+					off := len(target_path)
+					if mp[off] == '/' || mp[off] == '\\' do off += 1
+					if off < len(mp) do disp = mp[off:]
+				}
+				out[i] = File_Entry{
+					name         = disp,
+					full_path    = mp,
+					extension    = path.extension(bn),
+					size_bytes   = sz,
+					is_directory = false,
+					kind         = classify_entry_kind(bn, false),
+				}
+			}
+			job.entries = out
+			job.ok = true
+			res.ok = true
+			res.value_int = i64(len(out))
+			res.value_ptr = user_data
+		}
+	}
+}
+
+// ============================================================================
+// Pane (Single Tab State: History, Cached Sort/Filter, Bitset Selection)
+// ============================================================================
+
+Pane :: struct {
+	id:                  u64,
+	channel:             u32,
+	mode:                Pane_Mode,
+	archive_format:      Archive_Format,
+	archive_uncompressed: i64,
+
+	current_path:        Path_Buf,
+	title_buf:           [64]u8,
+	title_len:           int,
+
+	history:             [HISTORY_CAP]Path_Buf,
+	history_len:         int,
+	history_pos:         int,
+
+	// Double-buffered async job slots eliminate aliasing when a new request
+	// supersedes an in-flight worker on the same channel.
+	jobs:                [2]Async_Pane_Job,
+	next_job_slot:       int,
+	active_job_slot:     int,
+	loading:             bool,
+	loaded:              bool,
+	error_buf:           [128]u8,
+	error_len:           int,
+
+	// Synthetic benchmark backing (allocated only when `pane_seed_synthetic` is called).
+	synth_backing:       []u8,
+	entries:             []File_Entry,
+
+	// Cached sorted + filtered view (rebuilt ONLY on data/sort/filter change).
+	view_keys_backing:   []u8,
+	view_keys:           []ui.Table_Sort_Key,
+	view_count:          int,
+	total_visible_bytes: i64,
+	view_dirty:          bool,
+	last_sort_us:        f64,
+
+	sort_col:            Sort_Column,
+	sort_desc:           bool,
+	dirs_first:          bool,
+	show_hidden:         bool,
+
+	path_edit:           ui.Line_Edit,
+	filter_edit:         ui.Line_Edit,
+	last_filter:         [64]u8,
+	last_filter_len:     int,
+
+	deep_find_open:      bool,
+	deep_find_edit:      ui.Line_Edit,
+
+	table_state:         ui.Data_Table_State,
+	selected_bits_buf:   []u8,
+	selected_bits:       []u64,
+}
+
+pane_title :: proc "contextless" (p: ^Pane) -> string {
+	if p == nil || p.title_len <= 0 do return "Tab"
+	return transmute(string)(p.title_buf[:p.title_len])
+}
+
+pane_error :: proc "contextless" (p: ^Pane) -> string {
+	if p == nil || p.error_len <= 0 do return ""
+	return transmute(string)(p.error_buf[:p.error_len])
+}
+
+@(private)
+pane_set_title :: proc "contextless" (p: ^Pane, text: string) {
+	if p == nil do return
+	t := text
+	if len(t) == 0 do t = "/"
+	n := len(t)
+	if n > len(p.title_buf) do n = len(p.title_buf)
+	_ = memory.bytes_copy(p.title_buf[:n], (transmute([]u8)t)[:n])
+	p.title_len = n
+}
+
+@(private)
+pane_set_error :: proc "contextless" (p: ^Pane, text: string) {
+	if p == nil do return
+	n := len(text)
+	if n > len(p.error_buf) do n = len(p.error_buf)
+	if n > 0 do _ = memory.bytes_copy(p.error_buf[:n], (transmute([]u8)text)[:n])
+	p.error_len = n
+}
+
+pane_update_title_from_path :: proc "contextless" (p: ^Pane) {
+	if p == nil do return
+	cur := path_buf_str(&p.current_path)
+	if p.mode == .Synthetic {
+		pane_set_title(p, "Synthetic 50k")
+		return
+	}
+	if p.mode == .Deep_Find {
+		pane_set_title(p, "Search")
+		return
+	}
+	bn := path.base_name(cur)
+	if len(bn) == 0 do bn = cur
+	pane_set_title(p, bn)
+}
+
+pane_init :: proc(p: ^Pane, id: u64, channel: u32) -> bool {
+	if p == nil do return false
+	p^ = Pane{
+		id              = id,
+		channel         = channel,
+		active_job_slot = -1,
+		sort_col        = .Name,
+		sort_desc       = false,
+		dirs_first      = true,
+		show_hidden     = false,
+		view_dirty      = true,
+	}
+
+	bits_bytes, ok_b := os.memory_allocate(BITSET_WORDS * size_of(u64))
+	if !ok_b do return false
+	p.selected_bits_buf = bits_bytes
+	p.selected_bits = ([^]u64)(raw_data(bits_bytes))[:BITSET_WORDS]
+	ui.table_state_init(&p.table_state, true, p.selected_bits)
+	p.table_state.sort_col = 0
+	p.table_state.sort_dir = .Asc
+	ui.line_edit_set(&p.deep_find_edit, "*.fm")
+	pane_set_title(p, "Tab")
+	return true
+}
+
+pane_destroy :: proc(p: ^Pane) {
+	if p == nil do return
+	for i in 0 ..< 2 {
+		if len(p.jobs[i].arena_backing) > 0 {
+			_ = os.memory_free(p.jobs[i].arena_backing)
+			p.jobs[i].arena_backing = nil
+		}
+	}
+	if len(p.synth_backing) > 0 {
+		_ = os.memory_free(p.synth_backing)
+		p.synth_backing = nil
+	}
+	if len(p.view_keys_backing) > 0 {
+		_ = os.memory_free(p.view_keys_backing)
+		p.view_keys_backing = nil
+	}
+	if len(p.selected_bits_buf) > 0 {
+		_ = os.memory_free(p.selected_bits_buf)
+		p.selected_bits_buf = nil
+	}
+	p^ = Pane{}
+}
+
+@(private)
+pane_ensure_job_backing :: proc(job: ^Async_Pane_Job, needed: int) -> bool {
+	if len(job.arena_backing) >= needed do return true
+	if len(job.arena_backing) > 0 {
+		_ = os.memory_free(job.arena_backing)
+		job.arena_backing = nil
+	}
+	bytes, ok := os.memory_allocate(needed)
+	if !ok do return false
+	job.arena_backing = bytes
+	return true
+}
+
+@(private)
+pane_ensure_view_keys :: proc(p: ^Pane, count: int) -> bool {
+	if count <= len(p.view_keys) do return true
+	cap_n := count
+	if cap_n < 256 do cap_n = 256
+	if cap_n > MAX_PANE_ENTRIES do cap_n = MAX_PANE_ENTRIES
+	if len(p.view_keys_backing) > 0 {
+		_ = os.memory_free(p.view_keys_backing)
+		p.view_keys_backing = nil
+		p.view_keys = nil
+	}
+	bytes, ok := os.memory_allocate(cap_n * size_of(ui.Table_Sort_Key))
+	if !ok do return false
+	p.view_keys_backing = bytes
+	p.view_keys = ([^]ui.Table_Sort_Key)(raw_data(bytes))[:cap_n]
+	return true
+}
+
+@(private)
+pane_history_push :: proc "contextless" (p: ^Pane, target_path: string) {
+	if p == nil || len(target_path) == 0 do return
+	if p.history_len > 0 && p.history_pos >= 0 && p.history_pos < p.history_len {
+		if path_buf_equal(&p.history[p.history_pos], target_path) do return
+	}
+	next_pos := p.history_pos + 1 if p.history_len > 0 else 0
+	if next_pos >= HISTORY_CAP {
+		// Drop oldest entry to keep bounded history.
+		for i in 1 ..< HISTORY_CAP {
+			p.history[i - 1] = p.history[i]
+		}
+		next_pos = HISTORY_CAP - 1
+	}
+	path_buf_set(&p.history[next_pos], target_path)
+	p.history_pos = next_pos
+	p.history_len = next_pos + 1
+}
+
+pane_can_back :: proc "contextless" (p: ^Pane) -> bool {
+	return p != nil && p.history_len > 1 && p.history_pos > 0
+}
+
+pane_can_forward :: proc "contextless" (p: ^Pane) -> bool {
+	return p != nil && p.history_pos >= 0 && p.history_pos + 1 < p.history_len
+}
+
+// Submits a non-blocking directory or archive read on `pool` (zero UI-thread disk I/O).
+pane_navigate :: proc(p: ^Pane, pool: ^tasks.Task_Pool, target_path: string, push_history: bool = true) -> bool {
+	if p == nil || pool == nil || len(target_path) == 0 do return false
+
+	if push_history {
+		pane_history_push(p, target_path)
+	}
+	path_buf_set(&p.current_path, target_path)
+	ui.line_edit_set(&p.path_edit, target_path)
+	ui.table_clear_selection(&p.table_state)
+	pane_set_error(p, "")
+
+	arch_fmt := detect_archive_format(target_path)
+	slot := p.next_job_slot
+	p.next_job_slot = (p.next_job_slot + 1) & 1
+	job := &p.jobs[slot]
+
+	needed := ARCHIVE_ARENA_BYTES if arch_fmt != .None else LIST_ARENA_BYTES
+	if !pane_ensure_job_backing(job, needed) do return false
+
+	job.slot_index = slot
+	job.kind = .Archive if arch_fmt != .None else .List
+	job.archive_format = arch_fmt
+	job.include_hidden = p.show_hidden
+	job.ok = false
+	job.entries = nil
+	job.total_uncompressed = 0
+	path_buf_set(&job.path, target_path)
+
+	p.mode = .Archive if arch_fmt != .None else .Directory
+	p.archive_format = arch_fmt
+	p.loading = true
+	pane_update_title_from_path(p)
+
+	ticket := tasks.pool_submit(pool, p.channel, pane_job_worker, rawptr(job))
+	if !ticket.ok {
+		p.loading = false
+		return false
+	}
+	return true
+}
+
+pane_go_back :: proc(p: ^Pane, pool: ^tasks.Task_Pool) -> bool {
+	if !pane_can_back(p) do return false
+	p.history_pos -= 1
+	target_path := path_buf_str(&p.history[p.history_pos])
+	return pane_navigate(p, pool, target_path, false)
+}
+
+pane_go_forward :: proc(p: ^Pane, pool: ^tasks.Task_Pool) -> bool {
+	if !pane_can_forward(p) do return false
+	p.history_pos += 1
+	target_path := path_buf_str(&p.history[p.history_pos])
+	return pane_navigate(p, pool, target_path, false)
+}
+
+pane_go_up :: proc(p: ^Pane, pool: ^tasks.Task_Pool) -> bool {
+	if p == nil do return false
+	cur := path_buf_str(&p.current_path)
+	if p.mode == .Deep_Find {
+		return pane_navigate(p, pool, cur, false)
+	}
+	par := path.parent(cur)
+	if len(par) == 0 || par == cur do return false
+	return pane_navigate(p, pool, par, true)
+}
+
+pane_reload :: proc(p: ^Pane, pool: ^tasks.Task_Pool) -> bool {
+	if p == nil || p.mode == .Synthetic do return false
+	cur := path_buf_str(&p.current_path)
+	if len(cur) == 0 do return false
+	return pane_navigate(p, pool, cur, false)
+}
+
+// Submits a non-blocking recursive glob search below `p.current_path` via `gt:fsx` + `gt:tasks`.
+pane_start_deep_find :: proc(p: ^Pane, pool: ^tasks.Task_Pool, pattern: string) -> bool {
+	if p == nil || pool == nil do return false
+	root := path_buf_str(&p.current_path)
+	if p.mode == .Archive {
+		root = path.parent(root)
+	}
+	if len(root) == 0 do return false
+
+	slot := p.next_job_slot
+	p.next_job_slot = (p.next_job_slot + 1) & 1
+	job := &p.jobs[slot]
+	if !pane_ensure_job_backing(job, WALK_ARENA_BYTES) do return false
+
+	job.slot_index = slot
+	job.kind = .Deep_Find
+	job.include_hidden = p.show_hidden
+	job.ok = false
+	job.entries = nil
+	path_buf_set(&job.path, root)
+	path_buf_set(&job.pattern, pattern if len(pattern) > 0 else "*")
+
+	p.mode = .Deep_Find
+	p.loading = true
+	pane_set_error(p, "")
+	pane_update_title_from_path(p)
+
+	ticket := tasks.pool_submit(pool, p.channel, pane_job_worker, rawptr(job))
+	if !ticket.ok {
+		p.loading = false
+		return false
+	}
+	return true
+}
+
+// Applies a completed `gt:tasks` result belonging to `p.channel`.
+pane_on_task_result :: proc(p: ^Pane, res: tasks.Task_Result) -> bool {
+	if p == nil || res.channel != p.channel do return false
+	job := (^Async_Pane_Job)(res.value_ptr)
+	p.loading = false
+	if job == nil || !res.ok || !job.ok {
+		p.loaded = false
+		p.entries = nil
+		p.view_count = 0
+		p.total_visible_bytes = 0
+		pane_set_error(p, "Failed to read path or archive")
+		return true
+	}
+	p.loaded = true
+	p.active_job_slot = job.slot_index
+	p.entries = job.entries
+	if job.kind == .Archive {
+		p.mode = .Archive
+		p.archive_format = job.archive_format
+		p.archive_uncompressed = job.total_uncompressed
+	} else if job.kind == .Deep_Find {
+		p.mode = .Deep_Find
+	} else {
+		p.mode = .Directory
+	}
+	pane_set_error(p, "")
+	p.view_dirty = true
+	pane_rebuild_view(p)
+	return true
+}
+
+// ============================================================================
+// Sorting & Cached Fuzzy Filtering (Never Runs Per-Frame!)
+// ============================================================================
+
+@(private)
+ascii_cmp_ci :: proc "contextless" (a: string, b: string) -> int {
+	na := len(a)
+	nb := len(b)
+	n := na if na < nb else nb
+	for i in 0 ..< n {
+		ca := strings.ascii_lower_byte(a[i])
+		cb := strings.ascii_lower_byte(b[i])
+		if ca < cb do return -1
+		if ca > cb do return 1
+	}
+	if na < nb do return -1
+	if na > nb do return 1
+	return 0
+}
+
+// Packs `(dirs_first_bucket, secondary_key)` cleanly into `Table_Sort_Key`
+// so `formula:sort.pdq_sort` / `hodgepodge_sort` sorts directories before files
+// in one zero-allocation pass.
+@(private)
+key_less_name_asc :: proc(a: ui.Table_Sort_Key, b: ui.Table_Sort_Key) -> bool {
+	if a.num_key != b.num_key do return a.num_key < b.num_key
+	c := ascii_cmp_ci(a.str_key, b.str_key)
+	if c != 0 do return c < 0
+	return a.row_index < b.row_index
+}
+
+@(private)
+key_less_name_desc :: proc(a: ui.Table_Sort_Key, b: ui.Table_Sort_Key) -> bool {
+	if a.num_key != b.num_key do return a.num_key < b.num_key
+	c := ascii_cmp_ci(a.str_key, b.str_key)
+	if c != 0 do return c > 0
+	return a.row_index < b.row_index
+}
+
+@(private)
+key_less_size_asc :: proc(a: ui.Table_Sort_Key, b: ui.Table_Sort_Key) -> bool {
+	if a.num_key != b.num_key do return a.num_key < b.num_key
+	c := ascii_cmp_ci(a.str_key, b.str_key)
+	if c != 0 do return c < 0
+	return a.row_index < b.row_index
+}
+
+@(private)
+key_less_size_desc :: proc(a: ui.Table_Sort_Key, b: ui.Table_Sort_Key) -> bool {
+	// Keep folders (encoded as -1 when dirs_first) ahead of files, then sort files by size desc.
+	a_dir := a.num_key < 0
+	b_dir := b.num_key < 0
+	if a_dir != b_dir do return a_dir
+	if a.num_key != b.num_key do return a.num_key > b.num_key
+	c := ascii_cmp_ci(a.str_key, b.str_key)
+	if c != 0 do return c < 0
+	return a.row_index < b.row_index
+}
+
+@(private)
+key_less_fuzzy_desc :: proc(a: ui.Table_Sort_Key, b: ui.Table_Sort_Key) -> bool {
+	if a.num_key != b.num_key do return a.num_key > b.num_key
+	c := ascii_cmp_ci(a.str_key, b.str_key)
+	if c != 0 do return c < 0
+	return a.row_index < b.row_index
+}
+
+@(private)
+pane_filter_changed :: proc "contextless" (p: ^Pane) -> bool {
+	q := ui.line_edit_string(&p.filter_edit)
+	qn := len(q)
+	if qn > len(p.last_filter) do qn = len(p.last_filter)
+	if qn != p.last_filter_len do return true
+	for i in 0 ..< qn {
+		if p.last_filter[i] != q[i] do return true
+	}
+	return false
+}
+
+// Rebuilds filtered & sorted view keys ONLY when data, sort column, or filter text changed.
+pane_rebuild_view :: proc(p: ^Pane) {
+	if p == nil do return
+	if !p.view_dirty && !pane_filter_changed(p) do return
+
+	q := ui.line_edit_string(&p.filter_edit)
+	qn := len(q)
+	if qn > len(p.last_filter) do qn = len(p.last_filter)
+	if qn > 0 do _ = memory.bytes_copy(p.last_filter[:qn], (transmute([]u8)q)[:qn])
+	p.last_filter_len = qn
+	p.view_dirty = false
+
+	total := len(p.entries)
+	if total > MAX_PANE_ENTRIES do total = MAX_PANE_ENTRIES
+	if total == 0 {
+		p.view_count = 0
+		p.total_visible_bytes = 0
+		return
+	}
+	if !pane_ensure_view_keys(p, total) {
+		p.view_count = 0
+		return
+	}
+
+	t0 := os.monotonic_nanoseconds()
+	out_n := 0
+	vis_bytes := i64(0)
+	has_query := len(q) > 0
+
+	for i in 0 ..< total {
+		e := p.entries[i]
+		if !p.show_hidden && len(e.name) > 0 && e.name[0] == '.' do continue
+
+		if has_query {
+			score, matched := ui.fuzzy_score(q, e.name)
+			if !matched do continue
+			p.view_keys[out_n] = ui.Table_Sort_Key{
+				row_index = i,
+				num_key   = i64(score),
+				str_key   = e.name,
+			}
+			out_n += 1
+			if !e.is_directory do vis_bytes += e.size_bytes
+			continue
+		}
+
+		dir_bucket := i64(0) if (p.dirs_first && e.is_directory) else i64(1)
+		switch p.sort_col {
+		case .Name:
+			p.view_keys[out_n] = ui.Table_Sort_Key{
+				row_index = i,
+				num_key   = dir_bucket,
+				str_key   = e.name,
+			}
+		case .Size:
+			sz_key := i64(-1) if (p.dirs_first && e.is_directory) else e.size_bytes
+			p.view_keys[out_n] = ui.Table_Sort_Key{
+				row_index = i,
+				num_key   = sz_key,
+				str_key   = e.name,
+			}
+		case .Kind:
+			kind_key := (dir_bucket << 8) | i64(e.kind)
+			p.view_keys[out_n] = ui.Table_Sort_Key{
+				row_index = i,
+				num_key   = kind_key,
+				str_key   = e.extension if len(e.extension) > 0 else e.name,
+			}
+		}
+		out_n += 1
+		if !e.is_directory do vis_bytes += e.size_bytes
+	}
+
+	slice := p.view_keys[:out_n]
+	if has_query {
+		sort.pdq_sort(slice, key_less_fuzzy_desc)
+	} else {
+		switch p.sort_col {
+		case .Name:
+			if p.sort_desc {
+				sort.pdq_sort(slice, key_less_name_desc)
+			} else {
+				sort.pdq_sort(slice, key_less_name_asc)
+			}
+		case .Size:
+			if p.sort_desc {
+				sort.hodgepodge_sort(slice, key_less_size_desc)
+			} else {
+				sort.hodgepodge_sort(slice, key_less_size_asc)
+			}
+		case .Kind:
+			if p.sort_desc {
+				sort.pdq_sort(slice, key_less_size_desc)
+			} else {
+				sort.pdq_sort(slice, key_less_name_asc)
+			}
+		}
+	}
+
+	t1 := os.monotonic_nanoseconds()
+	p.last_sort_us = f64(t1 - t0) / 1000.0
+	p.view_count = out_n
+	p.total_visible_bytes = vis_bytes
+}
+
+pane_set_sort :: proc(p: ^Pane, col: Sort_Column, desc: bool) {
+	if p == nil do return
+	p.sort_col = col
+	p.sort_desc = desc
+	p.table_state.sort_col = int(col)
+	p.table_state.sort_dir = .Desc if desc else .Asc
+	p.view_dirty = true
+	pane_rebuild_view(p)
+}
+
+// ============================================================================
+// Synthetic N-File Benchmark Seeder (`--seed=50000`, Zero Disk I/O)
+// ============================================================================
+
+@(private)
+write_u32_decimal :: proc "contextless" (dst: []u8, pos: ^int, val: u32, min_digits: int) {
+	tmp: [16]u8
+	n := 0
+	v := val
+	if v == 0 {
+		tmp[0] = '0'
+		n = 1
+	} else {
+		for v > 0 && n < len(tmp) {
+			tmp[n] = u8('0' + (v % 10))
+			v /= 10
+			n += 1
+		}
+	}
+	for n < min_digits && n < len(tmp) {
+		tmp[n] = '0'
+		n += 1
+	}
+	for i := n - 1; i >= 0; i -= 1 {
+		if pos^ >= len(dst) do return
+		dst[pos^] = tmp[i]
+		pos^ += 1
+	}
+}
+
+@(private)
+write_str_raw :: proc "contextless" (dst: []u8, pos: ^int, s: string) {
+	for b in transmute([]u8)s {
+		if pos^ >= len(dst) do return
+		dst[pos^] = b
+		pos^ += 1
+	}
+}
+
+// Populates `p` with `count` deterministic synthetic file and directory entries
+// for 50,000-entry virtualized table & `formula:sort` benchmarking.
+pane_seed_synthetic :: proc(p: ^Pane, count: int) -> bool {
+	if p == nil do return false
+	n := count
+	if n < 1 do n = 1
+	if n > MAX_PANE_ENTRIES do n = MAX_PANE_ENTRIES
+
+	// Allocate one contiguous slab for File_Entry slice + compact filenames.
+	needed := n * (size_of(File_Entry) + 40) + 4096
+	if len(p.synth_backing) < needed {
+		if len(p.synth_backing) > 0 {
+			_ = os.memory_free(p.synth_backing)
+			p.synth_backing = nil
+		}
+		bytes, ok := os.memory_allocate(needed)
+		if !ok do return false
+		p.synth_backing = bytes
+	}
+
+	arena := memory.arena_make(p.synth_backing)
+	entries, a_ok := memory.arena_allocate_slice(&arena, File_Entry, n)
+	if !a_ok do return false
+
+	prefixes := [8]string{"alpha", "bench", "classeur", "delta", "module", "notes", "report", "archive"}
+	exts := [8]string{"", ".fm", ".md", ".txt", ".json", ".zip", ".tar.gz", ".bin"}
+	kinds := [8]Entry_Kind{.Directory, .Code, .Markdown, .Text, .Code, .Archive, .Archive, .Binary}
+
+	// Deterministic LCG permutation so initial order is unsorted and exercises `formula:sort`.
+	state := u64(0x9E37_79B9_7F4A_7C15)
+	for i in 0 ..< n {
+		state = state * 6364136223846793005 + 1442695040888963407
+		h := u32(state >> 32)
+		kind_idx := int(h & 7)
+		pfx := prefixes[int((h >> 3) & 7)]
+		ext := exts[kind_idx]
+		is_dir := kind_idx == 0
+
+		name_buf, ok_n := memory.arena_allocate_bytes(&arena, 32, 1)
+		if !ok_n do return false
+		pos := 0
+		write_str_raw(name_buf, &pos, pfx)
+		write_str_raw(name_buf, &pos, "_")
+		write_u32_decimal(name_buf, &pos, u32(i), 5)
+		write_str_raw(name_buf, &pos, ext)
+		name_str := transmute(string)(name_buf[:pos])
+
+		sz := i64(0) if is_dir else i64(((h >> 6) & 0xFFFFF) + 64)
+		entries[i] = File_Entry{
+			name         = name_str,
+			full_path    = name_str,
+			extension    = ext,
+			size_bytes   = sz,
+			is_directory = is_dir,
+			kind         = kinds[kind_idx],
+		}
+	}
+
+	p.entries = entries
+	p.mode = .Synthetic
+	p.loaded = true
+	p.loading = false
+	path_buf_set(&p.current_path, "/synthetic/bench")
+	ui.line_edit_set(&p.path_edit, "/synthetic/bench")
+	pane_update_title_from_path(p)
+	ui.table_clear_selection(&p.table_state)
+	p.view_dirty = true
+	pane_rebuild_view(p)
+	return true
+}
+
+// ============================================================================
+// Batch Rename Planner + Live Preview + `gt:undo` Execution
+// ============================================================================
+
+Batch_Rename_Item :: struct {
+	old_name: Path_Buf,
+	new_name: Path_Buf,
+	old_path: Path_Buf,
+	new_path: Path_Buf,
+	changed:  bool,
+	conflict: bool,
+}
+
+Batch_Rename :: struct {
+	open:           bool,
+	prefix_edit:    ui.Line_Edit,
+	suffix_edit:    ui.Line_Edit,
+	find_edit:      ui.Line_Edit,
+	replace_edit:   ui.Line_Edit,
+	use_numbering:  bool,
+	start_number:   int,
+	pad_width:      int,
+	items:          [BATCH_MAX_ITEMS]Batch_Rename_Item,
+	item_count:     int,
+	changed_count:  int,
+	conflict_count: int,
+	dirty:          bool,
+}
+
+batch_rename_init :: proc "contextless" (br: ^Batch_Rename) {
+	if br == nil do return
+	br^ = Batch_Rename{
+		start_number = 1,
+		pad_width    = 3,
+		dirty        = true,
+	}
+}
+
+// Populates batch rename candidates from selected rows of `p` (or all visible
+// directory entries up to `BATCH_MAX_ITEMS` when fewer than 2 rows are selected).
+batch_rename_prepare :: proc "contextless" (br: ^Batch_Rename, p: ^Pane) -> int {
+	if br == nil || p == nil do return 0
+	br.item_count = 0
+	if p.mode != .Directory do return 0
+
+	sel_cnt := ui.table_selected_count(&p.table_state, p.view_count)
+	use_selected_only := sel_cnt >= 1
+
+	for vis_i in 0 ..< p.view_count {
+		if br.item_count >= BATCH_MAX_ITEMS do break
+		if use_selected_only && !ui.table_row_is_selected(&p.table_state, vis_i) do continue
+		e_idx := p.view_keys[vis_i].row_index
+		if e_idx < 0 || e_idx >= len(p.entries) do continue
+		e := p.entries[e_idx]
+		it := &br.items[br.item_count]
+		it^ = Batch_Rename_Item{}
+		path_buf_set(&it.old_name, e.name)
+		path_buf_set(&it.old_path, e.full_path)
+		br.item_count += 1
+	}
+
+	br.dirty = true
+	batch_rename_rebuild_preview(br)
+	return br.item_count
+}
+
+@(private)
+replace_all_ascii :: proc "contextless" (dst: []u8, pos: ^int, text: string, needle: string, repl: string) {
+	if len(needle) == 0 {
+		write_str_raw(dst, pos, text)
+		return
+	}
+	i := 0
+	n := len(text)
+	nl := len(needle)
+	for i < n {
+		if i + nl <= n && text[i : i + nl] == needle {
+			write_str_raw(dst, pos, repl)
+			i += nl
+		} else {
+			if pos^ < len(dst) {
+				dst[pos^] = text[i]
+				pos^ += 1
+			}
+			i += 1
+		}
+	}
+}
+
+// Recomputes live preview targets and detects duplicate-target conflicts.
+batch_rename_rebuild_preview :: proc "contextless" (br: ^Batch_Rename) {
+	if br == nil do return
+	pfx := ui.line_edit_string(&br.prefix_edit)
+	sfx := ui.line_edit_string(&br.suffix_edit)
+	find_s := ui.line_edit_string(&br.find_edit)
+	repl_s := ui.line_edit_string(&br.replace_edit)
+
+	br.changed_count = 0
+	br.conflict_count = 0
+	br.dirty = false
+
+	for i in 0 ..< br.item_count {
+		it := &br.items[i]
+		old_name := path_buf_str(&it.old_name)
+		old_path := path_buf_str(&it.old_path)
+		parent_dir := path.parent(old_path)
+		stem := path.stem(old_name)
+		ext := path.extension(old_name)
+
+		name_buf: [512]u8
+		pos := 0
+		write_str_raw(name_buf[:], &pos, pfx)
+		replace_all_ascii(name_buf[:], &pos, stem, find_s, repl_s)
+		write_str_raw(name_buf[:], &pos, sfx)
+		if br.use_numbering {
+			write_str_raw(name_buf[:], &pos, "_")
+			num := br.start_number + i
+			if num < 0 do num = 0
+			write_u32_decimal(name_buf[:], &pos, u32(num), br.pad_width if br.pad_width > 0 else 1)
+		}
+		write_str_raw(name_buf[:], &pos, ext)
+
+		new_name := transmute(string)(name_buf[:pos])
+		path_buf_set(&it.new_name, new_name)
+
+		// Build sibling destination path in same parent directory.
+		full_buf: [512]u8
+		fpos := 0
+		if len(parent_dir) > 0 && parent_dir != "." {
+			write_str_raw(full_buf[:], &fpos, parent_dir)
+			if fpos > 0 && full_buf[fpos - 1] != '/' && full_buf[fpos - 1] != '\\' {
+				write_str_raw(full_buf[:], &fpos, "/")
+			}
+		}
+		write_str_raw(full_buf[:], &fpos, new_name)
+		path_buf_set(&it.new_path, transmute(string)(full_buf[:fpos]))
+
+		it.changed = new_name != old_name && len(new_name) > 0
+		it.conflict = len(new_name) == 0
+		if it.changed do br.changed_count += 1
+	}
+
+	// Detect duplicate destination names within the batch.
+	for i in 0 ..< br.item_count {
+		ni := path_buf_str(&br.items[i].new_name)
+		for j := i + 1; j < br.item_count; j += 1 {
+			if ni == path_buf_str(&br.items[j].new_name) {
+				br.items[i].conflict = true
+				br.items[j].conflict = true
+			}
+		}
+	}
+	for i in 0 ..< br.item_count {
+		if br.items[i].conflict do br.conflict_count += 1
+	}
+}
+
+// Applies all previewed renames on disk and pushes them as a single grouped
+// `gt:undo` transaction so one Ctrl+Z reverts the entire batch cleanly.
+batch_rename_apply :: proc(br: ^Batch_Rename, undo_stack: ^undo.Stack) -> (renamed: int, ok: bool) {
+	if br == nil do return 0, false
+	if br.dirty do batch_rename_rebuild_preview(br)
+	if br.conflict_count > 0 || br.changed_count == 0 do return 0, false
+
+	// Pre-flight check: verify no target already exists on disk.
+	for i in 0 ..< br.item_count {
+		it := &br.items[i]
+		if !it.changed do continue
+		if os.path_exists(path_buf_str(&it.new_path)) {
+			it.conflict = true
+			br.conflict_count += 1
+			return 0, false
+		}
+	}
+
+	if undo_stack != nil do undo.stack_begin_group(undo_stack)
+	applied := 0
+	for i in 0 ..< br.item_count {
+		it := &br.items[i]
+		if !it.changed do continue
+		old_p := path_buf_str(&it.old_path)
+		new_p := path_buf_str(&it.new_path)
+		if fs_rename_safe(old_p, new_p) {
+			applied += 1
+			if undo_stack != nil {
+				_ = undo.stack_push_string(undo_stack, UNDO_KIND_RENAME, old_p, new_p)
+			}
+		}
+	}
+	if undo_stack != nil do undo.stack_end_group(undo_stack)
+	return applied, applied > 0
+}
+
+// Undoes or redoes one complete grouped rename transaction via `gt:undo`.
+file_ops_undo_or_redo :: proc(undo_stack: ^undo.Stack, is_redo: bool) -> (count: int, ok: bool) {
+	if undo_stack == nil do return 0, false
+	if is_redo && !undo.stack_can_redo(undo_stack) do return 0, false
+	if !is_redo && !undo.stack_can_undo(undo_stack) do return 0, false
+
+	applied := 0
+	for {
+		step := undo.stack_redo_step(undo_stack) if is_redo else undo.stack_undo_step(undo_stack)
+		if !step.ok do break
+		if step.entry.kind == UNDO_KIND_RENAME {
+			before_p := transmute(string)step.before
+			after_p := transmute(string)step.after
+			if is_redo {
+				if fs_rename_safe(before_p, after_p) do applied += 1
+			} else {
+				if fs_rename_safe(after_p, before_p) do applied += 1
+			}
+		}
+		if !step.more_in_group do break
+	}
+	return applied, applied > 0
+}
+
+// ============================================================================
+// Non-Blocking Right Preview Pane (Syntax Text, Markdown, Archive, Metadata)
+// ============================================================================
+
+Preview_Kind :: enum u8 {
+	Empty    = 0,
+	Metadata = 1,
+	Text     = 2,
+	Markdown = 3,
+	Archive  = 4,
+}
+
+Async_Preview_Job :: struct {
+	target_path:        Path_Buf,
+	target_name:        Path_Buf,
+	target_size:        i64,
+	target_is_dir:      bool,
+	target_kind:        Entry_Kind,
+	archive_format:     Archive_Format,
+
+	arena_backing:      []u8,
+	result_kind:        Preview_Kind,
+	language:           syntax.Language,
+	text_buf:           [PREVIEW_MAX_BYTES]u8,
+	text_len:           int,
+	line_starts:        [PREVIEW_MAX_LINES]int,
+	line_ends:          [PREVIEW_MAX_LINES]int,
+	line_count:         int,
+	md_doc:             markdown.Document,
+	archive_entries:    []File_Entry,
+	archive_total_size: i64,
+	ok:                 bool,
+}
+
+Preview_State :: struct {
+	loading:            bool,
+	kind:               Preview_Kind,
+	path:               Path_Buf,
+	name:               Path_Buf,
+	size_bytes:         i64,
+	entry_kind:         Entry_Kind,
+	archive_format:     Archive_Format,
+	language:           syntax.Language,
+
+	jobs:               [2]Async_Preview_Job,
+	next_slot:          int,
+	active_slot:        int,
+}
+
+preview_init :: proc(pv: ^Preview_State) -> bool {
+	if pv == nil do return false
+	pv^ = Preview_State{active_slot = -1}
+	for i in 0 ..< 2 {
+		bytes, ok := os.memory_allocate(PREVIEW_ARENA_BYTES)
+		if !ok {
+			preview_destroy(pv)
+			return false
+		}
+		pv.jobs[i].arena_backing = bytes
+	}
+	return true
+}
+
+preview_destroy :: proc(pv: ^Preview_State) {
+	if pv == nil do return
+	for i in 0 ..< 2 {
+		if len(pv.jobs[i].arena_backing) > 0 {
+			_ = os.memory_free(pv.jobs[i].arena_backing)
+			pv.jobs[i].arena_backing = nil
+		}
+	}
+	pv^ = Preview_State{active_slot = -1}
+}
+
+@(private)
+preview_index_lines :: proc "contextless" (job: ^Async_Preview_Job) {
+	job.line_count = 0
+	n := job.text_len
+	if n <= 0 do return
+	pos := 0
+	for pos <= n && job.line_count < PREVIEW_MAX_LINES {
+		start := pos
+		for pos < n && job.text_buf[pos] != '\n' do pos += 1
+		end := pos
+		if end > start && job.text_buf[end - 1] == '\r' do end -= 1
+		job.line_starts[job.line_count] = start
+		job.line_ends[job.line_count] = end
+		job.line_count += 1
+		if pos == n do break
+		pos += 1
+	}
+}
+
+@(private)
+preview_job_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Result) {
+	ctx := context_default()
+	push_context ctx {
+		job := (^Async_Preview_Job)(user_data)
+		if job == nil || len(job.arena_backing) == 0 {
+			res.ok = false
+			return
+		}
+		arena := memory.arena_make(job.arena_backing)
+		p := path_buf_str(&job.target_path)
+
+		job.text_len = 0
+		job.line_count = 0
+		job.md_doc = markdown.Document{}
+		job.archive_entries = nil
+		job.archive_total_size = 0
+		job.language = .Plain
+
+		if job.target_is_dir || job.target_kind == .Binary {
+			job.result_kind = .Metadata
+			job.ok = true
+			res.ok = true
+			res.value_ptr = user_data
+			return
+		}
+
+		if job.archive_format != .None {
+			raw, r_ok := os.read_entire_file(&arena, p)
+			if !r_ok {
+				job.result_kind = .Metadata
+				job.ok = true
+				res.ok = true
+				res.value_ptr = user_data
+				return
+			}
+			entries, total_u, a_ok := archive_inspect_bytes(&arena, job.archive_format, raw, p)
+			if a_ok {
+				job.result_kind = .Archive
+				job.archive_entries = entries
+				job.archive_total_size = total_u
+			} else {
+				job.result_kind = .Metadata
+			}
+			job.ok = true
+			res.ok = true
+			res.value_ptr = user_data
+			return
+		}
+
+		// Text / Code / Markdown preview (read bounded file off the UI thread).
+		raw, r_ok := os.read_entire_file(&arena, p)
+		if !r_ok {
+			job.result_kind = .Metadata
+			job.ok = true
+			res.ok = true
+			res.value_ptr = user_data
+			return
+		}
+		copy_n := len(raw)
+		if copy_n > PREVIEW_MAX_BYTES do copy_n = PREVIEW_MAX_BYTES
+		if copy_n > 0 do _ = memory.bytes_copy(job.text_buf[:copy_n], raw[:copy_n])
+		job.text_len = copy_n
+		txt := transmute(string)(job.text_buf[:job.text_len])
+
+		if job.target_kind == .Markdown {
+			job.md_doc = markdown.parse(&arena, txt)
+			job.result_kind = .Markdown
+		} else {
+			job.language = syntax.language_from_path(p)
+			preview_index_lines(job)
+			job.result_kind = .Text
+		}
+		job.ok = true
+		res.ok = true
+		res.value_ptr = user_data
+	}
+}
+
+// Requests an async preview load for `entry` without blocking the UI thread.
+preview_request :: proc(pv: ^Preview_State, pool: ^tasks.Task_Pool, entry: File_Entry, is_virtual: bool) {
+	if pv == nil do return
+	if path_buf_equal(&pv.path, entry.full_path) && (pv.loading || pv.kind != .Empty) do return
+
+	path_buf_set(&pv.path, entry.full_path)
+	path_buf_set(&pv.name, entry.name)
+	pv.size_bytes = entry.size_bytes
+	pv.entry_kind = entry.kind
+	pv.archive_format = detect_archive_format(entry.name)
+
+	if is_virtual || pool == nil || entry.is_directory || entry.kind == .Binary {
+		pv.loading = false
+		pv.kind = .Metadata
+		return
+	}
+
+	slot := pv.next_slot
+	pv.next_slot = (pv.next_slot + 1) & 1
+	job := &pv.jobs[slot]
+	path_buf_set(&job.target_path, entry.full_path)
+	path_buf_set(&job.target_name, entry.name)
+	job.target_size = entry.size_bytes
+	job.target_is_dir = entry.is_directory
+	job.target_kind = entry.kind
+	job.archive_format = pv.archive_format
+	job.ok = false
+
+	pv.loading = true
+	_ = tasks.pool_submit(pool, CHANNEL_PREVIEW, preview_job_worker, rawptr(job))
+}
+
+preview_on_task_result :: proc "contextless" (pv: ^Preview_State, res: tasks.Task_Result) -> bool {
+	if pv == nil || res.channel != CHANNEL_PREVIEW do return false
+	pv.loading = false
+	job := (^Async_Preview_Job)(res.value_ptr)
+	if job == nil || !res.ok || !job.ok {
+		pv.kind = .Metadata
+		return true
+	}
+	// Identify which job slot completed.
+	if job == &pv.jobs[0] {
+		pv.active_slot = 0
+	} else if job == &pv.jobs[1] {
+		pv.active_slot = 1
+	}
+	pv.kind = job.result_kind
+	pv.language = job.language
+	return true
+}
+
+preview_active_job :: proc "contextless" (pv: ^Preview_State) -> ^Async_Preview_Job {
+	if pv == nil || pv.active_slot < 0 || pv.active_slot > 1 do return nil
+	return &pv.jobs[pv.active_slot]
+}

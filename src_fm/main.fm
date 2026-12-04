@@ -1,0 +1,159 @@
+module classeur_fm
+
+// Standalone entry point for pure-Formula Classeur:
+//   classeur_fm [dir]                      -> interactive native window (X11/Win32)
+//   classeur_fm --frames=100               -> strictly headless run (zero OS windows)
+//   classeur_fm --frames=100 --seed=50000  -> 50,000-file headless benchmark
+
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "gt:base"
+import "gt:host"
+import "gt:platform"
+import "gt:prefs_page"
+import "gt:render"
+import "gt:tasks"
+import "gt:ui"
+
+main :: proc() -> int {
+	arg_buf: [8192]u8
+	arg_arena := memory.arena_make(arg_buf[:])
+	args, _ := os.command_line_arguments(&arg_arena)
+
+	headless_frames := 0
+	seed_count := 0
+	initial_dir := ""
+
+	if len(args) > 1 {
+		for a in args[1:] {
+			if strings.has_prefix(a, "--frames=") {
+				if parsed, ok := strings.parse_int(a[len("--frames="):]); ok && parsed > 0 {
+					headless_frames = int(parsed)
+				}
+			} else if strings.has_prefix(a, "--seed=") {
+				if parsed, ok := strings.parse_int(a[len("--seed="):]); ok && parsed > 0 {
+					seed_count = int(parsed)
+				}
+			} else if !strings.has_prefix(a, "-") && len(initial_dir) == 0 {
+				initial_dir = a
+			}
+		}
+	}
+
+	app_bytes, alloc_ok := os.memory_allocate(size_of(Classeur_App))
+	if !alloc_ok do return 1
+	defer _ = os.memory_free(app_bytes)
+	app := (^Classeur_App)(raw_data(app_bytes))
+
+	if !classeur_init(app, initial_dir) do return 1
+	defer classeur_destroy(app)
+
+	is_headless := headless_frames > 0
+	app.headless = is_headless
+
+	win_w := f32(1200.0)
+	win_h := f32(720.0)
+	opts := host.Window_Options{
+		title    = "Classeur (Pure Formula)",
+		size     = base.vec2(win_w, win_h),
+		headless = is_headless,
+		preset   = .Dark,
+	}
+	if !host.host_open(&app.main, &app.shared, opts, classeur_build, rawptr(app)) do return 1
+	defer host.shared_destroy(&app.shared)
+	defer host.host_close(&app.main)
+
+	start_dir := path_buf_str(&app.cwd_path)
+	if is_headless {
+		pane := classeur_open_tab(app, 0, start_dir, nil)
+		if pane == nil do return 1
+		if seed_count > 0 {
+			if !pane_seed_synthetic(pane, seed_count) do return 1
+		} else {
+			_ = pane_navigate(pane, app.shared.pool, start_dir, true)
+			_ = tasks.pool_step_inline(app.shared.pool)
+			_ = classeur_poll_tasks(app, app.shared.pool)
+		}
+	} else {
+		if tasks.pool_start(app.shared.pool, 2) {
+			app.shared.pool_started = true
+		}
+		pane := classeur_open_tab(app, 0, start_dir, app.shared.pool if seed_count == 0 else nil)
+		if pane == nil do return 1
+		if seed_count > 0 {
+			if !pane_seed_synthetic(pane, seed_count) do return 1
+		}
+	}
+
+	if is_headless {
+		vp := base.rect(0.0, 0.0, win_w, win_h)
+		// Warmup 2 frames before measuring steady-state layout + raster time.
+		for _ in 0 ..< 2 {
+			platform.window_advance_clock(&app.main.win, 16_666_667)
+			if !host.host_frame(&app.main) do return 1
+		}
+
+		total_layout_ns := i64(0)
+		total_raster_ns := i64(0)
+		for _ in 0 ..< headless_frames {
+			platform.window_advance_clock(&app.main.win, 16_666_667)
+
+			t0 := os.monotonic_nanoseconds()
+			render.draw_list_clear(&app.main.draw_list)
+			ui.begin_frame(app.main.state, vp, &app.main.win.events, 1.0 / 60.0, app.shared.font_sys, &app.main.draw_list)
+			classeur_build(&app.main, base.vec2(win_w, win_h))
+			ui.end_frame(app.main.state)
+			t1 := os.monotonic_nanoseconds()
+
+			render.framebuffer_clear(&app.main.fb, app.main.background)
+			render.rasterize(&app.main.fb, &app.main.draw_list, app.shared.font_sys)
+			t2 := os.monotonic_nanoseconds()
+
+			l_ns := t1 - t0
+			r_ns := t2 - t1
+			total_layout_ns += l_ns
+			total_raster_ns += r_ns
+			prefs_page.frame_ring_push(&app.prefs.diagnostics, f32(l_ns) / 1000.0, f32(r_ns) / 1000.0)
+		}
+
+		checksum := render.framebuffer_checksum(&app.main.fb)
+		layout_us := f64(total_layout_ns) / (f64(headless_frames) * 1000.0)
+		raster_us := f64(total_raster_ns) / (f64(headless_frames) * 1000.0)
+		total_us := layout_us + raster_us
+		active := classeur_active_pane(app)
+		entry_cnt := active.view_count if active != nil else 0
+		sort_ms := (active.last_sort_us / 1000.0) if active != nil else 0.0
+
+		out_buf: [512]u8
+		out_arena := memory.arena_make(out_buf[:])
+		fmt_args := [7]format.Value{
+			format.value(headless_frames),
+			format.value(entry_cnt),
+			format.value(sort_ms),
+			format.value(layout_us),
+			format.value(raster_us),
+			format.value(total_us),
+			format.value(checksum),
+		}
+		if line, ok := format.format_arena(
+			&out_arena,
+			"classeur_fm: {0} headless frames (1200x720, {1} entries, initial sort={2:.2f} ms)\n  layout+draw={3:.1f} us/frame, raster={4:.1f} us/frame, total={5:.1f} us/frame\n  checksum=0x{6:016x}\n",
+			fmt_args[:],
+		); ok {
+			_ = os.write_standard_output(line)
+		}
+		return 0
+	}
+
+	hosts := [1]^host.Host{&app.main}
+	for !platform.window_is_closed(&app.main.win) {
+		t0 := os.monotonic_nanoseconds()
+		if !host.host_frame(&app.main) do break
+		t1 := os.monotonic_nanoseconds()
+		prefs_page.frame_ring_push(&app.prefs.diagnostics, 0.0, f32(t1 - t0) / 1000.0)
+		host.hosts_wait(hosts[:], 16)
+	}
+	return 0
+}
