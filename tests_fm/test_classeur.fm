@@ -12,8 +12,10 @@ import "formula:sevenz"
 import "formula:tar"
 import "formula:zip"
 import "gt:base"
+import "gt:fsx"
 import "gt:host"
 import "gt:platform"
+import "gt:shortcuts"
 import "gt:tasks"
 import "gt:ui"
 import "gt:undo"
@@ -513,6 +515,117 @@ test_dual_pane_tabs_and_headless_ui :: proc() -> int {
 	// Bookmark current folder updates sidebar tree.
 	prev_rows := app.tree_row_count
 	if !cl.classeur_add_bookmark(app, root) || app.tree_row_count != prev_rows + 1 do return 40
+
+	return 1
+}
+
+// ============================================================================
+// 7. Portable Rename (`formula:os.rename_file` / `gt:fsx`) & Headless Clipboard
+// ============================================================================
+
+// run: test_portable_rename_and_clipboard_roundtrip() == 1
+test_portable_rename_and_clipboard_roundtrip :: proc() -> int {
+	buf: [65536]u8
+	arena := memory.arena_make(buf[:])
+	root, ok_r := make_test_dir(&arena, "clip")
+	if !ok_r do return 10
+	defer _ = os.remove_tree(root)
+
+	sub, ok_s := path.join(&arena, root, "dest_dir")
+	if !ok_s || !os.make_directory(sub) do return 11
+
+	src_a, ok_a := write_test_file(&arena, root, "alpha.txt", "alpha-payload")
+	src_b, ok_b := write_test_file(&arena, root, "beta.txt", "beta-payload")
+	_, ok_sub := write_test_file(&arena, sub, "inside.txt", "inside-sub")
+	if !ok_a || !ok_b || !ok_sub do return 12
+
+	// 1. Portable `fs_rename_safe` (built on `formula:os.rename_file`) + `gt:fsx.write_file_atomic`:
+	//    - refuses empty/missing source and refuses overwriting an existing destination.
+	if cl.fs_rename_safe("", src_b) do return 13
+	if cl.fs_rename_safe(src_a, "") do return 14
+	if cl.fs_rename_safe(src_a, src_b) do return 15 // destination exists
+	if !cl.fs_rename_safe(src_a, src_a) do return 16 // no-op self-rename
+
+	renamed_a, ok_ra := path.join(&arena, root, "alpha_renamed.txt")
+	if !ok_ra do return 17
+	if !cl.fs_rename_safe(src_a, renamed_a) do return 18
+	if os.path_exists(src_a) || !os.path_exists(renamed_a) do return 19
+
+	// Atomic write via `gt:fsx` (uses portable `os.rename_file` + `os.set_file_mode`).
+	if !fsx.write_file_atomic(renamed_a, transmute([]u8)string("updated-atomic")) do return 20
+	read_bytes, ok_rd := os.read_entire_file(&arena, renamed_a)
+	if !ok_rd || transmute(string)read_bytes != "updated-atomic" do return 21
+
+	// 2. Headless Classeur clipboard copy/paste round-trip via `gt:platform`:
+	app_bytes, alloc_ok := os.memory_allocate(size_of(cl.Classeur_App))
+	if !alloc_ok do return 22
+	defer _ = os.memory_free(app_bytes)
+	app := (^cl.Classeur_App)(raw_data(app_bytes))
+
+	if !cl.classeur_init(app, root) do return 23
+	defer cl.classeur_destroy(app)
+
+	// Verify zero shortcut conflicts across all registered shortcuts (including Ctrl+Shift+C / V).
+	conflicts: [8]shortcuts.Conflict
+	if shortcuts.registry_find_conflicts(&app.reg, conflicts[:]) != 0 do return 24
+
+	opts := host.Window_Options{
+		title    = "Classeur Clipboard Test",
+		size     = base.vec2(1024.0, 640.0),
+		headless = true,
+		preset   = .Dark,
+	}
+	if !host.host_open(&app.main, &app.shared, opts, cl.classeur_build, rawptr(app)) do return 25
+	defer host.shared_destroy(&app.shared)
+	defer host.host_close(&app.main)
+	if app.main.win.backend != .Headless do return 26
+
+	p0 := cl.classeur_open_tab(app, 0, root, app.shared.pool)
+	if p0 == nil do return 27
+	for tasks.pool_step_inline(app.shared.pool) {}
+	_ = cl.classeur_poll_tasks(app, app.shared.pool)
+	// Sorted dirs-first: row 0 = dest_dir, row 1 = alpha_renamed.txt, row 2 = beta.txt.
+	if p0.view_count != 3 do return 28
+	if p0.entries[p0.view_keys[0].row_index].name != "dest_dir" do return 29
+
+	// Empty clipboard paste must fail cleanly without changing current_path.
+	if cl.classeur_paste_path(app, app.shared.pool) do return 30
+
+	// Multi-select rows 1..2 and copy -> clipboard receives newline-separated full paths.
+	ui.table_select_range(&p0.table_state, 1, 2)
+	cnt_multi, ok_multi := cl.classeur_copy_selected_paths(app)
+	if !ok_multi || cnt_multi != 2 do return 31
+	clip_buf: [1024]u8
+	got_multi, ok_gm := platform.clipboard_get_text(&app.main.win, clip_buf[:])
+	if !ok_gm do return 32
+	exp_multi_a := [2]format.Value{format.value(renamed_a), format.value(src_b)}
+	exp_multi, ok_em := format.format_arena(&arena, "{0}\n{1}", exp_multi_a[:])
+	if !ok_em || got_multi != exp_multi do return 33
+
+	// Select row 0 (`dest_dir`) and trigger synthetic Ctrl+Shift+C -> copies `sub` path.
+	ui.table_clear_selection(&p0.table_state)
+	ui.table_select_range(&p0.table_state, 0, 0)
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{
+		kind      = .Key_Down,
+		key       = .C,
+		modifiers = base.Modifiers{ctrl = true, shift = true},
+	})
+	if !host.host_frame(&app.main) do return 34
+
+	got_sub, ok_gs := platform.clipboard_get_text(&app.main.win, clip_buf[:])
+	if !ok_gs || got_sub != sub do return 35
+
+	// Trigger synthetic Ctrl+Shift+V -> reads `gt:platform` clipboard and navigates asynchronously to `sub`.
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{
+		kind      = .Key_Down,
+		key       = .V,
+		modifiers = base.Modifiers{ctrl = true, shift = true},
+	})
+	if !host.host_frame(&app.main) do return 36
+	for tasks.pool_step_inline(app.shared.pool) {}
+	_ = cl.classeur_poll_tasks(app, app.shared.pool)
+	if cl.path_buf_str(&p0.current_path) != sub do return 37
+	if p0.view_count != 1 || p0.entries[p0.view_keys[0].row_index].name != "inside.txt" do return 38
 
 	return 1
 }

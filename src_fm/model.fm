@@ -6,11 +6,8 @@ module classeur_fm
 // cached fuzzy filtering + `formula:sort` sorting, batch rename planner with
 // `gt:undo` support, and async file preview. Zero globals, zero UI-thread I/O.
 
-import "base:intrinsics"
-import "base:target"
 import "formula:compress"
 import "formula:format"
-import "formula:linux"
 import "formula:memory"
 import "formula:os"
 import "formula:path"
@@ -25,8 +22,6 @@ import "gt:syntax"
 import "gt:tasks"
 import "gt:ui"
 import "gt:undo"
-
-LINUX_SYS_RENAME :: uintptr(82)
 
 MAX_PANELS           :: 2
 MAX_TABS_PER_PANEL   :: 8
@@ -298,36 +293,17 @@ archive_inspect_bytes :: proc "contextless" (
 }
 
 // ============================================================================
-// Safe Filesystem Rename (Never Overwrites Existing Target)
+// Portable Safe Filesystem Rename (Never Overwrites Existing Target)
 // ============================================================================
 
-@(private)
-path_to_cstr :: proc "contextless" (s: string, dst: []u8) -> bool {
-	if len(s) + 1 > len(dst) do return false
-	if len(s) > 0 do _ = memory.bytes_copy(dst[:len(s)], transmute([]u8)s)
-	dst[len(s)] = 0
-	return true
-}
-
-// Renames `old_path` to `new_path` without overwriting an existing destination.
+// Renames `old_path` to `new_path` via portable `formula:os.rename_file`
+// without overwriting an existing destination.
 fs_rename_safe :: proc(old_path: string, new_path: string) -> bool {
 	if len(old_path) == 0 || len(new_path) == 0 do return false
 	if old_path == new_path do return true
 	if !os.path_exists(old_path) do return false
 	if os.path_exists(new_path) do return false
-
-	when target.OS == .Linux {
-		old_c: [4096]u8
-		new_c: [4096]u8
-		if !path_to_cstr(old_path, old_c[:]) || !path_to_cstr(new_path, new_c[:]) do return false
-		rc := i64(intrinsics.syscall(LINUX_SYS_RENAME, uintptr(&old_c[0]), uintptr(&new_c[0])))
-		return rc == 0
-	} else {
-		backing: [65536]u8
-		arena := memory.arena_make(backing[:])
-		if !os.copy_file(&arena, old_path, new_path) do return false
-		return os.remove_file(old_path)
-	}
+	return os.rename_file(old_path, new_path)
 }
 
 // ============================================================================

@@ -16,6 +16,7 @@ import "gt:font"
 import "gt:fsx"
 import "gt:host"
 import "gt:markdown"
+import "gt:platform"
 import "gt:prefs_page"
 import "gt:render"
 import "gt:shortcuts"
@@ -26,7 +27,7 @@ import "gt:undo"
 
 SIDEBAR_MAX_ROWS :: 32
 UNDO_SLAB_BYTES  :: 32768
-PALETTE_ITEM_CNT :: 14
+PALETTE_ITEM_CNT :: 16
 
 Panel :: struct {
 	tabs:          [MAX_TABS_PER_PANEL]^Pane,
@@ -338,6 +339,8 @@ classeur_init :: proc(app: ^Classeur_App, initial_dir: string = "") -> bool {
 	_ = shortcuts.registry_register(&app.reg, "nav.fwd", "Navigate Forward", "Alt+Right", .Window, "Navigation")
 	_ = shortcuts.registry_register(&app.reg, "nav.up", "Parent Folder", "Alt+Up", .Window, "Navigation")
 	_ = shortcuts.registry_register(&app.reg, "file.batch", "Batch Rename", "F2", .Window, "Files")
+	_ = shortcuts.registry_register(&app.reg, "edit.copy_path", "Copy Selected Path(s)", "Ctrl+Shift+C", .Window, "Files")
+	_ = shortcuts.registry_register(&app.reg, "edit.paste_path", "Paste & Navigate to Path", "Ctrl+Shift+V", .Window, "Files")
 	_ = shortcuts.registry_register(&app.reg, "edit.undo", "Undo File Operation", "Ctrl+Z", .Window, "Files")
 	_ = shortcuts.registry_register(&app.reg, "edit.redo", "Redo File Operation", "Ctrl+Y", .Window, "Files")
 	_ = shortcuts.registry_register(&app.reg, "bm.add", "Bookmark Current Folder", "Ctrl+D", .Window, "Navigation")
@@ -352,6 +355,8 @@ classeur_init :: proc(app: ^Classeur_App, initial_dir: string = "") -> bool {
 		{id = "view.hidden", label = "Toggle Hidden Files", shortcut = "Ctrl+H"},
 		{id = "find.deep", label = "Deep Find (Recursive Glob)", shortcut = "Ctrl+Shift+F"},
 		{id = "file.batch", label = "Batch Rename Selected Files", shortcut = "F2"},
+		{id = "edit.copy_path", label = "Copy Selected Path(s)", shortcut = "Ctrl+Shift+C"},
+		{id = "edit.paste_path", label = "Paste & Navigate to Path", shortcut = "Ctrl+Shift+V"},
 		{id = "edit.undo", label = "Undo Last Rename", shortcut = "Ctrl+Z"},
 		{id = "edit.redo", label = "Redo Last Rename", shortcut = "Ctrl+Y"},
 		{id = "bm.add", label = "Bookmark Current Folder", shortcut = "Ctrl+D"},
@@ -402,6 +407,106 @@ classeur_poll_tasks :: proc(app: ^Classeur_App, pool: ^tasks.Task_Pool) -> int {
 		}
 	}
 	return handled
+}
+
+// Copies selected entry path(s) (or current folder path when none selected)
+// to the system clipboard via `gt:platform.clipboard_set_text`.
+classeur_copy_selected_paths :: proc(app: ^Classeur_App) -> (count: int, ok: bool) {
+	if app == nil do return 0, false
+	pane := classeur_active_pane(app)
+	if pane == nil do return 0, false
+
+	clip_buf: [platform.CLIPBOARD_CAPACITY]u8
+	pos := 0
+	copied := 0
+
+	sel_cnt := ui.table_selected_count(&pane.table_state, pane.view_count)
+	if sel_cnt > 0 {
+		for vis_i in 0 ..< pane.view_count {
+			if !ui.table_row_is_selected(&pane.table_state, vis_i) do continue
+			e_idx := pane.view_keys[vis_i].row_index
+			if e_idx < 0 || e_idx >= len(pane.entries) do continue
+			fp := pane.entries[e_idx].full_path
+			if len(fp) == 0 do continue
+			if copied > 0 do write_str_raw(clip_buf[:], &pos, "\n")
+			write_str_raw(clip_buf[:], &pos, fp)
+			copied += 1
+		}
+	} else if pane.table_state.selected_row >= 0 && pane.table_state.selected_row < pane.view_count {
+		e_idx := pane.view_keys[pane.table_state.selected_row].row_index
+		if e_idx >= 0 && e_idx < len(pane.entries) {
+			fp := pane.entries[e_idx].full_path
+			if len(fp) > 0 {
+				write_str_raw(clip_buf[:], &pos, fp)
+				copied = 1
+			}
+		}
+	}
+
+	if copied == 0 {
+		cur := path_buf_str(&pane.current_path)
+		if len(cur) == 0 do return 0, false
+		write_str_raw(clip_buf[:], &pos, cur)
+		copied = 1
+	}
+
+	if !platform.clipboard_set_text(&app.main.win, transmute(string)(clip_buf[:pos])) {
+		return 0, false
+	}
+
+	if copied == 1 {
+		ui.toast_push(&app.toasts, "Copied path to clipboard", .Info, 2.0)
+		classeur_set_status(app, "Copied path to clipboard")
+	} else {
+		msg_buf: [96]u8
+		ma := memory.arena_make(msg_buf[:])
+		args := [1]format.Value{format.value(copied)}
+		if msg, fok := format.format_arena(&ma, "Copied {0} paths to clipboard", args[:]); fok {
+			ui.toast_push(&app.toasts, msg, .Info, 2.0)
+			classeur_set_status(app, msg)
+		}
+	}
+	return copied, true
+}
+
+// Reads a path from the system clipboard via `gt:platform.clipboard_get_text`
+// and navigates the active pane asynchronously (zero UI-thread disk I/O).
+classeur_paste_path :: proc(app: ^Classeur_App, pool: ^tasks.Task_Pool) -> bool {
+	if app == nil do return false
+	pane := classeur_active_pane(app)
+	if pane == nil do return false
+
+	clip_buf: [platform.CLIPBOARD_CAPACITY]u8
+	raw_txt, ok := platform.clipboard_get_text(&app.main.win, clip_buf[:])
+	if !ok || len(raw_txt) == 0 {
+		ui.toast_push(&app.toasts, "Clipboard is empty", .Warn, 2.0)
+		return false
+	}
+
+	// Extract the first non-empty line so multi-line path lists still navigate cleanly.
+	first_line := ""
+	start := 0
+	for start < len(raw_txt) {
+		end := start
+		for end < len(raw_txt) && raw_txt[end] != '\n' do end += 1
+		cand := strings.trim_space(raw_txt[start:end])
+		if len(cand) > 0 {
+			first_line = cand
+			break
+		}
+		start = end + 1
+	}
+	if len(first_line) == 0 do return false
+
+	if pool != nil {
+		if !pane_navigate(pane, pool, first_line, true) do return false
+	} else {
+		path_buf_set(&pane.current_path, first_line)
+		ui.line_edit_set(&pane.path_edit, first_line)
+		pane_update_title_from_path(pane)
+	}
+	classeur_set_status(app, first_line)
+	return true
 }
 
 // Dispatches a named command ID (from shortcuts, command palette, toolbar, or context menu).
@@ -461,6 +566,10 @@ classeur_dispatch_command :: proc(app: ^Classeur_App, pool: ^tasks.Task_Pool, cm
 				ui.toast_push(&app.toasts, "Select files in a directory to batch rename", .Warn, 2.5)
 			}
 		}
+	} else if cmd_id == "edit.copy_path" {
+		_, _ = classeur_copy_selected_paths(app)
+	} else if cmd_id == "edit.paste_path" {
+		_ = classeur_paste_path(app, pool)
 	} else if cmd_id == "edit.undo" {
 		if n, ok := file_ops_undo_or_redo(&app.undo_stack, false); ok {
 			if pane != nil do _ = pane_reload(pane, pool)
@@ -1016,11 +1125,13 @@ classeur_build :: proc(h: ^host.Host, size: host.Vec2) {
 		}
 
 		// Overlays: Context Menu, Command Palette, Batch Rename Modal, Settings Modal, Toasts
-		ctx_items := [7]ui.Menu_Item{
+		ctx_items := [9]ui.Menu_Item{
 			{id = "open", label = "Open / Inspect", shortcut = "Enter"},
 			{id = "tab.new", label = "New Tab", shortcut = "Ctrl+T"},
 			{id = "bm.add", label = "Bookmark Folder", shortcut = "Ctrl+D"},
 			{separator = true},
+			{id = "edit.copy_path", label = "Copy Path", shortcut = "Ctrl+Shift+C"},
+			{id = "edit.paste_path", label = "Paste Path", shortcut = "Ctrl+Shift+V"},
 			{id = "file.batch", label = "Batch Rename...", shortcut = "F2"},
 			{id = "edit.undo", label = "Undo Rename", shortcut = "Ctrl+Z", disabled = !undo.stack_can_undo(&app.undo_stack)},
 			{id = "view.dual", label = "Toggle Dual Pane", shortcut = "Ctrl+Shift+D"},
