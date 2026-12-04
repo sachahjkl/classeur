@@ -9,6 +9,7 @@ import "formula:memory"
 import "formula:os"
 import "formula:path"
 import "formula:strings"
+import "formula:sync"
 import "formula:threads"
 import "gt:base"
 import "gt:config"
@@ -40,9 +41,11 @@ Panel :: struct {
 }
 
 Classeur_App :: struct {
-	shared:          host.Shared,
-	main:            host.Host,
-	headless:        bool,
+	shared:            host.Shared,
+	main:              host.Host,
+	headless:          bool,
+	use_native_search: bool,
+	native_ffi_lock:   sync.Spin_Lock,
 
 	panels:          [MAX_PANELS]Panel,
 	dual_pane:       bool,
@@ -219,6 +222,11 @@ classeur_open_tab :: proc(app: ^Classeur_App, panel_idx: int, initial_path: stri
 		_ = os.memory_free(pane_bytes)
 		return nil
 	}
+	p.use_native_search = app.use_native_search
+	p.native_lock = &app.native_ffi_lock
+	if p.use_native_search {
+		ui.line_edit_clear(&p.deep_find_edit)
+	}
 
 	idx := pnl.tab_count
 	pnl.tabs[idx] = p
@@ -284,13 +292,14 @@ classeur_toggle_dual_pane :: proc(app: ^Classeur_App, pool: ^tasks.Task_Pool) {
 	classeur_set_status(app, "Dual-pane enabled" if app.dual_pane else "Single-pane mode")
 }
 
-classeur_init :: proc(app: ^Classeur_App, initial_dir: string = "") -> bool {
+classeur_init :: proc(app: ^Classeur_App, initial_dir: string = "", use_native_search: bool = false) -> bool {
 	if app == nil do return false
 	app^ = Classeur_App{
-		next_channel = 1,
-		show_sidebar = true,
-		show_preview = true,
-		tree_selected = -1,
+		use_native_search = use_native_search,
+		next_channel      = 1,
+		show_sidebar      = true,
+		show_preview      = true,
+		tree_selected     = -1,
 	}
 
 	panel_init_defaults(&app.panels[0])
@@ -751,12 +760,21 @@ classeur_draw_panel :: proc(app: ^Classeur_App, s: ^ui.State, pool: ^tasks.Task_
 	if pane.deep_find_open {
 		extra_h += 34.0
 		if ui.row_begin(s, 6.0) {
-			_ = ui.label(s, "Find:", true)
-			ui.next(s, ui.Layout_Hint{width = ui.px(200.0)})
-			dr := ui.line_edit(s, "###deep", &pane.deep_find_edit, "*.fm")
-			if ui.button(s, "run_find", "Search", .Primary).clicked || dr.submitted {
+			_ = ui.label(s, "Find (fff):" if pane.use_native_search else "Find:", true)
+			ui.next(s, ui.Layout_Hint{width = ui.px(220.0)})
+			placeholder := "Fuzzy file search..." if pane.use_native_search else "*.fm"
+			dr := ui.line_edit(s, "###deep", &pane.deep_find_edit, placeholder)
+			if ui.button(s, "run_find", "Search", .Primary).clicked || dr.submitted || (pane.use_native_search && dr.changed) {
 				app.active_panel = panel_idx
 				_ = pane_start_deep_find(pane, pool, ui.line_edit_string(&pane.deep_find_edit))
+			}
+			if pane.fs_used_native {
+				fbuf: [64]u8
+				fa := memory.arena_make(fbuf[:])
+				fargs := [2]format.Value{format.value(pane.fs_total_matched), format.value(pane.fs_total_indexed)}
+				if flbl, ok := format.format_arena(&fa, "{0}/{1} indexed", fargs[:]); ok {
+					_ = ui.label(s, flbl, true)
+				}
 			}
 			if ui.button(s, "exit_find", "Close", .Ghost).clicked {
 				pane.deep_find_open = false
@@ -1098,7 +1116,7 @@ classeur_build :: proc(h: ^host.Host, size: host.Vec2) {
 				switch pane.mode {
 				case .Directory: mode_txt = "Dir"
 				case .Archive:   mode_txt = archive_format_label(pane.archive_format)
-				case .Deep_Find: mode_txt = "Deep Find"
+				case .Deep_Find: mode_txt = "Deep Find (fff)" if pane.fs_used_native else "Deep Find"
 				case .Synthetic: mode_txt = "Synthetic"
 				}
 				sel_n := ui.table_selected_count(&pane.table_state, pane.view_count)

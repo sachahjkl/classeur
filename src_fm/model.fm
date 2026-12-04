@@ -14,8 +14,11 @@ import "formula:path"
 import "formula:sevenz"
 import "formula:sort"
 import "formula:strings"
+import "formula:sync"
 import "formula:tar"
+import "formula:threads"
 import "formula:zip"
+import gt_fs "gt:filesearch"
 import "gt:fsx"
 import "gt:markdown"
 import "gt:syntax"
@@ -102,6 +105,7 @@ File_Entry :: struct {
 	size_bytes:   i64,
 	is_directory: bool,
 	kind:         Entry_Kind,
+	search_score: i32,
 }
 
 entry_kind_label :: proc "contextless" (k: Entry_Kind) -> string {
@@ -322,12 +326,36 @@ Async_Pane_Job :: struct {
 	path:               Path_Buf,
 	pattern:            Path_Buf,
 	include_hidden:     bool,
+	use_native_search:  bool,
+	native_lock:        ^sync.Spin_Lock,
+	fs_index_in:        gt_fs.Index,
+	fs_index_out:       gt_fs.Index,
+	fs_close_old:       gt_fs.Index,
+	fs_total_matched:   int,
+	fs_total_indexed:   int,
+	fs_scanned:         int,
+	fs_scanning:        bool,
+	fs_used_native:     bool,
 	archive_format:     Archive_Format,
 	arena_backing:      []u8,
 	entries:            []File_Entry,
 	total_uncompressed: i64,
 	ok:                 bool,
 	running:            Atomic(u32),
+}
+
+@(private)
+classeur_ffi_lock :: proc(lk: ^sync.Spin_Lock) {
+	if lk == nil do return
+	for !sync.spin_lock_try_acquire(lk) {
+		threads.sleep_milliseconds(1)
+	}
+}
+
+@(private)
+classeur_ffi_unlock :: proc(lk: ^sync.Spin_Lock) {
+	if lk == nil do return
+	sync.spin_lock_release(lk)
 }
 
 @(private)
@@ -397,6 +425,92 @@ pane_job_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Resul
 			res.value_ptr = user_data
 
 		case .Deep_Find:
+			if job.fs_close_old != 0 {
+				classeur_ffi_lock(job.native_lock)
+				gt_fs.close(job.fs_close_old)
+				classeur_ffi_unlock(job.native_lock)
+				job.fs_close_old = 0
+			}
+			job.fs_used_native = false
+			job.fs_index_out = 0
+			job.fs_total_matched = 0
+			job.fs_total_indexed = 0
+			job.fs_scanned = 0
+			job.fs_scanning = false
+
+			if job.use_native_search {
+				classeur_ffi_lock(job.native_lock)
+				idx := job.fs_index_in
+				opened_here := false
+				if idx == 0 {
+					new_idx, oerr := gt_fs.open(gt_fs.Open_Options{
+						root       = target_path,
+						watch      = false,
+						allow_home = true,
+					})
+					if oerr == .None && new_idx != 0 {
+						idx = new_idx
+						opened_here = true
+						_ = gt_fs.wait_ready(idx, 3000)
+					}
+				}
+				if idx != 0 {
+					st := gt_fs.state(idx)
+					q := path_buf_str(&job.pattern)
+					page, serr := gt_fs.search(&arena, idx, q, gt_fs.Search_Options{limit = 200, dirs = true})
+					if serr == .None {
+						classeur_ffi_unlock(job.native_lock)
+						out, a_ok := memory.arena_allocate_slice(&arena, File_Entry, len(page.hits))
+						if a_ok {
+							for i in 0 ..< len(page.hits) {
+								h := page.hits[i]
+								rel := h.path
+								full, jok := path.join(&arena, target_path, rel)
+								if !jok do full = rel
+								bn := path.base_name(rel)
+								sz := i64(0)
+								if !h.dir {
+									if fsz, ok_s := os.file_size(full); ok_s do sz = fsz
+								}
+								out[i] = File_Entry{
+									name         = rel,
+									full_path    = full,
+									extension    = "" if h.dir else path.extension(bn),
+									size_bytes   = sz,
+									is_directory = h.dir,
+									kind         = classify_entry_kind(bn, h.dir),
+									search_score = h.score,
+								}
+							}
+							job.fs_index_out = idx
+							job.fs_total_matched = page.total_matched
+							job.fs_total_indexed = page.total_indexed
+							job.fs_scanned = st.scanned
+							job.fs_scanning = st.scanning
+							job.fs_used_native = true
+							job.entries = out
+							job.ok = true
+							res.ok = true
+							res.value_int = i64(len(out))
+							res.value_ptr = user_data
+							return
+						}
+						if opened_here {
+							classeur_ffi_lock(job.native_lock)
+							gt_fs.close(idx)
+							classeur_ffi_unlock(job.native_lock)
+						}
+					} else {
+						if opened_here {
+							gt_fs.close(idx)
+						}
+						classeur_ffi_unlock(job.native_lock)
+					}
+				} else {
+					classeur_ffi_unlock(job.native_lock)
+				}
+			}
+
 			pat := path_buf_str(&job.pattern)
 			if len(pat) == 0 do pat = "*"
 			matches, w_ok := fsx.walk_glob(&arena, target_path, pat, 8, 4096, job.include_hidden)
@@ -498,6 +612,15 @@ Pane :: struct {
 
 	deep_find_open:      bool,
 	deep_find_edit:      ui.Line_Edit,
+	use_native_search:   bool,
+	native_lock:         ^sync.Spin_Lock,
+	fs_index:            gt_fs.Index,
+	fs_root:             Path_Buf,
+	fs_total_matched:    int,
+	fs_total_indexed:    int,
+	fs_scanned:          int,
+	fs_scanning:         bool,
+	fs_used_native:      bool,
 
 	table_state:         ui.Data_Table_State,
 	selected_bits_buf:   []u8,
@@ -577,7 +700,15 @@ pane_init :: proc(p: ^Pane, id: u64, channel: u32) -> bool {
 
 pane_destroy :: proc(p: ^Pane) {
 	if p == nil do return
+	if p.fs_index != 0 {
+		gt_fs.close(p.fs_index)
+		p.fs_index = 0
+	}
 	for i in 0 ..< 2 {
+		if p.jobs[i].fs_close_old != 0 {
+			gt_fs.close(p.jobs[i].fs_close_old)
+			p.jobs[i].fs_close_old = 0
+		}
 		if len(p.jobs[i].arena_backing) > 0 {
 			_ = os.memory_free(p.jobs[i].arena_backing)
 			p.jobs[i].arena_backing = nil
@@ -747,10 +878,27 @@ pane_start_deep_find :: proc(p: ^Pane, pool: ^tasks.Task_Pool, pattern: string) 
 	job.slot_index = slot
 	job.kind = .Deep_Find
 	job.include_hidden = p.show_hidden
+	job.use_native_search = p.use_native_search
+	job.native_lock = p.native_lock
+	job.fs_used_native = false
+	job.fs_index_out = 0
+	if p.use_native_search {
+		if p.fs_index != 0 && path_buf_equal(&p.fs_root, root) {
+			job.fs_index_in = p.fs_index
+			job.fs_close_old = 0
+		} else {
+			job.fs_close_old = p.fs_index
+			p.fs_index = 0
+			job.fs_index_in = 0
+		}
+	} else {
+		job.fs_index_in = 0
+		job.fs_close_old = 0
+	}
 	job.ok = false
 	job.entries = nil
 	path_buf_set(&job.path, root)
-	path_buf_set(&job.pattern, pattern if len(pattern) > 0 else "*")
+	path_buf_set(&job.pattern, pattern if (p.use_native_search || len(pattern) > 0) else "*")
 
 	p.mode = .Deep_Find
 	p.loading = true
@@ -785,10 +933,21 @@ pane_on_task_result :: proc(p: ^Pane, res: tasks.Task_Result) -> bool {
 		p.mode = .Archive
 		p.archive_format = job.archive_format
 		p.archive_uncompressed = job.total_uncompressed
+		p.fs_used_native = false
 	} else if job.kind == .Deep_Find {
 		p.mode = .Deep_Find
+		p.fs_used_native = job.fs_used_native
+		if job.fs_used_native {
+			p.fs_index = job.fs_index_out
+			p.fs_root = job.path
+			p.fs_total_matched = job.fs_total_matched
+			p.fs_total_indexed = job.fs_total_indexed
+			p.fs_scanned = job.fs_scanned
+			p.fs_scanning = job.fs_scanning
+		}
 	} else {
 		p.mode = .Directory
+		p.fs_used_native = false
 	}
 	pane_set_error(p, "")
 	p.view_dirty = true
@@ -903,10 +1062,22 @@ pane_rebuild_view :: proc(p: ^Pane) {
 	out_n := 0
 	vis_bytes := i64(0)
 	has_query := len(q) > 0
+	keep_native_rank := p.mode == .Deep_Find && p.fs_used_native && !has_query
 
 	for i in 0 ..< total {
 		e := p.entries[i]
 		if !p.show_hidden && len(e.name) > 0 && e.name[0] == '.' do continue
+
+		if keep_native_rank {
+			p.view_keys[out_n] = ui.Table_Sort_Key{
+				row_index = i,
+				num_key   = i64(e.search_score),
+				str_key   = e.name,
+			}
+			out_n += 1
+			if !e.is_directory do vis_bytes += e.size_bytes
+			continue
+		}
 
 		if has_query {
 			score, matched := ui.fuzzy_score(q, e.name)
@@ -949,7 +1120,9 @@ pane_rebuild_view :: proc(p: ^Pane) {
 	}
 
 	slice := p.view_keys[:out_n]
-	if has_query {
+	if keep_native_rank {
+		// Preserve native `gt:filesearch` (`fff`) fuzzy + frecency hit order.
+	} else if has_query {
 		sort.pdq_sort(slice, key_less_fuzzy_desc)
 	} else {
 		switch p.sort_col {
