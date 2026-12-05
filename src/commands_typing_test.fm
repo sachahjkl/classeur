@@ -1,0 +1,59 @@
+#module classeur
+
+// The keys that type text (gui_toolkit's src/md/features/commands.md): a command marked `in_text` runs while a field has
+// the keyboard, so none of its keys may type text; the others that do are listed on purpose.
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:slice"
+#import "std:strings"
+#import "std:testing"
+platform :: #import "trame:platform"
+unwatched :: #import "trame:testkit/unwatched"
+ui :: #import "trame:ui"
+
+@(test)
+test_command_keys_typing_text :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		typing := collections.array_alloc_make(context.temp_allocator, string)
+		for c in COMMANDS {
+			for k in c.keys {
+				if !ui.command_key_types_text(k) { continue }
+				testing.expectf(t, !c.in_text, "%s: %s types text and runs while a field has the keyboard", fmt.value(c.id), fmt.value(ui.chord_text(k)))
+				collections.array_alloc_append(&typing, fmt.printf_alloc(context.temp_allocator, "%s: %s", fmt.value(c.id), fmt.value(platform.key_english(k.key))))
+			}
+		}
+		got := collections.array_alloc_slice(&typing)
+		joined, _ := strings.join(context.temp_allocator, got, ", ")
+		testing.expectf(t, slice.equal(got, []string{"up: Backspace", "inspector: Space"}), "keys that type text: [%s]", fmt.value(joined))
+	})
+}
+
+// Every command has an id the keymap can store (keys.custom, keys.aliases) and the palette's memory remembers: no
+// empty, malformed or duplicate one.
+@(test)
+test_command_ids :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		table: [len(COMMANDS)]ui.Command
+		commands_make(table[:])
+		got := ui.command_ids_check(table[:])
+		joined, _ := strings.join(context.temp_allocator, got, ", ")
+		testing.expectf(t, len(got) == 0, "wrong ids: [%s]", fmt.value(joined))
+	})
+}
+
+// The window's commands (window_keys): the keys, the settings and quit, each also in_text (the palette's is the
+// toolkit's: ui.palette_command).
+@(test)
+test_window_commands_marked :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		for id in ([]string{"options", "shortcuts", "app_quit"}) {
+			c := command_find(id)
+			testing.expectf(t, c != nil && c.scope == .Window && c.in_text, "%s is the window's", fmt.value(id))
+		}
+		for c in COMMANDS {
+			if c.scope != .Window { continue }
+			for k in c.keys { testing.expectf(t, !ui.command_key_types_text(k), "%s: %s types text", fmt.value(c.id), fmt.value(ui.chord_text(k))) }
+		}
+	})
+}

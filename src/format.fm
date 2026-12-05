@@ -1,0 +1,106 @@
+#module classeur
+
+// How an entry reads in a row: its size, its date, its type, its icon.
+
+fmt :: #import "std:format"
+#import "std:strings"
+time :: #import "std:temporal"
+i18n :: #import "trame:i18n"
+timefmt :: #import "trame:timefmt"
+ui :: #import "trame:ui"
+fs :: #import "fs"
+
+// How the dates read (files.date_format). The words and their order are the language's (trame:timefmt).
+Date_Format :: enum u8 {
+	ISO,              // "2026-11-09 21:40"
+	Relative,         // "today 21:40", "yesterday 21:40", "Monday 21:40", else "Nov 5, 21:40" ("Dec 31 2025, 21:40")
+	Day_Month_Year,   // "Nov 9 2026 21:40"
+}
+
+// A time in local time using UTC offset in minutes (0: UTC).
+local_datetime :: proc(tz_minutes: int, ns: i64) -> (dt: time.Plain_Date_Time, ok: bool) {
+	off, off_ok := time.utc_offset_from_seconds(i32(tz_minutes * 60))
+	if !off_ok { off = time.UTC }
+	odt, ook := time.offset_date_time_from_instant(time.Instant(ns), off)
+	if !ook { return {}, false }
+	return odt.date_time, true
+}
+
+// A date in the local time, in the person's format.
+date_text :: proc(app: ^App, ns: i64, allocator: Allocator = context.temp_allocator) -> string {
+	if ns == 0 { return "" }
+	dt, ok := local_datetime(app.tz, ns)
+	if !ok { return "" }
+	today: time.Plain_Date
+	if app.settings.date_format == .Relative {
+		// (today read once a frame, not for each row shown)
+		if app.today_frame != app.frame || app.today.year == 0 {
+			app.today_frame = app.frame
+			if now, nok := local_datetime(app.tz, time.time_to_unix_nano(time.now())); nok {
+				app.today = now.date
+				// (an idle window draws no frame: woken just past midnight, its "Today" becomes "Yesterday")
+				ui.wake_within(&app.main.state, int(ms_to_midnight(now.time)) + MIDNIGHT_MARGIN_MS)
+			}
+		}
+		today = app.today
+	}
+	return date_format_text(dt, today, app.settings.date_format, allocator)
+}
+
+// How long past midnight the window wakes (the clock read then is surely on the new day).
+MIDNIGHT_MARGIN_MS :: 50
+
+// The milliseconds from a local time of day to the next local midnight (a day of 24 hours: a change of the clock
+// between them is not counted).
+ms_to_midnight :: proc(at: time.Plain_Time) -> i64 {
+	past := (i64(at.hour) * 3600 + i64(at.minute) * 60 + i64(at.second)) * 1000 + i64(at.nanosecond) / 1_000_000
+	return max(24 * 3600 * 1000 - past, 1)
+}
+
+// `dt` (a local time) in `format`; `today` is what Relative counts from.
+date_format_text :: proc(dt: time.Plain_Date_Time, today: time.Plain_Date, format: Date_Format, allocator: Allocator = context.temp_allocator) -> string {
+	ms, ok := wall_ms(dt)
+	if !ok { return "" }
+	switch format {
+	case .ISO:
+	case .Day_Month_Year:
+		return fmt.printf_alloc(allocator, "%s %s", fmt.value(timefmt.date(ms, 0, year = true)), fmt.value(timefmt.clock(ms, 0)))
+	case .Relative:
+		// (today's midnight: moment reads its day and its year alone)
+		now, now_ok := wall_ms(time.Plain_Date_Time{date = today})
+		return timefmt.moment(ms, now_ok ? now : 0, 0, weekdays = true, allocator = allocator)
+	}
+	return timefmt.iso_date(ms, 0, with_clock = true, allocator = allocator)
+}
+
+// A local time as milliseconds whose UTC fields read as its own, for timefmt with an offset of 0.
+@(private = "file")
+wall_ms :: proc(dt: time.Plain_Date_Time) -> (ms: f64, ok: bool) {
+	inst, iok := time.plain_date_time_to_instant_utc(dt)
+	if !iok { return 0, false }
+	return f64(i64(inst)) / 1e6, true
+}
+
+// What an entry is: the system's name of its type when it is known (type_names.fm), else its extension's.
+type_text :: proc(app: ^App, e: fs.Entry, allocator: Allocator = context.temp_allocator) -> string {
+	switch e.kind {
+	case .Directory:   return .Link in e.flags ? i18n.tr("Folder link") : i18n.tr("Folder")
+	case .Broken_Link: return i18n.tr("Broken link")
+	case .Other:       return i18n.tr("Special")
+	case .File:
+	}
+	ext := fs.extension(fs.base(e.name))   // (a search's rows are named by their path below the folder)
+	if ext == "" { return .Executable in e.flags ? i18n.tr("Program") : i18n.tr("File") }
+	if name := type_name(app, ext); name != "" { return strings.clone_or_empty(allocator, name) }
+	return fmt.printf_alloc(allocator, i18n.tr("%s File"), fmt.value(strings.to_upper_alloc(context.temp_allocator, ext)))
+}
+
+// "984", "7.3K", "12K", "1.2M": a count in a narrow column.
+count_text :: proc(n: i64, allocator: Allocator = context.temp_allocator) -> string {
+	switch {
+	case n < 1000:      return fmt.printf_alloc(allocator, "%d", fmt.value(n))
+	case n < 10_000:    return fmt.printf_alloc(allocator, "%sK", fmt.value(i18n.decimal(f64(n) / 1000, 1)))
+	case n < 1_000_000: return fmt.printf_alloc(allocator, "%dK", fmt.value(n / 1000))
+	}
+	return fmt.printf_alloc(allocator, "%sM", fmt.value(i18n.decimal(f64(n) / 1_000_000, 1)))
+}

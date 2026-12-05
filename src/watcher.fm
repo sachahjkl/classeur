@@ -1,0 +1,101 @@
+#module classeur
+
+// The folders of the tabs are watched (fsx.Watch, on a thread of its own): a change made by any program reads the folder
+// again, with the cursor and the selection kept. Each frame the interface gives the watcher the folders of its tabs
+// when they changed.
+
+#import "std:collections"
+#import "std:memory"
+#import "std:slice"
+#import "std:strings"
+thread :: #import "std:threads"
+fsx :: #import "trame:fsx"
+ui :: #import "trame:ui"
+
+Folder_Watch :: struct {
+	watch:  fsx.Watch,
+	thread: ^thread.Thread,
+	on:     bool,
+	given:  collections.Array(string),   // owned: what the watcher was given last (the interface's copy)
+	app:    ^App,
+}
+
+watcher_start :: proc(app: ^App) {
+	w := &app.watch
+	w.app = app
+	if !fsx.watch_open(&w.watch) { return }
+	w.on = true
+	w.thread = thread.create_and_start_with_data(w, watcher_work)
+}
+
+watcher_stop :: proc(app: ^App) {
+	w := &app.watch
+	if w.on {
+		fsx.watch_stop(&w.watch)
+		thread.join(w.thread)
+		thread.destroy(w.thread)
+		fsx.watch_close(&w.watch)
+	}
+	for p in collections.array_alloc_slice(&w.given) { memory.allocator_free_string(context.allocator, p) }
+	collections.array_alloc_destroy(&w.given)
+	w^ = {}
+}
+
+// The folders of every tab, given to the watcher when they are not what it has.
+watcher_update :: proc(app: ^App) {
+	w := &app.watch
+	if !w.on { return }
+	paths := collections.array_alloc_make(context.temp_allocator, string, 8)
+	for p in collections.array_alloc_slice(&app.panels) {
+		for t in collections.array_alloc_slice(&p.tabs) {
+			if !slice.contains(collections.array_alloc_slice(&paths), t.path) { collections.array_alloc_append(&paths, t.path) }
+		}
+	}
+	ps := collections.array_alloc_slice(&paths)
+	slice.sort(ps)
+	if slice.equal(ps, collections.array_alloc_slice(&w.given)) { return }
+	for p in collections.array_alloc_slice(&w.given) { memory.allocator_free_string(context.allocator, p) }
+	collections.array_alloc_clear(&w.given)
+	for p in ps { collections.array_alloc_append(&w.given, strings.clone_or_empty(context.allocator, p)) }
+	fsx.watch_set(&w.watch, ps)
+}
+
+@(private = "file")
+watcher_work :: proc(data: rawptr) {
+	w := (^Folder_Watch)(data)
+	for {
+		changed, closed := fsx.watch_wait(&w.watch)
+		if closed { return }
+		for p in changed {
+			c := memory.allocator_new(context.allocator, Changed)
+			c^ = {app = w.app, path = strings.clone_or_empty(context.allocator, p)}
+			if !ui.post(&w.app.main.state, folder_changed, c) { changed_free(c) }
+		}
+		memory.allocator_free_all(context.temp_allocator)
+	}
+}
+
+@(private = "file")
+Changed :: struct {
+	app:  ^App,
+	path: string,   // owned
+}
+
+@(private = "file")
+changed_free :: proc(c: ^Changed) {
+	memory.allocator_free_string(context.allocator, c.path)
+	memory.allocator_free(context.allocator, c)
+}
+
+// On the interface's thread: the tabs on that folder read it again (a tab reading it: once its read comes, load_done).
+@(private = "file")
+folder_changed :: proc(data: rawptr, word: u64) {
+	c := (^Changed)(data)
+	defer changed_free(c)
+	for p in collections.array_alloc_slice(&c.app.panels) {
+		for t in collections.array_alloc_slice(&p.tabs) {
+			if t.path != c.path { continue }
+			if t.loading { t.reload_due = true } else { tab_load(c.app, t) }
+		}
+	}
+}

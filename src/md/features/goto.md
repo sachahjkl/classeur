@@ -9,7 +9,7 @@ list that drops down under it, in the panel's toolbar. A click on the toolbar ne
 - **An absolute path** (`/`, `~`, a drive): the entries of the folder it names so far, found by the letters after its last
   separator. Folders and files. Tab completes the path to the row chosen.
 - **Anything else**: the recent folders, the bookmarks and the places whose path has the letters, then every file and
-  folder **below the current folder, at any depth**, ranked by `gt:filesearch` (fff-search): typo-tolerant fuzzy
+  folder **below the current folder, at any depth**, ranked by `trame:filesearch` (fff-search): typo-tolerant fuzzy
   matching and LMDB frecency.
   - A relative path that exists is placed first, even before the initial scan finishes.
   - Entries under a hidden folder (its name starts with a dot) are left out unless hidden files are shown or the text
@@ -18,9 +18,9 @@ list that drops down under it, in the panel's toolbar. A click on the toolbar ne
 Enter goes to the row chosen; a file's row opens its folder with the file at the cursor (`tab_go`). Opening a file also
 records it in the shared frecency store (`ui.palette_files_opened`).
 
-## Why `gt:filesearch`, and where the index lives
+## Why `trame:filesearch`, and where the index lives
 
-`deep_find.odin` keeps one `filesearch.Index` for the current root folder, shared by GoTo, the path field, and the
+`deep_find.fm` keeps one `filesearch.Index` for the current root folder, shared by GoTo, the path field, and the
 command palette's `/` files source (`ui.Palette_Files`). Opening, searching, frecency updates, and closing all run on
 background workers (`app.pool` / `ui.task`): the interface thread never touches disk or LMDB.
 

@@ -1,0 +1,170 @@
+#module fs
+
+// Paths as the system writes them: '/' on POSIX, '\' on Windows (a '/' typed by the person is turned into '\').
+// A root keeps its separator ("/", "C:\"); no other path ends with one.
+
+#import "base:target"
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:strings"
+platform :: #import "trame:platform"
+
+#if target.OS == .Windows {
+	SEPARATOR :: '\\'
+	SEPARATOR_STRING :: "\\"
+} else {
+	SEPARATOR :: '/'
+	SEPARATOR_STRING :: "/"
+}
+
+is_separator :: proc(c: u8) -> bool {
+	#if target.OS == .Windows { return c == '\\' || c == '/' } else { return c == '/' }
+}
+
+// The length of the root at the start of `path`: "/" (1), "C:\" (3), "\\server\share\" (to the share's end), 0: none.
+root_length :: proc(path: string) -> int {
+	#if target.OS == .Windows {
+		if len(path) >= 2 && path[1] == ':' {
+			return len(path) >= 3 && is_separator(path[2]) ? 3 : 2
+		}
+		if len(path) >= 2 && is_separator(path[0]) && is_separator(path[1]) {
+			// \\server\share\
+			n := 0
+			for i in 2 ..< len(path) {
+				if is_separator(path[i]) {
+					n += 1
+					if n == 2 { return i + 1 }
+				}
+			}
+			return len(path)
+		}
+		return 0
+	} else {
+		return len(path) > 0 && path[0] == '/' ? 1 : 0
+	}
+}
+
+is_root :: proc(path: string) -> bool { return len(path) > 0 && root_length(path) == len(path) }
+
+// The path with the system's separators, "~" expanded, no "." or ".." part, no doubled or trailing separator.
+clean :: proc(path: string, allocator: Allocator = context.allocator) -> string {
+	p := strings.trim_space(path)
+	if p == "~" || strings.has_prefix(p, "~/") || strings.has_prefix(p, "~\\") {
+		p = strings.concatenate(context.temp_allocator, []string{home(context.temp_allocator), p[1:]}) or_else p
+	}
+	#if target.OS == .Windows {
+		p, _ = strings.replace_all(context.temp_allocator, p, "/", "\\")
+		if len(p) == 2 && p[1] == ':' { p = strings.concatenate(context.temp_allocator, []string{p, "\\"}) or_else p }
+	}
+	root := root_length(p)
+	parts := collections.array_alloc_make(context.temp_allocator, string, 8)
+	rest := p[root:]
+	for part in strings.split_iterator(&rest, SEPARATOR_STRING) {
+		switch part {
+		case "", ".":
+		case "..":
+			if parts.count > 0 { _, _ = collections.array_alloc_pop(&parts) }
+		case:
+			collections.array_alloc_append(&parts, part)
+		}
+	}
+	b := strings.allocator_builder_make(allocator)
+	strings.allocator_builder_append_string(&b, p[:root])
+	for part, i in collections.array_alloc_slice(&parts) {
+		if i > 0 { strings.allocator_builder_append_byte(&b, SEPARATOR) }
+		strings.allocator_builder_append_string(&b, part)
+	}
+	return strings.allocator_builder_to_string(&b)
+}
+
+// (a name with '/' in it, "Documents/letter.odt", gets the system's separators)
+join :: proc(dir, name: string, allocator: Allocator = context.allocator) -> string {
+	n := name
+	#if target.OS == .Windows {
+		if strings.contains_rune(name, '/') { n, _ = strings.replace_all(context.temp_allocator, name, "/", "\\") }
+	}
+	if dir == "" { return strings.clone_or_empty(allocator, n) }
+	if is_separator(dir[len(dir) - 1]) { return strings.concatenate(allocator, []string{dir, n}) or_else "" }
+	return strings.concatenate(allocator, []string{dir, SEPARATOR_STRING, n}) or_else ""
+}
+
+// The folder that holds `path` (a slice of it), "" for a root.
+parent :: proc(path: string) -> string {
+	root := root_length(path)
+	if len(path) <= root { return "" }
+	i := len(path) - 1
+	for i >= root && !is_separator(path[i]) { i -= 1 }
+	if i < root { return path[:root] }
+	return path[:max(i, root)]
+}
+
+// The last part of `path` (a slice of it); a root is its own name.
+base :: proc(path: string) -> string {
+	root := root_length(path)
+	if len(path) <= root { return path }
+	i := len(path) - 1
+	for i >= root && !is_separator(path[i]) { i -= 1 }
+	return path[i + 1:]
+}
+
+// The extension of a name without its dot, "" when it has none (".bashrc" has none).
+extension :: proc(name: string) -> string {
+	i := strings.last_index_byte(name, '.')
+	if i <= 0 || i == len(name) - 1 { return "" }
+	return name[i + 1:]
+}
+
+// The parts of a path from its root: for "/home/me" the crumbs "/", "home", "me" with the paths "/", "/home", "/home/me"
+// (slices of `path`).
+Crumb :: struct {
+	name, path: string,
+}
+
+crumbs :: proc(path: string, allocator: Allocator = context.temp_allocator) -> []Crumb {
+	out := collections.array_alloc_make(allocator, Crumb, 8)
+	root := root_length(path)
+	if root > 0 { collections.array_alloc_append(&out, Crumb{name = path[:root], path = path[:root]}) }
+	start := root
+	for i in root ..= len(path) {
+		if i == len(path) || is_separator(path[i]) {
+			if i > start { collections.array_alloc_append(&out, Crumb{name = path[start:i], path = path[:i]}) }
+			start = i + 1
+		}
+	}
+	return collections.array_alloc_slice(&out)
+}
+
+// The person's home folder, as the toolkit's platform names it (Linux $HOME; Windows the profile's known folder), else the
+// system's root.
+home :: proc(allocator: Allocator = context.allocator) -> string {
+	if v := platform.known_folder_path(.Home, allocator); v != "" { return v }
+	#if target.OS == .Windows { return strings.clone_or_empty(allocator, "C:\\") } else { return strings.clone_or_empty(allocator, "/") }
+}
+
+// "name.ext" -> "name 2.ext"; "folder" -> "folder 2".
+numbered_name :: proc(name: string, n: int, allocator: Allocator = context.allocator) -> string {
+	ext := extension(name)
+	if ext == "" { return fmt.printf_alloc(allocator, "%s %d", fmt.value(name), fmt.value(n)) }
+	return fmt.printf_alloc(allocator, "%s %d.%s", fmt.value(name[:len(name) - len(ext) - 1]), fmt.value(n), fmt.value(ext))
+}
+
+// A name in `dir` that nothing has: `name`, else "name 2", "name 3"...
+free_name :: proc(dir, name: string, allocator: Allocator = context.allocator) -> string {
+	if !exists(join(dir, name, context.temp_allocator)) { return strings.clone_or_empty(allocator, name) }
+	for n := 2; ; n += 1 {
+		candidate := numbered_name(name, n, context.temp_allocator)
+		if !exists(join(dir, candidate, context.temp_allocator)) { return strings.clone_or_empty(allocator, candidate) }
+	}
+}
+
+// A name as the file system compares it: as it is on Linux, its case folded on Windows (names that differ by their case
+// alone are one).
+name_key :: proc(name: string, allocator: Allocator = context.allocator) -> string {
+	#if target.OS == .Windows { return strings.to_lower_alloc(allocator, name) }
+	return strings.clone_or_empty(allocator, name)
+}
+
+// Whether a text typed names a path (a root at its start, or the home folder's "~") rather than words.
+looks_like_path :: proc(text: string) -> bool {
+	return root_length(text) > 0 || strings.has_prefix(text, "~") || (len(text) > 0 && is_separator(text[0]))
+}

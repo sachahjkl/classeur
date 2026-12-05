@@ -1,0 +1,213 @@
+#module classeur
+
+// A large folder: read and sorted on a worker, the rows and their counts ready when it comes; a frame that changes
+// nothing does no pass over the rows; a filter typed, a type left out, a paste of many names selected.
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:hash"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+time :: #import "std:temporal"
+testkit :: #import "trame:testkit"
+unwatched :: #import "trame:testkit/unwatched"
+session :: #import "trame:testkit/session"
+fs :: #import "fs"
+
+@(private = "file") LARGE_FOLDER :: 20_000
+@(private = "file") LARGE_EVERY_MD :: 4        // one name in 4 is a .md
+@(private = "file") LARGE_EVERY_BYTE :: 1000   // one file in 1000 holds a byte
+@(private = "file") LARGE_FILTER :: "n1999"
+
+// The name of the large folder's file `i`.
+@(private = "file")
+large_name :: proc(i: int) -> string {
+	return fmt.printf_alloc(context.temp_allocator, "n%d.%s", fmt.value(i), fmt.value(i % LARGE_EVERY_MD == 0 ? "md" : "txt"))
+}
+
+@(private = "file")
+perf_names_str :: proc(names: []string) -> string {
+	b := strings.allocator_builder_make(context.temp_allocator)
+	strings.allocator_builder_append_byte(&b, '[')
+	for n, i in names {
+		if i > 0 { strings.allocator_builder_append_string(&b, ", ") }
+		strings.allocator_builder_append_byte(&b, '"')
+		strings.allocator_builder_append_string(&b, n)
+		strings.allocator_builder_append_byte(&b, '"')
+	}
+	strings.allocator_builder_append_byte(&b, ']')
+	return strings.allocator_builder_to_string(&b)
+}
+
+@(private = "file")
+make_large :: proc(t: ^testing.T) -> string {
+	dir := fs.clean(testkit.temp_folder(t, "classeur"), context.temp_allocator)
+	one := []u8{'x'}
+	for i in 0 ..< LARGE_FOLDER {
+		_ = os.write_entire_file(fs.join(dir, large_name(i), context.temp_allocator), i % LARGE_EVERY_BYTE == 0 ? one : nil)
+	}
+	return dir
+}
+
+@(test)
+test_large_folder :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_large(t)
+		s, app := start(t, {dir})
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		tab := current_tab(app)
+		f := &tab.folder
+
+		// every file, in the natural order of their names, with what the frames read counted already
+		testing.expect_value(t, f.listing.entries.count, LARGE_FOLDER)
+		testing.expect_value(t, f.shown.count, LARGE_FOLDER)
+		entries := fs.entries_slice(&f.listing)
+		shown := collections.array_alloc_slice(&f.shown)
+		for k in 1 ..< len(shown) {
+			if fs.entry_less(entries[shown[k]], entries[shown[k - 1]], f.sort) {
+				testing.expectf(t, false, "row %d out of order", fmt.value(k))
+				break
+			}
+		}
+		testing.expect_value(t, entries[shown[0]].name, "n0.md")
+		testing.expect_value(t, entries[shown[LARGE_FOLDER - 1]].name, large_name(LARGE_FOLDER - 1))
+		testing.expect_value(t, f.files, LARGE_FOLDER)
+		testing.expect_value(t, f.files_shown, LARGE_FOLDER)
+		testing.expect_value(t, f.folders + f.folders_shown, 0)
+		for row in ([]int{0, 1, LARGE_FOLDER / 2, LARGE_FOLDER - 1}) {
+			i := shown[row]
+			testing.expect_value(t, f.ids.data[row], hash.fnv64a(transmute([]u8)entries[i].name))
+			testing.expect_value(t, int(f.row_of.data[i]), row)
+		}
+
+		// a frame that changes nothing: the list's offsets are not made again (no pass over the rows)
+		session.frames(s, 3)
+		made := tab.vl.offsets_made
+		session.frames(s, 5)
+		testing.expect_value(t, tab.vl.offsets_made, made)
+
+		// the selection's size, counted as it changes: every row, the bytes of the files that hold one
+		folder_select_all(f)
+		bytes, n := folder_selection_size(f)
+		testing.expect_value(t, n, LARGE_FOLDER)
+		testing.expect_value(t, bytes, i64(LARGE_FOLDER / LARGE_EVERY_BYTE))
+		folder_pick(f, 0)
+		bytes, n = folder_selection_size(f)
+		testing.expect_value(t, n, 1)
+		testing.expect_value(t, bytes, i64(1))   // ("n0.md" holds a byte)
+
+		// typed in the filter: the rows that hold its letters in their order, the best matched first
+		session.key(s, .F, {.Ctrl})
+		session.type_text(s, LARGE_FILTER)
+		want := 0
+		for e in fs.entries_slice(&f.listing) { if fuzzy_holds(e.name, LARGE_FILTER) { want += 1 } }
+		testing.expect_value(t, f.shown.count, want)
+		testing.expect_value(t, f.files_shown, want)
+		testing.expect_value(t, f.listing.entries.data[f.shown.data[0]].name, "n1999.txt")
+		for i in collections.array_alloc_slice(&f.shown) {
+			if !fuzzy_holds(f.listing.entries.data[i].name, LARGE_FILTER) {
+				testing.expectf(t, false, "%s kept", fmt.value(f.listing.entries.data[i].name))
+				break
+			}
+		}
+		session.key(s, .Escape)
+		session.frames(s, 2)
+		testing.expect_value(t, f.shown.count, LARGE_FOLDER)
+
+		// a type left out (by the types kept with the listing), then back
+		folder_toggle_type(f, "md")
+		testing.expect_value(t, f.shown.count, LARGE_FOLDER - LARGE_FOLDER / LARGE_EVERY_MD)
+		testing.expect_value(t, f.files, LARGE_FOLDER)
+		folder_toggle_type(f, "md")
+		testing.expect_value(t, f.shown.count, LARGE_FOLDER)
+
+		// a paste of many names: they are selected when the folder is read again, the cursor on the first
+		// (owned: the tab deletes them)
+		if tab.select_names.allocator.procedure == nil { tab.select_names.allocator = os.heap_allocator() }
+		for i := LARGE_FOLDER - 1; i >= 0; i -= 2 { collections.array_alloc_append(&tab.select_names, strings.clone_or_empty(context.allocator, large_name(i))) }
+		collections.array_alloc_append(&tab.select_names, strings.clone_or_empty(context.allocator, "gone.txt"))
+		tab_load(app, tab)
+		wait_read(s)
+		testing.expect_value(t, f.selected.count, LARGE_FOLDER / 2)
+		testing.expect_value(t, tab.select_names.count, 0)
+		e := folder_cursor_entry(f)
+		testing.expect(t, e != nil && e.name == large_name(LARGE_FOLDER - 1), "the cursor on the first name pasted")
+		testing.expect(t, folder_row_selected(f, f.sel), "it is selected")
+		testing.expect(t, !folder_row_selected(f, 0), "n0.md was not pasted")
+	})
+}
+
+// A listing prepared with the settings the tab had when it asked, while the person sorted and filtered again: what
+// it shows is made with the new ones (sorted, hidden files shown, a type left out); the names selected and the cursor stay on their entries.
+@(test)
+test_folder_take_settings_changed :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		f: Folder
+		defer folder_destroy(&f)
+		listing :: proc(sizes: []i64) -> (l: fs.Listing) {
+			l.path = fs.keep_name(&l, "/x")
+			l.entries = collections.array_alloc_make(context.allocator, fs.Entry, len(sizes))
+			for size, i in sizes {
+				collections.array_alloc_append(&l.entries, fs.Entry{name = fs.keep_name(&l, fmt.printf_alloc(context.temp_allocator, "%c.txt", fmt.value('a' + rune(i)))), kind = .File, size = size})
+			}
+			return
+		}
+		first := listing({1, 2, 3, 4})
+		folder_set_listing(&f, &first)
+		folder_cursor_to_name(&f, "c.txt")
+		folder_pick(&f, f.sel, {.Ctrl})
+		folder_pick(&f, 1, {.Ctrl})   // (b.txt)
+		testing.expect_value(t, f.selected.count, 2)
+
+		p: Folder
+		folder_view_copy(&p, &f)
+		folder_sort_by(&f, .Size)   // (the largest first)
+		folder_set_show_hidden(&f, true)
+		folder_toggle_type(&f, "md")   // (nothing of the kind: every row stays)
+		again := listing({1, 2, 3, 4, 5})
+		folder_prepare(&p, &again)
+		folder_take(&f, &p)
+		names := collections.array_alloc_make(context.temp_allocator, string, f.shown.count)
+		for i in collections.array_alloc_slice(&f.shown) { collections.array_alloc_append(&names, f.listing.entries.data[i].name) }
+		testing.expect_value(t, perf_names_str(collections.array_alloc_slice(&names)), `["e.txt", "d.txt", "c.txt", "b.txt", "a.txt"]`)
+		testing.expect_value(t, f.selected.count, 2)
+		testing.expect(t, folder_entry_selected(&f, folder_find_name(&f, "b.txt")) && folder_entry_selected(&f, folder_find_name(&f, "c.txt")), "the names selected")
+		testing.expect_value(t, folder_cursor_entry(&f).name, "b.txt")   // (the last picked)
+		bytes, _ := folder_selection_size(&f)
+		testing.expect_value(t, bytes, i64(5))
+		testing.expect_value(t, f.files, 5)
+	})
+}
+
+// The date filter by the days kept with the listing: today's entry left out, the others kept.
+@(test)
+test_folder_date_filter_days :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		f: Folder
+		defer folder_destroy(&f)
+		now := time.time_to_unix_nano(time.now())
+		DAY :: i64(24 * time.Hour)
+		l: fs.Listing
+		l.path = fs.keep_name(&l, "/x")
+		l.entries = collections.array_alloc_make(context.allocator, fs.Entry, 3)
+		collections.array_alloc_append(&l.entries, fs.Entry{name = fs.keep_name(&l, "today.txt"), kind = .File, mtime = now})
+		collections.array_alloc_append(&l.entries, fs.Entry{name = fs.keep_name(&l, "older.txt"), kind = .File, mtime = now - 400 * DAY})
+		collections.array_alloc_append(&l.entries, fs.Entry{name = fs.keep_name(&l, "none.txt"), kind = .File})
+		folder_set_listing(&f, &l)
+		testing.expect_value(t, f.days.count, 3)
+		today, _ := group_rank(&f, f.listing.entries.data[folder_find_name(&f, "today.txt")], .Date, now)
+		folder_toggle_rank(&f, .Date, today, now, nil)
+		names := collections.array_alloc_make(context.temp_allocator, string, f.shown.count)
+		for i in collections.array_alloc_slice(&f.shown) { collections.array_alloc_append(&names, f.listing.entries.data[i].name) }
+		testing.expect_value(t, perf_names_str(collections.array_alloc_slice(&names)), `["none.txt", "older.txt"]`)
+	})
+}

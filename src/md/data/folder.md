@@ -1,6 +1,6 @@
 # A folder as a panel shows it
 
-`Folder` (`src/folder.odin`) holds a listing, its order, the rows shown (filter, hidden files) and the selection with
+`Folder` (`src/folder.fm`) holds a listing, its order, the rows shown (filter, hidden files) and the selection with
 its cursor. It has no interface.
 
 ## Decisions
@@ -17,7 +17,7 @@ its cursor. It has no interface.
   (`item_selection_keep` in `folder_refilter`): what is selected is what the person sees.
 - **The bytes of the selection follow its version.** `folder_selection_size` counts them again once after a change (a
   pass over the rows, in the frame after the gesture). The rectangle tells each row it changes (`Item_Band.changed`,
-  `src/band.odin`): the bytes follow each row, so a rectangle drawn over 100 000 rows costs the rows it touches at each
+  `src/band.fm`): the bytes follow each row, so a rectangle drawn over 100 000 rows costs the rows it touches at each
   frame, not a count.
 - **A folded group's title row cannot be selected** (`selectable`, made with the rows, given in `folder_rows`). Its
   files are hidden; selecting its first file would let an action act on a file the person does not see.

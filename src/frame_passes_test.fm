@@ -1,0 +1,133 @@
+#module classeur
+
+// A frame does no work in proportion to the number of entries: in a folder of a few thousand, the frames with nothing
+// changed make the inspector's summary, the types' counts and the grid's row ids again none of the times; a change makes
+// them once.
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+unwatched :: #import "trame:testkit/unwatched"
+session :: #import "trame:testkit/session"
+ui :: #import "trame:ui"
+
+@(private = "file")
+PASSES_ENTRIES :: 3000
+
+// A folder of PASSES_ENTRIES files, of two types.
+@(private = "file")
+passes_folder :: proc(t: ^testing.T) -> string {
+	names := memory.allocator_make_slice(context.temp_allocator, string, PASSES_ENTRIES)
+	for &n, i in names { n = fmt.printf_alloc(context.temp_allocator, "file %04d.%s", fmt.value(i), fmt.value(i % 3 == 0 ? "md" : "txt")) }
+	return make_fixture(t, names)
+}
+
+@(test)
+test_frame_passes_summary :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		s, app := start(t, []string{passes_folder(t)})
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		tab := current_tab(app)
+		f := &tab.folder
+		testing.expect_value(t, f.shown.count, PASSES_ENTRIES)
+		point_at(t, tab, "file 0000.md")
+		session.key(s, .Space)
+		testing.expect(t, inspector_shown(app), "the inspector")
+		folder_select_all(f)
+		session.wait_idle(s)
+		testing.expect(t, session.find_text(s, fmt.printf_alloc(context.temp_allocator, "%d items", fmt.value(PASSES_ENTRIES))) != nil, "the summary")
+		made := app.inspector.summary.made
+		session.frames(s, 5)
+		testing.expect_value(t, app.inspector.summary.made, made)
+		// a row left out of the selection: made once again
+		folder_set_row(f, 0, false)
+		session.frames(s, 1)
+		testing.expect_value(t, app.inspector.summary.made, made + 1)
+		testing.expect(t, session.find_text(s, fmt.printf_alloc(context.temp_allocator, "%d items", fmt.value(PASSES_ENTRIES - 1))) != nil, "the summary made again")
+		session.frames(s, 5)
+		testing.expect_value(t, app.inspector.summary.made, made + 1)
+	})
+}
+
+@(test)
+test_frame_passes_types :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		s, app := start(t, []string{passes_folder(t)})
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		tab := current_tab(app)
+		f := &tab.folder
+		types_menu_open(app, tab)
+		session.wait_idle(s)
+		testing.expect(t, ui.menu_is_open(TYPES_MENU), "the types' popup")
+		types := collections.array_alloc_slice(&f.types)
+		testing.expect(t, len(types) == 2 && types[0].ext == "txt" && types[0].count == 2000, "the types counted")
+		made := f.types_made
+		session.frames(s, 5)
+		testing.expect_value(t, f.types_made, made)
+		// a type left out: the rows change, counted once again
+		folder_toggle_type(f, "md")
+		session.frames(s, 1)
+		testing.expect_value(t, f.types_made, made + 1)
+		session.frames(s, 5)
+		testing.expect_value(t, f.types_made, made + 1)
+	})
+}
+
+// The inspector on a large folder: its first rows built, the others counted (a frame built them all).
+@(test)
+test_frame_passes_inspector_folder :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		names := collections.array_alloc_make(context.temp_allocator, string)
+		collections.array_alloc_append(&names, "big/")
+		for i in 0 ..< INSPECTOR_SUMMARY_ROWS + 100 { collections.array_alloc_append(&names, fmt.printf_alloc(context.temp_allocator, "big/file %03d.txt", fmt.value(i))) }
+		s, app := start(t, []string{make_fixture(t, collections.array_alloc_slice(&names))})
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		tab := current_tab(app)
+		point_at(t, tab, "big")
+		session.key(s, .Space)
+		session.wait_until(s, proc(s: ^session.Session) -> bool { return (^App)(s.user).inspector.ready }, "the inspector")
+		session.frames(s, 2)
+		testing.expect_value(t, app.inspector.kind, Inspect_Kind.Folder)
+		testing.expect(t, session.find(s, fmt.printf_alloc(context.temp_allocator, "insp_e%d", fmt.value(INSPECTOR_SUMMARY_ROWS - 1))) != nil, "its first rows")
+		testing.expect(t, session.find(s, fmt.printf_alloc(context.temp_allocator, "insp_e%d", fmt.value(INSPECTOR_SUMMARY_ROWS))) == nil, "no more rows")
+		testing.expect(t, session.find_text(s, "and 100 more") != nil, "the others counted")
+	})
+}
+
+@(test)
+test_frame_passes_grid :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		s, app := start(t, []string{passes_folder(t)}, size = [2]int{1100, 700})
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		tab := current_tab(app)
+		f := &tab.folder
+		tab_set_zoom(app, tab, ZOOM_GRID)
+		// (the cards grow to their size: the cards per row settle with them)
+		session.wait_idle(s)
+		testing.expect_value(t, tab_mode(tab), View_Mode.Grid)
+		cols := max(tab.grid_cols, 1)
+		testing.expect_value(t, tab.grid_ids.count, (PASSES_ENTRIES + cols - 1) / cols)
+		made := tab.grid_ids_made
+		session.frames(s, 5)
+		testing.expect_value(t, tab.grid_ids_made, made)
+		// a filter: the rows change, the ids made once again (the field's text goes to the folder in a build: the
+		// grid's may come before it, then in the next one)
+		ui.line_edit_set(&tab.filter, "0001")
+		session.frames(s, 2)
+		testing.expect(t, f.filter == "0001" && f.shown.count < PASSES_ENTRIES, "filtered")
+		testing.expect_value(t, tab.grid_ids_made, made + 1)
+		testing.expect_value(t, tab.grid_ids.count, (f.shown.count + cols - 1) / cols)
+		session.frames(s, 5)
+		testing.expect_value(t, tab.grid_ids_made, made + 1)
+	})
+}

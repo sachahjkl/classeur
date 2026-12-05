@@ -9,11 +9,10 @@
 
   inputs = {
     # The toolkit, at the submodule's commit: a flake fetched from GitHub is a tarball without submodules
-    # (gui_toolkit docs/toolbox.md, "The flake's toolkit"). Also supplies prebuilt odin and gt-native from the cache.
+    # (gui_toolkit docs/toolbox.md, "The flake's toolkit"). Also supplies prebuilt formula and trame-native from the cache.
     gui_toolkit = {
-      url = "github:sachahjkl/gui_toolkit/a35b7fe0a0df9eba2489127500ade45b36335122";
+      url = "github:sachahjkl/trame/77ac7805d4126a07fba56c55dc8bcf42f671433c";
       inputs.nixpkgs.follows = "nixpkgs";
-      inputs.git-hooks.follows = "git-hooks";
     };
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.2605";
     git-hooks = {
@@ -31,8 +30,8 @@
     system = "x86_64-linux";
     pkgs = nixpkgs.legacyPackages.${system};
     inherit (pkgs) lib;
-    inherit (gui_toolkit.packages.${system}) odin;
-    gtNative = gui_toolkit.packages.${system}.native;
+    inherit (gui_toolkit.packages.${system}) formula;
+    trameNative = gui_toolkit.packages.${system}.native;
 
     runtime = with pkgs; [
       vulkan-loader
@@ -45,16 +44,17 @@
       fontconfig
       freetype
       dbus
-      librsvg # the SVG icons of the icon theme (gui_toolkit's desktop.file_icon)
+      curl # (trame:http opens libcurl at run time)
+      librsvg # the SVG icons of the icon theme (trame:desktop's file_icon)
       cairo
       glib
     ];
 
-    # APP_VERSION of src/main.odin
+    # APP_VERSION of src/main.fm
     version = let
-      line = lib.findFirst (lib.hasPrefix "APP_VERSION ::") "" (lib.splitString "\n" (builtins.readFile ./src/main.odin));
+      line = lib.findFirst (lib.hasPrefix "APP_VERSION ::") "" (lib.splitString "\n" (builtins.readFile ./src/main.fm));
     in
-      builtins.head (builtins.match ''APP_VERSION :: "([^"]+)".*'' line);
+      builtins.head (builtins.match ''APP_VERSION +:: "([^"]+)".*'' line);
 
     # classeur, built from this tree as the release is: classeurtool build release.
     classeur = pkgs.stdenv.mkDerivation {
@@ -62,37 +62,32 @@
       inherit version;
       src = lib.fileset.toSource {
         root = ./.;
-        fileset = lib.fileset.unions [
-          ./src
-          ./tools/classeurtool
-          ./assets
-          ./i18n
-          ./docs/configuration.md
-          ./odin.version
-          ./LICENSE
-          ./README.md
-          ./CHANGELOG.md
-        ];
+        fileset = lib.fileset.difference ./. (lib.fileset.unions [(lib.fileset.maybeMissing ./build) (lib.fileset.maybeMissing ./ext/gui_toolkit)]);
       };
-      # (the toolkit from its input; tk build_native reuses GT_NATIVE_PREBUILT without invoking Cargo)
+      # (the toolkit from its input; trame build_native reuses TRAME_NATIVE_PREBUILT without invoking Cargo)
       postUnpack = ''
         mkdir -p $sourceRoot/ext
         cp -r ${gui_toolkit} $sourceRoot/ext/gui_toolkit
         chmod -R u+w $sourceRoot/ext/gui_toolkit
       '';
 
-      GT_NATIVE_PREBUILT = gtNative;
-      nativeBuildInputs = [odin pkgs.clang pkgs.lld pkgs.autoPatchelfHook pkgs.copyDesktopItems];
+      TRAME_NATIVE_PREBUILT = trameNative;
+      nativeBuildInputs = [formula pkgs.clang pkgs.lld pkgs.autoPatchelfHook pkgs.copyDesktopItems];
       buildInputs = [pkgs.fontconfig pkgs.freetype pkgs.stdenv.cc.cc.lib];
       # what it opens with dlopen goes in its RUNPATH; the Vulkan driver is the system's (/run/opengl-driver)
       runtimeDependencies = runtime;
-      # Odin links a foreign library as -l:<absolute path> with -L/, which the purity check of the linker wrapper drops
       NIX_ENFORCE_PURITY = 0;
 
       buildPhase = ''
         runHook preBuild
         mkdir -p build
-        odin run tools/classeurtool -collection:gt=ext/gui_toolkit/src -out:build/classeurtool -- build release
+        formula build --emit-obj \
+          --collection trame=ext/gui_toolkit/src \
+          --collection vendor=ext/gui_toolkit/vendor \
+          tools/classeurtool -o build/classeurtool.o
+        cc -no-pie build/classeurtool.o -lm -ldl -lpthread -o build/classeurtool
+        rm -f build/classeurtool.o
+        ./build/classeurtool build release
         runHook postBuild
       '';
 
@@ -143,8 +138,8 @@
     };
   in {
     packages.${system} = {
-      inherit classeur odin;
-      gt-native = gtNative;
+      inherit classeur formula;
+      trame-native = trameNative;
       default = classeur;
     };
     apps.${system}.default = {
@@ -158,15 +153,16 @@
     formatter.${system} = pkgs.alejandra;
 
     devShells.${system}.default = pkgs.mkShell {
-      # (sway: classeurtool shots)
-      packages = [odin pkgs.sway] ++ preCommitCheck.enabledPackages;
+      # (sway: classeurtool shots; libwebp: site build)
+      packages = [formula] ++ (with pkgs; [clang lld libwebp sway]) ++ preCommitCheck.enabledPackages;
       buildInputs = [pkgs.fontconfig];
       shellHook =
         preCommitCheck.shellHook
         + ''
+          export TRAME_NATIVE_PREBUILT=${trameNative}
           export LD_LIBRARY_PATH=${lib.makeLibraryPath runtime}
           export XDG_DATA_DIRS="${pkgs.mesa}/share''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
-          export GT_NATIVE_PREBUILT=${gtNative}
+          export TRAME_TEST_LAVAPIPE=${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json
         '';
     };
   };

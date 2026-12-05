@@ -9,12 +9,12 @@ alternatives, the subtle points. The map of the code (packages, files, threads, 
 
 ## Overview
 
-- One process per person (`gt:instance`), holding one or more windows on a shared `host.Shared` (`App_Hub`: one graphics
+- One process per person (`trame:instance`), holding one or more windows on a shared `host.Shared` (`App_Hub`: one graphics
   device, one font atlas, one theme; see [features/windows.md](features/windows.md)). The interface is built again at
   every frame from each window's data; the data changes only on the interface's thread.
-- `src/fs` is the file system with one interface on every system. The interface (`src/*.odin`) never says which system
-  it runs on: `classeurtool check` refuses `ODIN_OS` outside `src/fs` and `src/system_<os>.odin`.
-- Workers (`gt:tasks` pools in `App`) do every read and write; a task gets a copy of what it needs and posts its result
+- `src/fs` is the file system with one interface on every system. The interface (`src/*.fm`) never says which system
+  it runs on: `classeurtool check` refuses `target.OS` outside `src/fs` and `src/system_<os>.fm`.
+- Workers (`trame:tasks` pools in `App`) do every read and write; a task gets a copy of what it needs and posts its result
   with `ui.post`. Separate pools keep slow work from blocking quick work:
   - `app.pool`: folder reads, places, shares, launches. It grows while a read of a share hangs.
   - `app.edit_pool`: one thread, the interface's own changes to files, in the order asked.
@@ -46,10 +46,10 @@ alternatives, the subtle points. The map of the code (packages, files, threads, 
 - The Recycle Bin of Windows is no folder: `fs.list` reads every drive's `$I` records into a listing whose entries
   carry their real paths (`Listing.trashed`).
 - A rename never replaces (`fs.rename`).
-- The dates' words, units and order are the toolkit's (`gt:timefmt`), but classeur converts each date to the local time
+- The dates' words, units and order are the toolkit's (`trame:timefmt`), but classeur converts each date to the local time
   itself, with the time zone's region (`app.tz`): timefmt takes one offset, today's, and a file's date from the other
   side of a change of the clock (summer time) would read an hour off. timefmt then writes that wall clock with an
-  offset of 0 (`format.odin`).
+  offset of 0 (`format.fm`).
 - The person reads the name `APP_TITLE` ("Classeur"); `APP_NAME` ("classeur") stays the technical one. The settings,
   the state and the caches are in the vendor's folder (`APP_FOLDER`, `FromentSoftware/Classeur`). `app_run` moves the
   folders of the old name there once (`platform.user_dirs_move`). The single instance's name keeps `APP_NAME`: an old and
@@ -75,6 +75,6 @@ alternatives, the subtle points. The map of the code (packages, files, threads, 
 - [features/debug-panels.md](features/debug-panels.md): the debug window's panels, one per part of the program that
   keeps state; acts that call the program's own procedures; a simulated failure sets the real failure's state
 - [features/context-menu.md](features/context-menu.md): asynchronous system shell context-menu integration via
-  `gt:desktop`'s `Context_Menu` (Windows shell extensions, Linux KIO/Nemo/Thunar actions) without delaying menu open
+  `trame:desktop`'s `Context_Menu` (Windows shell extensions, Linux KIO/Nemo/Thunar actions) without delaying menu open
 - [data/folder.md](data/folder.md): a folder as a panel shows it: the selection as flags, the worker that prepares the
   order, the serial of a read, edits in order

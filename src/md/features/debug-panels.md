@@ -2,7 +2,7 @@
 
 classeur shares its own state and acts with the toolkit's debug window (gui_toolkit's `docs/debug.md`): Ctrl+Alt+Shift+D
 in a debug build, and the tools through the devtools (`tk cdp debug`, `debug-set`, `debug-press`). The code is
-`src/debug_panels.odin`.
+`src/debug_panels.fm`.
 
 ## Purpose
 
@@ -14,7 +14,7 @@ test drives the same acts.
 ## Decisions
 
 - **Ctrl+Alt+Shift+D is the toolkit's**: it opens the debug window in every build (since gui_toolkit v0.368.0,
-  `TOOLKIT_DEBUG_WINDOW` is on in releases too, while `TOOLKIT_DEVTOOLS` stays off). Compact rows stays on
+  `TOOLKIT_DEBUG_WINDOW` is on in releases too, while `TRAME_DEVTOOLS` stays off). Compact rows stays on
   Ctrl+Alt+Shift+R (rows) so both shortcuts remain distinct.
 
 - **One panel per part that keeps state**: Tabs (the folder read, the view), Selection (with the rectangle), Thumbnails,
@@ -28,7 +28,7 @@ test drives the same acts.
 - **Live values where a person tunes something**: the tick's time (`app.check_ms`, from `CHECK_ANIM_MS`), the
   system's thumbnails, a tab's zoom, flat, tree and grouping. A grouping chosen reads the folder again, as the menu does.
 - **Always available in the debug window**: since gui_toolkit v0.368.0, `TOOLKIT_DEBUG_WINDOW` is on by default in
-  releases too (Ctrl+Alt+Shift+D opens the window with View and classeur's panels), while `TOOLKIT_DEVTOOLS` (CDP)
+  releases too (Ctrl+Alt+Shift+D opens the window with View and classeur's panels), while `TRAME_DEVTOOLS` (CDP)
   stays off in releases.
 
 ## Subtle points

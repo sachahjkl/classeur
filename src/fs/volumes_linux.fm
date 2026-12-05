@@ -1,0 +1,63 @@
+#+build linux
+#module fs
+
+// The volumes a person opens: the root and what is mounted under /media, /run/media and /mnt (removable drives,
+// shares). The bind mounts of a system (NixOS's impermanence, containers) are left out.
+
+#import "std:collections"
+#import "std:strings"
+fsx :: #import "trame:fsx"
+i18n :: #import "trame:i18n"
+
+volumes :: proc(allocator: Allocator = context.allocator) -> []Volume {
+	out := collections.array_alloc_make(allocator, Volume, 4)
+	collections.array_alloc_append(&out, Volume{path = strings.clone_or_empty(allocator, "/"), label = strings.clone_or_empty(allocator, i18n.tr("File system"))})
+	data, ok := fsx.read_all("/proc/self/mountinfo", context.temp_allocator)
+	if !ok { return collections.array_alloc_slice(&out) }
+	text := string(data)
+	for line in strings.split_lines_iterator(&text) {
+		// id parent major:minor root mount-point options ... - type source super-options
+		rest := line
+		field_idx := 0
+		mount_point := ""
+		for field in strings.fields_iterator(&rest) {
+			if field_idx == 4 { mount_point = field; break }
+			field_idx += 1
+		}
+		if mount_point == "" { continue }
+		at := unescape_octal(mount_point, context.temp_allocator)
+		if !is_person_mount(at) { continue }
+		collections.array_alloc_append(&out, Volume{path = strings.clone_or_empty(allocator, at), label = strings.clone_or_empty(allocator, base(at)), removable = true})
+	}
+	return collections.array_alloc_slice(&out)
+}
+
+@(private = "file")
+is_person_mount :: proc(at: string) -> bool {
+	for prefix in ([]string{"/media/", "/run/media/", "/mnt/"}) {
+		if !strings.has_prefix(at, prefix) { continue }
+		rest := at[len(prefix):]
+		// /run/media/<user>/<volume>, /media/<user>/<volume> or /media/<volume>, /mnt/<volume>
+		depth := strings.count(rest, "/")
+		return prefix == "/mnt/" ? depth == 0 : depth <= 1
+	}
+	return false
+}
+
+// mountinfo writes a space as \040, a tab as \011, a backslash as \134.
+// (locations_linux.fm reads mountinfo too)
+unescape_octal :: proc(s: string, allocator: Allocator = context.allocator) -> string {
+	if strings.index_byte(s, '\\') < 0 { return s }
+	b := strings.allocator_builder_make(allocator)
+	for i := 0; i < len(s); i += 1 {
+		if s[i] == '\\' && i + 3 < len(s) && is_octal(s[i + 1]) && is_octal(s[i + 2]) && is_octal(s[i + 3]) {
+			strings.allocator_builder_append_byte(&b, (s[i + 1] - '0') << 6 | (s[i + 2] - '0') << 3 | (s[i + 3] - '0'))
+			i += 3
+			continue
+		}
+		strings.allocator_builder_append_byte(&b, s[i])
+	}
+	return strings.allocator_builder_to_string(&b)
+}
+
+is_octal :: proc(c: u8) -> bool { return c >= '0' && c <= '7' }

@@ -1,12 +1,13 @@
 name: Release
 
 # A version tag vX.Y.Z (classeurtool ship makes it) runs Linux verification (Nix / Mesa 26), Linux glibc-2.36 release
-# packaging (Debian bookworm), and Windows check + packaging in parallel using prebuilt gui_toolkit gt-native release
-# archives, then publishes both platforms' archives, SHA-256 sums, standalone binaries, and signed update manifests in
-# one GitHub release.
+# packaging (Debian bookworm), and Windows check + packaging in parallel using prebuilt trame native release archives,
+# then publishes both platforms' archives, SHA-256 sums, standalone binaries, and signed update manifests in one GitHub
+# release.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -16,60 +17,76 @@ jobs:
   check-linux:
     name: Check Linux x64
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-      - uses: DeterminateSystems/nix-installer-action@v16
-      - uses: Mic92/niks3-action@v1
-        with:
-          server-url: https://cache.froment.software
+
+      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@v6.2.0
+
+      - name: lavapipe
+        run: |
+          mesa="$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#mesa | head -1)"
+          echo "VK_DRIVER_FILES=$(find "$mesa" -name 'lvp_icd*.json' | head -1)" >> "$GITHUB_ENV"
+
       - name: classeurtool check
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          nix develop --command bash -c '
+          nix develop --command sh -c '
             set -e
             mkdir -p build
-            odin build tools/classeurtool -collection:gt=ext/gui_toolkit/src -out:build/classeurtool -vet
-            build/classeurtool check
+            formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/classeurtool -o build/classeurtool.o
+            cc -no-pie build/classeurtool.o -lm -ldl -lpthread -o build/classeurtool
+            rm -f build/classeurtool.o
+            ./build/classeurtool check
           '
 
   release-linux:
     name: Package Linux x64 (glibc 2.36)
     runs-on: ubuntu-24.04
     container: debian:bookworm
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       # Debian 12 (bookworm): glibc 2.36 is the oldest a shipped Linux binary then requires.
       - name: Debian's packages
-        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates curl jq xz-utils zstd unzip clang lld libfontconfig-dev >/dev/null
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends git ca-certificates curl jq gh binutils xz-utils zstd unzip >/dev/null
+          git config --global --add safe.directory '*'
 
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-      - name: The checkout trusted
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - uses: ./.github/actions/setup-odin-linux
 
-      # tk build_native auto-fetches prebuilt gt-native-linux-x64.tar.gz (glibc 2.36, fat LTO) from gui_toolkit releases.
+      - uses: ./.github/actions/setup-formula-linux
+
+      # trame build_native auto-fetches prebuilt trame-native-linux-x64.tar.gz (glibc 2.36, fat LTO) from Trame releases.
       - name: Build and package
         env:
           GH_TOKEN: ${{ github.token }}
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           mkdir -p build
-          odin build tools/classeurtool -collection:gt=ext/gui_toolkit/src -out:build/classeurtool -vet
-          build/classeurtool build release
-          build/classeurtool package ${{ github.ref_name }}
-          build/classeurtool notes ${{ github.ref_name }} > build/notes.md
+          formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/classeurtool -o build/classeurtool.o
+          cc -no-pie build/classeurtool.o -lm -ldl -lpthread -o build/classeurtool
+          rm -f build/classeurtool.o
+          ./build/classeurtool build release
+          if [ "${GITHUB_REF#refs/tags/}" != "$GITHUB_REF" ]; then
+            ./build/classeurtool package "${GITHUB_REF_NAME}"
+            ./build/classeurtool notes "${GITHUB_REF_NAME}" > build/notes.md
+          else
+            ./build/classeurtool package
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
-          name: dist-linux
+          name: classeur-linux-x64
           path: build/dist/*
+
       - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/')
         with:
           name: release-notes
           path: build/notes.md
@@ -77,88 +94,91 @@ jobs:
   release-windows:
     name: Windows x64
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-      - uses: ./ext/gui_toolkit/.github/actions/setup-odin
 
-      - name: Restore Direct3D 12 runtime cache
-        id: d3d12-cache
-        uses: actions/cache/restore@v4
+      - uses: ./ext/gui_toolkit/.github/actions/setup-formula
+
+      - name: Restore D3D12 runtime cache
+        id: cache-d3d12
+        uses: actions/cache/restore@v6
         with:
           path: |
             ext/gui_toolkit/build/D3D12
             ext/gui_toolkit/build/d3d10warp.dll
             ext/gui_toolkit/build/LICENSE-WARP.txt
-          key: d3d12-windows-${{ hashFiles('ext/gui_toolkit/tools/tk/d3d12_runtime.odin') }}
+          key: d3d12-windows-v1-${{ hashFiles('ext/gui_toolkit/tools/trame/d3d12_runtime.fm') }}
 
-      # tk build_native auto-fetches prebuilt gt-native-windows-x64.zip (fat LTO) from gui_toolkit releases.
-      - name: Build classeurtool and prepare prebuilt assets
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          New-Item -ItemType Directory -Force build | Out-Null
-          odin build tools/classeurtool -collection:gt=ext/gui_toolkit/src -out:build/classeurtool.exe -vet
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          build/classeurtool.exe prepare
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-
-      - name: Save Direct3D 12 runtime cache
-        if: always() && steps.d3d12-cache.outputs.cache-hit != 'true' && hashFiles('ext/gui_toolkit/build/D3D12/D3D12Core.dll.zlib') != ''
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ext/gui_toolkit/build/D3D12
-            ext/gui_toolkit/build/d3d10warp.dll
-            ext/gui_toolkit/build/LICENSE-WARP.txt
-          key: d3d12-windows-${{ hashFiles('ext/gui_toolkit/tools/tk/d3d12_runtime.odin') }}
-
-      - name: Check and package
+      - name: Build, test, package
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
-          build/classeurtool.exe check
+          New-Item -ItemType Directory -Force build | Out-Null
+          formula build --emit-obj --target windows --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/classeurtool -o build/classeurtool.obj
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          build/classeurtool.exe package ${{ github.ref_name }}
+          lld-link build/classeurtool.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib winhttp.lib /SUBSYSTEM:CONSOLE /OUT:build/classeurtool.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Remove-Item -Force -ErrorAction SilentlyContinue build/classeurtool.obj
+          ./build/classeurtool.exe check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ("${{ github.ref }}".StartsWith("refs/tags/")) {
+            ./build/classeurtool.exe package ${{ github.ref_name }}
+          } else {
+            ./build/classeurtool.exe package
+          }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Save D3D12 runtime cache
+        if: always() && steps.cache-d3d12.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ext/gui_toolkit/build/D3D12
+            ext/gui_toolkit/build/d3d10warp.dll
+            ext/gui_toolkit/build/LICENSE-WARP.txt
+          key: d3d12-windows-v1-${{ hashFiles('ext/gui_toolkit/tools/trame/d3d12_runtime.fm') }}
 
       - uses: actions/upload-artifact@v4
         with:
-          name: dist-windows
+          name: classeur-windows-x64
           path: build/dist/*
 
   publish:
-    name: Publish GitHub release
+    name: Publish
     needs: [check-linux, release-linux, release-windows]
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: dist-linux
-          path: dist
+          name: classeur-linux-x64
+          path: dist/linux
+
       - uses: actions/download-artifact@v4
         with:
-          name: dist-windows
-          path: dist
+          name: classeur-windows-x64
+          path: dist/windows
+
       - uses: actions/download-artifact@v4
         with:
           name: release-notes
-          path: notes
+          path: dist/notes
+
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          ls -la dist notes
           if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
-            gh release upload "${{ github.ref_name }}" dist/* --clobber
-            gh release edit "${{ github.ref_name }}" --draft=false --latest --notes-file notes/notes.md
+            gh release upload "${{ github.ref_name }}" dist/linux/* dist/windows/* --clobber
+            gh release edit "${{ github.ref_name }}" --draft=false --latest --notes-file dist/notes/notes.md
           else
-            gh release create "${{ github.ref_name }}" dist/* --title "classeur ${GITHUB_REF_NAME#v}" --notes-file notes/notes.md --latest
+            gh release create "${{ github.ref_name }}" dist/linux/* dist/windows/* --title "classeur ${GITHUB_REF_NAME#v}" --notes-file dist/notes/notes.md --latest
           fi

@@ -1,0 +1,168 @@
+#+build linux
+#module fs
+
+// Linux: getdents64 into a large buffer, then one statx per entry relative to the folder's descriptor (no path is
+// built, no file is opened). A link costs a second statx, which follows it.
+
+#import "base:intrinsics"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:strings"
+#import "std:sys/linux"
+fsx :: #import "trame:fsx"
+
+@(private = "file")
+DIRENT_BUFFER :: 64 * 1024
+
+@(private = "file")
+STATX_WANTED :: linux.Statx_Mask{.TYPE, .MODE, .SIZE, .MTIME}
+
+@(private = "file")
+S_IFMT  :: u32(0o170000)
+@(private = "file")
+S_IFDIR :: u32(0o040000)
+@(private = "file")
+S_IFREG :: u32(0o100000)
+@(private = "file")
+S_IFLNK :: u32(0o120000)
+
+@(private = "file")
+SYS_STATFS :: uintptr(137)
+
+@(private = "file")
+Stat_FS :: struct {
+	f_type:    i64,
+	f_bsize:   i64,
+	f_blocks:  i64,
+	f_bfree:   i64,
+	f_bavail:  i64,
+	f_files:   i64,
+	f_ffree:   i64,
+	f_fsid:    [2]i32,
+	f_namelen: i64,
+	f_frsize:  i64,
+	f_flags:   i64,
+	f_spare:   [4]i64,
+}
+#assert(size_of(Stat_FS) == 120)
+
+@(private = "file")
+errno_error :: proc(e: linux.Errno) -> Error {
+	#partial switch e {
+	case .NONE:           return .None
+	case .ENOENT:         return .Not_Found
+	case .EACCES, .EPERM: return .Denied
+	case .ENOTDIR:        return .Not_A_Folder
+	}
+	return .Other
+}
+
+@(private = "file")
+statx_kind :: proc(m: u16) -> Kind {
+	switch u32(m) & S_IFMT {
+	case S_IFDIR: return .Directory
+	case S_IFREG: return .File
+	}
+	return .Other
+}
+
+@(private = "file")
+statx_time :: proc(t: linux.Statx_Timestamp) -> i64 { return t.tv_sec * 1_000_000_000 + i64(t.tv_nsec) }
+
+@(private)
+list_native :: proc(l: ^Listing, path: string) -> Error {
+	cpath := strings.clone_to_cstring(context.temp_allocator, path)
+	dfd, oerr := linux.open(cpath, {.DIRECTORY, .CLOEXEC})
+	if oerr != .NONE { return errno_error(oerr) }
+	defer _ = linux.close(dfd)
+
+	buf := memory.allocator_make_slice(context.temp_allocator, u8, DIRENT_BUFFER)
+	for {
+		n, gerr := linux.getdents(dfd, buf)
+		if gerr != .NONE { return errno_error(gerr) }
+		if n == 0 { break }
+		offset := 0
+		for {
+			d, ok := linux.dirent_iterate_buf(buf[:n], &offset)
+			if !ok { break }
+			name := linux.dirent_name(d)
+			if name == "." || name == ".." { continue }
+			e := Entry{size = -1}
+			stat_entry(dfd, cstring(raw_data(name)), &e)
+			if len(name) > 0 && name[0] == '.' { e.flags += {.Hidden} }
+			e.name = keep_name(l, name)
+			listing_append_entry(l, e)
+		}
+	}
+	return .None
+}
+
+// The kind, size, time and flags of `name` in the folder `dfd` (AT_FDCWD: a path).
+@(private = "file")
+stat_entry :: proc(dfd: i32, name: cstring, e: ^Entry) -> bool {
+	sx: linux.Statx
+	if linux.statx(dfd, name, {.SYMLINK_NOFOLLOW}, STATX_WANTED, &sx) != .NONE {
+		e.kind = .Other
+		return false
+	}
+	if (u32(sx.mode) & S_IFMT) == S_IFLNK {
+		e.flags += {.Link}
+		if linux.statx(dfd, name, {}, STATX_WANTED, &sx) != .NONE {
+			e.kind = .Broken_Link
+			return true
+		}
+	}
+	e.kind = statx_kind(sx.mode)
+	e.mtime = statx_time(sx.mtime)
+	if e.kind == .File { e.size = i64(sx.size) }
+	if e.kind == .File && (u32(sx.mode) & 0o111) != 0 { e.flags += {.Executable} }
+	if (u32(sx.mode) & 0o222) == 0 { e.flags += {.Read_Only} }
+	return true
+}
+
+stat_native :: proc(path: string) -> (info: Info, ok: bool) {
+	e := Entry{size = -1}
+	if !stat_entry(linux.AT_FDCWD, strings.clone_to_cstring(context.temp_allocator, path), &e) { return }
+	return Info{kind = e.kind, size = e.size, mtime = e.mtime, flags = e.flags}, true
+}
+
+space :: proc(path: string) -> (s: Space, ok: bool) {
+	st: Stat_FS
+	cpath := strings.clone_to_cstring(context.temp_allocator, path)
+	ret := i64(intrinsics.syscall(SYS_STATFS, uintptr(rawptr(cpath)), uintptr(&st)))
+	if ret < 0 { return }
+	unit := st.f_frsize > 0 ? st.f_frsize : st.f_bsize
+	return Space{free = st.f_bavail * unit, total = st.f_blocks * unit}, true
+}
+
+// Its birth and access times, its permissions, its owner (the names of /etc/passwd and /etc/group, else the numbers).
+properties_native :: proc(path: string) -> (p: Properties, ok: bool) {
+	sx: linux.Statx
+	if linux.statx(linux.AT_FDCWD, strings.clone_to_cstring(context.temp_allocator, path), {}, {.MODE, .UID, .GID, .ATIME, .BTIME}, &sx) != .NONE { return }
+	if .BTIME in sx.mask { p.created = statx_time(sx.btime) }
+	p.accessed = statx_time(sx.atime)
+	bits := u32(sx.mode) & 0o777
+	b := strings.allocator_builder_make(context.temp_allocator)
+	letters := "rwx"
+	for i in 0 ..< 9 {
+		on := bits & (1 << u32(8 - i)) != 0
+		strings.allocator_builder_append_byte(&b, on ? letters[i % 3] : '-')
+	}
+	p.permissions = fmt.printf_alloc(context.temp_allocator, "%s (%o)", fmt.value(strings.allocator_builder_to_string(&b)), fmt.value(bits))
+	p.owner = fmt.printf_alloc(context.temp_allocator, "%s:%s", fmt.value(id_name("/etc/passwd", u32(sx.uid))), fmt.value(id_name("/etc/group", u32(sx.gid))))
+	return p, true
+}
+
+// The name of a number in /etc/passwd or /etc/group ("name:x:number:..."), else the number.
+@(private = "file")
+id_name :: proc(file: string, id: u32) -> string {
+	id_str := fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(id))
+	if data, ok := fsx.read_all(file, context.temp_allocator); ok {
+		text := string(data)
+		for line in strings.split_lines_iterator(&text) {
+			parts := strings.split_alloc(context.temp_allocator, line, ":")
+			if len(parts) >= 3 && parts[2] == id_str { return parts[0] }
+		}
+	}
+	return id_str
+}

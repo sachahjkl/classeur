@@ -1,0 +1,27 @@
+#+build windows
+#module classeurtool
+
+fmt :: #import "std:format"
+#import "std:os"
+fsx :: #import "trame:fsx"
+toolbox :: #import "trame:toolbox"
+
+// Copy WARP 1.0.22 (Shader Model 6.9, fetched by trame fetch_d3d12) beside build/test_*.exe so headless GPU tests run on
+// machines whose system d3d10warp.dll stops at Shader Model 6.8 (such as GitHub's windows-2025 runners). Release
+// archives never ship d3d10warp.dll.
+prepare_warp :: proc(p: toolbox.Project) -> bool {
+	src := fmt.printf_alloc(context.temp_allocator, "%s/build/d3d10warp.dll", fmt.value(toolbox.toolkit_dir(p)))
+	dst := "build/d3d10warp.dll"
+	_ = os.make_directory_all_err("build")
+	data, ok := fsx.read_all(src, context.temp_allocator)
+	if !ok {
+		if os.path_exists(dst) { return true }
+		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "prepare_warp: %s cannot be read\n", fmt.value(src)))
+		return false
+	}
+	if !os.write_entire_file(dst, data) && !os.path_exists(dst) {
+		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "prepare_warp: %s -> %s failed\n", fmt.value(src), fmt.value(dst)))
+		return false
+	}
+	return true
+}

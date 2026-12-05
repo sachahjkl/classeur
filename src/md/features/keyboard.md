@@ -1,6 +1,6 @@
 # The keyboard
 
-Every action is a command of `src/commands.odin`: the keyboard, the palette and the menus read that one table. No key is
+Every action is a command of `src/commands.fm`: the keyboard, the palette and the menus read that one table. No key is
 read elsewhere unless it moves in a list or a field. The keys go through a fixed order in each build; who has the
 keyboard is a small state machine (`app.keys_at`: the sidebar, a panel's list, the inspector, a view).
 
@@ -16,7 +16,7 @@ keyboard is a small state machine (`app.keys_at`: the sidebar, a panel's list, t
 1. Then the keys of the page's commands (`commands_keys`). While a text field has the keyboard, only the
    commands marked `in_text` run. The fields built in the last frame are noted in `app.text_keys_before`: this frame's
    fields are not built yet when the commands read the keys.
-2. Then the keys of the selection (`list_keys` in `view.odin`): the moves with Shift (a range), Ctrl+Shift (a range
+2. Then the keys of the selection (`list_keys` in `view.fm`): the moves with Shift (a range), Ctrl+Shift (a range
    added) and Ctrl (the cursor alone), Ctrl+Space, Escape (several rows: the cursor's alone, `item_selection_escape`), Menu. Each key gives the row it goes
    to, and the toolkit's `item_selection_move` gives the modifiers their meaning. Ctrl+Page Up and Ctrl+Page Down stay
    the tabs'. The grid and the columns view take their plain moves here too: they move by cards and by lines.

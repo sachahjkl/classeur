@@ -1,7 +1,7 @@
 # The session at the start
 
-The session (`session.odin`: the panels and their tabs, the bookmarks, the recent folders) and the layouts
-(`layouts.odin`) are two small files of the settings' folder. They come back at the start.
+The session (`session.fm`: the panels and their tabs, the bookmarks, the recent folders) and the layouts
+(`layouts.fm`) are two small files of the settings' folder. They come back at the start.
 
 ## Decision: read on a worker
 

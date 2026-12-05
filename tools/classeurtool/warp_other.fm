@@ -1,0 +1,6 @@
+#+build !windows
+#module classeurtool
+
+toolbox :: #import "trame:toolbox"
+
+prepare_warp :: proc(_: toolbox.Project) -> bool { return true }

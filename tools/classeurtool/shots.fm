@@ -1,0 +1,72 @@
+#module classeurtool
+
+// shots: the pictures of the README, the program's own frames with no window of the system (src/app_test.fm,
+// test_shots: a home folder of made-up files, two panels, the palette).
+//
+//   classeurtool shots [--out folder]      (default: docs/screenshots)
+
+#import "base:target"
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:os"
+cli :: #import "trame:cli"
+fsx :: #import "trame:fsx"
+toolbox :: #import "trame:toolbox"
+
+SHOTS_OUT  :: "docs/screenshots"
+SHOTS_FROM :: "build/session/test_shots"
+SHOTS_NAMES := [8]string{"main", "panels", "palette", "search", "options", "inspector", "goto", "batch"}
+
+run_timed :: proc(_: []string) -> cli.Exit {
+	p := project()
+	if !classeur_prepare(p) { return .Failed }
+	exe := fmt.printf_alloc(context.temp_allocator, "%s/test_timed%s", fmt.value(toolbox.BUILD_DIR), fmt.value(toolbox.EXE_SUFFIX))
+	defs := collections.array_alloc_make(context.temp_allocator, string, 12)
+	collections.array_alloc_append_slice(&defs, toolbox.project_defines(p, target.OS, linked = false, lucide = lucide_subset_abs()))
+	collections.array_alloc_append(&defs, "CLASSEUR_TIMED=true")
+	opts := toolbox.Formula_Build_Options{
+		pkg             = "src",
+		out             = exe,
+		root            = toolbox.toolkit_dir(p),
+		collections     = toolbox.project_collections(p),
+		defines         = collections.array_alloc_slice(&defs),
+		test            = true,
+		link_native     = true,
+		link_fontconfig = target.OS == .Linux,
+	}
+	if !toolbox.formula_build_exe(opts, {echo = true}) { return .Failed }
+	return toolbox.ended(toolbox.run({exe}, {echo = true, env = test_env()}))
+}
+
+run_shots :: proc(args: []string) -> cli.Exit {
+	out := SHOTS_OUT
+	if len(args) == 2 && args[0] == "--out" { out = args[1] }
+	p := project()
+	if !classeur_prepare(p) { return .Failed }
+	exe := fmt.printf_alloc(context.temp_allocator, "%s/test_shots%s", fmt.value(toolbox.BUILD_DIR), fmt.value(toolbox.EXE_SUFFIX))
+	defs := collections.array_alloc_make(context.temp_allocator, string, 12)
+	collections.array_alloc_append_slice(&defs, toolbox.project_defines(p, target.OS, linked = false, lucide = lucide_subset_abs()))
+	collections.array_alloc_append(&defs, "CLASSEUR_SHOTS=true")
+	opts := toolbox.Formula_Build_Options{
+		pkg             = "src",
+		out             = exe,
+		root            = toolbox.toolkit_dir(p),
+		collections     = toolbox.project_collections(p),
+		defines         = collections.array_alloc_slice(&defs),
+		test            = true,
+		link_native     = true,
+		link_fontconfig = target.OS == .Linux,
+	}
+	if !toolbox.formula_build_exe(opts, {echo = true}) { return .Failed }
+	if !toolbox.run({exe}, {echo = true, env = test_env()}) { return .Failed }
+	_ = os.make_directory_all_err(out)
+	for name in SHOTS_NAMES {
+		from := fmt.printf_alloc(context.temp_allocator, "%s/%s.png", fmt.value(SHOTS_FROM), fmt.value(name))
+		data, ok := fsx.read_all(from, context.temp_allocator)
+		if !ok { return toolbox.done(fmt.printf_alloc(context.allocator, "%s was not made", fmt.value(from))) }
+		to := fmt.printf_alloc(context.temp_allocator, "%s/%s.png", fmt.value(out), fmt.value(name))
+		if !os.write_entire_file(to, data) { return toolbox.done(fmt.printf_alloc(context.allocator, "%s cannot be written", fmt.value(to))) }
+		_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "wrote %s\n", fmt.value(to)))
+	}
+	return .Done
+}

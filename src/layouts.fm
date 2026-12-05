@@ -1,0 +1,233 @@
+#module classeur
+
+// Layouts (File Pilot's): the panels and their tabs saved by name, opened again in place of the ones shown. Ctrl+Alt+S
+// names the one shown; Ctrl+Alt+L lists them in a menu searched by typing (a submenu deletes one). Kept in
+// <config>/FromentSoftware/Classeur/layouts, a block per layout: a line `layout <name>`, then the session's panel lines (session.fm's
+// panels_text). The tests keep theirs beside their session file.
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+i18n :: #import "trame:i18n"
+lucide :: #import "trame:lucide"
+platform :: #import "trame:platform"
+store :: #import "trame:store"
+ui :: #import "trame:ui"
+
+Layout :: struct {
+	name, text: string,   // owned
+}
+
+Layouts :: struct {
+	list:  collections.Array(Layout),
+	field: ui.Line_Edit,   // the name of the layout shown, in the question that saves it (LAYOUT_NAME_VIEW)
+}
+
+layouts_free :: proc(l: ^Layouts) {
+	heap := os.heap_allocator()
+	for x in collections.array_alloc_slice(&l.list) {
+		memory.allocator_free_string(heap, x.name)
+		memory.allocator_free_string(heap, x.text)
+	}
+	collections.array_alloc_destroy(&l.list)
+	ui.line_edit_destroy(&l.field)
+	l^ = {}
+}
+
+layouts_file :: proc(app: ^App) -> string {
+	if app.session_path != "" { return strings.concatenate(context.temp_allocator, []string{app.session_path, ".layouts"}) or_else "" }
+	if app.headless { return "" }
+	return strings.concatenate(context.temp_allocator, []string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/layouts"}) or_else ""
+}
+
+// The layouts of the file's text. Read at the start by the session's worker (session.fm's start_read_ask), never on
+// the interface's thread: the settings' folder may be on a share that does not answer.
+layouts_parse :: proc(text: string) -> (list: collections.Array(Layout)) {
+	list = collections.array_alloc_make(os.heap_allocator(), Layout, 0)
+	rest := text
+	name := ""
+	b := strings.allocator_builder_make(context.temp_allocator)
+	flush :: proc(list: ^collections.Array(Layout), name: string, b: ^strings.Allocator_Builder) {
+		heap := os.heap_allocator()
+		if name != "" { collections.array_alloc_append(list, Layout{strings.clone_or_empty(heap, name), strings.clone_or_empty(heap, strings.allocator_builder_to_string(b))}) }
+		strings.allocator_builder_clear(b)
+	}
+	for line in strings.split_lines_iterator(&rest) {
+		if strings.has_prefix(line, "layout ") {
+			flush(&list, name, &b)
+			name = strings.clone_or_empty(context.temp_allocator, line[len("layout "):])
+			continue
+		}
+		if line != "" { fmt.printf_builder(&b, "%s\n", fmt.value(line)) }
+	}
+	flush(&list, name, &b)
+	return
+}
+
+// On the interface's thread, the start's read come: the file's layouts join those saved since the start (a name saved
+// since is the newer: the file's is dropped). `read` is emptied. Written again only when the list is not the file's.
+layouts_merge :: proc(app: ^App, read: ^collections.Array(Layout)) {
+	heap := os.heap_allocator()
+	l := &app.layouts
+	if l.list.allocator.procedure == nil { l.list = collections.array_alloc_make(heap, Layout, 0) }
+	saved_since := l.list.count > 0
+	next: for x in collections.array_alloc_slice(read) {
+		for y in collections.array_alloc_slice(&l.list) {
+			if y.name == x.name {
+				memory.allocator_free_string(heap, x.name)
+				memory.allocator_free_string(heap, x.text)
+				continue next
+			}
+		}
+		collections.array_alloc_append(&l.list, x)
+	}
+	collections.array_alloc_clear(read)
+	if saved_since {
+		slice.sort_by(collections.array_alloc_slice(&l.list), proc(a, b: Layout) -> bool { return a.name < b.name })
+		layouts_save(app)
+	}
+}
+
+// Nothing while the start's read has not come: the list is not the file's yet, it would replace it (layouts_merge
+// writes it then).
+@(private = "file")
+layouts_save :: proc(app: ^App) {
+	if app.start_read == .Reading { return }
+	b := strings.allocator_builder_make(context.temp_allocator)
+	for x in collections.array_alloc_slice(&app.layouts.list) { fmt.printf_builder(&b, "layout %s\n%s", fmt.value(x.name), fmt.value(x.text)) }
+	store.writer_put(&app.layouts_writer, transmute([]u8)strings.allocator_builder_to_string(&b))
+}
+
+// Saves the panels shown as the layout `name` (a layout of that name is replaced).
+layout_save :: proc(app: ^App, name: string) {
+	heap := os.heap_allocator()
+	l := &app.layouts
+	if l.list.allocator.procedure == nil { l.list = collections.array_alloc_make(heap, Layout, 0) }
+	b := strings.allocator_builder_make(context.temp_allocator)
+	panels_text(app, &b)
+	for &x in collections.array_alloc_slice(&l.list) {
+		if x.name == name {
+			memory.allocator_free_string(heap, x.text)
+			x.text = strings.clone_or_empty(heap, strings.allocator_builder_to_string(&b))
+			layouts_save(app)
+			announce(app, .Good, i18n.tr("Layout %s saved again."), fmt.value(name))
+			return
+		}
+	}
+	collections.array_alloc_append(&l.list, Layout{strings.clone_or_empty(heap, name), strings.clone_or_empty(heap, strings.allocator_builder_to_string(&b))})
+	slice.sort_by(collections.array_alloc_slice(&l.list), proc(a, b: Layout) -> bool { return a.name < b.name })
+	layouts_save(app)
+	announce(app, .Good, i18n.tr("Layout %s saved."), fmt.value(name))
+}
+
+// Opens the layout `name` in place of the panels shown.
+layout_open :: proc(app: ^App, name: string) -> bool {
+	heap := os.heap_allocator()
+	for x in collections.array_alloc_slice(&app.layouts.list) {
+		if x.name != name { continue }
+		text := strings.clone_or_empty(context.temp_allocator, x.text)
+		for p in collections.array_alloc_slice(&app.panels) { panel_destroy(p) }
+		collections.array_alloc_clear(&app.panels)
+		if !panels_open(app, text) {
+			first := memory.allocator_new(heap, Panel)
+			collections.array_alloc_append(&app.panels, first)
+			tab_open(app, first, app.home)
+		}
+		return true
+	}
+	return false
+}
+
+layout_delete :: proc(app: ^App, name: string) {
+	heap := os.heap_allocator()
+	l := &app.layouts
+	for x, i in collections.array_alloc_slice(&l.list) {
+		if x.name != name { continue }
+		memory.allocator_free_string(heap, x.name)
+		memory.allocator_free_string(heap, x.text)
+		collections.array_alloc_ordered_remove(&l.list, i)
+		layouts_save(app)
+		announce(app, .Good, i18n.tr("Layout %s deleted."), fmt.value(name))
+		return
+	}
+}
+
+// The name a new layout gets when none is typed.
+@(private = "file")
+layout_next_name :: proc(app: ^App) -> string { return fmt.printf_alloc(context.temp_allocator, i18n.tr("Layout %d"), fmt.value(app.layouts.list.count + 1)) }
+
+// Save layout from the palette: its form gave the name (empty: the next free one), so the prompt is not opened.
+layout_save_with :: proc(app: ^App, values: []string) {
+	name := len(values) > 0 ? strings.trim_space(values[0]) : ""
+	if name == "" { name = layout_next_name(app) }
+	layout_save(app, strings.clone_or_empty(context.temp_allocator, name))
+}
+
+// Open layout from the palette: its form chose the layout among the saved ones (layout_choices).
+layout_open_with :: proc(app: ^App, values: []string) {
+	name := len(values) > 0 ? values[0] : ""
+	if app.layouts.list.count == 0 || !layout_open(app, strings.clone_or_empty(context.temp_allocator, name)) {
+		act_layout_open(app)   // (no layout of that name: the menu of those there are, or the words that none is saved)
+	}
+}
+
+// The layouts' names, the values and the labels of Open layout's argument: a slice of `names`, which the palette's form
+// reads while it is open. The strings are the list's own: a layout is deleted from its menu only, never open with the
+// palette.
+layout_choices :: proc(app: ^App, names: ^collections.Array(string)) -> []string {
+	collections.array_alloc_clear(names)
+	for x in collections.array_alloc_slice(&app.layouts.list) { collections.array_alloc_append(names, x.name) }
+	return collections.array_alloc_slice(names)
+}
+
+act_layout_save :: proc(app: ^App) {
+	l := &app.layouts
+	ui.line_edit_set(&l.field, layout_next_name(app))
+	ui.line_edit_select_all(&l.field)
+	layout_name_ask(app)
+}
+
+@(private = "file")
+layout_name_ask :: proc(app: ^App) {
+	ui.prompt_open(LAYOUT_NAME_VIEW, &app.layouts.field, {
+		title = i18n.tr("Save the panels shown as a layout"),
+		note = i18n.tr("Its name: Ctrl+Alt+L lists the layouts to open one again in place of the panels."),
+		placeholder = i18n.tr("The layout's name"), act = i18n.tr("Save"),
+	})
+}
+
+act_layout_open :: proc(app: ^App) {
+	l := &app.layouts
+	if l.list.count == 0 {
+		say(app, i18n.tr("No layout is saved: Ctrl+Alt+S saves the panels shown."))
+		return
+	}
+	em := ui.font_size()
+	at := [2]f32{app.room * ui.scale() * 0.5 - em * MENU_WIDTH_EM * 0.5, em * 6}
+	ui.menu_open(LAYOUTS_MENU, at, from_keyboard = true)
+}
+
+layouts_build :: proc(app: ^App, em: f32) {
+	l := &app.layouts
+	if ui.menu(LAYOUTS_MENU, em * MENU_WIDTH_EM) {
+		open := ""
+		for x, i in collections.array_alloc_slice(&l.list) {
+			if ui.menu_item(fmt.printf_alloc(context.temp_allocator, "%s###lay%d", fmt.value(ui.text_shown(x.name)), fmt.value(i)), icon = lucide.LAYOUT_GRID).clicked { open = x.name }
+		}
+		ui.menu_separator()
+		if ui.menu_submenu(i18n.tr("Delete a layout")) {
+			for x, i in collections.array_alloc_slice(&l.list) {
+				if ui.menu_item(fmt.printf_alloc(context.temp_allocator, "%s###del%d", fmt.value(ui.text_shown(x.name)), fmt.value(i))).clicked { layout_delete(app, strings.clone_or_empty(context.temp_allocator, x.name)) }
+			}
+		}
+		if open != "" { layout_open(app, strings.clone_or_empty(context.temp_allocator, open)) }
+	}
+	// (Enter in the field saves; an empty name saves nothing and asks again)
+	if ui.prompt_answer(LAYOUT_NAME_VIEW) == .Confirmed {
+		name := strings.trim_space(ui.line_edit_string(&l.field))
+		if name == "" { layout_name_ask(app) } else { layout_save(app, strings.clone_or_empty(context.temp_allocator, name)) }
+	}
+}

@@ -2,7 +2,7 @@
 
 Right-clicking entries or a folder background opens `classeur`'s menu immediately with its own commands, while third-party
 system actions (Windows shell extensions such as 7-Zip, Git, VS Code, or Send to; Linux KIO service menus, Nemo actions,
-and Thunar custom actions) load asynchronously via `ui.Shell_Menu` (`gt:ui` over `gt:desktop`'s `Context_Menu`).
+and Thunar custom actions) load asynchronously via `ui.Shell_Menu` (`trame:ui` over `trame:desktop`'s `Context_Menu`).
 
 ## Decisions
 
@@ -17,7 +17,7 @@ and Thunar custom actions) load asynchronously via `ui.Shell_Menu` (`gt:ui` over
 - **No duplicate built-in verbs**: `SHELL_EXCLUDE_VERBS` filters out standard Windows shell verbs that `classeur` already
   offers (`open`, `openas`, `opennew`, `explore`, `cut`, `copy`, `paste`, `link`, `delete`, `rename`, `properties`).
 - **Prompt release**: when `ENTRY_MENU` closes, `ui.shell_menu_clear` releases any held native `IContextMenu`, `HMENU`,
-  and icon textures. Because `gt:desktop` processes a queued `invoke` before `clear`, clicking an item right as the
+  and icon textures. Because `trame:desktop` processes a queued `invoke` before `clear`, clicking an item right as the
   menu closes still runs its action.
 - **"Open with" is the toolkit's (`ui.Open_With`)**: `entry_menu_open` asks it for the file under the cursor, and a
   chore reads the applications and their icons. The submenu shows them, the default first. classeur keeps the start

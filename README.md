@@ -5,8 +5,8 @@
 <p align="center"><b>File manager</b></p>
 
 classeur shows your folders in tabs and panels, and does everything from the keyboard: a command palette, a filter as
-you type, the path typed or clicked. It runs on Linux and Windows as one native program, written in [Odin](https://odin-lang.org) on
-[gui_toolkit](https://github.com/sachahjkl/gui_toolkit), and its model is [File Pilot](https://filepilot.tech).
+you type, the path typed or clicked. It runs on Linux and Windows as one native program, written in [Formula](https://github.com/sachahjkl/formula) on
+[Trame](https://github.com/sachahjkl/trame), and its model is [File Pilot](https://filepilot.tech).
 
 ![classeur's window](docs/screenshots/main.png)
 

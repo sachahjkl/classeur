@@ -1,0 +1,203 @@
+#module classeur
+
+// classeur's state and acts in the toolkit's debug window (gui_toolkit docs/debug.md; Ctrl+Alt+Shift+D in a debug build,
+// in the tools through the devtools): one panel per part of the program that keeps state, each with what it holds and
+// acts that do the program's own work (a read, a cache dropped, a check), never a second path. The panels read only
+// what the interface's thread owns; the jobs' counters are read as the jobs' view reads them (atomics). A release build
+// compiles them away (debug.ENABLED).
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:reflect"
+#import "std:sync"
+debug :: #import "trame:debug"
+update :: #import "trame:update"
+ui :: #import "trame:ui"
+
+@(private = "file")
+watch_val :: proc(label: string, v: $T) {
+	val := v
+	debug.watch(label, reflect.Any{data = &val, id = typeid_of(T)})
+}
+
+// Once, as the window opens: the panels' procedures on its State, in the order of the window's tabs (a test gives a
+// bare State).
+debug_panels_register :: proc(s: ^ui.State, app: ^App) {
+	debug.panel(s, "Tabs", debug_tabs, app)
+	debug.panel(s, "Selection", debug_selection, app)
+	debug.panel(s, "Thumbnails", debug_thumbnails, app)
+	debug.panel(s, "Watcher", debug_watcher, app)
+	debug.panel(s, "Undo", debug_undo, app)
+	debug.panel(s, "File search", debug_file_search, app)
+	debug.panel(s, "Jobs", debug_jobs, app)
+	debug.panel(s, "Updates", debug_updates, app)
+	debug.panel(s, "Look", debug_look, app)
+}
+
+// The tab shown: its folder, its read, its view; acts that read it again, or make it fail as a refused folder does.
+@(private = "file")
+debug_tabs :: proc(app: ^App) {
+	watch_val("panels", app.panels.count)
+	watch_val("tabs closed", app.closed_tabs.count)
+	t := current_tab(app)
+	if t == nil { debug.note("no tab"); return }
+	f := &t.folder
+	if debug.section("Folder") {
+		watch_val("path", t.path)
+		watch_val("loaded", f.loaded)
+		watch_val("loading", t.loading)
+		watch_val("error", f.listing.error)
+		watch_val("read ms", t.load_ms)
+		watch_val("serial", t.serial)
+		watch_val("entries", f.listing.entries.count)
+		watch_val("rows", f.shown.count)
+		watch_val("folders", f.folders)
+		watch_val("files", f.files)
+		watch_val("flat read", t.walk != nil)
+		watch_val("reload due", t.reload_due)
+	}
+	if debug.section("View") {
+		debug.number("zoom", &t.zoom, lo = 0, hi = f64(len(ZOOMS) - 1))
+		watch_val("mode", tab_mode(t))
+		debug.toggle("flat", &t.flat)
+		debug.toggle("tree", &t.tree)
+		if debug.choice("group", &t.group) { tab_load(app, t) }   // (the folder takes the tab's grouping at its read)
+		debug.toggle("locked", &t.locked)
+	}
+	if debug.act("Read again") { tab_load(app, t) }
+	if debug.act("Read every tab") { act_app_reload_all(app) }
+	// (what a folder the system refuses shows: its empty state and its buttons; Try again reads it for real)
+	if debug.act("Simulate a refused folder") {
+		f.loaded = true
+		f.listing.error = .Denied
+	}
+}
+
+// The selection of the tab shown, its bytes, and the rectangle.
+@(private = "file")
+debug_selection :: proc(app: ^App) {
+	t := current_tab(app)
+	if t == nil { debug.note("no tab"); return }
+	f := &t.folder
+	watch_val("selected", f.selected.count)
+	watch_val("cursor", f.sel)
+	watch_val("version", f.version)
+	watch_val("bytes", f.sel_bytes)
+	watch_val("bytes known", f.bytes_known && f.bytes_of == f.version)
+	if debug.section("Rectangle") {
+		watch_val("active", app.band.active)
+		watch_val("waiting for a drag", app.band.pending)
+		watch_val("tab", app.band.tab)
+	}
+	if debug.act("Select all") { folder_select_all(f) }
+	if debug.act("Select none") { folder_select_none(f) }
+	if debug.act("Invert") { folder_invert_selection(f) }
+}
+
+// The grid's thumbnails: what the cache holds and asks; the system's thumbnails on or off, live.
+@(private = "file")
+debug_thumbnails :: proc(app: ^App) {
+	c := &app.thumbs
+	watch_val("entries", c.entries.count)
+	watch_val("asked", c.by_ticket.count)
+	watch_val("waiting", c.waiting.count)
+	watch_val("bytes held", c.held)
+	watch_val("sent", c.sent)
+	watch_val("dropped as stale", c.skipped)
+	watch_val("system icons", app.icons_cache.count)
+	// (the system's cache and thumbnailers: off in the tests; on, a card of any type asks the system)
+	debug.toggle("system thumbnails", &app.system_thumbs)
+	if debug.act("Clear") { act_app_thumbs_clear(app) }
+}
+
+// The folders the watcher follows; acts that give them again, or tell the tab shown that its folder changed.
+@(private = "file")
+debug_watcher :: proc(app: ^App) {
+	w := &app.watch
+	watch_val("on", w.on)
+	watch_val("folders", w.given.count)
+	for p, i in collections.array_alloc_slice(&w.given) { watch_val(fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(i)), p) }
+	// (the list compared empty: the next frame gives the watcher every folder again, as at the start)
+	if debug.act("Give the folders again") {
+		heap := os.heap_allocator()
+		for p in collections.array_alloc_slice(&w.given) { memory.allocator_free_string(heap, p) }
+		collections.array_alloc_clear(&w.given)
+	}
+	// (what a change the watcher saw does: the tab reads its folder, or again once its read comes)
+	if debug.act("Simulate a change here") {
+		if t := current_tab(app); t != nil {
+			if t.loading { t.reload_due = true } else { tab_load(app, t) }
+		}
+	}
+}
+
+// What can be undone and done again, and the changes whose answer has not come.
+@(private = "file")
+debug_undo :: proc(app: ^App) {
+	watch_val("steps", app.undo.count)
+	watch_val("to do again", app.redo.count)
+	watch_val("answers due", app.answers_due)
+	watch_val("steps due", app.steps_due)
+	if app.undo.count > 0 { watch_val("last", app.undo.data[app.undo.count - 1].kind) }
+	if debug.act("Undo") { act_undo(app) }
+	if debug.act("Redo") { act_redo(app) }
+}
+
+// GoTo's index of the folder (trame:filesearch): what it reads and what it answered last.
+@(private = "file")
+debug_file_search :: proc(app: ^App) {
+	d := &app.deep
+	watch_val("root", d.root)
+	watch_val("index", d.fs_index)
+	watch_val("opening", d.opening)
+	watch_val("scanning", d.reading)
+	watch_val("scanned", d.done)
+	watch_val("entries read", d.read)
+	watch_val("asked", d.asked)
+	watch_val("in flight", d.in_flight)
+	watch_val("rows", d.rows.count)
+	if debug.act("Index the folder shown") {
+		if t := current_tab(app); t != nil { deep_ensure_index(app, t.path) }
+	}
+	if debug.act("Drop the index") { deep_reset(app) }
+}
+
+// Copies, moves and the trash: each job as the jobs' view reads it.
+@(private = "file")
+debug_jobs :: proc(app: ^App) {
+	watch_val("jobs", app.jobs.list.count)
+	for job in collections.array_alloc_slice(&app.jobs.list) {
+		if debug.section(fmt.printf_alloc(context.temp_allocator, "%d %s", fmt.value(job.id), fmt.value(JOB_VERB[job.kind]))) {
+			watch_val("state", Job_State(sync.atomic_load(&job.state)))
+			watch_val("files", fmt.printf_alloc(context.temp_allocator, "%d of %d", fmt.value(sync.atomic_load(&job.files_done)), fmt.value(sync.atomic_load(&job.files_total))))
+			watch_val("bytes", fmt.printf_alloc(context.temp_allocator, "%d of %d", fmt.value(sync.atomic_load(&job.bytes_done)), fmt.value(sync.atomic_load(&job.bytes_total))))
+			watch_val("to", job.dest)
+		}
+	}
+	if debug.act("Cancel every job") { for job in collections.array_alloc_slice(&app.jobs.list) { job_cancel(job) } }
+}
+
+// The updater (none headless, nor in a window torn off): its phase and what it found.
+@(private = "file")
+debug_updates :: proc(app: ^App) {
+	u := app.updates.updater
+	if u == nil { debug.note("no updater in this window"); return }
+	st := update.status(u)
+	watch_val("phase", st.phase)
+	watch_val("version", st.version)
+	watch_val("result", st.result)
+	watch_val("failed", st.failed)
+	watch_val("this version", APP_VERSION)
+	if debug.act("Check now") { update.check_now(u) }
+}
+
+// What the program draws in its own way, tuned live.
+@(private = "file")
+debug_look :: proc(app: ^App) {
+	debug.number("check ms", &app.check_ms, lo = 0, hi = 2000, step = 5)
+	watch_val("check ms default", CHECK_ANIM_MS)
+	watch_val("animations", ui.animations_on())
+	watch_val("frames", app.frame)
+}

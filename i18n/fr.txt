@@ -1221,6 +1221,15 @@ fr Taille du texte : %v.
 en The thumbnails are cleared.
 fr Miniatures effacées.
 
+en ISO
+fr ISO
+
+en Relative
+fr Relatif
+
+en Day month year
+fr Jour mois année
+
 en Inactive opacity
 fr Opacité des panneaux inactifs
 
@@ -1247,15 +1256,6 @@ fr Format des dates
 
 en How the dates read: 2026-11-09 21:40; today 21:40, yesterday 21:40, the weekday for the last week, then Nov 9, 21:40; or Nov 9 2026 21:40.
 fr Affichage des dates : 2026-11-09 21:40 ; aujourd'hui 21:40, hier 21:40, le jour de la semaine pour la dernière semaine, puis 9 nov., 21:40 ; ou 9 nov. 2026 21:40.
-
-en ISO
-fr ISO
-
-en Relative
-fr Relatif
-
-en Day month year
-fr Jour mois année
 
 en Measure folders
 fr Calculer la taille des dossiers

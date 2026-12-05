@@ -24,15 +24,15 @@ This file keeps, per layer, the decisions that the code does not explain. The pl
   field. The text and 2 em ran short by half an em a crumb, and on a deep path the crumbs covered the empty part.
   Refused: the width of the last layout. A crumb cut there measures short, the next build does not cut it, and the
   name flickers between whole and cut at each frame.
-- The tests drive the whole program with no window of the system (`src/app_test.odin`); the README's pictures come from a
+- The tests drive the whole program with no window of the system (`src/app_test.fm`); the README's pictures come from a
   test.
 
 ## Layer 2: change files
 
-- **Jobs.** Copy, move, trash, delete run one at a time on a thread of their own (`src/jobs.odin`); progress is in
+- **Jobs.** Copy, move, trash, delete run one at a time on a thread of their own (`src/jobs.fm`); progress is in
   atomics. A copy counts first, then copies. A cancelled copy leaves nothing. A move is a rename on its volume, else a
   copy then the source removed. A folder onto a folder merges.
-- **A name taken** asks (`src/dialogs.odin`): replace, skip, keep both ("name 2.ext"), the same for the next ones; the job
+- **A name taken** asks (`src/dialogs.fm`): replace, skip, keep both ("name 2.ext"), the same for the next ones; the job
   waits on a semaphore for the answer. Pasted into the folder it comes from, a copy keeps both without asking.
 - **The clipboard of files.** A cut is a move for every file manager: gui_toolkit's `files_cut` writes
   `x-special/gnome-copied-files`, `application/x-kde-cutselection` and Windows' `Preferred DropEffect`. A paste asks
@@ -55,19 +55,19 @@ This file keeps, per layer, the decisions that the code does not explain. The pl
 
 ## Layers 3 to 6
 
-- **Undo and redo** (`src/undo.odin`): a stack of steps, each a list of (before, after) paths. The jobs record what they
+- **Undo and redo** (`src/undo.fm`): a stack of steps, each a list of (before, after) paths. The jobs record what they
   did (`Job.done`). Renames go through free names in two steps, all or nothing. What
   an undo removes goes to the trash, never deleted for good.
-- **GoTo** (`src/goto.odin`): the folder a path names is read on a worker; its folders are found by the letters after the
+- **GoTo** (`src/goto.fm`): the folder a path names is read on a worker; its folders are found by the letters after the
   last separator.
-- **Batch rename** (`src/batch.odin`): the problems come from the names read at the opening, never from the disk while
+- **Batch rename** (`src/batch.fm`): the problems come from the names read at the opening, never from the disk while
   typing.
-- **Drag and drop** (`src/dnd.odin`): the places that take a drop are noted each frame. Tabs dragged and torn off at the
-  window's edge (`src/tab_drag.odin`); the rectangle selection (`src/band.odin`).
+- **Drag and drop** (`src/dnd.fm`): the places that take a drop are noted each frame. Tabs dragged and torn off at the
+  window's edge (`src/tab_drag.fm`); the rectangle selection (`src/band.fm`).
 - **What the toolkit now holds.** gui_toolkit 0.329 took classeur's file view into its table (its
   `src/md/features/view-modes.md`). Classeur keeps its own model (tabs, groups, the tree, its look, its drag and drop),
   so its grid and its columns view stay its own, but it no longer keeps copies of what the toolkit has:
-  - the rectangle is `ui.Item_Band`. `src/band.odin` adds only what the folder has and the toolkit's band does not
+  - the rectangle is `ui.Item_Band`. `src/band.fm` adds only what the folder has and the toolkit's band does not
     know: one band for the window (`Band.tab`: the other panels' lists are left alone while it runs), the folder's menu
     on a right click in the empty part, and the selection's bytes kept row by row through `Item_Band.changed` (a count
     over the folder at each frame of a drag was refused). Escape gives the selection back (`item_band_cancel`).
@@ -77,7 +77,7 @@ This file keeps, per layer, the decisions that the code does not explain. The pl
     a row of empty space stays at its end too (`Virtual_List.end_space`). A pending press is a gesture: no file is
     dragged by it, and Escape ends it. A band whose list is shown no more (`Band.frame`) does not block another tab's.
     In Columns the rectangle moves the cursor, but the view follows the pointer and does not reveal the cursor.
-  - a row's box checks on its way (`check_progress`, `src/view_panel.odin`): it fills at once, at its size, and its tick is
+  - a row's box checks on its way (`check_progress`, `src/view_panel.fm`): it fills at once, at its size, and its tick is
     drawn stroke by stroke in 225 ms, gentle at both ends (a tween: an easing that tends to its end put the whole move in
     50 ms, which nobody saw). Refused: a fill that grows past its size, and a halo: the box that grows looked ugly;
     what was missing was a tick slow enough to be seen. No empty outline shows
@@ -93,26 +93,26 @@ This file keeps, per layer, the decisions that the code does not explain. The pl
     column's names); what a move does to the selection was already `item_selection_move`.
   - a card's name is cut by `ui.table_card_name` (its middle, its extension kept).
   - the tab strip uses the toolkit's tab face (`ui.tabs_over(.Folder, ...)`, `ui.tab_face`, `ui.tab_body`,
-    `ui.tab_strip_start`, `ui.tab_line_draw`; `src/view.odin`, `src/view_panel.odin`, `src/tab_drag.odin`): fixed-width
+    `ui.tab_strip_start`, `ui.tab_line_draw`; `src/view.fm`, `src/view_panel.fm`, `src/tab_drag.fm`): fixed-width
     tabs, drags, drop zones and close buttons stay classeur's, while the Folder silhouette, concave feet, strip line,
     hover fill and focused-panel top accent (`mark`) come from the toolkit. Refused: keeping a local `tab_paint` copy.
-  - About Classeur (`Shift+F1`, `src/dialogs.odin`, `src/program_actions.odin`) uses `ui.about_modal`: the logo given
+  - About Classeur (`Shift+F1`, `src/dialogs.fm`, `src/program_actions.fm`) uses `ui.about_modal`: the logo given
     once with `ui.set_logo` (the desktop icon's PNGs, also drawn by `ui.logo` in the title bar), version, toolkit version, licence, prioritized built-in "What's new" button (opening Settings >
     What's new), Website, Online release notes, Copy version, and Copy diagnostics (renderer adapter and theme from
     in-memory state, never blocking). Links open through `launch` so workers, elevation restrictions and headless tests
     stay unified.
-- **Places that are not paths** (`src/locations.odin`): `gt:location` reads a file's URI and the network's shares
+- **Places that are not paths** (`src/locations.fm`): `trame:location` reads a file's URI and the network's shares
   (resolve, mount, share_root, shares). classeur keeps only `trash:///` (`fs.trash_path`), read before it asks the
   toolkit, and maps `ssh://` to `sftp://` (as gvfs does). A URI typed in the path field or GoTo skips local deep search
   and goes to `tab_go` as typed: a path test (`fs.looks_like_path`) is false for it, and the first suggestion or a join
   with the current folder would replace it. Inside a share, the path field opens with the share's URI
   (`tab_display_path`, derived from the cached `share_root` and `share_uri` with no mount I/O), and `tab_up` stops at
   the share's root rather than escaping into gvfs's mount folder.
-- **Open with** (`src/menu.odin`): the toolkit's `ui.Open_With`. Its last item, "Choose an application…", opens the
+- **Open with** (`src/menu.fm`): the toolkit's `ui.Open_With`. Its last item, "Choose an application…", opens the
   toolkit's chooser, which the toolkit builds itself. The file opens with the application chosen through `launch`
   (`Open_With.on_chosen`), as from the submenu, so the tests see it in `app.opened`.
-- **One window per person** (`gt:instance` `serve_start`), the session (`src/session.odin`).
-- Back and Forward come back to the row and the scroll left (`Visit`, `src/tab.odin`). A refused rename keeps its name.
+- **One window per person** (`trame:instance` `serve_start`), the session (`src/session.fm`).
+- Back and Forward come back to the row and the scroll left (`Visit`, `src/tab.fm`). A refused rename keeps its name.
 - The letters typed go to the panel's filter (`no_typeahead`), not to a jump in the list.
 
 ## The thumbnails
@@ -123,14 +123,14 @@ This file keeps, per layer, the decisions that the code does not explain. The pl
   bytes limit is that many full thumbnails, so the count decides), a texture is made at its first draw. The key is the
   file's path, size and date (`ui.thumb_key`). Classeur's own cache, with a frame counter shared with its workers for
   the stale test, was refused once the toolkit had the same rules on the interface's thread.
-- **A thumbnail is made by the toolkit** (`ui.file_thumbnail_make`, the local source's rules: what `gt:image` reads is
-  decoded and reduced; another type, a picture over 64 MB, or one `gt:image` cannot read gets the system's thumbnail),
+- **A thumbnail is made by the toolkit** (`ui.file_thumbnail_make`, the local source's rules: what `trame:image` reads is
+  decoded and reduced; another type, a picture over 64 MB, or one `trame:image` cannot read gets the system's thumbnail),
   on classeur's own pool (`app.thumb_pool`), one call per ask. Classeur passes `app.system_thumbs` as its `system`: off
   headless, so a test never reads nor writes the person's cache.
 - **Clear thumbnails** is `ui.thumb_cache_clear`: the cache frees the entries once no draw reads them, and the asks in
   flight land as any answer.
 - The inspector shows a PDF's first page and a frame of a video: the system's large thumbnail, said so under it
-  (gui_toolkit's `desktop.thumbnail`). Its pictures are decoded with `gt:image` in the inspector's own job, not by
+  (gui_toolkit's `desktop.thumbnail`). Its pictures are decoded with `trame:image` in the inspector's own job, not by
   `file_thumbnail_make`: the pane says the picture's own size, which that call does not give.
 - A large picture's thumbnail (over 2 MB) is read from the system's cache first and kept there once decoded.
 

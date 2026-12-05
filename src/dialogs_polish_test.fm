@@ -1,0 +1,115 @@
+#module classeur
+
+// The dialogs' look: the batch rename's case as a segmented control, the name-taken question with both files' size and
+// date.
+
+#import "base:intrinsics"
+#import "base:target"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+linux :: #import "std:sys/linux"
+win :: #import "std:sys/windows"
+#import "std:testing"
+session :: #import "trame:testkit/session"
+unwatched :: #import "trame:testkit/unwatched"
+ui :: #import "trame:ui"
+fs :: #import "fs"
+
+#if target.OS == .Windows {
+	@(private = "file")
+	#foreign _ {
+		SetFileTime :: proc "win64" (h: win.HANDLE, created, accessed, written: ^win.FILETIME) -> win.BOOL ---
+	}
+}
+
+@(private = "file")
+set_file_unix_mtime :: proc(path: string, unix_sec: i64) {
+	#if target.OS == .Linux {
+		SYS_UTIMENSAT :: uintptr(280)
+		cpath := strings.clone_to_cstring(context.temp_allocator, path)
+		times := [2]linux.Time_Specification{
+			{seconds = unix_sec, nanoseconds = 0},
+			{seconds = unix_sec, nanoseconds = 0},
+		}
+		_ = intrinsics.syscall(SYS_UTIMENSAT, uintptr(i64(linux.AT_FDCWD)), uintptr(rawptr(cpath)), uintptr(&times[0]), uintptr(0))
+	} else #if target.OS == .Windows {
+		h := win.CreateFileW(win.utf8_to_wstring(path, context.temp_allocator), win.FILE_WRITE_ATTRIBUTES, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE | win.FILE_SHARE_DELETE, nil, win.OPEN_EXISTING, 0, nil)
+		if h == win.INVALID_HANDLE_VALUE { return }
+		defer _ = win.CloseHandle(h)
+		ticks := u64(unix_sec + 11_644_473_600) * 10_000_000
+		ft := win.FILETIME{dwLowDateTime = u32(ticks), dwHighDateTime = u32(ticks >> 32)}
+		_ = SetFileTime(h, nil, &ft, &ft)
+	}
+}
+
+// The case is the toolkit's segmented control (its pills): UPPER clicked, the new names read in upper case.
+@(test)
+test_batch_case_segmented :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		files := FIXTURE
+		dir := make_fixture(t, files[:])
+		s, app := start(t, []string{dir})
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		tab := current_tab(app)
+		for name in ([]string{"notes.txt", "report 2.pdf"}) {
+			testing.expect(t, folder_cursor_to_name(&tab.folder, name))
+			folder_pick(&tab.folder, tab.folder.sel, {.Ctrl})
+		}
+		session.key(s, .F2)
+		session.frames(s, 2)
+		testing.expect(t, ui.view_is_open(&app.views, BATCH_VIEW))
+		session.wait_box(s, "seg2")
+		// (pills: the segments sit in the control's inner track, not words in a line)
+		testing.expect(t, session.find(s, "seg_inner") != nil, "a segmented control of pills")
+		session.click(s, "seg2")
+		session.frames(s, 2)
+		testing.expect_value(t, app.batch.casing, Batch_Case.Upper)
+		testing.expect(t, session.find_text(s, "NOTES.TXT") != nil, "the preview in upper case")
+		session.key(s, .Escape)
+		session.frames(s, 1)
+	})
+}
+
+// The name-taken question shows the file there and the one copied, each its size and date, the newer one marked.
+@(test)
+test_conflict_files :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		files := FIXTURE
+		dir := make_fixture(t, files[:])
+		// an older notes.txt already in Documents
+		there := fs.join(dir, "Documents/notes.txt", context.temp_allocator)
+		_ = os.write_entire_file(there, transmute([]u8)string("an older one\n"))
+		set_file_unix_mtime(there, 1_000_000_000)
+		s, app := start(t, []string{dir})
+		tab := current_tab(app)
+
+		point_at(t, tab, "notes.txt")
+		session.key(s, .C, {.Ctrl})
+		point_at(t, tab, "Documents")
+		session.key(s, .Return)
+		wait_read(s)
+		session.key(s, .V, {.Ctrl})
+		session.wait_until(s, proc(s: ^session.Session) -> bool { return job_asking((^App)(s.user)) != nil }, "the question")
+		session.wait_box(s, "both")
+		session.frames(s, 2)
+
+		line := session.find_text(s, "There: ")
+		testing.expect(t, line != nil, "the file there")
+		if line != nil { testing.expectf(t, strings.contains(ui.box_text(line), "2001"), "its date (%s)", fmt.value(ui.box_text(line))) }
+		testing.expect(t, session.find_text(s, "Copied: ") != nil, "the file copied")
+		newer := session.find(s, "newer")
+		testing.expect(t, newer != nil, "the newer one marked")
+		if newer != nil { testing.expect(t, newer.parent != nil && newer.parent.name == "coming", "the copied one is the newer") }
+		// (its four choices still on one line, in the dialog)
+		if r, b := session.find(s, "replace"), session.find(s, "buttons"); r != nil && b != nil {
+			testing.expectf(t, r.rect.max.x <= b.rect.max.x + 0.5, "Replace in the dialog (%.1f <= %.1f)", fmt.value(r.rect.max.x), fmt.value(b.rect.max.x))
+		}
+
+		session.click(s, "both")
+		wait_jobs(s)
+		testing.expect(t, fs.exists(fs.join(dir, "Documents/notes 2.txt", context.temp_allocator)), "kept both")
+	})
+}

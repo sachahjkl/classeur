@@ -2,7 +2,7 @@
 
 classeur's palette is the toolkit's (`ui.Command_Palette`; its intent is gui_toolkit's `src/md/features/palette.md`):
 the same look, keys and prefixes as in the other programs. classeur gives it its data as **sources**
-(`src/palette.odin`, `src/palette_sources.odin`); the palette asks them, ranks their items on a chore and returns the
+(`src/palette.fm`, `src/palette_sources.fm`); the palette asks them, ranks their items on a chore and returns the
 choice as a source and an id.
 
 ## The sources
@@ -39,7 +39,7 @@ of its own.
 | Open layout (`layout_open`) | the layout, among the saved ones (`Palette_Commands_Options.choices`: `layout_choices`) | the menu (`LAYOUTS_MENU`), which also deletes a layout |
 | `@`, plain | the tabs | every tab, under its panel's name; the shown one marked | its panel gets the keyboard and shows it |
 | `/`, plain | the folders | the folders of the path typed, and the recent folders, bookmarks and places the letters find | goes there in the tab; Ctrl+Enter in a new tab; Tab completes the path |
-| `/` | files (`ui.Palette_Files`) | typo-tolerant files and folders under the current folder, ranked by frecency (`gt:filesearch`, shared with `deep_find.odin`) | goes there (files select in their folder); Ctrl+Enter in a new tab; records frecency |
+| `/` | files (`ui.Palette_Files`) | typo-tolerant files and folders under the current folder, ranked by frecency (`trame:filesearch`, shared with `deep_find.fm`) | goes there (files select in their folder); Ctrl+Enter in a new tab; records frecency |
 
 ## Decisions
 

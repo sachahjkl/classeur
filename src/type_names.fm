@@ -1,0 +1,74 @@
+#module classeur
+
+// The names the system gives the files' types ("Plain text document", "PNG image"), kept by extension: the rows ask
+// for them each frame (type_text). The toolkit's desktop.type_name reads the system's files the first time a type is
+// asked, so a name not kept yet is asked of a worker; the extension's own name stands in until it comes.
+
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+desktop :: #import "trame:desktop"
+tasks :: #import "trame:tasks"
+ui :: #import "trame:ui"
+
+TYPE_NAMES_KEPT :: 4000
+
+Type_Name :: struct {
+	name:  string,   // owned; "": the system has none
+	known: bool,     // false: asked of a worker, not come yet
+}
+
+@(private = "file")
+Type_Name_Job :: struct {
+	app:  ^App,
+	ext:  string,   // owned: the cache's key
+	name: string,   // owned: the system's answer
+}
+
+// The system's name of the type of the extension `ext` (without its dot); "" while it is asked, or when the system has
+// none.
+type_name :: proc(app: ^App, ext: string) -> string {
+	if t, ok := collections.map_alloc_get(&app.type_names, ext); ok { return t.name }
+	if app.type_names.count > TYPE_NAMES_KEPT { type_names_free(app) }
+	collections.map_alloc_set(&app.type_names, strings.clone_or_empty(context.allocator, ext), Type_Name{})
+	job := memory.allocator_new(context.allocator, Type_Name_Job)
+	job^ = {app = app, ext = strings.clone_or_empty(context.allocator, ext)}
+	tasks.add(&app.thumb_pool, type_name_run, job, {urgent = true})   // (a tiny read: not after the pictures' decodes)
+	return ""
+}
+
+@(private = "file")
+type_name_run :: proc(data: rawptr) {
+	job := (^Type_Name_Job)(data)
+	job.name = desktop.type_name(strings.concatenate(context.temp_allocator, []string{"a.", job.ext}) or_else "")
+	if !ui.post(&job.app.main.state, type_name_done, job) { type_name_job_free(job) }
+}
+
+@(private = "file")
+type_name_job_free :: proc(job: ^Type_Name_Job) {
+	memory.allocator_free_string(context.allocator, job.ext)
+	memory.allocator_free_string(context.allocator, job.name)
+	memory.allocator_free(context.allocator, job)
+}
+
+@(private = "file")
+type_name_done :: proc(data: rawptr, word: u64) {
+	job := (^Type_Name_Job)(data)
+	defer type_name_job_free(job)
+	app := job.app
+	t, ok := collections.map_alloc_get_ptr(&app.type_names, job.ext)
+	if !ok { return }   // (the names were let go meanwhile)
+	memory.allocator_free_string(context.allocator, t.name)
+	t^ = {name = job.name, known = true}
+	job.name = ""
+	app_frames(app)
+}
+
+type_names_free :: proc(app: ^App) {
+	for entry in app.type_names.entries {
+		if entry.state != .Occupied { continue }
+		memory.allocator_free_string(context.allocator, entry.key)
+		memory.allocator_free_string(context.allocator, entry.value.name)
+	}
+	collections.map_alloc_clear(&app.type_names)
+}

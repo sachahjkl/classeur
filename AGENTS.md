@@ -1,6 +1,6 @@
 # classeur
 
-A file manager for Linux and Windows, in Odin, on the `ext/gui_toolkit` submodule (collection `gt`). Its model is File
+A file manager for Linux and Windows, in Formula, on Trame (`ext/gui_toolkit`, collection `trame`). Its model is File
 Pilot (filepilot.tech): tabs in panels, a command palette, fast search, an inspector, keyboard first.
 
 Read first: [README.md](README.md), [src/md/README.md](src/md/README.md) (the intent),
@@ -9,33 +9,34 @@ Read first: [README.md](README.md), [src/md/README.md](src/md/README.md) (the in
 
 ## Build and test
 
-Every step is a command of `tools/classeurtool` (`help` lists them):
+Every step is a command of `tools/classeurtool` (`help` lists them). Build `tools/classeurtool` once:
 
-    odin run tools/classeurtool -collection:gt=ext/gui_toolkit/src -out:build/classeurtool -keep-executable -- <command>
+    formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/classeurtool -o build/classeurtool.o && cc -no-pie build/classeurtool.o -lm -ldl -lpthread -o build/classeurtool && rm -f build/classeurtool.o
+    ./build/classeurtool <command>
 
 - `build [release]` builds `build/classeur` (`build.sh` / `build.bat` are shortcuts).
 - `test`: the tests of `src` (the whole program with no window of the system), `src/fs` and the tool.
-- `check`: `odin check -vet` (and `src/fs` for the other system), the tests, a release build.
+- `check`: `formula check` (for Linux, Windows, `src/fs`, and the tool), scopes, system separation, catalogues, flake pin, tests, and a release build.
 - `shots` makes the README's pictures from `test_shots`, `logo` the logo.
-- `timed`: the tests that measure time, opt-in (`when !TIMED { return }`); `check` does not run them.
+- `timed`: the tests that measure time, opt-in (`#if !TIMED { return }`); `check` does not run them.
 - Linux: `nix develop` first (`flake.nix`).
 
 ## Rules
 
-- Every action is a command of `src/commands.odin` (title, icon, keys) with its procedure in `src/actions.odin`: the
+- Every action is a command of `src/commands.fm` (title, icon, keys) with its procedure in `src/actions.fm`: the
   keyboard, the palette and the menus read that table. No key is read elsewhere unless it moves in a list or a field.
 - The interface's thread never waits. No disk, network or system call runs there, in a build, a draw, an input or an
   action: not a `stat`, not a small read, not a rename, not a mount table, not a clipboard of files. Reading a folder,
-  measuring, copying, renaming, making a folder, the volumes, the shares: all are tasks of the workers (`gt:tasks` pools in `App`)
+  measuring, copying, renaming, making a folder, the volumes, the shares: all are tasks of the workers (`trame:tasks` pools in `App`)
   whose results come back with `ui.post`. A share that hangs must never freeze the window.
 - A frame does no work in proportion to the number of entries: no sort, no full filter, no pass over every row or every
   entry, no allocation per entry. Counts, sizes and orders are worked out when the data changes (on a worker for a
   listing) and kept; a frame reads what it shows.
 - The tests never touch the person's files or desktop: they make their folders with `testkit.temp_folder`, and
   `open_system` starts nothing when the program is headless.
-- A preference is a `config.Def` in `src/settings.odin` with its line in `docs/configuration.md` (a test checks it).
-- What more than one program needs goes in gui_toolkit, generic, with its docs, test and changelog fragment; classeur then
-  points to the toolkit's new tag.
+- A preference is a `config.Def` in `src/settings.fm` with its line in `docs/configuration.md` (a test checks it).
+- What more than one program needs goes in Trame (`ext/gui_toolkit`), generic, with its docs, test and changelog fragment; classeur then
+  points to the toolkit's new commit.
 - Automation is a command of `tools/classeurtool`, never a shell, batch, PowerShell, Python or Node script.
 - Comments and commit messages are in English. Comments say why.
 - Commits: author and committer `sachahjkl <sacha@sacha.house>`, no attribution trailer, no session link.
@@ -82,5 +83,4 @@ Apply these to every task, before you write code:
 
 - `if !ui.row(...) { return }` closes the row at once (the scope of a deferred procedure is the `if`): build children
   inside `if ui.row(...) { ... }`. `classeurtool check` refuses it.
-- A test that calls the program's procedures sets `context.allocator = runtime.heap_allocator()` first: what the program
-  keeps must come from its own allocator, not from the test's tracking one.
+- A test that calls the program's procedures uses `os.heap_allocator()` for data the program keeps.

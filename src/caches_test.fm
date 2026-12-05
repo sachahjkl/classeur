@@ -1,0 +1,133 @@
+#module classeur
+
+// The caches of pictures: what is on screen is never let go, a thumbnail scrolled past is not decoded. (A pool whose
+// threads are all held by a hung read starts another: trame:tasks' own test.)
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+session :: #import "trame:testkit/session"
+unwatched :: #import "trame:testkit/unwatched"
+ui :: #import "trame:ui"
+fs :: #import "fs"
+
+@(test)
+test_tidy_keeps_shown :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		files := FIXTURE
+		dir := make_fixture(t, files[:])
+		_, app := start(t, []string{dir})
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		// more pictures used in this frame than are kept: none goes
+		for &me in app.icons_cache.entries {
+			if me.state != .Occupied { continue }
+			me.value.used = app.frame
+		}
+		for i in 0 ..< ICONS_KEPT + 20 {
+			collections.map_alloc_set(&app.icons_cache, strings.clone_or_empty(context.allocator, fmt.printf_alloc(context.temp_allocator, "test:%d@16", fmt.value(i))), Sys_Icon{state = .Failed, used = app.frame})
+		}
+		icons := app.icons_cache.count
+		icons_tidy(app)
+		testing.expect_value(t, app.icons_cache.count, icons)
+		// the thumbnails, in a cache of classeur's options: more cards built in this frame than are kept, none goes
+		// (answered at once, as failed: an entry waiting or asked is never dropped, so they would prove nothing)
+		c: ui.Thumb_Cache
+		ui.thumb_cache_init(&c, thumbs_options())
+		defer ui.thumb_cache_destroy(&c)
+		no_ask :: proc(user: rawptr, path: string, side: int, ticket: u64) {}
+		for i in 0 ..< THUMBS_KEPT + 20 {
+			th := ui.thumb_cache_get(&c, fmt.printf_alloc(context.temp_allocator, "/test/%d|1|1", fmt.value(i)), "/test")
+			th.state = .Failed
+		}
+		collections.array_alloc_clear(&c.waiting)
+		ui.thumb_cache_frame(&c, no_ask, nil)
+		testing.expect_value(t, c.entries.count, THUMBS_KEPT + 20)
+		// none built for long: the oldest go, down to the budget
+		c.frame += 100
+		ui.thumb_cache_frame(&c, no_ask, nil)
+		testing.expect(t, c.entries.count <= THUMBS_KEPT, "the thumbnails not built for long go")
+		// one not used for long goes; those of this frame stay
+		app.frame += 100
+		for &me in app.icons_cache.entries {
+			if me.state != .Occupied { continue }
+			me.value.used = app.frame
+		}
+		old := strings.clone_or_empty(context.allocator, "test:old@16")
+		collections.map_alloc_set(&app.icons_cache, old, Sys_Icon{state = .Failed, used = app.frame - 100})
+		icons_tidy(app)
+		testing.expect(t, !collections.map_alloc_has(&app.icons_cache, "test:old@16"), "the picture not used for long goes")
+		testing.expect_value(t, app.icons_cache.count, icons)
+	})
+}
+
+@(test)
+test_thumb_stale :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		files := FIXTURE
+		dir := make_fixture(t, files[:])
+		write_pictures(dir, []string{"a.png"})
+		s, app := start(t, []string{dir})
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		path := fs.join(dir, "a.png", context.temp_allocator)
+		testing.expect(t, ui.thumb_key(path, 10, 1) != ui.thumb_key(path, 11, 1), "a file changed has a new thumbnail")
+		testing.expect(t, ui.thumb_key(path, 10, 1) != ui.thumb_key(path, 10, 2), "a file changed has a new thumbnail")
+		session.frames(s, ui.THUMB_STALE_FRAMES + 2)
+		testing.expect(t, app.thumbs.frame > ui.THUMB_STALE_FRAMES, "frames built")
+
+		// a card not built for a few frames (the details show none): its picture is not read, and its entry goes (asked
+		// again when it comes back)
+		key := strings.clone_or_empty(context.temp_allocator, ui.thumb_key(path, 1, 1))
+		stale := ui.thumb_cache_get(&app.thumbs, key, path)
+		stale.used = 0
+		sent, skipped := app.thumbs.sent, app.thumbs.skipped
+		session.frames(s, 1)
+		testing.expect_value(t, app.thumbs.skipped, skipped + 1)
+		testing.expect_value(t, app.thumbs.sent, sent)
+		testing.expect(t, !collections.map_alloc_has(&app.thumbs.entries, key), "the stale request is put back as not asked")
+
+		// a card built in this frame: its picture is made
+		key = strings.clone_or_empty(context.temp_allocator, ui.thumb_key(path, 2, 2))
+		_ = ui.thumb_cache_get(&app.thumbs, key, path)
+		session.frames(s, 1)
+		testing.expect_value(t, app.thumbs.sent, sent + 1)
+		session.wait_until(s, proc(s: ^session.Session) -> bool {
+			for me in (^App)(s.user).thumbs.entries.entries {
+				if me.state != .Occupied { continue }
+				th := me.value
+				if th.state == .Waiting || th.state == .Asked { return false }
+			}
+			return true
+		}, "the thumbnail")
+		th, ok := collections.map_alloc_get(&app.thumbs.entries, key)
+		testing.expect(t, ok && th.state == .Ready, "the wanted thumbnail is ready")
+	})
+}
+
+// A file's icon key is asked on a worker (the toolkit's may read the system's type database): at first none, then the
+// worker's answer, kept by the name.
+@(test)
+test_icon_key_on_a_worker :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		files := FIXTURE
+		dir := make_fixture(t, files[:])
+		s, app := start(t, []string{dir})
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		name := "a never seen name.qzx"
+		ic, ready, failed := sys_icon(app, fs.join(dir, name, context.temp_allocator), false, 16)
+		testing.expect(t, ic == nil && !ready && !failed, "no picture while its key is asked")
+		k0, ok0 := collections.map_alloc_get(&app.icon_keys, name)
+		testing.expect(t, ok0 && k0 == "", "asked")
+		session.wait_until(s, proc(s: ^session.Session) -> bool {
+			k, ok := collections.map_alloc_get(&(^App)(s.user).icon_keys, "a never seen name.qzx")
+			return ok && k != ""
+		}, "the worker's key")
+	})
+}

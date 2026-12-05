@@ -1,0 +1,22 @@
+#+build linux
+#module fs
+
+// The places of the system beside the person's folders: the root (File Pilot's This PC) and the trash of the
+// freedesktop.org specification, when it is there.
+
+#import "std:collections"
+#import "std:strings"
+i18n :: #import "trame:i18n"
+platform :: #import "trame:platform"
+
+System_Place :: struct { name, path: string }
+
+system_places :: proc(allocator: Allocator = context.allocator) -> []System_Place {
+	out := collections.array_alloc_make(allocator, System_Place, 2)
+	collections.array_alloc_append(&out, System_Place{i18n.tr("Computer"), strings.clone_or_empty(allocator, "/")})
+	trash := join(platform.user_dir(.Data, "", context.temp_allocator), "Trash/files", context.temp_allocator)
+	if info, ok := stat(trash); ok && info.kind == .Directory {
+		collections.array_alloc_append(&out, System_Place{i18n.tr("Trash"), strings.clone_or_empty(allocator, trash)})
+	}
+	return collections.array_alloc_slice(&out)
+}
