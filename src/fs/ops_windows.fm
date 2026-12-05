@@ -259,7 +259,7 @@ trash_native :: proc(path: string, allocator: Allocator = context.allocator) -> 
 	if !win.SUCCEEDED(hr) || !win.SUCCEEDED(sink.result) || bool(aborted) { return "", .Other }
 	if sink.created == nil { return "", .None }
 	s, err := win.wstring_to_utf8(win.wstring(sink.created), -1, allocator)
-	return err == .None ? s : "", .None
+	return err == nil ? s : "", .None
 }
 
 // Puts back an item of the Recycle Bin (its $R path, as trash gave it): renamed to where its $I record says it was (or
