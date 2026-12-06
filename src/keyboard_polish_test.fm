@@ -4,7 +4,6 @@
 // sidebar's cursor and the inspector's scroll; the list's cursor left alone meanwhile.
 
 #import "std:collections"
-fmt :: #import "std:format"
 #import "std:os"
 #import "std:strings"
 #import "std:testing"
@@ -49,10 +48,10 @@ test_keys_zoom :: proc(t: ^testing.T) {
 		s, app := start(t, {dir})
 		before := current_tab(app).zoom
 		session.key(s, .Equal, {.Ctrl, .Shift})
-		testing.expectf(t, current_tab(app).zoom > before, "Ctrl++ zooms in: %d from %d", fmt.value(current_tab(app).zoom), fmt.value(before))
+		testing.expectf(t, current_tab(app).zoom > before, "Ctrl++ zooms in: {} from {}", current_tab(app).zoom, before)
 		zoomed := current_tab(app).zoom
 		session.key(s, .Minus, {.Ctrl})
-		testing.expectf(t, current_tab(app).zoom < zoomed, "Ctrl+- zooms out: %d from %d", fmt.value(current_tab(app).zoom), fmt.value(zoomed))
+		testing.expectf(t, current_tab(app).zoom < zoomed, "Ctrl+- zooms out: {} from {}", current_tab(app).zoom, zoomed)
 	})
 }
 
@@ -98,8 +97,8 @@ test_keys_sidebar :: proc(t: ^testing.T) {
 		// (the bookmarks alone: rows in the test's folder, in a known order)
 		app.side_open = {.Recents = false, .Bookmarks = true, .Storage = false, .Network = false, .Places = false}
 		if app.bookmarks.allocator.procedure == nil { app.bookmarks.allocator = os.heap_allocator() }
-		collections.array_alloc_append(&app.bookmarks, strings.clone_or_empty(context.allocator, fs.join(dir, "Documents", context.temp_allocator)))
-		collections.array_alloc_append(&app.bookmarks, strings.clone_or_empty(context.allocator, fs.join(dir, "Photos", context.temp_allocator)))
+		collections.append(&app.bookmarks, (strings.clone(fs.join(dir, "Documents", context.temp_allocator), context.allocator) or_else ""))
+		collections.append(&app.bookmarks, (strings.clone(fs.join(dir, "Photos", context.temp_allocator), context.allocator) or_else ""))
 		session.frames(s, 2)
 		point_at(t, tab, "notes.txt")
 		session.frames(s, 1)
@@ -133,7 +132,7 @@ test_keys_sidebar :: proc(t: ^testing.T) {
 test_keys_inspector_scroll :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 		dir := make_fixture(t, {"short.txt"})
-		long := strings.repeat_alloc(context.temp_allocator, "a line of the long text\n", 400)
+		long, _ := strings.repeat("a line of the long text\n", 400, context.temp_allocator)
 		_ = os.write_entire_file(fs.join(dir, "long.txt", context.temp_allocator), transmute([]u8)long)
 		s, app := start(t, {dir})
 		tab := current_tab(app)
@@ -148,12 +147,12 @@ test_keys_inspector_scroll :: proc(t: ^testing.T) {
 		session.key(s, .Page_Down)
 		session.advance(s, 500)
 		after := session.get(s, "insp_text").view_off.y
-		testing.expectf(t, after > before + 50, "scrolled a page: %v from %v", fmt.value(after), fmt.value(before))
+		testing.expectf(t, after > before + 50, "scrolled a page: {} from {}", after, before)
 		// (the list's cursor where it was)
 		testing.expect_value(t, folder_cursor_entry(&tab.folder).name, "long.txt")
 		// Home: back to the top
 		session.key(s, .Home)
 		session.advance(s, 500)
-		testing.expectf(t, session.get(s, "insp_text").view_off.y < 1, "at the top: %v", fmt.value(session.get(s, "insp_text").view_off.y))
+		testing.expectf(t, session.get(s, "insp_text").view_off.y < 1, "at the top: {}", session.get(s, "insp_text").view_off.y)
 	})
 }

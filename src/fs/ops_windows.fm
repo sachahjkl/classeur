@@ -8,6 +8,7 @@
 #import "std:os"
 #import "std:strings"
 win :: #import "std:sys/windows"
+time :: #import "std:temporal"
 thread :: #import "std:threads"
 fsx :: #import "trame:fsx"
 
@@ -133,7 +134,7 @@ rename_native :: proc(from, to: string) -> Error {
 		if bool(win.MoveFileExW(wide(from), wide(to), 0)) { return .None }
 		e := win.GetLastError()
 		if e != win.ERROR_SHARING_VIOLATION && e != win.ERROR_ACCESS_DENIED || attempt == 9 { return op_error(e) }
-		thread.sleep_milliseconds(20)
+		thread.sleep(20 * time.Millisecond)
 	}
 	return .Other
 }
@@ -271,10 +272,10 @@ untrash :: proc(in_trash: string, allocator: Allocator = context.allocator, to :
 	if !ok { return "", .Not_Found }
 	target := to != "" ? to : from
 	if exists(target) { return "", .Exists }
-	_ = os.make_directory_all_err(parent(target))   // (its folder may have gone since)
+	_ = os.make_directory_all(parent(target))   // (its folder may have gone since)
 	if err := rename_native(in_trash, target); err != .None { return "", err }
 	_ = remove_native(record)
-	return strings.clone_or_empty(allocator, target), .None
+	return strings.clone(target, allocator) or_else "", .None
 }
 
 // Where untrash puts an item of the Recycle Bin back, as its $I record says.
@@ -283,14 +284,14 @@ trash_origin :: proc(in_trash: string, allocator: Allocator = context.temp_alloc
 	if record == "" { return }
 	from, _, rok := recycle_record(record)
 	if !rok { return }
-	return strings.clone_or_empty(allocator, from), true
+	return strings.clone(from, allocator) or_else "", true
 }
 
 // The $I record beside an item of the Recycle Bin (its $R path); "": not one.
 trash_record :: proc(in_trash: string, allocator: Allocator = context.temp_allocator) -> string {
 	name := base(in_trash)
 	if !strings.has_prefix(name, "$R") { return "" }
-	joined := strings.concatenate(context.temp_allocator, []string{"$I", name[2:]}) or_else ""
+	joined := strings.concatenate([]string{"$I", name[2:]}, context.temp_allocator) or_else ""
 	return join(parent(in_trash), joined, allocator)
 }
 

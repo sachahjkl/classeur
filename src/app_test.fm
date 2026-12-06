@@ -3,6 +3,7 @@
 // classeur as a person meets it, with no window of the system (gui_toolkit's testkit/session): a folder made for the
 // test, read, sorted, filtered, entered and left; a folder made and renamed; the palette; tabs and panels.
 
+#import "base:intrinsics"
 #import "base:target"
 #import "std:collections"
 fmt :: #import "std:format"
@@ -12,6 +13,7 @@ fmt :: #import "std:format"
 #import "std:slice"
 #import "std:strings"
 #import "std:sync"
+time :: #import "std:temporal"
 #import "std:testing"
 thread :: #import "std:threads"
 cli :: #import "trame:cli"
@@ -46,9 +48,9 @@ make_fixture :: proc(t: ^testing.T, files: []string) -> string {
 	for f in files {
 		path := fs.join(dir, f, context.temp_allocator)
 		if f[len(f) - 1] == '/' {
-			_ = os.make_directory_all_err(path)
+			_ = os.make_directory_all(path)
 		} else {
-			_ = os.write_entire_file(path, transmute([]u8)fmt.printf_alloc(context.temp_allocator, "the file %s\n", fmt.value(f)))
+			_ = os.write_entire_file(path, transmute([]u8)fmt.temp("the file {}\n", f))
 		}
 	}
 	return dir
@@ -59,17 +61,17 @@ start :: proc(t: ^testing.T, folders: []string, size := [2]int{}, home := "", se
 	ctx := context
 	ctx.allocator = os.heap_allocator()
 	context = ctx
-	hub := memory.allocator_new(context.allocator, App_Hub)
+	hub := (memory.new(App_Hub, context.allocator) or_else nil)
 	app = hub_open_window(hub, {folders = folders, headless = true, size = size, home = home, session = session_at}, show = false)
 	if !testing.expect(t, app != nil, "classeur opens", loc = loc) {
 		hub_destroy(hub)
-		memory.allocator_free_ptr(context.allocator, hub)
+		memory.free(hub, context.allocator)
 		session.stop_test(t, "no application", loc)
 	}
 	testing.cleanup(t, proc(p: rawptr) {
 		h := (^App_Hub)(p)
 		hub_destroy(h)
-		memory.allocator_free_ptr(os.heap_allocator(), h)
+		memory.free(h, os.heap_allocator())
 	}, hub)
 	s = session.attach(t, {win = app.main.win, state = &app.main.state, renderer = &app.shared.r, user = app, allocator = context.allocator,
 		frame = proc(user: rawptr) { app_frame((^App)(user)) }}, loc)
@@ -84,8 +86,8 @@ wait_read :: proc(s: ^session.Session, loc := #caller_location) {
 	session.wait_until(s, proc(s: ^session.Session) -> bool {
 		app := (^App)(s.user)
 		if app.answers_due > 0 { return false }
-		for p in collections.array_alloc_slice(&app.panels) {
-			for t in collections.array_alloc_slice(&p.tabs) {
+		for p in collections.to_slice(&app.panels) {
+			for t in collections.to_slice(&p.tabs) {
 				if t.loading { return false }
 			}
 		}
@@ -101,13 +103,13 @@ wait_start_read :: proc(app: ^App) -> bool {
 	for _ in 0 ..< 4000 {
 		app_frame(app)
 		loading := false
-		for p in collections.array_alloc_slice(&app.panels) {
-			for tb in collections.array_alloc_slice(&p.tabs) {
+		for p in collections.to_slice(&app.panels) {
+			for tb in collections.to_slice(&p.tabs) {
 				if tb.loading { loading = true }
 			}
 		}
 		if app.start_read != .Reading && app.answers_due == 0 && !loading { return true }
-		thread.sleep_milliseconds(1)   // (the workers' turn; the bound is the loop's)
+		thread.sleep(1 * time.Millisecond)   // (the workers' turn; the bound is the loop's)
 	}
 	return false
 }
@@ -121,24 +123,24 @@ point_at :: proc(t: ^testing.T, tab: ^Tab, name: string, loc := #caller_location
 
 // (shared by the tests of the package: each file of tests uses it)
 shown_names :: proc(t: ^Tab) -> []string {
-	out := collections.array_alloc_make(context.temp_allocator, string)
+	out := collections.array_make(string, 0, context.temp_allocator)
 	entries := fs.entries_slice(&t.folder.listing)
-	for i in collections.array_alloc_slice(&t.folder.shown) { collections.array_alloc_append(&out, entries[i].name) }
-	return collections.array_alloc_slice(&out)
+	for i in collections.to_slice(&t.folder.shown) { collections.append(&out, entries[i].name) }
+	return collections.to_slice(&out)
 }
 
 @(private = "file")
 names_str :: proc(names: []string) -> string {
-	b := strings.allocator_builder_make(context.temp_allocator)
-	strings.allocator_builder_append_byte(&b, '[')
+	b := strings.builder_make(0, context.temp_allocator)
+	strings.builder_write_byte(&b, '[')
 	for n, i in names {
-		if i > 0 { strings.allocator_builder_append_string(&b, ", ") }
-		strings.allocator_builder_append_byte(&b, '"')
-		strings.allocator_builder_append_string(&b, n)
-		strings.allocator_builder_append_byte(&b, '"')
+		if i > 0 { strings.builder_write_string(&b, ", ") }
+		strings.builder_write_byte(&b, '"')
+		strings.builder_write_string(&b, n)
+		strings.builder_write_byte(&b, '"')
 	}
-	strings.allocator_builder_append_byte(&b, ']')
-	return strings.allocator_builder_to_string(&b)
+	strings.builder_write_byte(&b, ']')
+	return strings.to_string(&b)
 }
 
 @(private = "file")
@@ -183,7 +185,7 @@ test_browse :: proc(t: ^testing.T) {
 		// Enter in the filter opens the first row it keeps (a file: the system's application)
 		session.key(s, .Return)
 		testing.expect_value(t, app.opened.count, 1)
-		testing.expect_value(t, fs.base(collections.array_alloc_slice(&app.opened)[0]), "report 2.pdf")
+		testing.expect_value(t, fs.base(collections.to_slice(&app.opened)[0]), "report 2.pdf")
 		session.key(s, .F, {.Ctrl})
 		session.key(s, .Escape)
 		testing.expect_value(t, tab.folder.shown.count, 7)
@@ -311,7 +313,7 @@ test_tabs_and_panels :: proc(t: ^testing.T) {
 // A made-up photograph: a sky, a sun, three rows of hills, in the colours of `seed`.
 @(private = "file")
 landscape :: proc(w, h: int, seed: int) -> []u8 {
-	out := memory.allocator_make_slice(context.temp_allocator, u8, w * h * 4)
+	out := (memory.make_slice(u8, w * h * 4, context.temp_allocator) or_else nil)
 	hue := f32(seed % 7) / 7
 	sky_top := [3]f32{0.15 + 0.5 * hue, 0.35, 0.75 - 0.4 * hue}
 	sky_low := [3]f32{0.95, 0.75 - 0.3 * hue, 0.55 + 0.2 * hue}
@@ -393,7 +395,7 @@ test_search :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 		files := FIXTURE
 		dir := make_fixture(t, files[:])
-		_ = os.make_directory_all_err(fs.join(dir, "Projects/site/notes", context.temp_allocator))
+		_ = os.make_directory_all(fs.join(dir, "Projects/site/notes", context.temp_allocator))
 		_ = os.write_entire_file(fs.join(dir, "Projects/site/notes/letter draft.txt", context.temp_allocator), transmute([]u8)string("x"))
 		s, app := start(t, []string{dir})
 		tab := current_tab(app)
@@ -409,7 +411,7 @@ test_search :: proc(t: ^testing.T) {
 		testing.expect(t, slice.contains(names, fs.join("Documents", "letter.odt", context.temp_allocator)) && slice.contains(names, fs.join("", "Projects/site/notes/letter draft.txt", context.temp_allocator)))
 		session.key(s, .Return)
 		testing.expect_value(t, app.opened.count, 1)
-		testing.expect_value(t, collections.array_alloc_slice(&app.opened)[0], fs.join(dir, names[0], context.temp_allocator))
+		testing.expect_value(t, collections.to_slice(&app.opened)[0], fs.join(dir, names[0], context.temp_allocator))
 		// the toggle again: the folder alone
 		session.key(s, .F, {.Ctrl, .Shift})
 		wait_read(s)
@@ -486,7 +488,7 @@ test_inspector :: proc(t: ^testing.T) {
 		pic := session.get(s, "insp_pic")
 		session.wheel(s, session.center(pic), {0, -3})   // (up: larger)
 		session.frames(s, 4)
-		testing.expectf(t, app.inspector.preview.zoom > 1, "zoomed: %f", fmt.value(app.inspector.preview.zoom))
+		testing.expectf(t, app.inspector.preview.zoom > 1, "zoomed: {:f}", app.inspector.preview.zoom)
 		cursor := tab.folder.sel
 		session.key(s, .Down)
 		session.frames(s, 2)
@@ -523,7 +525,7 @@ test_shots :: proc(t: ^testing.T) {
 		context = ctx
 		session.key(s, .D, {.Ctrl, .Shift})
 		wait_read(s)
-		left := panel_tab(collections.array_alloc_slice(&app.panels)[0])
+		left := panel_tab(collections.to_slice(&app.panels)[0])
 		tab_go(app, left, fs.join(dir, "Pictures", context.temp_allocator))
 		left.zoom = ZOOM_GRID
 		wait_read(s)
@@ -561,7 +563,7 @@ test_shots :: proc(t: ^testing.T) {
 		// the search: the home folder flattened, "not" typed in the filter
 		session.key(s, .W, {.Ctrl, .Shift})
 		app.focus = 0
-		p0 := collections.array_alloc_slice(&app.panels)[0]
+		p0 := collections.to_slice(&app.panels)[0]
 		tab_go(app, panel_tab(p0), dir)
 		panel_tab(p0).zoom = 0
 		wait_read(s)
@@ -602,7 +604,7 @@ wait_jobs :: proc(s: ^session.Session, loc := #caller_location) {
 	session.wait_until(s, proc(s: ^session.Session) -> bool {
 		app := (^App)(s.user)
 		if app.paste.id != 0 { return false }   // (a paste's files not come yet: its job is not made)
-		for job in collections.array_alloc_slice(&app.jobs.list) { if job.ended_ms == 0 { return false } }
+		for job in collections.to_slice(&app.jobs.list) { if job.ended_ms == 0 { return false } }
 		return true
 	}, "the jobs ended", loc = loc)
 	wait_read(s, loc)
@@ -659,7 +661,7 @@ test_jobs :: proc(t: ^testing.T) {
 		session.frames(s, 2)
 		// (its four choices on one line, in the dialog)
 		if r, b := session.find(s, "replace"), session.find(s, "buttons"); r != nil && b != nil {
-			testing.expectf(t, r.rect.max.x <= b.rect.max.x + 0.5, "Replace in the dialog (%.1f <= %.1f)", fmt.value(r.rect.max.x), fmt.value(b.rect.max.x))
+			testing.expectf(t, r.rect.max.x <= b.rect.max.x + 0.5, "Replace in the dialog ({:.1f} <= {:.1f})", r.rect.max.x, b.rect.max.x)
 		}
 		session.click(s, "both")
 		wait_jobs(s)
@@ -789,12 +791,12 @@ test_session :: proc(t: ^testing.T) {
 		dir := make_fixture(t, files[:])
 		// (kept on the heap: the frames below empty the temporary allocator)
 		heap := os.heap_allocator()
-		dir = strings.clone_or_empty(heap, dir)
-		defer memory.allocator_free_string(heap, dir)
+		dir = (strings.clone(dir, heap) or_else "")
+		defer memory.free(dir, heap)
 		file := fs.join(dir, ".session", heap)
-		defer memory.allocator_free_string(heap, file)
+		defer memory.free(file, heap)
 		documents := fs.join(dir, "Documents", heap)
-		defer memory.allocator_free_string(heap, documents)
+		defer memory.free(documents, heap)
 		{
 			ctx := context
 			ctx.allocator = heap
@@ -802,20 +804,20 @@ test_session :: proc(t: ^testing.T) {
 			app := app_open({folders = []string{dir}, headless = true, session = file})
 			testing.expect(t, app != nil)
 			// two panels: the folder and Documents in a tab, zoomed, locked; Photos bookmarked
-			p0 := collections.array_alloc_slice(&app.panels)[0]
+			p0 := collections.to_slice(&app.panels)[0]
 			tab_open(app, p0, documents)
 			current_tab(app).zoom = ZOOM_GRID
 			current_tab(app).locked = true
 			panel_open(app, fs.join(dir, "Projects", context.temp_allocator))
 			bookmark_toggle(app, fs.join(dir, "Photos", context.temp_allocator))
-			folder_sort_by(&collections.array_alloc_slice(&p0.tabs)[1].folder, .Size)
+			folder_sort_by(&collections.to_slice(&p0.tabs)[1].folder, .Size)
 			// written while it runs (a program killed loses nothing): after a frame, on a worker
 			written := false
 			for _ in 0 ..< 400 {
 				app_frame(app)
 				data, ok := fsx.read_all(file, context.temp_allocator)
-				if ok && strings.contains(string(data), "Projects") && strings.contains(string(data), fmt.printf_alloc(context.temp_allocator, "tab %d 1 %d 1 ", fmt.value(ZOOM_GRID), fmt.value(int(fs.Sort_Key.Size)))) { written = true; break }
-				thread.sleep_milliseconds(5)
+				if ok && strings.contains(string(data), "Projects") && strings.contains(string(data), fmt.temp("tab {} 1 {} 1 ", ZOOM_GRID, int(fs.Sort_Key.Size))) { written = true; break }
+				thread.sleep(5 * time.Millisecond)
 			}
 			testing.expect(t, written, "the session written before the window closes")
 			app_close(app)
@@ -838,15 +840,15 @@ test_session :: proc(t: ^testing.T) {
 			testing.expect(t, wait_start_read(app), "the session read and its tabs' folders")
 			testing.expect_value(t, app.start_read, Start_Read.Applied)
 			testing.expect_value(t, app.panels.count, 2)
-			panels := collections.array_alloc_slice(&app.panels)
+			panels := collections.to_slice(&app.panels)
 			testing.expect_value(t, panels[0].tabs.count, 2)
 			testing.expect_value(t, panels[0].active, 1)
-			t1 := collections.array_alloc_slice(&panels[0].tabs)[1]
+			t1 := collections.to_slice(&panels[0].tabs)[1]
 			testing.expect_value(t, t1.path, documents)
 			testing.expect_value(t, t1.zoom, ZOOM_GRID)
 			testing.expect(t, t1.locked)
 			testing.expect(t, t1.folder.sort.key == .Size && t1.folder.sort.descending, "its sort")
-			p1_tabs := collections.array_alloc_slice(&panels[1].tabs)
+			p1_tabs := collections.to_slice(&panels[1].tabs)
 			testing.expect_value(t, p1_tabs[0].path, dir)
 			testing.expect_value(t, app.focus, 1)
 			testing.expect_value(t, len(p1_tabs), 2)
@@ -869,19 +871,19 @@ test_session_late :: proc(t: ^testing.T) {
 		ctx.allocator = os.heap_allocator()
 		context = ctx
 		// (kept on the heap: the frames below empty the temporary allocator)
-		dir := strings.clone_or_empty(context.allocator, fixture)
-		defer memory.allocator_free_string(context.allocator, dir)
+		dir := (strings.clone(fixture, context.allocator) or_else "")
+		defer memory.free(dir, context.allocator)
 		file := fs.join(dir, ".session")
-		defer memory.allocator_free_string(context.allocator, file)
+		defer memory.free(file, context.allocator)
 		documents := fs.join(dir, "Documents")
-		defer memory.allocator_free_string(context.allocator, documents)
+		defer memory.free(documents, context.allocator)
 		photos := fs.join(dir, "Photos")
-		defer memory.allocator_free_string(context.allocator, photos)
+		defer memory.free(photos, context.allocator)
 		projects := fs.join(dir, "Projects")
-		defer memory.allocator_free_string(context.allocator, projects)
-		before := fmt.printf_alloc(context.allocator, "focus 0\npanel 1\ntab 0 0 0 0 %s\ntab 0 0 0 0 %s\nbookmark %s\n", fmt.value(dir), fmt.value(documents), fmt.value(photos))
-		defer memory.allocator_free_string(context.allocator, before)
-		testing.expect(t, os.write_entire_file(file, transmute([]u8)before))
+		defer memory.free(projects, context.allocator)
+		before := fmt.to_string("focus 0\npanel 1\ntab 0 0 0 0 {}\ntab 0 0 0 0 {}\nbookmark {}\n", dir, documents, photos, allocator = context.allocator)
+		defer memory.free(before, context.allocator)
+		testing.expect(t, os.write_entire_file(file, transmute([]u8)before) == .None)
 		gate: sync.Sema
 		app := app_open({folders = []string{dir}, headless = true, session = file, start_gate = &gate})
 		testing.expect(t, app != nil)
@@ -889,7 +891,7 @@ test_session_late :: proc(t: ^testing.T) {
 		defer app_close(app)
 		testing.expect_value(t, app.start_read, Start_Read.Reading)
 		testing.expect_value(t, app.panels.count, 1)
-		p0 := collections.array_alloc_slice(&app.panels)[0]
+		p0 := collections.to_slice(&app.panels)[0]
 		testing.expect_value(t, p0.tabs.count, 1)
 		// the person acts first: a tab opened, a folder bookmarked
 		tab_open(app, p0, projects)
@@ -903,22 +905,22 @@ test_session_late :: proc(t: ^testing.T) {
 		testing.expect(t, wait_start_read(app), "the late session")
 		testing.expect_value(t, app.start_read, Start_Read.Dropped)
 		testing.expect_value(t, app.panels.count, 1)
-		p0 = collections.array_alloc_slice(&app.panels)[0]
+		p0 = collections.to_slice(&app.panels)[0]
 		testing.expect_value(t, p0.tabs.count, 2)
-		if p0.tabs.count == 2 { testing.expect_value(t, collections.array_alloc_slice(&p0.tabs)[1].path, projects) }
+		if p0.tabs.count == 2 { testing.expect_value(t, collections.to_slice(&p0.tabs)[1].path, projects) }
 		// the file's bookmarks first, then the person's
 		testing.expect_value(t, app.bookmarks.count, 2)
 		if app.bookmarks.count == 2 {
-			bms := collections.array_alloc_slice(&app.bookmarks)
+			bms := collections.to_slice(&app.bookmarks)
 			testing.expect_value(t, bms[0], photos)
 			testing.expect_value(t, bms[1], documents)
 		}
 		// written once it came: the person's tabs and both bookmarks
 		session_save(app)
 		after, _ := fsx.read_all(file, context.temp_allocator)
-		testing.expect(t, strings.contains(string(after), fmt.printf_alloc(context.temp_allocator, " %s\n", fmt.value(projects))), "the person's tab written")
-		testing.expect(t, strings.contains(string(after), fmt.printf_alloc(context.temp_allocator, "bookmark %s\n", fmt.value(photos))), "the file's bookmark kept")
-		testing.expect(t, strings.contains(string(after), fmt.printf_alloc(context.temp_allocator, "bookmark %s\n", fmt.value(documents))), "the person's bookmark written")
+		testing.expect(t, strings.contains(string(after), fmt.temp(" {}\n", projects)), "the person's tab written")
+		testing.expect(t, strings.contains(string(after), fmt.temp("bookmark {}\n", photos)), "the file's bookmark kept")
+		testing.expect(t, strings.contains(string(after), fmt.temp("bookmark {}\n", documents)), "the person's bookmark written")
 	})
 }
 
@@ -927,7 +929,7 @@ test_goto :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 		files := FIXTURE
 		dir := make_fixture(t, files[:])
-		_ = os.make_directory_all_err(fs.join(dir, "Projects/classeur/src", context.temp_allocator))
+		_ = os.make_directory_all(fs.join(dir, "Projects/classeur/src", context.temp_allocator))
 		s, app := start(t, []string{dir})
 		tab := current_tab(app)
 
@@ -939,7 +941,7 @@ test_goto :: proc(t: ^testing.T) {
 		session.frames(s, 2)
 		session.key(s, .Tab)
 		session.frames(s, 2)
-		testing.expect_value(t, ui.line_edit_string(&app.goto.field), fmt.printf_alloc(context.temp_allocator, "%s%s", fmt.value(home_path(app, fs.join(dir, "Projects", context.temp_allocator))), fmt.value(fs.SEPARATOR_STRING)))
+		testing.expect_value(t, ui.line_edit_string(&app.goto.field), fmt.temp("{}{}", home_path(app, fs.join(dir, "Projects", context.temp_allocator)), fs.SEPARATOR_STRING))
 		session.type_text(s, "cla")
 		session.wait_until(s, proc(s: ^session.Session) -> bool { return strings.has_suffix((^App)(s.user).goto.dir, "Projects") }, "Projects read")
 		session.frames(s, 2)
@@ -950,7 +952,7 @@ test_goto :: proc(t: ^testing.T) {
 
 		// a whole path ended by a separator: Enter goes to it, not to its first folder
 		session.key(s, .G, {.Ctrl})
-		session.type_text(s, fmt.printf_alloc(context.temp_allocator, "%s%s", fmt.value(fs.join(dir, "Projects", context.temp_allocator)), fmt.value(fs.SEPARATOR_STRING)))
+		session.type_text(s, fmt.temp("{}{}", fs.join(dir, "Projects", context.temp_allocator), fs.SEPARATOR_STRING))
 		session.wait_until(s, proc(s: ^session.Session) -> bool { return strings.has_suffix((^App)(s.user).goto.dir, "Projects") }, "Projects read")
 		session.frames(s, 2)
 		session.key(s, .Return)
@@ -998,12 +1000,12 @@ test_more_actions :: proc(t: ^testing.T) {
 
 		// a terminal here (headless: noted, not started)
 		session.key(s, .F4)
-		opened := collections.array_alloc_slice(&app.opened)
+		opened := collections.to_slice(&app.opened)
 		testing.expect(t, len(opened) > 0 && strings.has_prefix(opened[len(opened) - 1], "terminal:"))
 		// a terminal in the folder under the cursor (the first row: Documents)
 		session.key(s, .Home)
 		session.key(s, .F4, {.Shift})
-		opened = collections.array_alloc_slice(&app.opened)
+		opened = collections.to_slice(&app.opened)
 		testing.expect(t, len(opened) > 0 && strings.has_suffix(opened[len(opened) - 1], "Documents"), "a terminal in Documents")
 
 		// tabs: three, the others closed
@@ -1043,7 +1045,7 @@ test_batch_rename :: proc(t: ^testing.T) {
 		wait_read(s)
 		testing.expect(t, !ui.view_is_open(&app.views, BATCH_VIEW))
 		names := shown_names(tab)
-		testing.expectf(t, slice.contains(names, "doc 01.txt") || slice.contains(names, "doc 01.pdf"), "numbered (%s)", fmt.value(app.status))
+		testing.expectf(t, slice.contains(names, "doc 01.txt") || slice.contains(names, "doc 01.pdf"), "numbered ({})", app.status)
 		testing.expect(t, !slice.contains(names, "notes.txt") && !slice.contains(names, "report 2.pdf"))
 		// undone at once: the three names back
 		session.key(s, .Z, {.Ctrl})
@@ -1069,7 +1071,7 @@ test_drag_and_drop :: proc(t: ^testing.T) {
 		testing.expect(t, folder_cursor_to_name(&tab.folder, "Documents"))
 		session.frames(s, 2)
 		at: [2]f32
-		for z in collections.array_alloc_slice(&app.drop_zones_last) {
+		for z in collections.to_slice(&app.drop_zones_last) {
 			if strings.has_suffix(z.path, fs.SEPARATOR_STRING + "Documents") { at = (z.rect.min + z.rect.max) * 0.5 }
 		}
 		testing.expect(t, at != {}, "Documents takes a drop")
@@ -1077,10 +1079,10 @@ test_drag_and_drop :: proc(t: ^testing.T) {
 		ctx.allocator = os.heap_allocator()
 		context = ctx
 		data: platform.Drag_Data
-		data.files = collections.array_alloc_make(context.allocator, string)
-		collections.array_alloc_append(&data.files, a)
-		collections.array_alloc_append(&data.files, b)
-		defer collections.array_alloc_destroy(&data.files)
+		data.files = collections.array_make(string, 0, context.allocator)
+		collections.append(&data.files, a)
+		collections.append(&data.files, b)
+		defer collections.destroy(&data.files)
 		testing.expect(t, drop_answer(app, .Drop_Over, at, {}, {.Copy, .Move}) == nil)   // (no data yet)
 		platform.drop_inject(app.main.win, .Drop_Enter, at, &data, {.Copy, .Move})
 		platform.drop_inject(app.main.win, .Drop_Over, at, nil, {.Copy, .Move})
@@ -1093,8 +1095,8 @@ test_drag_and_drop :: proc(t: ^testing.T) {
 		testing.expect(t, !fs.exists(a), "and gone from where it was")
 		// Ctrl: a copy; on the list (the folder itself) with files already there: refused
 		_ = os.write_entire_file(a, transmute([]u8)string("a"))
-		collections.array_alloc_clear(&data.files)
-		collections.array_alloc_append(&data.files, a)
+		collections.clear(&data.files)
+		collections.append(&data.files, a)
 		platform.drop_inject(app.main.win, .Drop_Enter, at, &data, {.Copy, .Move}, {.Ctrl})
 		platform.drop_inject(app.main.win, .Drop, at, nil, {.Copy, .Move}, {.Ctrl})
 		session.frames(s, 1)
@@ -1109,7 +1111,7 @@ test_drag_and_drop :: proc(t: ^testing.T) {
 		point_at(t, tab, "archive.zip")
 		session.frames(s, 2)
 		from, to: [2]f32
-		for z in collections.array_alloc_slice(&app.drop_zones_last) {
+		for z in collections.to_slice(&app.drop_zones_last) {
 			if strings.has_suffix(z.path, fs.SEPARATOR_STRING + "Photos") { to = (z.rect.min + z.rect.max) * 0.5 }
 		}
 		from = (tab.cursor_rect.min + tab.cursor_rect.max) * 0.5
@@ -1213,14 +1215,14 @@ test_tab_drag :: proc(t: ^testing.T) {
 		ctx := context
 		ctx.allocator = os.heap_allocator()
 		context = ctx
-		p := collections.array_alloc_slice(&app.panels)[0]
+		p := collections.to_slice(&app.panels)[0]
 		tab_open(app, p, fs.join(dir, "Documents", context.temp_allocator), 1)
 		tab_open(app, p, fs.join(dir, "Photos", context.temp_allocator), 2)
 		wait_read(s)
 		session.frames(s, 2)
 		// the first tab dragged past the third: it goes last
 		first, last: ui.Rect
-		for tr in collections.array_alloc_slice(&app.tab_rects_last) { if tr.index == 0 { first = tr.rect }; if tr.index == 2 { last = tr.rect } }
+		for tr in collections.to_slice(&app.tab_rects_last) { if tr.index == 0 { first = tr.rect }; if tr.index == 2 { last = tr.rect } }
 		from := (first.min + first.max) * 0.5
 		to := [2]f32{last.max.x - 4, from.y}
 		session.press(s, from)
@@ -1228,10 +1230,10 @@ test_tab_drag :: proc(t: ^testing.T) {
 		session.move(s, to)
 		session.release(s, to)
 		session.frames(s, 2)
-		testing.expect_value(t, fs.base(collections.array_alloc_slice(&p.tabs)[2].path), fs.base(dir))
+		testing.expect_value(t, fs.base(collections.to_slice(&p.tabs)[2].path), fs.base(dir))
 		// the tab dragged to the right quarter of the panel: a new panel with it
-		pr := collections.array_alloc_slice(&app.panel_rects)[0]
-		tr0 := collections.array_alloc_slice(&app.tab_rects_last)[0].rect
+		pr := collections.to_slice(&app.panel_rects)[0]
+		tr0 := collections.to_slice(&app.tab_rects_last)[0].rect
 		from = (tr0.min + tr0.max) * 0.5
 		to = {pr.max.x - 20, (pr.min.y + pr.max.y) * 0.5}
 		session.press(s, from)
@@ -1240,7 +1242,7 @@ test_tab_drag :: proc(t: ^testing.T) {
 		session.release(s, to)
 		session.frames(s, 2)
 		testing.expect_value(t, app.panels.count, 2)
-		panels := collections.array_alloc_slice(&app.panels)
+		panels := collections.to_slice(&app.panels)
 		testing.expect_value(t, panels[0].tabs.count, 2)
 		testing.expect_value(t, panels[1].tabs.count, 1)
 	})
@@ -1250,15 +1252,15 @@ test_tab_drag :: proc(t: ^testing.T) {
 @(test)
 test_keys :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		seen := collections.map_alloc_make(context.temp_allocator, Shortcut, string)
+		seen := collections.map_make(Shortcut, string, 0, context.temp_allocator)
 		for c in COMMANDS {
-			testing.expectf(t, len(c.keys) > 0 && c.keys[0].key != .None, "%s has a key", fmt.value(c.id))
+			testing.expectf(t, len(c.keys) > 0 && c.keys[0].key != .None, "{} has a key", c.id)
 			for k in c.keys {
 				if k.key == .None { continue }
-				if other, taken := collections.map_alloc_get(&seen, k); taken {
-					testing.expectf(t, false, "%s and %s share %s", fmt.value(other), fmt.value(c.id), fmt.value(ui.chord_text(k)))
+				if other, taken := collections.get(&seen, k); taken {
+					testing.expectf(t, false, "{} and {} share {}", other, c.id, ui.chord_text(k))
 				}
-				collections.map_alloc_set(&seen, k, c.id)
+				collections.set(&seen, k, c.id)
 			}
 		}
 	})
@@ -1279,14 +1281,14 @@ test_layouts :: proc(t: ^testing.T) {
 		layout_save(app, "work")
 		// back to one panel, then the layout again
 		for app.panels.count > 1 {
-			panels := collections.array_alloc_slice(&app.panels)
+			panels := collections.to_slice(&app.panels)
 			panel_close(app, panels[len(panels) - 1])
 		}
 		testing.expect_value(t, app.panels.count, 1)
 		testing.expect(t, layout_open(app, "work"))
 		wait_read(s)
 		testing.expect_value(t, app.panels.count, 2)
-		testing.expect_value(t, panel_tab(collections.array_alloc_slice(&app.panels)[1]).path, fs.join(dir, "Documents", context.temp_allocator))
+		testing.expect_value(t, panel_tab(collections.to_slice(&app.panels)[1]).path, fs.join(dir, "Documents", context.temp_allocator))
 		// read again from its file, once its writer has written it (on a worker)
 		store.writer_flush(&app.layouts_writer)
 		layouts_free(&app.layouts)
@@ -1309,10 +1311,10 @@ test_install :: proc(t: ^testing.T) {
 		// (CONFIG_DIR: the default file manager's mimeapps.list; the person's own is never read nor written)
 		for name in ([]string{"APPLICATIONS_DIR", "ICONS_DIR", "BIN_DIR", "AUTOSTART_DIR", "MENU_DIR", "INSTALL_DIR", "DESKTOP_DIR", "CONFIG_DIR"}) {
 			dir := fs.join(root, name, context.temp_allocator)
-			_ = os.make_directory_all_err(dir)
-			_ = os.set_env(fmt.printf_alloc(context.temp_allocator, "CLASSEUR_DESKTOP_%s", fmt.value(name)), dir)
+			_ = os.make_directory_all(dir)
+			_ = os.set_env(fmt.temp("CLASSEUR_DESKTOP_{}", name), dir)
 		}
-		defer for name in ([]string{"APPLICATIONS_DIR", "ICONS_DIR", "BIN_DIR", "AUTOSTART_DIR", "MENU_DIR", "INSTALL_DIR", "DESKTOP_DIR", "CONFIG_DIR"}) { _ = os.unset_env(fmt.printf_alloc(context.temp_allocator, "CLASSEUR_DESKTOP_%s", fmt.value(name))) }
+		defer for name in ([]string{"APPLICATIONS_DIR", "ICONS_DIR", "BIN_DIR", "AUTOSTART_DIR", "MENU_DIR", "INSTALL_DIR", "DESKTOP_DIR", "CONFIG_DIR"}) { _ = os.unset_env(fmt.temp("CLASSEUR_DESKTOP_{}", name)) }
 		quiet :: proc(text: string) {}
 		entry := fs.join(root, "APPLICATIONS_DIR/classeur.desktop", context.temp_allocator)
 		testing.expect_value(t, setup.command_run(.Install, setup_options(), quiet), cli.Exit.Done)
@@ -1328,9 +1330,9 @@ test_install :: proc(t: ^testing.T) {
 		// the second box: classeur the default of folders, then nothing of it once uninstalled
 		list := fs.join(root, "CONFIG_DIR/mimeapps.list", context.temp_allocator)
 		ok, why := setup.install(setup_options(), false, []bool{true, true})
-		testing.expectf(t, ok, "installed: %s", fmt.value(why))
+		testing.expectf(t, ok, "installed: {}", why)
 		text, _ = fsx.read_all(list, context.temp_allocator)
-		testing.expectf(t, strings.contains(string(text), "inode/directory=classeur.desktop;"), "the default of folders: %q", fmt.value(string(text)))
+		testing.expectf(t, strings.contains(string(text), "inode/directory=classeur.desktop;"), "the default of folders: {:q}", string(text))
 		testing.expect(t, .File_Manager in setup.facts(setup_options()).parts, "the install says it")
 		testing.expect_value(t, setup.command_run(.Uninstall, setup_options(), quiet), cli.Exit.Done)
 		text, _ = fsx.read_all(list, context.temp_allocator)
@@ -1379,8 +1381,8 @@ test_split_below :: proc(t: ^testing.T) {
 		wait_read(s)
 		session.frames(s, 2)
 		testing.expect_value(t, app.panels.count, 2)
-		testing.expect(t, collections.array_alloc_slice(&app.panels)[1].below)
-		prects := collections.array_alloc_slice(&app.panel_rects)
+		testing.expect(t, collections.to_slice(&app.panels)[1].below)
+		prects := collections.to_slice(&app.panel_rects)
 		top, bottom := prects[0], prects[1]
 		testing.expect(t, bottom.min.y >= top.max.y, "under it")
 		testing.expect_value(t, bottom.min.x, top.min.x)
@@ -1392,18 +1394,18 @@ test_split_below :: proc(t: ^testing.T) {
 		wait_read(s)
 		session.frames(s, 2)
 		testing.expect_value(t, app.panels.count, 3)
-		panels := collections.array_alloc_slice(&app.panels)
+		panels := collections.to_slice(&app.panels)
 		testing.expect(t, panels[1].below && !panels[2].below, "the one below stays in its column")
 		// the session's lines keep it
 		ctx := context
 		ctx.allocator = os.heap_allocator()
 		context = ctx
-		b := strings.allocator_builder_make(context.temp_allocator)
+		b := strings.builder_make(0, context.temp_allocator)
 		panels_text(app, &b)
-		testing.expect(t, strings.contains(strings.allocator_builder_to_string(&b), " below\n"))
+		testing.expect(t, strings.contains(strings.to_string(&b), " below\n"))
 		// the top panel closed: the one below is the top of its column
-		panel_close(app, collections.array_alloc_slice(&app.panels)[0])
-		testing.expect(t, !collections.array_alloc_slice(&app.panels)[0].below)
+		panel_close(app, collections.to_slice(&app.panels)[0])
+		testing.expect(t, !collections.to_slice(&app.panels)[0].below)
 	})
 }
 
@@ -1451,12 +1453,12 @@ test_columns :: proc(t: ^testing.T) {
 
 @(private = "file")
 columns_text :: proc(app: ^App) -> string {
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(0, context.temp_allocator)
 	for k in app.columns.order {
 		if k == 0 || !app.columns.shown[k] { continue }
-		fmt.printf_builder(&b, strings.allocator_builder_len(b) > 0 ? " %s" : "%s", fmt.value(DETAIL_COLUMNS[Detail(k)].title))
+		_, _ = fmt.write(&b, strings.builder_len(&b) > 0 ? " {}" : "{}", DETAIL_COLUMNS[Detail(k)].title)
 	}
-	return strings.allocator_builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 @(private = "file")
@@ -1473,13 +1475,13 @@ test_tab_out :: proc(t: ^testing.T) {
 		ctx := context
 		ctx.allocator = os.heap_allocator()
 		context = ctx
-		p := collections.array_alloc_slice(&app.panels)[0]
-		documents := strings.clone_or_empty(context.allocator, fs.join(dir, "Documents", context.temp_allocator))
+		p := collections.to_slice(&app.panels)[0]
+		documents := (strings.clone(fs.join(dir, "Documents", context.temp_allocator), context.allocator) or_else "")
 		tab_open(app, p, documents, 1)
 		wait_read(s)
 		session.frames(s, 2)
 		var_rect: ui.Rect
-		for tr in collections.array_alloc_slice(&app.tab_rects_last) { if tr.index == 1 { var_rect = tr.rect } }
+		for tr in collections.to_slice(&app.tab_rects_last) { if tr.index == 1 { var_rect = tr.rect } }
 		from := (var_rect.min + var_rect.max) * 0.5
 		// (the scripted drag of the system ends outside the window: no window of classeur takes it)
 		platform.drag_script(app.main.win, []platform.Drag_Step{{{-50, -50}, {}}, {{-60, -60}, {}}})
@@ -1487,19 +1489,19 @@ test_tab_out :: proc(t: ^testing.T) {
 		session.move(s, from + {0, 30})
 		session.move(s, {from.x, -20})
 		// (its window starts on a worker: the tab leaves when that lands)
-		session.wait_until(s, proc(s: ^session.Session) -> bool { return collections.array_alloc_slice(&(^App)(s.user).panels)[0].tabs.count == 1 }, "the tab gone to its window")
+		session.wait_until(s, proc(s: ^session.Session) -> bool { return collections.to_slice(&(^App)(s.user).panels)[0].tabs.count == 1 }, "the tab gone to its window")
 		testing.expect_value(t, p.tabs.count, 1)
-		opened := collections.array_alloc_slice(&app.opened)
-		expected_win, _ := strings.concatenate(context.temp_allocator, []string{"window:", documents})
+		opened := collections.to_slice(&app.opened)
+		expected_win, _ := strings.concatenate([]string{"window:", documents}, context.temp_allocator)
 		testing.expect(t, len(opened) > 0 && opened[len(opened) - 1] == expected_win, "a window of its own")
 		session.release(s, {from.x, -20})
 		// a tab of another window dropped on this one's tab row: opened here
 		photos := fs.join(dir, "Photos", context.temp_allocator)
 		data: platform.Drag_Data
-		data.custom = collections.array_alloc_make(context.allocator, platform.Drag_Entry)
-		collections.array_alloc_append(&data.custom, platform.Drag_Entry{TAB_MIME, tab_mime_data(1, 9, 7, photos)})   // (another process's tab)
-		defer collections.array_alloc_destroy(&data.custom)
-		tr0 := collections.array_alloc_slice(&app.tab_rects_last)[0].rect
+		data.custom = collections.array_make(platform.Drag_Entry, 0, context.allocator)
+		collections.append(&data.custom, platform.Drag_Entry{TAB_MIME, tab_mime_data(1, 9, 7, photos)})   // (another process's tab)
+		defer collections.destroy(&data.custom)
+		tr0 := collections.to_slice(&app.tab_rects_last)[0].rect
 		at := (tr0.min + tr0.max) * 0.5
 		// (past the first tab's middle: after it; its ghost there while it is over the row)
 		at.x = tr0.max.x - 4
@@ -1512,10 +1514,10 @@ test_tab_out :: proc(t: ^testing.T) {
 		session.frames(s, 2)
 		wait_read(s)
 		testing.expect_value(t, p.tabs.count, 2)
-		testing.expect_value(t, collections.array_alloc_slice(&p.tabs)[1].path, photos)
+		testing.expect_value(t, collections.to_slice(&p.tabs)[1].path, photos)
 		testing.expect_value(t, current_tab(app).path, photos)
 		testing.expect(t, !app.tab_coming && session.find(s, "tab_land") == nil, "the ghost gone")
-		memory.allocator_free_string(context.allocator, documents)
+		memory.free(documents, context.allocator)
 	})
 }
 
@@ -1539,7 +1541,7 @@ test_own_keys :: proc(t: ^testing.T) {
 		session.key(s, .Return)
 		session.wait_until(s, proc(s: ^session.Session) -> bool { return !palette_recording((^App)(s.user)) }, "recorded")
 		session.frames(s, 1)
-		bound, has := collections.map_alloc_get(&app.keymap.bindings, "tab_new")
+		bound, has := collections.get(&app.keymap.bindings, "tab_new")
 		testing.expect(t, has, "a key of one's own for New tab")
 		testing.expect_value(t, ui.binding_text(bound), "Ctrl+M, T")
 		testing.expect_value(t, ui.line_edit_string(&app.palette.pal.field), "new tab")
@@ -1563,7 +1565,7 @@ test_own_keys :: proc(t: ^testing.T) {
 		testing.expect_value(t, config.string_of(&app.prefs, "keys.custom"), "tab_new=Ctrl+M, T")
 		testing.expect_value(t, config.string_of(&app.prefs, "keys.aliases"), "ntab=tab_new")
 		b, ok := ui.binding_parse("Ctrl+M, T")
-		b_stored, _ := collections.map_alloc_get(&app.keymap.bindings, "tab_new")
+		b_stored, _ := collections.get(&app.keymap.bindings, "tab_new")
 		testing.expect(t, ok && b == b_stored)
 	})
 }
@@ -1586,7 +1588,7 @@ test_tree :: proc(t: ^testing.T) {
 		at, _ := slice.linear_search(names, "Documents")
 		budget := fs.join("Documents", "budget.xlsx", context.temp_allocator)
 		letter := fs.join("Documents", "letter.odt", context.temp_allocator)
-		testing.expectf(t, at + 2 < len(names) && names[at + 1] == budget && names[at + 2] == letter, "under it, in order: %s", fmt.value(names_str(names)))
+		testing.expectf(t, at + 2 < len(names) && names[at + 1] == budget && names[at + 2] == letter, "under it, in order: {}", names_str(names))
 		testing.expect_value(t, names[at + 3], "Photos")
 		#if SHOTS { session.frames(s, 2); session.save_png(s, "tree.png") }
 		// Left on one of its files: the cursor to the folder; Left again: closed
@@ -1677,9 +1679,9 @@ test_tree_views :: proc(t: ^testing.T) {
 @(test)
 test_columns_view :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		names := collections.array_alloc_make(context.temp_allocator, string)
-		for i in 0 ..< 60 { collections.array_alloc_append(&names, fmt.printf_alloc(context.temp_allocator, "file %02d.txt", fmt.value(i))) }
-		dir := make_fixture(t, collections.array_alloc_slice(&names))
+		names := collections.array_make(string, 0, context.temp_allocator)
+		for i in 0 ..< 60 { collections.append(&names, fmt.temp("file {:02d}.txt", i)) }
+		dir := make_fixture(t, collections.to_slice(&names))
 		s, app := start(t, []string{dir}, size = [2]int{900, 500})
 		tab := current_tab(app)
 		session.key(s, .N4, {.Ctrl})
@@ -1688,7 +1690,7 @@ test_columns_view :: proc(t: ^testing.T) {
 		testing.expect(t, per > 2 && per < 60, "several columns")
 		a := session.get(s, "item0").rect
 		b := session.get(s, "item1").rect
-		c := session.get(s, fmt.printf_alloc(context.temp_allocator, "item%d", fmt.value(per))).rect
+		c := session.get(s, fmt.temp("item{}", per)).rect
 		testing.expect(t, b.min.y > a.min.y && b.min.x == a.min.x, "the second name under the first")
 		testing.expect(t, c.min.x > a.min.x && c.min.y == a.min.y, "the next column starts at the top")
 		// End: the last name, the view scrolled sideways to it
@@ -1724,7 +1726,7 @@ test_jobs_view :: proc(t: ^testing.T) {
 		missing := fs.join(dir, "later.txt", context.temp_allocator)
 		job_add(app, .Copy, []string{missing}, fs.join(dir, "Documents", context.temp_allocator))
 		wait_jobs(s)
-		testing.expect_value(t, sync.atomic_load(&collections.array_alloc_slice(&app.jobs.list)[0].state), Job_State.Failed)
+		testing.expect_value(t, intrinsics.atomic_load(&collections.to_slice(&app.jobs.list)[0].state), Job_State.Failed)
 		session.key(s, .J, {.Ctrl, .Alt})
 		session.frames(s, 2)
 		testing.expect(t, app.jobs_view.open)
@@ -1782,7 +1784,7 @@ test_address_suggest :: proc(t: ^testing.T) {
 		session.key(s, .L, {.Ctrl})
 		session.frames(s, 1)
 		session.key(s, .A, {.Ctrl})
-		session.type_text(s, fmt.printf_alloc(context.temp_allocator, "%s%s", fmt.value(dir), fmt.value(fs.SEPARATOR_STRING)))
+		session.type_text(s, fmt.temp("{}{}", dir, fs.SEPARATOR_STRING))
 		session.wait_until(s, proc(s: ^session.Session) -> bool { return (^App)(s.user).goto.names.count > 0 }, "the folder read")
 		// (the folder is listed on a worker: the suggestions follow when it is read)
 		session.wait_box(s, "sugg0")
@@ -1797,7 +1799,7 @@ test_address_suggest :: proc(t: ^testing.T) {
 		session.key(s, .L, {.Ctrl})
 		session.frames(s, 1)
 		session.key(s, .A, {.Ctrl})
-		session.type_text(s, fmt.printf_alloc(context.temp_allocator, "%s%sPro", fmt.value(dir), fmt.value(fs.SEPARATOR_STRING)))
+		session.type_text(s, fmt.temp("{}{}Pro", dir, fs.SEPARATOR_STRING))
 		session.wait_until(s, proc(s: ^session.Session) -> bool { return strings.has_suffix((^App)(s.user).goto.dir, fs.base((^App)(s.user).home)) || (^App)(s.user).goto.names.count > 0 }, "read")
 		session.wait_box(s, "sugg0")
 		session.click(s, "sugg0")
@@ -1939,7 +1941,7 @@ test_settings_look :: proc(t: ^testing.T) {
 		session.press(s, from)
 		session.move(s, to)
 		session.frames(s, 2)
-		testing.expectf(t, ui.rounding(&app.main.state) < 0.2, "shown while held: %f", fmt.value(ui.rounding(&app.main.state)))
+		testing.expectf(t, ui.rounding(&app.main.state) < 0.2, "shown while held: {:f}", ui.rounding(&app.main.state))
 		session.release(s, to)
 		session.frames(s, 2)
 		testing.expect(t, config.float_of(&app.prefs, "appearance.rounding") < 0.2, "written at the release")
@@ -2069,10 +2071,12 @@ test_side_order :: proc(t: ^testing.T) {
 		// its keys: the section last touched (Places, dragged) a place up, over Network (shown with no share too)
 		session.key(s, .Up, {.Ctrl, .Alt, .Shift})
 		session.frames(s, 1)
-		at := collections.map_alloc_make(context.allocator, Side_Section, int)
-		defer collections.map_alloc_destroy(&at)
-		for x, i in app.side_order { collections.map_alloc_set(&at, x, i) }
-		testing.expectf(t, collections.map_alloc_get_or_zero(&at, Side_Section.Places) + 1 == collections.map_alloc_get_or_zero(&at, Side_Section.Network), "Places just over Network: %d, %d", fmt.value(collections.map_alloc_get_or_zero(&at, Side_Section.Places)), fmt.value(collections.map_alloc_get_or_zero(&at, Side_Section.Network)))
+		at := collections.map_make(Side_Section, int, 0, context.allocator)
+		defer collections.destroy(&at)
+		for x, i in app.side_order { collections.set(&at, x, i) }
+		places_at, _ := collections.get(&at, Side_Section.Places)
+		network_at, _ := collections.get(&at, Side_Section.Network)
+		testing.expectf(t, places_at + 1 == network_at, "Places just over Network: {}, {}", places_at, network_at)
 	})
 }
 
@@ -2128,24 +2132,24 @@ test_tab_drag_feedback :: proc(t: ^testing.T) {
 		session.frames(s, 2)
 		p := current_panel(app)
 		testing.expect_value(t, p.tabs.count, 2)
-		tr := collections.array_alloc_slice(&app.tab_rects_last)
+		tr := collections.to_slice(&app.tab_rects_last)
 		first := tr[0].rect
 		from := (first.min + first.max) * 0.5
 		session.press(s, from)
 		session.move(s, from + {12, 0})
 		// (past the second tab's middle, whatever the tabs' widths: after it)
-		last := collections.array_alloc_slice(&app.tab_rects_last)[1].rect
+		last := collections.to_slice(&app.tab_rects_last)[1].rect
 		session.move(s, {last.max.x - 3, from.y})
 		session.frames(s, 2)
 		{
 			d := app.tab_drag
-			testing.expectf(t, session.find(s, "tab_land") != nil, "its ghost where it lands in the row: active %v land %d/%d out %d tabs %d panels %d",
-				fmt.value(d.active), fmt.value(d.land_panel), fmt.value(d.land_at), fmt.value(app.tab_out), fmt.value(app.tab_rects_last.count), fmt.value(app.panel_rects.count))
+			testing.expectf(t, session.find(s, "tab_land") != nil, "its ghost where it lands in the row: active {} land {}/{} out {} tabs {} panels {}",
+				d.active, d.land_panel, d.land_at, app.tab_out, app.tab_rects_last.count, app.panel_rects.count)
 		}
 		testing.expect(t, session.find(s, "tab_ghost") == nil, "nothing else over it")
 		#if SHOTS { session.save_png(s, "tab_land.png") }
 		// the right quarter of the panel: a new panel at the right
-		pr := collections.array_alloc_slice(&app.panel_rects)[0]
+		pr := collections.to_slice(&app.panel_rects)[0]
 		right := [2]f32{pr.max.x - (pr.max.x - pr.min.x) * 0.1, (pr.min.y + pr.max.y) * 0.5}
 		session.move(s, right)
 		session.frames(s, 2)
@@ -2159,7 +2163,7 @@ test_tab_drag_feedback :: proc(t: ^testing.T) {
 		// the menu's line: the shown tab to a window of its own (headless: noted)
 		act_tab_window(app)
 		session.wait_until(s, proc(s: ^session.Session) -> bool { return (^App)(s.user).panels.count == 1 }, "the tab gone to its window")
-		opened := collections.array_alloc_slice(&app.opened)
+		opened := collections.to_slice(&app.opened)
 		testing.expect(t, len(opened) > 0 && strings.has_prefix(opened[len(opened) - 1], "window:"), "a window of its own")
 		testing.expect_value(t, app.panels.count, 1)
 	})
@@ -2199,7 +2203,7 @@ test_tab_drag_closed :: proc(t: ^testing.T) {
 		session.key(s, .T, {.Ctrl})
 		wait_read(s)
 		session.frames(s, 2)
-		first := collections.array_alloc_slice(&app.tab_rects_last)[1].rect
+		first := collections.to_slice(&app.tab_rects_last)[1].rect
 		from := (first.min + first.max) * 0.5
 		session.press(s, from)
 		session.move(s, from + {30, 0})
@@ -2238,10 +2242,10 @@ test_sort_by_measures :: proc(t: ^testing.T) {
 		session.frames(s, 3)
 		prev := max(i64)
 		entries := fs.entries_slice(&f.listing)
-		shown := collections.array_alloc_slice(&f.shown)
+		shown := collections.to_slice(&f.shown)
 		for i in shown {
 			e := entries[i]
-			testing.expectf(t, e.size <= prev, "%s (%d) after %d", fmt.value(e.name), fmt.value(e.size), fmt.value(prev))
+			testing.expectf(t, e.size <= prev, "{} ({}) after {}", e.name, e.size, prev)
 			prev = e.size
 		}
 		first := entries[shown[0]]
@@ -2254,27 +2258,27 @@ test_sort_by_measures :: proc(t: ^testing.T) {
 // (shared by the tests of the package: each file of tests uses it)
 stored_zip :: proc(files: [][2]string) -> []u8 {
 	le16 :: proc(b: ^collections.Array(u8), v: int) {
-		collections.array_alloc_append(b, u8(v))
-		collections.array_alloc_append(b, u8(v >> 8))
+		collections.append(b, u8(v))
+		collections.append(b, u8(v >> 8))
 	}
 	le32 :: proc(b: ^collections.Array(u8), v: int) { le16(b, v); le16(b, v >> 16) }
-	b := collections.array_alloc_make(context.temp_allocator, u8)
-	central := collections.array_alloc_make(context.temp_allocator, u8)
+	b := collections.array_make(u8, 0, context.temp_allocator)
+	central := collections.array_make(u8, 0, context.temp_allocator)
 	for f in files {
 		at := b.count
 		le32(&b, 0x04034b50); le16(&b, 20); le16(&b, 0); le16(&b, 0); le16(&b, 0); le16(&b, 0x5a21)
 		le32(&b, 0); le32(&b, len(f[1])); le32(&b, len(f[1])); le16(&b, len(f[0])); le16(&b, 0)
-		collections.array_alloc_append_slice(&b, transmute([]u8)f[0])
-		collections.array_alloc_append_slice(&b, transmute([]u8)f[1])
+		collections.append_slice(&b, transmute([]u8)f[0])
+		collections.append_slice(&b, transmute([]u8)f[1])
 		le32(&central, 0x02014b50); le16(&central, 20); le16(&central, 20); le16(&central, 0); le16(&central, 0)
 		le16(&central, 0); le16(&central, 0x5a21); le32(&central, 0); le32(&central, len(f[1])); le32(&central, len(f[1]))
 		le16(&central, len(f[0])); le16(&central, 0); le16(&central, 0); le16(&central, 0); le16(&central, 0); le32(&central, 0); le32(&central, at)
-		collections.array_alloc_append_slice(&central, transmute([]u8)f[0])
+		collections.append_slice(&central, transmute([]u8)f[0])
 	}
 	cd := b.count
-	collections.array_alloc_append_slice(&b, collections.array_alloc_slice(&central))
+	collections.append_slice(&b, collections.to_slice(&central))
 	le32(&b, 0x06054b50); le16(&b, 0); le16(&b, 0); le16(&b, len(files)); le16(&b, len(files)); le32(&b, central.count); le32(&b, cd); le16(&b, 0)
-	return collections.array_alloc_slice(&b)
+	return collections.to_slice(&b)
 }
 
 // An archive is a folder (File Pilot's): Enter goes into it, its folders named only by their files are folders, a file
@@ -2285,7 +2289,7 @@ test_archive_folders :: proc(t: ^testing.T) {
 		files := FIXTURE
 		dir := make_fixture(t, files[:])
 		zip := fs.join(dir, "real.zip", context.temp_allocator)
-		testing.expect(t, os.write_entire_file(zip, stored_zip([][2]string{{"inner/hello.txt", "hello"}, {"top.txt", "top!"}})))
+		testing.expect(t, os.write_entire_file(zip, stored_zip([][2]string{{"inner/hello.txt", "hello"}, {"top.txt", "top!"}})) == .None)
 		s, app := start(t, []string{dir}, size = [2]int{1100, 700})
 		ctx := context
 		ctx.allocator = os.heap_allocator()
@@ -2318,11 +2322,11 @@ test_archive_folders :: proc(t: ^testing.T) {
 		testing.expect(t, tab.in_archive, "the read knows its folder is in the archive")
 		open_system(app, hello, tab.in_archive)
 		session.wait_until(s, proc(s: ^session.Session) -> bool {
-			o := collections.array_alloc_slice(&(^App)(s.user).opened)
+			o := collections.to_slice(&(^App)(s.user).opened)
 			return len(o) > 0 && strings.has_suffix(o[len(o) - 1], "hello.txt")
 		}, "taken out and opened")
 		testing.expect(t, app.opened.count > before, "opened")
-		opened := collections.array_alloc_slice(&app.opened)
+		opened := collections.to_slice(&app.opened)
 		out := opened[len(opened) - 1]
 		testing.expect(t, !strings.has_prefix(out, zip), "from outside of the archive")
 		taken, _ := fsx.read_all(out, context.temp_allocator)
@@ -2359,7 +2363,7 @@ test_inspector_props :: proc(t: ^testing.T) {
 		from := session.center(h)
 		session.drag(s, from, from - {120, 0})
 		session.frames(s, 2)
-		testing.expectf(t, width(s) > before + 50, "wider: %f from %f", fmt.value(width(s)), fmt.value(before))
+		testing.expectf(t, width(s) > before + 50, "wider: {:f} from {:f}", width(s), before)
 	})
 }
 
@@ -2369,7 +2373,7 @@ test_inspector_code :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 		files := FIXTURE
 		dir := make_fixture(t, files[:])
-		testing.expect(t, os.write_entire_file(fs.join(dir, "main.odin", context.temp_allocator), transmute([]u8)string("package main\n\n// the start\nmain :: proc() {\n\tfmt.println(\"hello\", 42)\n}\n")))
+		testing.expect(t, os.write_entire_file(fs.join(dir, "main.odin", context.temp_allocator), transmute([]u8)string("package main\n\n// the start\nmain :: proc() {\n\tfmt.println(\"hello\", 42)\n}\n")) == .None)
 		s, app := start(t, []string{dir}, size = [2]int{1200, 700})
 		ctx := context
 		ctx.allocator = os.heap_allocator()
@@ -2385,7 +2389,7 @@ test_inspector_code :: proc(t: ^testing.T) {
 		testing.expect(t, session.find(s, "insp_body") != nil, "its text")
 		#if SHOTS { session.save_png(s, "inspector_code.png") }
 		// a script with no extension: its language from what it holds
-		testing.expect(t, os.write_entire_file(fs.join(dir, "deploy", context.temp_allocator), transmute([]u8)string("#!/bin/sh\nset -e\necho \"done\"\n")))
+		testing.expect(t, os.write_entire_file(fs.join(dir, "deploy", context.temp_allocator), transmute([]u8)string("#!/bin/sh\nset -e\necho \"done\"\n")) == .None)
 		act_refresh(app)
 		wait_read(s)
 		point_at(t, tab, "deploy")
@@ -2422,23 +2426,23 @@ test_folder_add_entries :: proc(t: ^testing.T) {
 		f: Folder
 		defer folder_destroy(&f)
 		first: fs.Listing
-		first.entries = collections.array_alloc_make(os.heap_allocator(), fs.Entry)
+		first.entries = collections.array_make(fs.Entry, 0, os.heap_allocator())
 		first.path = fs.keep_name(&first, "/x")
 		for name in ([]string{"b.txt", "d.txt", "f.txt"}) {
-			collections.array_alloc_append(&first.entries, fs.Entry{name = fs.keep_name(&first, name), kind = .File, size = 1})
+			collections.append(&first.entries, fs.Entry{name = fs.keep_name(&first, name), kind = .File, size = 1})
 		}
 		folder_set_listing(&f, &first)
 		folder_set_filter(&f, "txt")
 		folder_cursor_to_name(&f, "d.txt")
 		batch: fs.Listing
-		batch.entries = collections.array_alloc_make(os.heap_allocator(), fs.Entry)
+		batch.entries = collections.array_make(fs.Entry, 0, os.heap_allocator())
 		defer fs.listing_destroy(&batch)
 		for name in ([]string{"e.txt", "a.txt", "c.txt"}) {
-			collections.array_alloc_append(&batch.entries, fs.Entry{name = fs.keep_name(&batch, name), kind = .File, size = 1})
+			collections.append(&batch.entries, fs.Entry{name = fs.keep_name(&batch, name), kind = .File, size = 1})
 		}
 		folder_add_entries(&f, &batch)
 		testing.expect_value(t, f.order.count, 6)
-		order := collections.array_alloc_slice(&f.order)
+		order := collections.to_slice(&f.order)
 		entries := fs.entries_slice(&f.listing)
 		for k in 1 ..< len(order) {
 			testing.expect(t, !fs.entry_less(entries[order[k]], entries[order[k - 1]], f.sort), "sorted")
@@ -2504,7 +2508,7 @@ test_ctrl_band_and_empty_menu :: proc(t: ^testing.T) {
 		ctrl(s, .Mouse_Move, from + {0, 6})
 		ctrl(s, .Mouse_Move, to)
 		ctrl(s, .Mouse_Release, to)
-		testing.expectf(t, tab.folder.selected.count == n - 3, "rows 1 to 3 taken out: %d of %d", fmt.value(tab.folder.selected.count), fmt.value(n))
+		testing.expectf(t, tab.folder.selected.count == n - 3, "rows 1 to 3 taken out: {} of {}", tab.folder.selected.count, n)
 		testing.expect(t, app.drag_paths.count == 0, "no file dragged")
 		// the empty part, right-clicked: the folder's menu (New folder)
 		session.click_at(s, {from.x, 600}, .Right)
@@ -2557,14 +2561,14 @@ test_own_drag_without_data :: proc(t: ^testing.T) {
 		own := []string{notes}
 		app.dragging = own   // (as drag_run has it while the system's drag runs)
 		at: [2]f32
-		for z in collections.array_alloc_slice(&app.drop_zones_last) {
+		for z in collections.to_slice(&app.drop_zones_last) {
 			if strings.has_suffix(z.path, fs.SEPARATOR_STRING + "Photos") { at = (z.rect.min + z.rect.max) * 0.5 }
 		}
 		testing.expect(t, at != {}, "Photos takes a drop")
 		empty: platform.Drag_Data
 		platform.drop_inject(app.main.win, .Drop_Enter, at, &empty, {.Copy, .Move})
 		session.frames(s, 1)
-		testing.expectf(t, strings.has_suffix(app.drop_hover, "Photos"), "the target marked: %q", fmt.value(app.drop_hover))
+		testing.expectf(t, strings.has_suffix(app.drop_hover, "Photos"), "the target marked: {:q}", app.drop_hover)
 		// (the drop: the data still empty, as the drag of this very process gives it)
 		platform.drop_inject(app.main.win, .Drop, at, &empty, {.Copy, .Move})
 		session.frames(s, 1)
@@ -2593,12 +2597,12 @@ mouse_matrix :: proc(t: ^testing.T, zoom: int) {
 	mn := mode_name(mode)
 	n := tab.folder.shown.count
 	lb := band_box(tab)
-	testing.expectf(t, lb != nil, "%s: the items' box", fmt.value(mn))
+	testing.expectf(t, lb != nil, "{}: the items' box", mn)
 	if lb == nil { return }
 	// an item's rectangle on screen: its box (Columns, Grid) or its row of the list
 	rect_of :: proc(s: ^session.Session, tab: ^Tab, lb: ^ui.Box, i: int) -> (ui.Rect, bool) {
 		if tab_mode(tab) >= .Columns {
-			b := session.get(s, fmt.printf_alloc(context.temp_allocator, "item%d", fmt.value(i)))
+			b := session.get(s, fmt.temp("item{}", i))
 			if b == nil { return {}, false }
 			return b.rect, true
 		}
@@ -2609,13 +2613,13 @@ mouse_matrix :: proc(t: ^testing.T, zoom: int) {
 	middle :: proc(r: ui.Rect) -> [2]f32 { return (r.min + r.max) * 0.5 }
 	index_of :: proc(tab: ^Tab, name: string) -> int {
 		entries := fs.entries_slice(&tab.folder.listing)
-		for e, i in collections.array_alloc_slice(&tab.folder.shown) { if entries[e].name == name { return i } }
+		for e, i in collections.to_slice(&tab.folder.shown) { if entries[e].name == name { return i } }
 		return -1
 	}
 	empty := lb.rect.max - {20, 20}
 	for i in 0 ..< n {
 		r, ok := rect_of(s, tab, lb, i)
-		if ok && empty.x >= r.min.x && empty.x < r.max.x && empty.y >= r.min.y && empty.y < r.max.y { testing.expectf(t, false, "%s: the corner is on item %d", fmt.value(mn), fmt.value(i)) }
+		if ok && empty.x >= r.min.x && empty.x < r.max.x && empty.y >= r.min.y && empty.y < r.max.y { testing.expectf(t, false, "{}: the corner is on item {}", mn, i) }
 	}
 
 	// 1. the rectangle, from the empty corner to the first item's middle
@@ -2631,17 +2635,17 @@ mouse_matrix :: proc(t: ^testing.T, zoom: int) {
 		r, ok := rect_of(s, tab, lb, i)
 		if ok && r.max.x > band.min.x && r.min.x < band.max.x && r.max.y > band.min.y && r.min.y < band.max.y { want += 1 }
 	}
-	testing.expectf(t, want >= 1 && tab.folder.selected.count == want, "%s: the rectangle selects what it touches: %d selected, %d touched", fmt.value(mn), fmt.value(tab.folder.selected.count), fmt.value(want))
-	#if SHOTS { session.save_png(s, fmt.printf_alloc(context.temp_allocator, "band_%s.png", fmt.value(mn))) }
+	testing.expectf(t, want >= 1 && tab.folder.selected.count == want, "{}: the rectangle selects what it touches: {} selected, {} touched", mn, tab.folder.selected.count, want)
+	#if SHOTS { session.save_png(s, fmt.temp("band_{}.png", mn)) }
 	session.release(s, to)
 	session.frames(s, 2)
-	testing.expectf(t, tab.folder.selected.count == want && !app.band.active, "%s: kept when let go", fmt.value(mn))
-	testing.expectf(t, !app.file_drag && app.drag_paths.count == 0, "%s: no file dragged by the rectangle", fmt.value(mn))
+	testing.expectf(t, tab.folder.selected.count == want && !app.band.active, "{}: kept when let go", mn)
+	testing.expectf(t, !app.file_drag && app.drag_paths.count == 0, "{}: no file dragged by the rectangle", mn)
 
 	// 2. a right click on the empty part: the folder's menu
 	session.click_at(s, empty, .Right)
 	session.frames(s, 3)
-	testing.expectf(t, session.find_text(s, "New folder") != nil, "%s: the folder's menu", fmt.value(mn))
+	testing.expectf(t, session.find_text(s, "New folder") != nil, "{}: the folder's menu", mn)
 	session.key(s, .Escape)
 	session.frames(s, 2)
 
@@ -2663,8 +2667,8 @@ mouse_matrix :: proc(t: ^testing.T, zoom: int) {
 	ctrl(s, .Mouse_Move, a + (b - a) * 0.3)
 	ctrl(s, .Mouse_Move, b)
 	ctrl(s, .Mouse_Release, b)
-	testing.expectf(t, tab.folder.selected.count == n - 2, "%s: Ctrl and a drag deselect: %d of %d", fmt.value(mn), fmt.value(tab.folder.selected.count), fmt.value(n))
-	testing.expectf(t, !app.file_drag && app.drag_paths.count == 0, "%s: no file dragged by Ctrl", fmt.value(mn))
+	testing.expectf(t, tab.folder.selected.count == n - 2, "{}: Ctrl and a drag deselect: {} of {}", mn, tab.folder.selected.count, n)
+	testing.expectf(t, !app.file_drag && app.drag_paths.count == 0, "{}: no file dragged by Ctrl", mn)
 
 	// 4. a click of the wheel on a folder: its tab (the toolkit's autoscroll leaves the rows' middle button alone)
 	{
@@ -2672,12 +2676,12 @@ mouse_matrix :: proc(t: ^testing.T, zoom: int) {
 		rp, _ := rect_of(s, tab, lb, index_of(tab, "Photos"))
 		session.click_at(s, middle(rp), .Middle)
 		session.frames(s, 3)
-		testing.expectf(t, current_panel(app).tabs.count == tabs + 1, "%s: a click of the wheel opens a tab", fmt.value(mn))
+		testing.expectf(t, current_panel(app).tabs.count == tabs + 1, "{}: a click of the wheel opens a tab", mn)
 		current_panel(app).active = 0
 		tab = current_tab(app)
 		session.frames(s, 2)
 		lb = band_box(tab)
-		testing.expectf(t, lb != nil, "%s: the first tab's list again", fmt.value(mn))
+		testing.expectf(t, lb != nil, "{}: the first tab's list again", mn)
 		if lb == nil { return }
 	}
 
@@ -2688,7 +2692,7 @@ mouse_matrix :: proc(t: ^testing.T, zoom: int) {
 		session.click_at(s, middle(rf), .Middle)
 		session.click_at(s, middle(rf) + {0, 2})   // (a click ends the autoscroll it started)
 		session.frames(s, 3)
-		testing.expectf(t, current_panel(app).tabs.count == tabs, "%s: the wheel's click on a file opens no tab", fmt.value(mn))
+		testing.expectf(t, current_panel(app).tabs.count == tabs, "{}: the wheel's click on a file opens no tab", mn)
 	}
 
 	// 6. Escape in a rectangle: the selection there was, and nothing else starts till the release
@@ -2700,12 +2704,12 @@ mouse_matrix :: proc(t: ^testing.T, zoom: int) {
 	session.move(s, empty + {-10, -10})
 	session.move(s, middle(r0))
 	session.frames(s, 2)
-	testing.expectf(t, app.band.active, "%s: a rectangle", fmt.value(mn))
+	testing.expectf(t, app.band.active, "{}: a rectangle", mn)
 	session.key(s, .Escape)
 	session.frames(s, 2)
 	session.move(s, middle(r0) + {4, 4})
 	session.frames(s, 2)
-	testing.expectf(t, !app.band.active && tab.folder.selected.count == 1 && folder_row_selected(&tab.folder, index_of(tab, "report 2.pdf")), "%s: Escape gives the selection back: %d", fmt.value(mn), fmt.value(tab.folder.selected.count))
+	testing.expectf(t, !app.band.active && tab.folder.selected.count == 1 && folder_row_selected(&tab.folder, index_of(tab, "report 2.pdf")), "{}: Escape gives the selection back: {}", mn, tab.folder.selected.count)
 	session.release(s, middle(r0) + {4, 4})
 	session.frames(s, 2)
 	_ = r1
@@ -2713,7 +2717,7 @@ mouse_matrix :: proc(t: ^testing.T, zoom: int) {
 	// 7. Escape in a file drag: nothing moves
 	rn, okn := rect_of(s, tab, lb, index_of(tab, "notes.txt"))
 	rp, okp := rect_of(s, tab, lb, index_of(tab, "Photos"))
-	testing.expectf(t, okn && okp, "%s: notes.txt and Photos shown", fmt.value(mn))
+	testing.expectf(t, okn && okp, "{}: notes.txt and Photos shown", mn)
 	folder_select_none(&tab.folder)
 	session.frames(s, 2)
 	from, into := middle(rn), middle(rp)
@@ -2722,14 +2726,14 @@ mouse_matrix :: proc(t: ^testing.T, zoom: int) {
 	session.move(s, from + {0, -12})
 	session.move(s, into)
 	session.frames(s, 2)
-	testing.expectf(t, app.file_drag, "%s: a file drag", fmt.value(mn))
+	testing.expectf(t, app.file_drag, "{}: a file drag", mn)
 	session.key(s, .Escape)
 	session.frames(s, 2)
-	testing.expectf(t, !app.file_drag, "%s: Escape ends it", fmt.value(mn))
+	testing.expectf(t, !app.file_drag, "{}: Escape ends it", mn)
 	session.release(s, into)
 	session.frames(s, 2)
 	wait_jobs(s)
-	testing.expectf(t, fs.exists(fs.join(dir, "notes.txt", context.temp_allocator)), "%s: Escape: notes.txt stays", fmt.value(mn))
+	testing.expectf(t, fs.exists(fs.join(dir, "notes.txt", context.temp_allocator)), "{}: Escape: notes.txt stays", mn)
 
 	// 8. notes.txt dragged onto Photos: moved there
 	folder_select_none(&tab.folder)
@@ -2738,11 +2742,11 @@ mouse_matrix :: proc(t: ^testing.T, zoom: int) {
 	session.move(s, from + {0, -12})
 	session.move(s, into)
 	session.frames(s, 2)
-	testing.expectf(t, strings.has_suffix(app.drop_hover, fs.SEPARATOR_STRING + "Photos"), "%s: Photos lit", fmt.value(mn))
+	testing.expectf(t, strings.has_suffix(app.drop_hover, fs.SEPARATOR_STRING + "Photos"), "{}: Photos lit", mn)
 	session.release(s, into)
 	session.frames(s, 2)
 	wait_jobs(s)
-	testing.expectf(t, fs.exists(fs.join(dir, "Photos/notes.txt", context.temp_allocator)), "%s: notes.txt dragged into Photos", fmt.value(mn))
+	testing.expectf(t, fs.exists(fs.join(dir, "Photos/notes.txt", context.temp_allocator)), "{}: notes.txt dragged into Photos", mn)
 }
 
 @(test) test_mouse_details :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) { mouse_matrix(t, 0) }) }
@@ -2761,7 +2765,7 @@ test_sort_three_clicks :: proc(t: ^testing.T) {
 		tab.zoom = 0
 		wait_read(s)
 		session.frames(s, 2)
-		before := slice.clone_or_nil(context.temp_allocator, shown_names(tab))
+		before := (slice.clone(shown_names(tab), context.temp_allocator) or_else nil)
 		head := session.get(s, "hd_5")
 		_ = head
 		testing.expect(t, head != nil, "the Size column")
@@ -2771,7 +2775,7 @@ test_sort_three_clicks :: proc(t: ^testing.T) {
 		for w, i in want {
 			session.click_at(s, at)
 			session.frames(s, 2)
-			testing.expectf(t, tab.folder.sort.key == w.key && tab.folder.sort.descending == w.descending, "click %d: %s desc=%v", fmt.value(i + 1), fmt.value(sort_key_name(tab.folder.sort.key)), fmt.value(tab.folder.sort.descending))
+			testing.expectf(t, tab.folder.sort.key == w.key && tab.folder.sort.descending == w.descending, "click {}: {} desc={}", i + 1, sort_key_name(tab.folder.sort.key), tab.folder.sort.descending)
 		}
 		testing.expect(t, slice.equal(shown_names(tab), before), "the order there was")
 		testing.expect_value(t, app.default_sort.key, fs.Sort_Key.Name)
@@ -2801,10 +2805,10 @@ test_tab_ghost_narrow :: proc(t: ^testing.T) {
 		session.frames(s, 2)
 		photos := fs.join(dir, "Photos", context.temp_allocator)
 		data: platform.Drag_Data
-		data.custom = collections.array_alloc_make(context.allocator, platform.Drag_Entry)
-		collections.array_alloc_append(&data.custom, platform.Drag_Entry{TAB_MIME, tab_mime_data(1, 9, 7, photos)})
-		defer collections.array_alloc_destroy(&data.custom)
-		trs := collections.array_alloc_slice(&app.tab_rects_last)
+		data.custom = collections.array_make(platform.Drag_Entry, 0, context.allocator)
+		collections.append(&data.custom, platform.Drag_Entry{TAB_MIME, tab_mime_data(1, 9, 7, photos)})
+		defer collections.destroy(&data.custom)
+		trs := collections.to_slice(&app.tab_rects_last)
 		last := trs[len(trs) - 1].rect
 		at := [2]f32{last.max.x - 3, (last.min.y + last.max.y) * 0.5}
 		platform.drop_inject(app.main.win, .Drop_Enter, at, &data, {.Move})
@@ -2813,7 +2817,7 @@ test_tab_ghost_narrow :: proc(t: ^testing.T) {
 		ghost, row := session.get(s, "tab_land"), session.get(s, "tabs0")
 		testing.expect(t, ghost != nil && row != nil, "its ghost in the row")
 		if ghost != nil && row != nil {
-			testing.expectf(t, ghost.rect.max.x <= row.rect.max.x + 0.5 && ghost.rect.min.x >= row.rect.min.x, "whole in the row: (%.1f..%.1f) in (%.1f..%.1f)", fmt.value(ghost.rect.min.x), fmt.value(ghost.rect.max.x), fmt.value(row.rect.min.x), fmt.value(row.rect.max.x))
+			testing.expectf(t, ghost.rect.max.x <= row.rect.max.x + 0.5 && ghost.rect.min.x >= row.rect.min.x, "whole in the row: ({:.1f}..{:.1f}) in ({:.1f}..{:.1f})", ghost.rect.min.x, ghost.rect.max.x, row.rect.min.x, row.rect.max.x)
 		}
 		#if SHOTS { session.save_png(s, "tab_ghost_narrow.png") }
 		platform.drop_inject(app.main.win, .Drop_Leave, at, nil, {.Move})
@@ -2829,10 +2833,10 @@ test_session_writes_in_order :: proc(t: ^testing.T) {
 		ctx := context
 		ctx.allocator = os.heap_allocator()
 		context = ctx
-		dir := strings.clone_or_empty(context.allocator, testkit.temp_folder(t, "classeur_writes"))
-		defer memory.allocator_free_string(context.allocator, dir)
+		dir := (strings.clone(testkit.temp_folder(t, "classeur_writes"), context.allocator) or_else "")
+		defer memory.free(dir, context.allocator)
 		file := fs.join(dir, ".session")
-		defer memory.allocator_free_string(context.allocator, file)
+		defer memory.free(file, context.allocator)
 		app := app_open({folders = []string{dir}, headless = true, session = file})
 		testing.expect(t, app != nil)
 		if app == nil { return }
@@ -2840,7 +2844,7 @@ test_session_writes_in_order :: proc(t: ^testing.T) {
 		// (nothing is written before the start's read came: session_save)
 		testing.expect(t, wait_start_read(app), "the start's read")
 		for i in 0 ..< 200 {
-			collections.array_alloc_append(&app.bookmarks, strings.clone_or_empty(context.allocator, fmt.printf_alloc(context.temp_allocator, "/mark/%d", fmt.value(i))))
+			collections.append(&app.bookmarks, fmt.to_string("/mark/{}", i, allocator = context.allocator))
 			session_save(app, later = true)
 		}
 		// (the writer done: what was put last is on the disk)
@@ -2849,7 +2853,7 @@ test_session_writes_in_order :: proc(t: ^testing.T) {
 		testing.expect(t, ok, "written")
 		testing.expect(t, strings.contains(string(data), "bookmark /mark/199\n"), "the last text")
 		// (one text, not two run together: its focus line once, the first line or not)
-		prefixed, _ := strings.concatenate(context.temp_allocator, []string{"\n", string(data)})
+		prefixed, _ := strings.concatenate([]string{"\n", string(data)}, context.temp_allocator)
 		testing.expect_value(t, strings.count(prefixed, "\nfocus "), 1)
 	})
 }
@@ -2868,8 +2872,8 @@ test_escape_ends_gestures :: proc(t: ^testing.T) {
 		wait_read(s)
 		session.frames(s, 2)
 		p := current_panel(app)
-		first_id := collections.array_alloc_slice(&p.tabs)[0].id
-		trs := collections.array_alloc_slice(&app.tab_rects_last)
+		first_id := collections.to_slice(&p.tabs)[0].id
+		trs := collections.to_slice(&app.tab_rects_last)
 		first := trs[0].rect
 		last := trs[1].rect
 		from := (first.min + first.max) * 0.5
@@ -2885,7 +2889,7 @@ test_escape_ends_gestures :: proc(t: ^testing.T) {
 		testing.expect(t, !app.tab_drag.active, "Escape ends it")
 		session.release(s, {last.max.x - 6, from.y})
 		session.frames(s, 3)
-		testing.expect_value(t, collections.array_alloc_slice(&p.tabs)[0].id, first_id)
+		testing.expect_value(t, collections.to_slice(&p.tabs)[0].id, first_id)
 		// the jobs' view: Escape closes it, the selection of the list untouched
 		tab := current_tab(app)
 		folder_select_all(&tab.folder)
@@ -2914,15 +2918,15 @@ test_keypad_binding :: proc(t: ^testing.T) {
 		_ = s
 		for text in ([]string{"Ctrl+Num +", "Ctrl+Shift+Num -", "Alt+Page Down", "Ctrl+,", "Menu", "Ctrl+M, T"}) {
 			b, ok := ui.binding_parse(text)
-			testing.expectf(t, ok, "%q is read", fmt.value(text))
-			testing.expectf(t, ui.binding_store_text(b) == text, "%q comes back: %q", fmt.value(text), fmt.value(ui.binding_store_text(b)))
+			testing.expectf(t, ok, "{:q} is read", text)
+			testing.expectf(t, ui.binding_store_text(b) == text, "{:q} comes back: {:q}", text, ui.binding_store_text(b))
 		}
 		b, _ := ui.binding_parse("Ctrl+Num +")
 		ui.keymap_bind(&app.keymap, "zoom_in", b)
-		testing.expect_value(t, command_tip(app, "zoom_in"), fmt.printf_alloc(context.temp_allocator, "%s (Ctrl+Num +)", fmt.value(command_find("zoom_in").title)))
+		testing.expect_value(t, command_tip(app, "zoom_in"), fmt.temp("{} (Ctrl+Num +)", command_find("zoom_in").title))
 		testing.expect_value(t, command_keys(app, command_find("zoom_in")), "Ctrl+Num +")
 		saved := config.string_of(&app.prefs, "keys.custom")
-		testing.expectf(t, strings.contains(saved, "zoom_in=Ctrl+Num +"), "kept: %q", fmt.value(saved))
+		testing.expectf(t, strings.contains(saved, "zoom_in=Ctrl+Num +"), "kept: {:q}", saved)
 	})
 }
 
@@ -2978,7 +2982,7 @@ test_palette_settings :: proc(t: ^testing.T) {
 		session.frames(s, 3)
 		testing.expect(t, !ui.palette_is_open(&app.palette.pal) && ui.view_is_open(&app.views, OPTIONS_VIEW), "the settings open")
 		testing.expect(t, session.find(s, "set_appearance.rounding") != nil, "on the rounding")
-		testing.expect(t, session.find_text(s, fmt.printf_alloc(context.temp_allocator, "Classeur %s", fmt.value(APP_VERSION))) != nil, "the version at their foot")
+		testing.expect(t, session.find_text(s, fmt.temp("Classeur {}", APP_VERSION)) != nil, "the version at their foot")
 		#if SHOTS { session.save_png(s, "palette_settings.png") }
 	})
 }
@@ -2987,7 +2991,7 @@ test_palette_settings :: proc(t: ^testing.T) {
 // words at its right end, the others' at its left (past its rule, the name's past the box that checks every row).
 @(private = "file")
 title_point :: proc(s: ^session.Session, d: Detail) -> [2]f32 {
-	b := session.get(s, fmt.printf_alloc(context.temp_allocator, "hd_%d", fmt.value(int(d))))
+	b := session.get(s, fmt.temp("hd_{}", int(d)))
 	r := b.rect
 	y := (r.min.y + r.max.y) * 0.5
 	switch {
@@ -3008,11 +3012,11 @@ test_columns_aligned :: proc(t: ^testing.T) {
 		for d in Detail {
 			k := int(d)
 			dn := DETAIL_COLUMNS[d].title
-			title := session.get(s, fmt.printf_alloc(context.temp_allocator, "hd_%d", fmt.value(k)))
-			cell := d == .Name ? session.find(s, "name_cell") : session.find(s, fmt.printf_alloc(context.temp_allocator, "c%d", fmt.value(k)))
-			testing.expectf(t, title != nil && cell != nil, "%s: a title and a cell", fmt.value(dn))
+			title := session.get(s, fmt.temp("hd_{}", k))
+			cell := d == .Name ? session.find(s, "name_cell") : session.find(s, fmt.temp("c{}", k))
+			testing.expectf(t, title != nil && cell != nil, "{}: a title and a cell", dn)
 			if title == nil || cell == nil { continue }
-			testing.expectf(t, abs(cell.rect.min.x - title.rect.min.x) < 1 && abs(cell.rect.max.x - title.rect.max.x) < 1, "%s: the cell (%.1f..%.1f) under its title (%.1f..%.1f)", fmt.value(dn), fmt.value(cell.rect.min.x), fmt.value(cell.rect.max.x), fmt.value(title.rect.min.x), fmt.value(title.rect.max.x))
+			testing.expectf(t, abs(cell.rect.min.x - title.rect.min.x) < 1 && abs(cell.rect.max.x - title.rect.max.x) < 1, "{}: the cell ({:.1f}..{:.1f}) under its title ({:.1f}..{:.1f})", dn, cell.rect.min.x, cell.rect.max.x, title.rect.min.x, title.rect.max.x)
 		}
 	})
 }
@@ -3027,20 +3031,20 @@ test_locations_in_tabs :: proc(t: ^testing.T) {
 		ctx := context
 		ctx.allocator = os.heap_allocator()
 		context = ctx
-		run := strings.clone_or_empty(context.allocator, testkit.temp_folder(t, "classeur_run"))
-		defer memory.allocator_free_string(context.allocator, run)
+		run := (strings.clone(testkit.temp_folder(t, "classeur_run"), context.allocator) or_else "")
+		defer memory.free(run, context.allocator)
 		share := fs.join(run, "gvfs/smb-share:server=nas,share=docs")
-		defer memory.allocator_free_string(context.allocator, share)
-		_ = os.make_directory_all_err(fs.join(share, "Reports", context.temp_allocator))
-		before := strings.clone_or_empty(context.allocator, os.get_env(context.temp_allocator, "XDG_RUNTIME_DIR"))
-		defer { _ = os.set_env("XDG_RUNTIME_DIR", before); memory.allocator_free_string(context.allocator, before) }
+		defer memory.free(share, context.allocator)
+		_ = os.make_directory_all(fs.join(share, "Reports", context.temp_allocator))
+		before := (strings.clone(os.get_env("XDG_RUNTIME_DIR", context.temp_allocator), context.allocator) or_else "")
+		defer { _ = os.set_env("XDG_RUNTIME_DIR", before); memory.free(before, context.allocator) }
 		_ = os.set_env("XDG_RUNTIME_DIR", run)
 		// (the trash of a data folder of the test's)
 		data := fs.join(run, "data")
-		defer memory.allocator_free_string(context.allocator, data)
-		_ = os.make_directory_all_err(fs.join(data, "Trash/files", context.temp_allocator))
-		data_before := strings.clone_or_empty(context.allocator, os.get_env(context.temp_allocator, "XDG_DATA_HOME"))
-		defer { _ = os.set_env("XDG_DATA_HOME", data_before); memory.allocator_free_string(context.allocator, data_before) }
+		defer memory.free(data, context.allocator)
+		_ = os.make_directory_all(fs.join(data, "Trash/files", context.temp_allocator))
+		data_before := (strings.clone(os.get_env("XDG_DATA_HOME", context.temp_allocator), context.allocator) or_else "")
+		defer { _ = os.set_env("XDG_DATA_HOME", data_before); memory.free(data_before, context.allocator) }
 		_ = os.set_env("XDG_DATA_HOME", data)
 		files := FIXTURE
 		dir := make_fixture(t, files[:])
@@ -3106,12 +3110,12 @@ test_band_folded_group :: proc(t: ^testing.T) {
 		// (the PDFs' group folded: its title row stands for its first file)
 		pdf := ""
 		entries := fs.entries_slice(&tab.folder.listing)
-		for i in collections.array_alloc_slice(&tab.folder.shown) {
+		for i in collections.to_slice(&tab.folder.shown) {
 			e := entries[i]
 			if strings.has_suffix(e.name, ".pdf") { _, pdf = group_of(&tab.folder, e); break }
 		}
 		testing.expect(t, pdf != "", "a group of PDFs")
-		folder_fold(&tab.folder, strings.clone_or_empty(context.temp_allocator, pdf))
+		folder_fold(&tab.folder, (strings.clone(pdf, context.temp_allocator) or_else ""))
 		session.frames(s, 3)
 		lb := band_box(tab)
 		from := lb.rect.max - {20, 20}
@@ -3123,9 +3127,9 @@ test_band_folded_group :: proc(t: ^testing.T) {
 		session.release(s, to)
 		session.frames(s, 2)
 		entries = fs.entries_slice(&tab.folder.listing)
-		for i, row in collections.array_alloc_slice(&tab.folder.shown) {
+		for i, row in collections.to_slice(&tab.folder.shown) {
 			e := entries[i]
-			if strings.has_suffix(e.name, ".pdf") { testing.expectf(t, !folder_row_selected(&tab.folder, row), "%s, in the folded group, not taken", fmt.value(e.name)) }
+			if strings.has_suffix(e.name, ".pdf") { testing.expectf(t, !folder_row_selected(&tab.folder, row), "{}, in the folded group, not taken", e.name) }
 		}
 		testing.expect(t, tab.folder.selected.count > 0, "the others taken")
 	})
@@ -3149,13 +3153,13 @@ test_tabs_follow_a_resize :: proc(t: ^testing.T) {
 			session.resize(s, {w, 700})
 			session.frames(s, 1)
 			for i in 0 ..< app.panels.count {
-				region := session.get(s, fmt.printf_alloc(context.temp_allocator, "tabs%d", fmt.value(i)))
-				pb := session.get(s, fmt.printf_alloc(context.temp_allocator, "panel%d", fmt.value(i)))
+				region := session.get(s, fmt.temp("tabs{}", i))
+				pb := session.get(s, fmt.temp("panel{}", i))
 				if pb == nil { continue }
 				p := pb.rect
-				testing.expectf(t, region != nil, "width %d, panel %d: its tabs", fmt.value(w), fmt.value(i))
+				testing.expectf(t, region != nil, "width {}, panel {}: its tabs", w, i)
 				if region == nil { continue }
-				testing.expectf(t, abs(region.rect.min.x - (p.min.x - max(1, ui.scale()))) < 1, "width %d, panel %d: its tabs from its left line (%.1f, panel %.1f)", fmt.value(w), fmt.value(i), fmt.value(region.rect.min.x), fmt.value(p.min.x))
+				testing.expectf(t, abs(region.rect.min.x - (p.min.x - max(1, ui.scale()))) < 1, "width {}, panel {}: its tabs from its left line ({:.1f}, panel {:.1f})", w, i, region.rect.min.x, p.min.x)
 			}
 		}
 	})
@@ -3199,7 +3203,7 @@ test_header_menu :: proc(t: ^testing.T) {
 		testing.expect_value(t, tab.folder.sort.key, fs.Sort_Key.Size)
 		l.width[int(Detail.Size)] += 40
 		session.frames(s, 2)
-		session.click(s, fmt.printf_alloc(context.temp_allocator, "hd_%d", fmt.value(int(Detail.Size))), .Right)
+		session.click(s, fmt.temp("hd_{}", int(Detail.Size)), .Right)
 		session.frames(s, 2)
 		item := session.find_text(s, "Reset Size")
 		testing.expect(t, item != nil, "the column's own item")
@@ -3211,7 +3215,7 @@ test_header_menu :: proc(t: ^testing.T) {
 		// a column hidden, shown again by the default columns
 		l.shown[int(Detail.Type)] = false
 		session.frames(s, 2)
-		session.click(s, fmt.printf_alloc(context.temp_allocator, "hd_%d", fmt.value(int(Detail.Modified))), .Right)
+		session.click(s, fmt.temp("hd_{}", int(Detail.Modified)), .Right)
 		session.frames(s, 2)
 		def := session.find_text(s, "Default columns")
 		testing.expect(t, def != nil, "the default columns' item")

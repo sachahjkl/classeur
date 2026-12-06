@@ -4,11 +4,11 @@
 // panel holds tabs, one shown; the window shows its panels side by side. Reading a folder is a task of the workers
 // (trame:tasks): the tab asks, the answer comes back through ui.post, and only the last answer asked counts.
 
+#import "base:intrinsics"
 #import "std:collections"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
-#import "std:sync"
 time :: #import "std:temporal"
 i18n :: #import "trame:i18n"
 location :: #import "trame:location"
@@ -71,8 +71,8 @@ Visit :: struct {
 }
 
 visit_delete :: proc(v: Visit) {
-	memory.allocator_free_string(context.allocator, v.path)
-	memory.allocator_free_string(context.allocator, v.name)
+	memory.free(v.path, context.allocator)
+	memory.free(v.name, context.allocator)
 }
 
 // The tab's place as it leaves it; the visit takes its path.
@@ -81,7 +81,7 @@ tab_visit :: proc(t: ^Tab) -> Visit {
 	v := Visit{path = t.path}
 	// (a folder still being read shows the one before it: nothing of it to keep)
 	if t.folder.loaded && t.folder.listing.path == t.path {
-		if e := folder_cursor_entry(&t.folder); e != nil { v.name = strings.clone_or_empty(context.allocator, e.name) }
+		if e := folder_cursor_entry(&t.folder); e != nil { v.name = (strings.clone(e.name, context.allocator) or_else "") }
 		if t.vl.key != 0 {
 			if b := ui.box_from_key(t.vl.key); b != nil { v.scroll = b.view_target.y }
 		}
@@ -127,7 +127,7 @@ Panel :: struct {
 
 tab_new :: proc(app: ^App, path: string) -> ^Tab {
 	app.next_tab_id += 1
-	t := memory.allocator_new(context.allocator, Tab)
+	t := (memory.new(Tab, context.allocator) or_else nil)
 	t.id = app.next_tab_id
 	t.folder.sort = app.default_sort
 	t.folder.show_hidden = app.show_hidden
@@ -140,26 +140,26 @@ tab_new :: proc(app: ^App, path: string) -> ^Tab {
 }
 
 tab_destroy :: proc(t: ^Tab) {
-	if t.walk != nil { sync.atomic_store(&t.walk.cancel, true) }   // (load_done frees it; no tab will take it)
-	memory.allocator_free_string(context.allocator, t.path)
+	if t.walk != nil { intrinsics.atomic_store(&t.walk.cancel, true) }   // (load_done frees it; no tab will take it)
+	memory.free(t.path, context.allocator)
 	folder_destroy(&t.folder)
-	for v in collections.array_alloc_slice(&t.back) { visit_delete(v) }
-	collections.array_alloc_destroy(&t.back)
-	for v in collections.array_alloc_slice(&t.forward) { visit_delete(v) }
-	collections.array_alloc_destroy(&t.forward)
-	memory.allocator_free_string(context.allocator, t.reveal_name)
-	memory.allocator_free_string(context.allocator, t.share_root)
-	memory.allocator_free_string(context.allocator, t.share_uri)
-	memory.allocator_free_string(context.allocator, t.share_label)
+	for v in collections.to_slice(&t.back) { visit_delete(v) }
+	collections.destroy(&t.back)
+	for v in collections.to_slice(&t.forward) { visit_delete(v) }
+	collections.destroy(&t.forward)
+	memory.free(t.reveal_name, context.allocator)
+	memory.free(t.share_root, context.allocator)
+	memory.free(t.share_uri, context.allocator)
+	memory.free(t.share_label, context.allocator)
 	tab_select_forget(t)
-	collections.array_alloc_destroy(&t.select_names)
+	collections.destroy(&t.select_names)
 	ui.vlist_destroy(&t.vl)
-	collections.array_alloc_destroy(&t.grid_ids)
+	collections.destroy(&t.grid_ids)
 	ui.line_edit_destroy(&t.filter)
 	ui.line_edit_destroy(&t.address)
-	for p in collections.array_alloc_slice(&t.tree_open) { memory.allocator_free_string(context.allocator, p) }
-	collections.array_alloc_destroy(&t.tree_open)
-	memory.allocator_free(context.allocator, t)
+	for p in collections.to_slice(&t.tree_open) { memory.free(p, context.allocator) }
+	collections.destroy(&t.tree_open)
+	memory.free(t, context.allocator)
 }
 
 tab_title :: proc(app: ^App, t: ^Tab) -> string {
@@ -178,8 +178,8 @@ tab_display_path :: proc(t: ^Tab, allocator: Allocator = context.temp_allocator)
 	if t.path == t.share_root { return t.share_uri }
 	if strings.has_prefix(t.path, t.share_root) && len(t.path) > len(t.share_root) && fs.is_separator(t.path[len(t.share_root)]) {
 		rest := t.path[len(t.share_root) + 1:]
-		if fs.SEPARATOR != '/' { rest, _ = strings.replace_all(context.temp_allocator, rest, fs.SEPARATOR_STRING, "/") }
-		return strings.concatenate(allocator, []string{strings.trim_suffix(t.share_uri, "/"), "/", location.percent_encode(rest, context.temp_allocator)}) or_else ""
+		if fs.SEPARATOR != '/' { rest, _ = strings.replace_all(rest, fs.SEPARATOR_STRING, "/", context.temp_allocator) }
+		return strings.concatenate([]string{strings.trim_suffix(t.share_uri, "/"), "/", location.percent_encode(rest, context.temp_allocator)}, allocator) or_else ""
 	}
 	return t.path
 }
@@ -195,28 +195,28 @@ tab_go :: proc(app: ^App, t: ^Tab, path: string, history: bool = true) {
 	}
 	clean := fs.clean(path)
 	if clean == t.path {
-		memory.allocator_free_string(context.allocator, clean)
+		memory.free(clean, context.allocator)
 		tab_load(app, t)
 		return
 	}
 	if history {
-		collections.array_alloc_append(&t.back, tab_visit(t))
-		for v in collections.array_alloc_slice(&t.forward) { visit_delete(v) }
-		collections.array_alloc_clear(&t.forward)
+		collections.append(&t.back, tab_visit(t))
+		for v in collections.to_slice(&t.forward) { visit_delete(v) }
+		collections.clear(&t.forward)
 	} else {
-		memory.allocator_free_string(context.allocator, t.path)
+		memory.free(t.path, context.allocator)
 	}
 	// going up: the cursor goes to the folder we came from
-	memory.allocator_free_string(context.allocator, t.reveal_name)
+	memory.free(t.reveal_name, context.allocator)
 	t.reveal_name = ""
 	tab_select_forget(t)   // (the rows a paste made: of the folder left)
 	t.reveal_scroll = nil
 	old := history ? t.back.data[t.back.count - 1].path : ""
-	if old != "" && fs.parent(old) == clean { t.reveal_name = strings.clone_or_empty(context.allocator, fs.base(old)) }
+	if old != "" && fs.parent(old) == clean { t.reveal_name = (strings.clone(fs.base(old), context.allocator) or_else "") }
 	t.path = clean
 	t.flat = false
-	for p in collections.array_alloc_slice(&t.tree_open) { memory.allocator_free_string(context.allocator, p) }
-	collections.array_alloc_clear(&t.tree_open)
+	for p in collections.to_slice(&t.tree_open) { memory.free(p, context.allocator) }
+	collections.clear(&t.tree_open)
 	measure_forget_asked(app)
 	ui.line_edit_clear(&t.filter)
 	t.filter_open = false
@@ -224,9 +224,9 @@ tab_go :: proc(app: ^App, t: ^Tab, path: string, history: bool = true) {
 	// (the types' popup is the folder's: another folder shows every type)
 	t.folder.kinds = .All
 	for entry in t.folder.types_off.entries {
-		if entry.state == .Occupied { memory.allocator_free_string(context.allocator, entry.key) }
+		if entry.state == .Occupied { memory.free(entry.key, context.allocator) }
 	}
-	collections.map_alloc_clear(&t.folder.types_off)
+	collections.clear(&t.folder.types_off)
 	t.folder.dates_off, t.folder.sizes_off = {}, {}   // (the columns' filters are the folder's too)
 	tab_load(app, t)
 }
@@ -245,16 +245,16 @@ tab_up :: proc(app: ^App, t: ^Tab) {
 
 tab_back :: proc(app: ^App, t: ^Tab) {
 	if t.back.count == 0 { return }
-	to := collections.array_alloc_pop_or_zero(&t.back)
-	collections.array_alloc_append(&t.forward, tab_visit(t))
+	to, _ := collections.pop(&t.back)
+	collections.append(&t.forward, tab_visit(t))
 	t.path = ""
 	tab_return(app, t, to)
 }
 
 tab_forward :: proc(app: ^App, t: ^Tab) {
 	if t.forward.count == 0 { return }
-	to := collections.array_alloc_pop_or_zero(&t.forward)
-	collections.array_alloc_append(&t.back, tab_visit(t))
+	to, _ := collections.pop(&t.forward)
+	collections.append(&t.back, tab_visit(t))
 	t.path = ""
 	tab_return(app, t, to)
 }
@@ -264,8 +264,8 @@ tab_forward :: proc(app: ^App, t: ^Tab) {
 tab_return :: proc(app: ^App, t: ^Tab, to: Visit) {
 	tab_go(app, t, to.path, history = false)
 	if to.name != "" {
-		memory.allocator_free_string(context.allocator, t.reveal_name)
-		t.reveal_name = strings.clone_or_empty(context.allocator, to.name)
+		memory.free(t.reveal_name, context.allocator)
+		t.reveal_name = (strings.clone(to.name, context.allocator) or_else "")
 		t.reveal_scroll = to.scroll
 	}
 	visit_delete(to)
@@ -297,31 +297,31 @@ tab_load :: proc(app: ^App, t: ^Tab) {
 	t.serial += 1
 	t.loading = true
 	t.reload_due = false   // (this read starts after the change: it sees it)
-	if t.walk != nil { sync.atomic_store(&t.walk.cancel, true) }   // (a long walk the tab no longer waits for)
-	job := memory.allocator_new(context.allocator, Load_Job)
-	job^ = {app = app, tab = t.id, serial = t.serial, path = strings.clone_or_empty(context.allocator, t.path), flat = t.flat}
+	if t.walk != nil { intrinsics.atomic_store(&t.walk.cancel, true) }   // (a long walk the tab no longer waits for)
+	job := (memory.new(Load_Job, context.allocator) or_else nil)
+	job^ = {app = app, tab = t.id, serial = t.serial, path = (strings.clone(t.path, context.allocator) or_else ""), flat = t.flat}
 	// (the worker sorts and filters the listing as the tab will show it: load_done sets the same flat, tree and groups)
 	folder_view_copy(&job.view, &t.folder)
 	job.view.flat, job.view.tree = t.flat, t.tree && !t.flat
-	if t.folder.group != t.group { job.view.group, job.view.group_now, job.view.group_tz = t.group, time.time_to_unix_nano(time.now()), app.tz }
+	if t.folder.group != t.group { job.view.group, job.view.group_now, job.view.group_tz = t.group, i64(time.instant_to_unix_nanoseconds(time.instant_now())), app.tz }
 	if t.tree && !t.flat {
-		job.tree = memory.allocator_make_slice(context.allocator, string, t.tree_open.count)
-		for p, i in collections.array_alloc_slice(&t.tree_open) { job.tree[i] = strings.clone_or_empty(context.allocator, p) }
+		job.tree = (memory.make_slice(string, t.tree_open.count, context.allocator) or_else nil)
+		for p, i in collections.to_slice(&t.tree_open) { job.tree[i] = (strings.clone(p, context.allocator) or_else "") }
 	}
 	t.walk = t.flat ? job : nil
 	tasks.add(&app.pool, load_run, job)
 }
 
 // The entries a flat read has read so far.
-tab_walked :: proc(t: ^Tab) -> int { return t.walk != nil ? sync.atomic_load(&t.walk.count) : 0 }
+tab_walked :: proc(t: ^Tab) -> int { return t.walk != nil ? intrinsics.atomic_load(&t.walk.count) : 0 }
 
 @(private = "file")
 load_run :: proc(data: rawptr) {
 	job := (^Load_Job)(data)
-	start := os.tick_now()
+	start := time.monotonic_now()
 	if job.flat {
 		// (what it found so far goes to the tab as it reads: a search shows its results while it walks)
-		fs.walk(&job.listing, job.path, &job.count, proc(user: rawptr) -> bool { return sync.atomic_load(&(^Load_Job)(user).cancel) }, job, load_progress)
+		fs.walk(&job.listing, job.path, &job.count, proc(user: rawptr) -> bool { return intrinsics.atomic_load(&(^Load_Job)(user).cancel) }, job, load_progress)
 	} else {
 		fs.list(&job.listing, job.path)
 		// the tree's open folders: their entries after the folder's own, named by their path from it
@@ -332,13 +332,13 @@ load_run :: proc(data: rawptr) {
 				for e in fs.entries_slice(&sub) {
 					x := e
 					x.name = fs.keep_name(&job.listing, fs.join(rel, e.name, context.temp_allocator))
-					collections.array_alloc_append(&job.listing.entries, x)
+					collections.append(&job.listing.entries, x)
 				}
 			}
 			fs.listing_destroy(&sub)
 		}
 	}
-	job.ms = time.duration_milliseconds(os.tick_since(start))
+	job.ms = time.duration_milliseconds(time.monotonic_since(start))
 	folder_prepare(&job.view, &job.listing)
 	job.space, job.has_space = fs.space(job.path)
 	if root, uri, ok := location.share_root(job.path); ok {
@@ -363,10 +363,10 @@ Walk_Batch :: struct {
 @(private = "file")
 load_progress :: proc(user: rawptr, batch: ^fs.Listing) {
 	job := (^Load_Job)(user)
-	b := memory.allocator_new(context.allocator, Walk_Batch)
+	b := (memory.new(Walk_Batch, context.allocator) or_else nil)
 	b^ = {app = job.app, tab = job.tab, serial = job.serial, listing = batch^}
 	batch^ = {}
-	if !ui.post(&job.app.main.state, load_batch, b) { fs.listing_destroy(&b.listing); memory.allocator_free(context.allocator, b) }
+	if !ui.post(&job.app.main.state, load_batch, b) { fs.listing_destroy(&b.listing); memory.free(b, context.allocator) }
 }
 
 // On the interface's thread: a walk's batch shown in its tab, when the tab still waits for that walk. The first one
@@ -374,7 +374,7 @@ load_progress :: proc(user: rawptr, batch: ^fs.Listing) {
 @(private = "file")
 load_batch :: proc(data: rawptr, word: u64) {
 	b := (^Walk_Batch)(data)
-	defer { fs.listing_destroy(&b.listing); memory.allocator_free(context.allocator, b) }
+	defer { fs.listing_destroy(&b.listing); memory.free(b, context.allocator) }
 	t := find_tab(b.app, b.tab)
 	if t == nil || t.serial != b.serial || t.walk == nil { return }
 	f := &t.folder
@@ -397,13 +397,13 @@ load_free :: proc(data: rawptr) {
 	job := (^Load_Job)(data)
 	fs.listing_destroy(&job.listing)
 	folder_destroy(&job.view)
-	memory.allocator_free_string(context.allocator, job.path)
-	memory.allocator_free_string(context.allocator, job.share_root)
-	memory.allocator_free_string(context.allocator, job.share_uri)
-	memory.allocator_free_string(context.allocator, job.share_label)
-	for p in job.tree { memory.allocator_free_string(context.allocator, p) }
-	memory.allocator_free_slice(context.allocator, job.tree)
-	memory.allocator_free(context.allocator, job)
+	memory.free(job.path, context.allocator)
+	memory.free(job.share_root, context.allocator)
+	memory.free(job.share_uri, context.allocator)
+	memory.free(job.share_label, context.allocator)
+	for p in job.tree { memory.free(p, context.allocator) }
+	memory.free(job.tree, context.allocator)
+	memory.free(job, context.allocator)
 }
 
 // On the interface's thread: the folder read, given to its tab when it is still the read the tab waits for.
@@ -421,13 +421,13 @@ load_done :: proc(data: rawptr, word: u64) {
 		up := fs.parent(t.path)
 		if up != "" && up != t.path {
 			if l.error == .Not_A_Folder {
-				memory.allocator_free_string(context.allocator, t.reveal_name)
-				t.reveal_name = strings.clone_or_empty(context.allocator, fs.base(t.path))
+				memory.free(t.reveal_name, context.allocator)
+				t.reveal_name = (strings.clone(fs.base(t.path), context.allocator) or_else "")
 			}
 			t.reveal_scroll = nil   // (another folder: its rows are not where they were)
 			old := t.path
-			t.path = strings.clone_or_empty(context.allocator, up)
-			memory.allocator_free_string(context.allocator, old)
+			t.path = (strings.clone(up, context.allocator) or_else "")
+			memory.free(old, context.allocator)
 			tab_load(job.app, t)
 			return
 		}
@@ -435,9 +435,9 @@ load_done :: proc(data: rawptr, word: u64) {
 	t.loading = false
 	t.load_ms = job.ms
 	t.space, t.has_space = job.space, job.has_space
-	memory.allocator_free_string(context.allocator, t.share_root)
-	memory.allocator_free_string(context.allocator, t.share_uri)
-	memory.allocator_free_string(context.allocator, t.share_label)
+	memory.free(t.share_root, context.allocator)
+	memory.free(t.share_uri, context.allocator)
+	memory.free(t.share_label, context.allocator)
 	t.share_root, t.share_uri, t.share_label = job.share_root, job.share_uri, job.share_label
 	job.share_root, job.share_uri, job.share_label = "", "", ""
 	t.in_archive = job.in_archive
@@ -457,7 +457,7 @@ load_done :: proc(data: rawptr, word: u64) {
 		if t.folder.sort.key == .Size {
 			folder_resort(&t.folder)
 		} else {
-			for i in collections.array_alloc_slice(&t.folder.shown) { t.folder.size_max = max(t.folder.size_max, t.folder.listing.entries.data[i].size) }
+			for i in collections.to_slice(&t.folder.shown) { t.folder.size_max = max(t.folder.size_max, t.folder.listing.entries.data[i].size) }
 		}
 	}
 	// (a name being typed in this tab: its row may have moved, and its field with it; the keyboard goes back to it)
@@ -472,7 +472,7 @@ load_done :: proc(data: rawptr, word: u64) {
 		ui.vlist_scroll_to(&t.vl, 0)
 	}
 	if revealed || !same_place { ui.list_select(&t.vl, t.folder.sel) }
-	memory.allocator_free_string(context.allocator, t.reveal_name)
+	memory.free(t.reveal_name, context.allocator)
 	t.reveal_name = ""
 	t.reveal_scroll = nil
 	if t.select_names.count > 0 {
@@ -489,7 +489,7 @@ tab_select_apply :: proc(t: ^Tab) -> bool {
 	f := &t.folder
 	first := -1
 	// (each name by the names' index: a paste of thousands is not thousands of passes over the rows)
-	for name in collections.array_alloc_slice(&t.select_names) {
+	for name in collections.to_slice(&t.select_names) {
 		i := folder_find_name(f, name)
 		if i < 0 || i >= f.row_of.count || f.row_of.data[i] < 0 { continue }
 		row := int(f.row_of.data[i])
@@ -505,13 +505,13 @@ tab_select_apply :: proc(t: ^Tab) -> bool {
 }
 
 tab_select_forget :: proc(t: ^Tab) {
-	for s in collections.array_alloc_slice(&t.select_names) { memory.allocator_free_string(context.allocator, s) }
-	collections.array_alloc_clear(&t.select_names)
+	for s in collections.to_slice(&t.select_names) { memory.free(s, context.allocator) }
+	collections.clear(&t.select_names)
 }
 
 find_tab :: proc(app: ^App, id: u64) -> ^Tab {
-	for p in collections.array_alloc_slice(&app.panels) {
-		for t in collections.array_alloc_slice(&p.tabs) {
+	for p in collections.to_slice(&app.panels) {
+		for t in collections.to_slice(&p.tabs) {
 			if t.id == id { return t }
 		}
 	}
@@ -524,9 +524,9 @@ panel_tab :: proc(p: ^Panel) -> ^Tab {
 }
 
 panel_destroy :: proc(p: ^Panel) {
-	for t in collections.array_alloc_slice(&p.tabs) { tab_destroy(t) }
-	collections.array_alloc_destroy(&p.tabs)
-	memory.allocator_free(context.allocator, p)
+	for t in collections.to_slice(&p.tabs) { tab_destroy(t) }
+	collections.destroy(&p.tabs)
+	memory.free(p, context.allocator)
 }
 
 // The tab the keyboard works in: the active tab of the focused panel.
@@ -545,7 +545,7 @@ tab_open :: proc(app: ^App, p: ^Panel, path: string, at: int = -1) {
 	uri := is_uri(path)
 	t := tab_new(app, uri ? app.home : path)
 	i := at < 0 ? p.tabs.count : min(at, p.tabs.count)
-	collections.array_alloc_inject_at(&p.tabs, i, t)
+	collections.insert(&p.tabs, i, t)
 	p.active = i
 	if uri { tab_go(app, t, path, history = false) }
 }
@@ -554,7 +554,7 @@ tab_open :: proc(app: ^App, p: ^Panel, path: string, at: int = -1) {
 // selection, scroll, history, filter, sort and zoom without re-reading the disk.
 tab_adopt :: proc(app: ^App, p: ^Panel, t: ^Tab, at: int = -1) {
 	if t.walk != nil {
-		sync.atomic_store(&t.walk.cancel, true)
+		intrinsics.atomic_store(&t.walk.cancel, true)
 		t.walk = nil
 	}
 	app.next_tab_id += 1
@@ -565,7 +565,7 @@ tab_adopt :: proc(app: ^App, p: ^Panel, t: ^Tab, at: int = -1) {
 	t.cols_key = 0
 	t.folder.group_tz = app.tz   // (the old window may close and destroy its tz)
 	i := at < 0 ? p.tabs.count : min(at, p.tabs.count)
-	collections.array_alloc_inject_at(&p.tabs, i, t)
+	collections.insert(&p.tabs, i, t)
 	p.active = i
 	// (a folder that had not finished reading in the old window reads here; one already loaded renders at once)
 	if !t.folder.loaded || t.loading { tab_load(app, t) }
@@ -575,7 +575,7 @@ tab_adopt :: proc(app: ^App, p: ^Panel, t: ^Tab, at: int = -1) {
 tab_detach :: proc(app: ^App, p: ^Panel, i: int) -> ^Tab {
 	if i < 0 || i >= p.tabs.count { return nil }
 	t := p.tabs.data[i]
-	collections.array_alloc_ordered_remove(&p.tabs, i)
+	collections.ordered_remove(&p.tabs, i)
 	if p.active >= p.tabs.count { p.active = p.tabs.count - 1 }
 	if p.active > i { p.active -= 1 }
 	if p.tabs.count == 0 && app.panels.count > 1 { panel_close(app, p) }
@@ -586,9 +586,9 @@ tab_close :: proc(app: ^App, p: ^Panel, i: int) {
 	if i < 0 || i >= p.tabs.count { return }
 	t := p.tabs.data[i]
 	// (kept to open again: Ctrl+Shift+T)
-	collections.array_alloc_append(&app.closed_tabs, strings.clone_or_empty(context.allocator, t.path))
+	collections.append(&app.closed_tabs, (strings.clone(t.path, context.allocator) or_else ""))
 	tab_destroy(t)
-	collections.array_alloc_ordered_remove(&p.tabs, i)
+	collections.ordered_remove(&p.tabs, i)
 	if p.active >= p.tabs.count { p.active = p.tabs.count - 1 }
 	if p.active > i { p.active -= 1 }
 	if p.tabs.count == 0 {
@@ -603,11 +603,11 @@ tab_close :: proc(app: ^App, p: ^Panel, i: int) {
 
 // A new panel after the focused one: beside it (a column of its own), or `below` it in its column.
 panel_open :: proc(app: ^App, path: string, below: bool = false) {
-	p := memory.allocator_new(context.allocator, Panel)
+	p := (memory.new(Panel, context.allocator) or_else nil)
 	p.below = below
 	tab_open(app, p, path)
 	at := below ? app.focus + 1 : column_end(app, app.focus)
-	collections.array_alloc_inject_at(&app.panels, at, p)
+	collections.insert(&app.panels, at, p)
 	app.focus = at
 }
 
@@ -619,11 +619,11 @@ column_end :: proc(app: ^App, i: int) -> int {
 }
 
 panel_close :: proc(app: ^App, p: ^Panel) {
-	for q, i in collections.array_alloc_slice(&app.panels) {
+	for q, i in collections.to_slice(&app.panels) {
 		if q != p { continue }
 		// (the panel under it, the top of its column now)
 		if !p.below && i + 1 < app.panels.count && app.panels.data[i + 1].below { app.panels.data[i + 1].below = false }
-		collections.array_alloc_ordered_remove(&app.panels, i)
+		collections.ordered_remove(&app.panels, i)
 		panel_destroy(p)
 		if app.focus >= app.panels.count { app.focus = app.panels.count - 1 }
 		return
@@ -634,24 +634,26 @@ RECENTS_MAX :: 12
 
 // The folder visited goes first in the recent ones.
 recent_add :: proc(app: ^App, path: string) {
-	for p, i in collections.array_alloc_slice(&app.recents) {
+	for p, i in collections.to_slice(&app.recents) {
 		if p == path {
-			collections.array_alloc_ordered_remove(&app.recents, i)
-			collections.array_alloc_inject_at(&app.recents, 0, p)
+			collections.ordered_remove(&app.recents, i)
+			collections.insert(&app.recents, 0, p)
 			return
 		}
 	}
-	collections.array_alloc_inject_at(&app.recents, 0, strings.clone_or_empty(context.allocator, path))
-	if app.recents.count > RECENTS_MAX { memory.allocator_free_string(context.allocator, collections.array_alloc_pop_or_zero(&app.recents)) }
+	collections.insert(&app.recents, 0, (strings.clone(path, context.allocator) or_else ""))
+	if app.recents.count > RECENTS_MAX {
+		if old_recent, ok := collections.pop(&app.recents); ok { memory.free(old_recent, context.allocator) }
+	}
 }
 
 // One step back with no read (several steps of the history menu: the last one reads).
 tab_back_quiet :: proc(t: ^Tab) {
 	if t.back.count == 0 { return }
-	to := collections.array_alloc_pop_or_zero(&t.back)
-	collections.array_alloc_append(&t.forward, tab_visit(t))
+	to, _ := collections.pop(&t.back)
+	collections.append(&t.forward, tab_visit(t))
 	t.path = to.path
-	memory.allocator_free_string(context.allocator, to.name)
+	memory.free(to.name, context.allocator)
 }
 
 // The tree view on or off (off: the folders opened are closed).
@@ -660,21 +662,21 @@ act_tree :: proc(app: ^App) {
 	if t == nil { return }
 	t.tree = !t.tree
 	if !t.tree {
-		for p in collections.array_alloc_slice(&t.tree_open) { memory.allocator_free_string(context.allocator, p) }
-		collections.array_alloc_clear(&t.tree_open)
+		for p in collections.to_slice(&t.tree_open) { memory.free(p, context.allocator) }
+		collections.clear(&t.tree_open)
 	}
 	tab_load(app, t)
 }
 
 // The folder `rel` (its path from the tab's folder) opened in the tree, or closed with what is open below it.
 tab_tree_toggle :: proc(app: ^App, t: ^Tab, rel: string) {
-	for p, i in collections.array_alloc_slice(&t.tree_open) {
+	for p, i in collections.to_slice(&t.tree_open) {
 		if p != rel { continue }
-		prefix := strings.concatenate(context.temp_allocator, []string{rel, fs.SEPARATOR_STRING}) or_else ""
+		prefix := strings.concatenate([]string{rel, fs.SEPARATOR_STRING}, context.temp_allocator) or_else ""
 		for k := t.tree_open.count - 1; k >= 0; k -= 1 {
 			if t.tree_open.data[k] == rel || strings.has_prefix(t.tree_open.data[k], prefix) {
-				memory.allocator_free_string(context.allocator, t.tree_open.data[k])
-				collections.array_alloc_ordered_remove(&t.tree_open, k)
+				memory.free(t.tree_open.data[k], context.allocator)
+				collections.ordered_remove(&t.tree_open, k)
 			}
 		}
 		_ = i
@@ -682,12 +684,12 @@ tab_tree_toggle :: proc(app: ^App, t: ^Tab, rel: string) {
 		return
 	}
 	t.tree = true
-	collections.array_alloc_append(&t.tree_open, strings.clone_or_empty(context.allocator, rel))
+	collections.append(&t.tree_open, (strings.clone(rel, context.allocator) or_else ""))
 	tab_load(app, t)
 }
 
 tab_tree_is_open :: proc(t: ^Tab, rel: string) -> bool {
-	for p in collections.array_alloc_slice(&t.tree_open) { if p == rel { return true } }
+	for p in collections.to_slice(&t.tree_open) { if p == rel { return true } }
 	return false
 }
 
@@ -696,7 +698,7 @@ tab_group :: proc(app: ^App, g: Group_By) {
 	t := current_tab(app)
 	if t == nil { return }
 	t.group = t.group == g ? .None : g
-	folder_set_group(&t.folder, t.group, time.time_to_unix_nano(time.now()), app.tz)
+	folder_set_group(&t.folder, t.group, i64(time.instant_to_unix_nanoseconds(time.instant_now())), app.tz)
 }
 
 act_group_date :: proc(app: ^App) { tab_group(app, .Date) }

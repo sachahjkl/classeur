@@ -92,25 +92,25 @@ Inspect_Job :: struct {
 inspector_free :: proc(app: ^App) {
 	insp := &app.inspector
 	inspector_clear(app)
-	memory.allocator_free_string(context.allocator, insp.path)
+	memory.free(insp.path, context.allocator)
 	insp.path = ""
-	collections.array_alloc_destroy(&insp.summary.rows)
+	collections.destroy(&insp.summary.rows)
 	insp.summary = {}
 }
 
 @(private = "file")
 inspector_clear :: proc(app: ^App) {
 	insp := &app.inspector
-	memory.allocator_free_string(context.allocator, insp.text)
+	memory.free(insp.text, context.allocator)
 	insp.text = ""
-	collections.array_alloc_destroy(&insp.spans)
+	collections.destroy(&insp.spans)
 	insp.spans, insp.language, insp.cut = {}, false, false
 	insp.pixels, insp.caption = {}, ""
 	if insp.has_tex { render.destroy_texture(&app.shared.r, insp.tex) }
 	insp.has_tex = false
 	insp.preview = {}   // (another picture: fitted again)
 	fs.listing_destroy(&insp.listing)
-	collections.array_alloc_destroy(&insp.visible)
+	collections.destroy(&insp.visible)
 	insp.visible = {}
 	props_free(&insp.props)
 	insp.ready, insp.kind, insp.has_props = false, .None, false
@@ -118,8 +118,8 @@ inspector_clear :: proc(app: ^App) {
 
 @(private = "file")
 props_free :: proc(p: ^fs.Properties) {
-	memory.allocator_free_string(context.allocator, p.permissions)
-	memory.allocator_free_string(context.allocator, p.owner)
+	memory.free(p.permissions, context.allocator)
+	memory.free(p.owner, context.allocator)
 	p^ = {}
 }
 
@@ -136,7 +136,7 @@ inspector_follow :: proc(app: ^App) {
 	insp := &app.inspector
 	if insp.path == "" || inspector_shown(app) { return }
 	inspector_clear(app)
-	memory.allocator_free_string(context.allocator, insp.path)
+	memory.free(insp.path, context.allocator)
 	insp.path = ""
 }
 
@@ -154,11 +154,11 @@ inspector_ask :: proc(app: ^App, path: string, e: fs.Entry) {
 	insp := &app.inspector
 	if insp.path == path { return }
 	inspector_clear(app)
-	memory.allocator_free_string(context.allocator, insp.path)
-	insp.path = strings.clone_or_empty(context.allocator, path)
+	memory.free(insp.path, context.allocator)
+	insp.path = (strings.clone(path, context.allocator) or_else "")
 	insp.serial += 1
-	job := memory.allocator_new(context.allocator, Inspect_Job)
-	job^ = {app = app, serial = insp.serial, path = strings.clone_or_empty(context.allocator, path), sort = app.default_sort}
+	job := (memory.new(Inspect_Job, context.allocator) or_else nil)
+	job^ = {app = app, serial = insp.serial, path = (strings.clone(path, context.allocator) or_else ""), sort = app.default_sort}
 	switch {
 	case e.kind == .Directory:                                job.kind = .Folder
 	case e.kind == .File && ui.file_thumbnail_decodes(e.name): job.kind = .Picture
@@ -174,7 +174,7 @@ inspector_ask :: proc(app: ^App, path: string, e: fs.Entry) {
 // (their thumbnail, when the system has one, is no closer look than their icon).
 @(private = "file")
 preview_caption :: proc(name: string) -> string {
-	switch strings.to_lower_alloc(context.temp_allocator, fs.extension(name)) {
+	switch (strings.to_lower(fs.extension(name), context.temp_allocator) or_else "") {
 	case "pdf":
 		return i18n.tr("First page")
 	case "mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "flv", "mpg", "mpeg", "ogv", "3gp", "ts", "mts", "m2ts":
@@ -191,7 +191,7 @@ looks_textual :: proc(name: string, flags: fs.Flags) -> bool {
 		"m4a", "opus", "mp4", "mkv", "webm", "mov", "avi", "zip", "tar", "gz", "xz", "bz2", "7z", "rar", "zst", "iso", "pdf", "doc",
 		"docx", "odt", "xls", "xlsx", "ods", "ppt", "pptx", "exe", "dll", "so", "o", "a", "bin", "class", "jar", "ttf", "otf", "woff2",
 	}
-	ext := strings.to_lower_alloc(context.temp_allocator, fs.extension(name))
+	ext := (strings.to_lower(fs.extension(name), context.temp_allocator) or_else "")
 	for b in binary { if b == ext { return false } }
 	return true
 }
@@ -202,7 +202,7 @@ inspect_run :: proc(data: rawptr) {
 	defer if !ui.post(&job.app.main.state, inspect_done, job) { inspect_free(job) }
 	// (what the system says of it, whatever it is)
 	if p, ok := fs.properties(job.path); ok {
-		job.props = {created = p.created, accessed = p.accessed, permissions = strings.clone_or_empty(context.allocator, p.permissions), owner = strings.clone_or_empty(context.allocator, p.owner)}
+		job.props = {created = p.created, accessed = p.accessed, permissions = (strings.clone(p.permissions, context.allocator) or_else ""), owner = (strings.clone(p.owner, context.allocator) or_else "")}
 		job.has_props = true
 	}
 	switch job.kind {
@@ -210,14 +210,14 @@ inspect_run :: proc(data: rawptr) {
 		_ = fs.list(&job.listing, job.path)
 		// (sorted here, and the entries not hidden found here: not on the interface's thread)
 		entries := fs.entries_slice(&job.listing)
-		order := memory.allocator_make_slice(context.temp_allocator, u32, len(entries))
+		order := (memory.make_slice(u32, len(entries), context.temp_allocator) or_else nil)
 		for &o, i in order { o = u32(i) }
 		fs.sort_order(entries, order, job.sort)
-		sorted := memory.allocator_make_slice(context.temp_allocator, fs.Entry, len(entries))
+		sorted := (memory.make_slice(fs.Entry, len(entries), context.temp_allocator) or_else nil)
 		for i, k in order { sorted[k] = entries[i] }
 		copy(entries, sorted)
-		job.visible = collections.array_alloc_make(context.allocator, u32, len(entries))
-		for e, i in entries { if .Hidden not_in e.flags { collections.array_alloc_append(&job.visible, u32(i)) } }
+		job.visible = collections.array_make(u32, len(entries), context.allocator)
+		for e, i in entries { if .Hidden not_in e.flags { collections.append(&job.visible, u32(i)) } }
 	case .Picture:
 		if job.caption != "" {
 			// (the system's: its cache, else its thumbnailer, which this worker waits for)
@@ -236,18 +236,18 @@ inspect_run :: proc(data: rawptr) {
 		if err != .None { job.kind = .Other; return }
 		defer _ = os.close(f)
 		// (one byte more than is shown: whether the file goes on past it)
-		buf := memory.allocator_make_slice(context.temp_allocator, u8, INSPECTOR_TEXT_BYTES + 1)
+		buf := (memory.make_slice(u8, INSPECTOR_TEXT_BYTES + 1, context.temp_allocator) or_else nil)
 		n, _ := os.read(f, buf)
 		job.cut = n > INSPECTOR_TEXT_BYTES
 		text := string(buf[:clamp(n, 0, INSPECTOR_TEXT_BYTES)])
 		for len(text) > 0 && !utf8.is_valid_string(text) { text = text[:len(text) - 1] }   // (cut inside a character)
 		if strings.index_byte(text, 0) >= 0 || (n > 0 && len(text) == 0) { job.kind = .Other; return }
-		job.text = strings.clone_or_empty(context.allocator, text)
+		job.text = (strings.clone(text, context.allocator) or_else "")
 		// (its language by its name, else by what it holds: a script with no extension)
 		l, ok := syntax.language_of_file(job.path)
 		if !ok { l, ok = syntax.guess(job.text) }
 		if ok {
-			job.spans = collections.array_alloc_make(context.allocator, syntax.Span, 0)
+			job.spans = collections.array_make(syntax.Span, 0, context.allocator)
 			syntax.spans(job.text, l, &job.spans)
 			job.language = true
 		}
@@ -257,14 +257,14 @@ inspect_run :: proc(data: rawptr) {
 
 @(private = "file")
 inspect_free :: proc(job: ^Inspect_Job) {
-	memory.allocator_free_string(context.allocator, job.path)
-	memory.allocator_free_string(context.allocator, job.text)
-	collections.array_alloc_destroy(&job.spans)
-	memory.allocator_free_slice(context.allocator, job.rgba)
+	memory.free(job.path, context.allocator)
+	memory.free(job.text, context.allocator)
+	collections.destroy(&job.spans)
+	memory.free(job.rgba, context.allocator)
 	props_free(&job.props)
 	fs.listing_destroy(&job.listing)
-	collections.array_alloc_destroy(&job.visible)
-	memory.allocator_free(context.allocator, job)
+	collections.destroy(&job.visible)
+	memory.free(job, context.allocator)
 }
 
 @(private = "file")
@@ -328,29 +328,28 @@ inspector_build :: proc(app: ^App, t: ^Tab, em: f32) {
 			inspector_head(app, t.path, true, name, "", em)
 			if ui.tags("weak") {
 				ui.next({width = ui.fill(), height = ui.px(em * 4), text_align = .Center})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###insp_nothing", fmt.value(t.folder.shown.count == 0 ? i18n.tr("This folder is empty.") : i18n.tr("Nothing selected."))))
+				ui.label(fmt.temp("{}###insp_nothing", t.folder.shown.count == 0 ? i18n.tr("This folder is empty.") : i18n.tr("Nothing selected.")))
 			}
 			return
 		}
 		// what it is: its icon, its name, its size, its pixels (a picture) and its date
 		size := e.size >= 0 ? timefmt.size(e.size) : ""
 		if m, ok := measure_of(app, t, e^); ok {
-			size = fmt.printf_alloc(
-				context.temp_allocator,
-				"%s · %s · %s",
-				fmt.value(timefmt.size(m.bytes)),
-				fmt.value(fmt.printf_alloc(context.temp_allocator, i18n.tr(int(m.folders), "%d folders", "%d folders"), fmt.value(m.folders))),
-				fmt.value(fmt.printf_alloc(context.temp_allocator, i18n.tr(int(m.files), "%d files", "%d files"), fmt.value(m.files))),
+			size = fmt.temp(
+				"{} · {} · {}",
+				timefmt.size(m.bytes),
+				fmt.temp(i18n.tr(int(m.folders), "{} folders", "{} folders"), m.folders),
+				fmt.temp(i18n.tr(int(m.files), "{} files", "{} files"), m.files),
 			)
 		}
-		if insp.ready && insp.kind == .Picture && insp.pixels.x > 0 { size = fmt.printf_alloc(context.temp_allocator, "%s · %d × %d", fmt.value(size), fmt.value(insp.pixels.x), fmt.value(insp.pixels.y)) }
-		meta := fmt.printf_alloc(context.temp_allocator, "%s · %s · %s", fmt.value(type_text(app, e^)), fmt.value(size), fmt.value(date_text(app, e.mtime)))
+		if insp.ready && insp.kind == .Picture && insp.pixels.x > 0 { size = fmt.temp("{} · {} × {}", size, insp.pixels.x, insp.pixels.y) }
+		meta := fmt.temp("{} · {} · {}", type_text(app, e^), size, date_text(app, e.mtime))
 		inspector_head(app, fs.join(t.path, e.name, context.temp_allocator), e.kind == .Directory, fs.base(e.name), meta, em)
 		if insp.ready && insp.has_props { inspector_props(app, t, e^, em) }
 		if !insp.ready {
 			if ui.tags("weak") {
 				ui.next({width = ui.fill(), height = ui.px(em * 4), text_align = .Center})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###insp_wait", fmt.value(i18n.tr("Reading…"))))
+				ui.label(fmt.temp("{}###insp_wait", i18n.tr("Reading…")))
 			}
 			return
 		}
@@ -372,7 +371,7 @@ inspector_build :: proc(app: ^App, t: ^Tab, em: f32) {
 			if insp.caption != "" {
 				if ui.tags("weak") {
 					ui.next({width = ui.fill(), height = ui.px(em * 2.2), text_align = .Center, font_size = em * 0.86, flags = {.Selectable}})
-					ui.label(fmt.printf_alloc(context.temp_allocator, "%s###insp_caption", fmt.value(insp.caption)))
+					ui.label(fmt.temp("{}###insp_caption", insp.caption))
 				}
 			}
 		case .Text:
@@ -388,9 +387,9 @@ inspector_build :: proc(app: ^App, t: ^Tab, em: f32) {
 					if ui.style({font = ui.mono_font(), font_size = em * 0.92}) {
 						// (a source file in its language's colours: the toolkit's syntax lexer; plain text as it is)
 						if insp.language {
-							ui.rich_paragraph("###insp_body", code_runs(insp.text, collections.array_alloc_slice(&insp.spans)))
+							ui.rich_paragraph("###insp_body", code_runs(insp.text, collections.to_slice(&insp.spans)))
 						} else {
-							ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###insp_body", fmt.value(ui.text_shown(insp.text))))
+							ui.paragraph(fmt.temp("{}###insp_body", ui.text_shown(insp.text)))
 						}
 					}
 					ui.space(ui.SPACE_3)
@@ -398,7 +397,7 @@ inspector_build :: proc(app: ^App, t: ^Tab, em: f32) {
 				if insp.cut {
 					if ui.tags("weak") {
 						ui.next({width = ui.fill(), height = ui.px(em * 3), text_align = .Center, font_size = em * 0.86})
-						ui.label(fmt.printf_alloc(context.temp_allocator, "%s###insp_cut", fmt.value(fmt.printf_alloc(context.temp_allocator, i18n.tr("The first %s are shown."), fmt.value(timefmt.size(INSPECTOR_TEXT_BYTES))))))
+						ui.label(fmt.temp("{}###insp_cut", fmt.temp(i18n.tr("The first {} are shown."), timefmt.size(INSPECTOR_TEXT_BYTES))))
 					}
 				}
 			}
@@ -415,13 +414,13 @@ inspector_build :: proc(app: ^App, t: ^Tab, em: f32) {
 					// (a double click opens it, as in the list: a folder in the tab, a file with its application)
 					ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.0))})
 					sig: ui.Signal
-					if ui.row(.Center, {.Clickable, .Draw_Hot_Effects, .Hot_Within}, fmt.printf_alloc(context.temp_allocator, "###insp_e%d", fmt.value(i))) {
+					if ui.row(.Center, {.Clickable, .Draw_Hot_Effects, .Hot_Within}, fmt.temp("###insp_e{}", i)) {
 						sig = ui.signal(ui.parent_box())
 						ui.space(ui.SPACE_3)
 						entry_glyph(app, insp.path, x, em * 1.8)
 						ui.space(ui.ICON_GAP)
 						ui.next({width = ui.fill(), height = ui.pct(1)})
-						ui.label(fmt.printf_alloc(context.temp_allocator, "%s###n", fmt.value(ui.text_shown(x.name))))
+						ui.label(fmt.temp("{}###n", ui.text_shown(x.name)))
 					}
 					if sig.double_clicked {
 						open_entry(app, t, insp.path, x)
@@ -431,20 +430,20 @@ inspector_build :: proc(app: ^App, t: ^Tab, em: f32) {
 				if n > INSPECTOR_SUMMARY_ROWS {
 					if ui.tags("weak") {
 						ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.0)), text_pad = em * (ui.SPACE_3 + 1.8 + ui.ICON_GAP)})
-						ui.label(fmt.printf_alloc(context.temp_allocator, "%s###insp_more", fmt.value(fmt.printf_alloc(context.temp_allocator, i18n.tr(n - INSPECTOR_SUMMARY_ROWS, "and %d more", "and %d more"), fmt.value(n - INSPECTOR_SUMMARY_ROWS)))))
+						ui.label(fmt.temp("{}###insp_more", fmt.temp(i18n.tr(n - INSPECTOR_SUMMARY_ROWS, "and {} more", "and {} more"), n - INSPECTOR_SUMMARY_ROWS)))
 					}
 				}
 				if insp.listing.entries.count == 0 {
 					if ui.tags("weak") {
 						ui.next({width = ui.fill(), height = ui.px(em * 4), text_align = .Center})
-						ui.label(fmt.printf_alloc(context.temp_allocator, "%s###insp_empty", fmt.value(i18n.tr("This folder is empty."))))
+						ui.label(fmt.temp("{}###insp_empty", i18n.tr("This folder is empty.")))
 					}
 				}
 			}
 		case .Other, .None:
 			if ui.tags("weak") {
 				ui.next({width = ui.fill(), height = ui.px(em * 4), text_align = .Center})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###insp_none", fmt.value(i18n.tr("No preview for this kind of file."))))
+				ui.label(fmt.temp("{}###insp_none", i18n.tr("No preview for this kind of file.")))
 			}
 		}
 	}
@@ -490,7 +489,7 @@ inspector_head :: proc(app: ^App, path: string, folder: bool, title, meta: strin
 		} else {
 			if ui.tags("weak") {
 				ui.next({width = ui.px(em * 2.4), height = ui.pct(1), font = app.icons, text_align = .Center, font_size = em * 1.5})
-				ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.printf_alloc(context.temp_allocator, "%s###icon", fmt.value(lucide.FILES)))
+				ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###icon", lucide.FILES))
 			}
 		}
 		ui.space(ui.ICON_GAP)
@@ -499,11 +498,11 @@ inspector_head :: proc(app: ^App, path: string, folder: bool, title, meta: strin
 			ui.spacer(ui.fill())
 			// (content: its name and what it is, to copy)
 			ui.next({width = ui.fill(), height = ui.px(em * 1.4), flags = {.Selectable}})
-			ui.label(fmt.printf_alloc(context.temp_allocator, "%s###name", fmt.value(ui.text_shown(title))))
+			ui.label(fmt.temp("{}###name", ui.text_shown(title)))
 			if meta != "" {
 				if ui.tags("weak") {
 					ui.next({width = ui.fill(), height = ui.px(em * 1.3), font_size = em * 0.86, flags = {.Selectable}})
-					ui.label(fmt.printf_alloc(context.temp_allocator, "%s###meta", fmt.value(meta)))
+					ui.label(fmt.temp("{}###meta", meta))
 				}
 			}
 			ui.spacer(ui.fill())
@@ -519,31 +518,31 @@ INSPECTOR_SUMMARY_ROWS :: 200   // the rows a list of the pane names (the select
 @(private = "file")
 inspector_summary :: proc(app: ^App, t: ^Tab, em: f32) {
 	s := summary_update(app, t)
-	parts := collections.array_alloc_make(context.temp_allocator, string, 0)
-	if s.folders > 0 { collections.array_alloc_append(&parts, fmt.printf_alloc(context.temp_allocator, i18n.tr(s.folders, "%d folder", "%d folders"), fmt.value(s.folders))) }
-	if s.files > 0 { collections.array_alloc_append(&parts, fmt.printf_alloc(context.temp_allocator, i18n.tr(s.files, "%d file", "%d files"), fmt.value(s.files))) }
-	collections.array_alloc_append(&parts, timefmt.size(s.bytes))
-	inspector_head(app, "", false, fmt.printf_alloc(context.temp_allocator, i18n.tr(s.count, "%d item", "%d items"), fmt.value(s.count)), strings.join(context.temp_allocator, collections.array_alloc_slice(&parts), " · ") or_else "", em)
+	parts := collections.array_make(string, 0, context.temp_allocator)
+	if s.folders > 0 { collections.append(&parts, fmt.temp(i18n.tr(s.folders, "{} folder", "{} folders"), s.folders)) }
+	if s.files > 0 { collections.append(&parts, fmt.temp(i18n.tr(s.files, "{} file", "{} files"), s.files)) }
+	collections.append(&parts, timefmt.size(s.bytes))
+	inspector_head(app, "", false, fmt.temp(i18n.tr(s.count, "{} item", "{} items"), s.count), strings.join(collections.to_slice(&parts), " · ", context.temp_allocator) or_else "", em)
 	ui.next({width = ui.fill(), height = ui.fill()})
 	if ui.scroll_y("###insp_items") {
 		inspector_scroll_keys(app, ui.parent_box(), em)
 		// (a list to glance at, not to page through: Ctrl+A in a large folder built every row at each frame)
 		entries := fs.entries_slice(&t.folder.listing)
-		for i, k in collections.array_alloc_slice(&s.rows) {
+		for i, k in collections.to_slice(&s.rows) {
 			x := entries[i]
 			ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.0))})
-			if ui.row(.Center, {}, fmt.printf_alloc(context.temp_allocator, "###insp_s%d", fmt.value(k))) {
+			if ui.row(.Center, {}, fmt.temp("###insp_s{}", k)) {
 				ui.space(ui.SPACE_3)
 				entry_glyph(app, t.path, x, em * 1.8)
 				ui.space(ui.ICON_GAP)
 				ui.next({width = ui.fill(), height = ui.pct(1)})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###n", fmt.value(ui.text_shown(x.name))))
+				ui.label(fmt.temp("{}###n", ui.text_shown(x.name)))
 			}
 		}
 		if s.count > s.rows.count {
 			if ui.tags("weak") {
 				ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.0)), text_pad = em * (ui.SPACE_3 + 1.8 + ui.ICON_GAP)})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###insp_more", fmt.value(fmt.printf_alloc(context.temp_allocator, i18n.tr(s.count - s.rows.count, "and %d more", "and %d more"), fmt.value(s.count - s.rows.count)))))
+				ui.label(fmt.temp("{}###insp_more", fmt.temp(i18n.tr(s.count - s.rows.count, "and {} more", "and {} more"), s.count - s.rows.count)))
 			}
 		}
 	}
@@ -559,7 +558,7 @@ summary_update :: proc(app: ^App, t: ^Tab) -> ^Summary {
 	s.key = key
 	s.made += 1
 	s.count, s.folders, s.files, s.bytes = 0, 0, 0, 0
-	collections.array_alloc_clear(&s.rows)
+	collections.clear(&s.rows)
 	add :: proc(app: ^App, t: ^Tab, s: ^Summary, i: u32) {
 		x := t.folder.listing.entries.data[i]
 		if x.kind == .Directory {
@@ -569,13 +568,13 @@ summary_update :: proc(app: ^App, t: ^Tab) -> ^Summary {
 			s.files += 1
 			if x.size > 0 { s.bytes += x.size }
 		}
-		if s.rows.count < INSPECTOR_SUMMARY_ROWS { collections.array_alloc_append(&s.rows, i) }
+		if s.rows.count < INSPECTOR_SUMMARY_ROWS { collections.append(&s.rows, i) }
 		s.count += 1
 	}
 	// (the selected rows, as folder_targets has them: shown only for several, never the cursor's entry alone)
 	if f.selected.count == 0 { return s }
-	for i, row in collections.array_alloc_slice(&f.shown) {
-		if !collections.map_alloc_has(&f.selected, f.ids.data[row]) { continue }
+	for i, row in collections.to_slice(&f.shown) {
+		if !collections.has(&f.selected, f.ids.data[row]) { continue }
 		add(app, t, s, i)
 		if s.count == f.selected.count { break }
 	}
@@ -594,7 +593,7 @@ inspector_props :: proc(app: ^App, t: ^Tab, e: fs.Entry, em: f32) {
 			ui.space(ui.SPACE_3)
 			if ui.tags("weak") {
 				ui.next({width = ui.px(em * 6.5), height = ui.pct(1), font_size = em * 0.88})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###k", fmt.value(key)))
+				ui.label(fmt.temp("{}###k", key))
 			}
 			// (the value is content, its name a field's: a drag down the pane copies the values)
 			if mono {
@@ -602,7 +601,7 @@ inspector_props :: proc(app: ^App, t: ^Tab, e: fs.Entry, em: f32) {
 			} else {
 				ui.next({width = ui.fill(), height = ui.pct(1), font_size = em * 0.9, flags = {.Selectable}})
 			}
-			ui.label(fmt.printf_alloc(context.temp_allocator, "%s###v", fmt.value(ui.text_shown(value))))
+			ui.label(fmt.temp("{}###v", ui.text_shown(value)))
 			ui.space(ui.SPACE_2)
 		}
 	}
@@ -623,13 +622,13 @@ inspector_props :: proc(app: ^App, t: ^Tab, e: fs.Entry, em: f32) {
 // code_runs), the spans worked out on the worker (not lexed again each frame).
 @(private = "file")
 code_runs :: proc(text: string, spans: []syntax.Span) -> []ui.Rich_Run {
-	runs := collections.array_alloc_make(context.temp_allocator, ui.Rich_Run, 0)
+	runs := collections.array_make(ui.Rich_Run, 0, context.temp_allocator)
 	at := 0
 	for sp in spans {
-		if sp.start > at { collections.array_alloc_append(&runs, ui.Rich_Run{text = text[at:sp.start]}) }
-		collections.array_alloc_append(&runs, ui.Rich_Run{text = text[sp.start:sp.end], style = {color = sp.class == .Plain ? ui.Color{} : ui.code_color(sp.class), italic = sp.class == .Comment}})
+		if sp.start > at { collections.append(&runs, ui.Rich_Run{text = text[at:sp.start]}) }
+		collections.append(&runs, ui.Rich_Run{text = text[sp.start:sp.end], style = {color = sp.class == .Plain ? ui.Color{} : ui.code_color(sp.class), italic = sp.class == .Comment}})
 		at = sp.end
 	}
-	if at < len(text) { collections.array_alloc_append(&runs, ui.Rich_Run{text = text[at:]}) }
-	return collections.array_alloc_slice(&runs)
+	if at < len(text) { collections.append(&runs, ui.Rich_Run{text = text[at:]}) }
+	return collections.to_slice(&runs)
 }

@@ -27,7 +27,7 @@ grid_list :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 	lines := z.mode == .Columns
 	// an item's size: a line of a column, or a card of the zoom's size, which goes from step to step smoothly (File
 	// Pilot's zoom: discrete steps, the cards growing between them)
-	card_em := ui.anim(ui.key_from_string(0, fmt.printf_alloc(context.temp_allocator, "classeur_card%d", fmt.value(t.id))), z.card_em > 0 ? z.card_em : ZOOMS[ZOOM_GRID - 1].card_em, 22)
+	card_em := ui.anim(ui.key_from_string(0, fmt.temp("classeur_card{}", t.id)), z.card_em > 0 ? z.card_em : ZOOMS[ZOOM_GRID - 1].card_em, 22)
 	item_w := lines ? em * COLUMN_EM : em * card_em
 	item_h := lines ? em * ROW_EM : em * card_em * CARD_HEIGHT
 	gap_step := lines ? ROW_INSET_EM : CARD_GAP_EM
@@ -45,7 +45,7 @@ grid_list :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 	t.vl.sel = f.sel >= 0 ? f.sel / cols : -1
 	t.vl.list.no_typeahead = true   // (the letters typed go to the filter: filter_field)
 	t.vl.end_space = 0   // (the details' list is the same Virtual_List)
-	rows, ok := ui.vlist("###grid", &t.vl, collections.array_alloc_slice(&t.grid_ids), ids_version = t.grid_ids_version)
+	rows, ok := ui.vlist("###grid", &t.vl, collections.to_slice(&t.grid_ids), ids_version = t.grid_ids_version)
 	if !ok { return }
 	if t.focus_due == .List && t.vl.key != 0 {
 		ui.set_focus(t.vl.key)
@@ -84,7 +84,7 @@ grid_ids_update :: proc(t: ^Tab, cols: int) {
 	version := (u64(1) << 63) | (f.ids_version << 16) | u64(cols & 0xffff)
 	if t.grid_ids_made > 0 && t.grid_ids_version == version { return }
 	rows_n := (f.shown.count + cols - 1) / cols
-	_ = collections.array_alloc_resize(&t.grid_ids, rows_n)
+	_ = collections.resize(&t.grid_ids, rows_n)
 	for r in 0 ..< rows_n { t.grid_ids.data[r] = f.ids.data[r * cols] ~ u64(cols) }
 	t.grid_ids_version = version
 	t.grid_ids_made += 1
@@ -96,13 +96,13 @@ grid_ids_update :: proc(t: ^Tab, cols: int) {
 item :: proc(app: ^App, t: ^Tab, row: int, look: ^Row_Look, line: bool, width, height, em: f32) -> (opened, pressed: bool) {
 	f := &t.folder
 	e := &f.listing.entries.data[f.shown.data[row]]
-	selected := collections.map_alloc_has(&f.selected, f.ids.data[row])
+	selected := collections.has(&f.selected, f.ids.data[row])
 	cursor := row == f.sel && (!selected || f.selected.count > 1)
 	ui.next({width = ui.px(width), height = ui.px(height), axis = line ? ui.Axis.X : ui.Axis.Y, radius = 0, cross = line ? ui.Cross_Align.Center : nil})
 	// (the wheel's click on a folder opens it in a tab; on a file it scrolls, the toolkit's autoscroll)
 	flags := ui.Box_Flags{.Clickable, .Draw_Hot_Effects, .Hot_Within}
 	if e.kind == .Directory { flags += {.Middle_Click} }
-	b := ui.build_box(flags, fmt.printf_alloc(context.temp_allocator, "###item%d", fmt.value(row)))
+	b := ui.build_box(flags, fmt.temp("###item{}", row))
 	// (the pill and the ring of the rows; a card has no line under it)
 	card_look := look
 	if !line {
@@ -193,12 +193,12 @@ card_body :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, selected: bool, width, heigh
 	name := ui.table_card_name(ui.text_shown(fs.base(shown_name(app, e^))), width - 2 * st.text_pad - 1, lines)
 	ui.next({width = ui.fill(), height = ui.px(lines == 2 ? em * CARD_LINE_EM * 2 : em * 1.5), text_align = .Center})
 	// (a tile's name is the tile's: its drag moves the files, its press picks them; not text to select)
-	ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###n", fmt.value(name)), selectable = false)
+	ui.paragraph(fmt.temp("{}###n", name), selectable = false)
 	size := ""
 	if e.size >= 0 { size = timefmt.size(e.size) } else if m, ok := measure_of(app, t, e^); ok { size = timefmt.size(m.bytes) }
 	if !selected { ui.push_tags("weak") }
 	ui.next({width = ui.fill(), height = ui.px(em * 1.3), text_align = .Center, font_size = em * 0.88})
-	ui.label(fmt.printf_alloc(context.temp_allocator, "%s###s", fmt.value(size)))
+	ui.label(fmt.temp("{}###s", size))
 	if !selected { ui.pop_tags() }
 	ui.space(ui.SPACE_2)
 }
@@ -251,7 +251,7 @@ columns_list :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 		ui.spacer(ui.px(f32(first) * col_w))
 		for c in first ..< last {
 			ui.next({width = ui.px(col_w), height = ui.fill(), axis = .Y})
-			if ui.column(.Start, {}, fmt.printf_alloc(context.temp_allocator, "###col%d", fmt.value(c))) {
+			if ui.column(.Start, {}, fmt.temp("###col{}", c)) {
 				for r in 0 ..< per {
 					at := c * per + r
 					if at >= n { break }

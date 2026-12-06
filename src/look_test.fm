@@ -24,13 +24,13 @@ test_controls_follow_the_rounding :: proc(t: ^testing.T) {
 		// at the default rounding: the corners of the rows' pill, CONTROL_RADIUS_EM (the toolkit's own scaling squared them)
 		// (the first crumb shown: a long path, as Windows' temporary folder, leaves out the first ones)
 		first_crumb :: proc(s: ^session.Session) -> ^ui.Box {
-			for i in 0 ..< 64 { if b := session.find(s, fmt.printf_alloc(context.temp_allocator, "crumb%d", fmt.value(i))); b != nil { return b } }
+			for i in 0 ..< 64 { if b := session.find(s, fmt.temp("crumb{}", i)); b != nil { return b } }
 			return nil
 		}
 		crumb := first_crumb(s)
 		back := session.find(s, "back")
 		if !testing.expect(t, crumb != nil && back != nil, "a crumb and the back button") { return }
-		testing.expectf(t, ui.box_drawn_radius(st, crumb) > 0, "a crumb is rounded at the default: %v", fmt.value(ui.box_drawn_radius(st, crumb)))
+		testing.expectf(t, ui.box_drawn_radius(st, crumb) > 0, "a crumb is rounded at the default: {}", ui.box_drawn_radius(st, crumb))
 		testing.expect_value(t, ui.box_drawn_radius(st, back), ui.box_drawn_radius(st, crumb))
 
 		// at 0: square
@@ -66,8 +66,8 @@ test_focused_panel_stands_out :: proc(t: ^testing.T) {
 		testing.expect_value(t, app.focus, 1)
 
 		// the shown tab of each: the focused panel's has the accent, the other's none
-		focused := session.find(s, fmt.printf_alloc(context.temp_allocator, "tab%d", fmt.value(panel_tab(app.panels.data[1]).id)))
-		other := session.find(s, fmt.printf_alloc(context.temp_allocator, "tab%d", fmt.value(panel_tab(app.panels.data[0]).id)))
+		focused := session.find(s, fmt.temp("tab{}", panel_tab(app.panels.data[1]).id))
+		other := session.find(s, fmt.temp("tab{}", panel_tab(app.panels.data[0]).id))
 		if !testing.expect(t, focused != nil && other != nil, "the two shown tabs") { return }
 		if !testing.expect(t, focused.ring_at != nil && other.ring_at != nil, "both use ui.tab_face") { return }
 		fr, _ := focused.ring_at(focused)
@@ -82,7 +82,7 @@ test_focused_panel_stands_out :: proc(t: ^testing.T) {
 		for dy in 0 ..< 5 {
 			if !session.near(session.pixel(img, fx, fy + dy), session.pixel(img, ox, oy + dy), 16) { diff_top += 1 }
 		}
-		testing.expectf(t, diff_top >= 1, "the focused tab's top has the accent mark (%d differing rows)", fmt.value(diff_top))
+		testing.expectf(t, diff_top >= 1, "the focused tab's top has the accent mark ({} differing rows)", diff_top)
 		testing.expect(t, session.near(session.pixel(img, fx, fy + 6), session.pixel(img, ox, oy + 6), 8), "below the accent both tabs share the panel surface")
 
 		// the contents of the panel without the keyboard are dimmed, its column titles with its rows

@@ -22,10 +22,10 @@ trash_native :: proc(path: string, allocator: Allocator = context.allocator) -> 
 	dev, ok := device_of(path)
 	if !ok { return "", .Not_Found }
 	dir := home_trash(context.temp_allocator)
-	_ = os.make_directory_all_err(parent(dir))   // (a new account may have no ~/.local/share yet)
+	_ = os.make_directory_all(parent(dir))   // (a new account may have no ~/.local/share yet)
 	if hdev, hok := device_of(parent(dir)); !hok || hdev != dev {
 		top := volume_top(path, dev)
-		dir = join(top, fmt.printf_alloc(context.temp_allocator, ".Trash-%d", fmt.value(u32(linux.getuid()))), context.temp_allocator)
+		dir = join(top, fmt.temp(".Trash-{}", u32(linux.getuid())), context.temp_allocator)
 	}
 	files := join(dir, "files", context.temp_allocator)
 	info := join(dir, "info", context.temp_allocator)
@@ -38,7 +38,7 @@ trash_native :: proc(path: string, allocator: Allocator = context.allocator) -> 
 	info_file: i32 = -1
 	for n := 1; n < 10000; n += 1 {
 		candidate := n == 1 ? name : numbered_name(name, n, context.temp_allocator)
-		info_name := strings.concatenate(context.temp_allocator, []string{candidate, ".trashinfo"}) or_else ""
+		info_name := strings.concatenate([]string{candidate, ".trashinfo"}, context.temp_allocator) or_else ""
 		fd, err := linux.open(cpath_t(join(info, info_name, context.temp_allocator)), {.WRONLY, .CREAT, .EXCL, .CLOEXEC}, {.IRUSR, .IWUSR})
 		if err == .EEXIST { continue }
 		if err != .NONE { return "", .Denied }
@@ -46,9 +46,9 @@ trash_native :: proc(path: string, allocator: Allocator = context.allocator) -> 
 		break
 	}
 	if info_file < 0 { return "", .Exists }
-	info_name := strings.concatenate(context.temp_allocator, []string{name, ".trashinfo"}) or_else ""
+	info_name := strings.concatenate([]string{name, ".trashinfo"}, context.temp_allocator) or_else ""
 	info_path := join(info, info_name, context.temp_allocator)
-	text := fmt.printf_alloc(context.temp_allocator, "[Trash Info]\nPath=%s\nDeletionDate=%s\n", fmt.value(url_path(path)), fmt.value(local_date_time()))
+	text := fmt.temp("[Trash Info]\nPath={}\nDeletionDate={}\n", url_path(path), local_date_time())
 	_, werr := linux.write(info_file, transmute([]u8)text)
 	_ = linux.close(info_file)
 	if werr != .NONE {
@@ -58,7 +58,7 @@ trash_native :: proc(path: string, allocator: Allocator = context.allocator) -> 
 	to := join(files, name, allocator)
 	if re := rename(path, to); re != .None {
 		_ = linux.unlink(cpath_t(info_path))
-		memory.allocator_free_string(allocator, to)
+		memory.free(to, allocator)
 		return "", re
 	}
 	return to, .None
@@ -72,10 +72,10 @@ untrash :: proc(in_trash: string, allocator: Allocator = context.allocator, to :
 	if !rok { return "", .Not_Found }
 	target := to != "" ? to : info_origin(string(data))
 	if target == "" { return "", .Other }
-	_ = os.make_directory_all_err(parent(target))
+	_ = os.make_directory_all(parent(target))
 	if re := rename(in_trash, target); re != .None { return "", re }
 	_ = linux.unlink(cpath_t(info_path))
-	return strings.clone_or_empty(allocator, target), .None
+	return strings.clone(target, allocator) or_else "", .None
 }
 
 // Where untrash puts `in_trash` back, as its .trashinfo says.
@@ -84,7 +84,7 @@ trash_origin :: proc(in_trash: string, allocator: Allocator = context.temp_alloc
 	if !rok { return }
 	from := info_origin(string(data))
 	if from == "" { return }
-	return strings.clone_or_empty(allocator, from), true
+	return strings.clone(from, allocator) or_else "", true
 }
 
 // The path a .trashinfo's Path= names ("" none; temp memory).
@@ -92,7 +92,7 @@ trash_origin :: proc(in_trash: string, allocator: Allocator = context.temp_alloc
 info_origin :: proc(text: string) -> string {
 	rest := text
 	to := ""
-	for line in strings.split_lines_iterator(&rest) {
+	for line in strings.lines_iterator(&rest) {
 		if strings.has_prefix(line, "Path=") { to = location.percent_decode(strings.trim_space(line[len("Path="):])) }
 	}
 	return to
@@ -108,12 +108,12 @@ trash_title :: proc(path: string) -> string { return "" }
 // when the trash is emptied.
 trash_record :: proc(in_trash: string, allocator: Allocator = context.temp_allocator) -> string {
 	dir := parent(parent(in_trash))
-	name := strings.concatenate(context.temp_allocator, []string{base(in_trash), ".trashinfo"}) or_else ""
+	name := strings.concatenate([]string{base(in_trash), ".trashinfo"}, context.temp_allocator) or_else ""
 	return join(join(dir, "info", context.temp_allocator), name, allocator)
 }
 
 @(private = "file")
-cpath_t :: proc(path: string) -> cstring { return strings.clone_to_cstring(context.temp_allocator, path) }
+cpath_t :: proc(path: string) -> cstring { return strings.clone_to_cstring(path, context.temp_allocator) or_else nil }
 
 home_trash :: proc(allocator: Allocator = context.allocator) -> string {
 	return join(platform.user_dir(.Data, "", context.temp_allocator), "Trash", allocator)
@@ -126,7 +126,7 @@ trash_files_dir :: proc(allocator: Allocator = context.temp_allocator) -> string
 
 // The folder trash:///<rest> stands for: `rest` under the trash's files.
 trash_path :: proc(rest: string, allocator: Allocator = context.allocator) -> string {
-	r := strings.trim_cutset(rest, "/")
+	r := strings.trim(rest, "/")
 	if r == "" { return trash_files_dir(allocator) }
 	return join(trash_files_dir(), r, allocator)
 }
@@ -147,26 +147,25 @@ volume_top :: proc(path: string, dev: u64) -> string {
 // The path as the specification writes it: every byte but the unreserved ones and '/' as %XX.
 @(private = "file")
 url_path :: proc(path: string) -> string {
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(0, context.temp_allocator)
 	for i in 0 ..< len(path) {
 		c := path[i]
 		switch c {
 		case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '-', '_', '.', '~', '/':
-			strings.allocator_builder_append_byte(&b, c)
+			_ = strings.builder_write_byte(&b, c)
 		case:
-			strings.allocator_builder_append_string(&b, fmt.printf_alloc(context.temp_allocator, "%%%02X", fmt.value(c)))
+			_, _ = strings.builder_write_string(&b, fmt.temp("%{:02X}", c))
 		}
 	}
-	return strings.allocator_builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 // "2026-11-09T21:40:05", the local time.
 @(private = "file")
 local_date_time :: proc() -> string {
 	offset_minutes := timefmt.local_offset_minutes()
-	ns := time.time_to_unix_nano(time.now()) + i64(offset_minutes) * 60 * 1_000_000_000
-	t := time.time_from_unix_nanoseconds(ns)
-	y, m, d := time.time_date(t)
-	h, min, s := time.time_clock(t)
-	return fmt.printf_alloc(context.temp_allocator, "%04d-%02d-%02dT%02d:%02d:%02d", fmt.value(y), fmt.value(int(m)), fmt.value(d), fmt.value(h), fmt.value(min), fmt.value(s))
+	t := time.instant_add(time.instant_now(), time.Duration(offset_minutes) * time.Minute)
+	y, m, d := time.date(t)
+	h, min, s := time.clock(t)
+	return fmt.temp("{:04d}-{:02d}-{:02d}T{:02d}:{:02d}:{:02d}", y, int(m), d, h, min, s)
 }

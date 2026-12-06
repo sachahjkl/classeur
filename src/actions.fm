@@ -2,6 +2,7 @@
 
 // What the commands do (commands.fm). Each works on the current tab: the active tab of the focused panel.
 
+#import "base:intrinsics"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
@@ -104,26 +105,26 @@ open_system :: proc(app: ^App, path: string, in_archive: bool) {
 	if in_archive {
 		Take_Out :: struct { app: ^App, path: string, out: string }
 		heap := os.heap_allocator()
-		job := memory.allocator_new(heap, Take_Out)
-		job^ = {app = app, path = strings.clone_or_empty(heap, path)}
+		job := (memory.new(Take_Out, heap) or_else nil)
+		job^ = {app = app, path = (strings.clone(path, heap) or_else "")}
 		tasks.add(&app.pool, proc(data: rawptr) {
 			job := (^Take_Out)(data)
 			heap := os.heap_allocator()
-			job.out = strings.clone_or_empty(heap, fs.archive_take_out(job.path))
+			job.out = (strings.clone(fs.archive_take_out(job.path), heap) or_else "")
 			if !ui.post(&job.app.main.state, proc(data: rawptr, word: u64) {
 				job := (^Take_Out)(data)
 				heap := os.heap_allocator()
 				defer {
-					memory.allocator_free_string(heap, job.path)
-					memory.allocator_free_string(heap, job.out)
-					memory.allocator_free(heap, job)
+					memory.free(job.path, heap)
+					memory.free(job.out, heap)
+					memory.free(job, heap)
 				}
-				if job.out == "" { say(job.app, i18n.tr("%s cannot be taken out of its archive."), fmt.value(fs.base(job.path))); return }
+				if job.out == "" { say(job.app, i18n.tr("{} cannot be taken out of its archive."), fs.base(job.path)); return }
 				open_system(job.app, job.out, false)
 			}, job) {
-				memory.allocator_free_string(heap, job.path)
-				memory.allocator_free_string(heap, job.out)
-				memory.allocator_free(heap, job)
+				memory.free(job.path, heap)
+				memory.free(job.out, heap)
+				memory.free(job, heap)
 			}
 		}, job)
 		return
@@ -151,13 +152,13 @@ launch :: proc(app: ^App, kind: Launch_Kind, path: string, id := "", name := "")
 	heap := os.heap_allocator()
 	if app.headless {
 		switch kind {
-		case .Open:      collections.array_alloc_append(&app.opened, strings.clone_or_empty(heap, path))
-		case .Open_With: collections.array_alloc_append(&app.opened, strings.concatenate(heap, []string{id, ":", path}) or_else "")
-		case .Terminal:  collections.array_alloc_append(&app.opened, strings.concatenate(heap, []string{"terminal:", path}) or_else "")
+		case .Open:      collections.append(&app.opened, (strings.clone(path, heap) or_else ""))
+		case .Open_With: collections.append(&app.opened, strings.concatenate([]string{id, ":", path}, heap) or_else "")
+		case .Terminal:  collections.append(&app.opened, strings.concatenate([]string{"terminal:", path}, heap) or_else "")
 		}
 	}
-	l := memory.allocator_new(heap, Launch)
-	l^ = {app = app, kind = kind, path = strings.clone_or_empty(heap, path), id = strings.clone_or_empty(heap, id), name = strings.clone_or_empty(heap, name), headless = app.headless}
+	l := (memory.new(Launch, heap) or_else nil)
+	l^ = {app = app, kind = kind, path = (strings.clone(path, heap) or_else ""), id = (strings.clone(id, heap) or_else ""), name = (strings.clone(name, heap) or_else ""), headless = app.headless}
 	tasks.add(&app.pool, launch_run, l)
 }
 
@@ -177,7 +178,7 @@ launch_run :: proc(data: rawptr) {
 		case .Terminal:  ok = desktop.open_terminal(l.path)
 		}
 	}
-	sync.atomic_store(&l.app.launched_on, sync.current_thread_id())
+	intrinsics.atomic_store(&l.app.launched_on, sync.current_thread_id())
 	if ok || !ui.post(&l.app.main.state, launch_failed, l) { launch_free(l) }
 }
 
@@ -188,13 +189,13 @@ launch_failed :: proc(data: rawptr, word: u64) {
 	defer launch_free(l)
 	// (an elevated classeur opens nothing with the person's programs: the toolkit refused, and it is no missing application)
 	if base.restricted() {
-		say(l.app, "%s", fmt.value(base.restricted_words(.Opens)))
+		say(l.app, "{}", base.restricted_words(.Opens))
 		app_frames(l.app)
 		return
 	}
 	switch l.kind {
-	case .Open:      say(l.app, i18n.tr("No application opens %s."), fmt.value(fs.base(l.path)))
-	case .Open_With: say(l.app, i18n.tr("%s cannot start."), fmt.value(l.name))
+	case .Open:      say(l.app, i18n.tr("No application opens {}."), fs.base(l.path))
+	case .Open_With: say(l.app, i18n.tr("{} cannot start."), l.name)
 	case .Terminal:  say(l.app, i18n.tr("No terminal was found: set $TERMINAL."))
 	}
 	app_frames(l.app)
@@ -203,10 +204,10 @@ launch_failed :: proc(data: rawptr, word: u64) {
 @(private = "file")
 launch_free :: proc(l: ^Launch) {
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, l.path)
-	memory.allocator_free_string(heap, l.id)
-	memory.allocator_free_string(heap, l.name)
-	memory.allocator_free(heap, l)
+	memory.free(l.path, heap)
+	memory.free(l.id, heap)
+	memory.free(l.name, heap)
+	memory.free(l, heap)
 }
 
 act_up :: proc(app: ^App) { if t := current_tab(app); t != nil { tab_up(app, t) } }
@@ -257,8 +258,8 @@ act_tab_close_right :: proc(app: ^App) { tabs_close_where(app, proc(i, a: int) -
 
 act_tab_reopen :: proc(app: ^App) {
 	if app.closed_tabs.count == 0 { return }
-	path, _ := collections.array_alloc_pop(&app.closed_tabs)
-	defer memory.allocator_free_string(os.heap_allocator(), path)
+	path, _ := collections.pop(&app.closed_tabs)
+	defer memory.free(path, os.heap_allocator())
 	p := current_panel(app)
 	tab_open(app, p, path, p.active + 1)
 }
@@ -385,7 +386,7 @@ Rename :: struct {
 }
 
 rename_free :: proc(r: ^Rename) {
-	memory.allocator_free_string(os.heap_allocator(), r.name)
+	memory.free(r.name, os.heap_allocator())
 	ui.line_edit_destroy(&r.field)
 	r^ = {}
 }
@@ -412,8 +413,8 @@ act_rename :: proc(app: ^App) {
 rename_begin :: proc(app: ^App, t: ^Tab, name: string) {
 	heap := os.heap_allocator()
 	r := &app.rename
-	memory.allocator_free_string(heap, r.name)
-	r.active, r.tab, r.name, r.focus_due, r.refused, r.waiting = true, t.id, strings.clone_or_empty(heap, name), true, false, 0
+	memory.free(r.name, heap)
+	r.active, r.tab, r.name, r.focus_due, r.refused, r.waiting = true, t.id, (strings.clone(name, heap) or_else ""), true, false, 0
 	base := fs.base(name)
 	ui.line_edit_set(&r.field, base)
 	// the name without its extension selected, as the systems' file managers do
@@ -439,16 +440,16 @@ rename_commit :: proc(app: ^App, step := 0) {
 	// (the row Tab goes to, known before the read: the new name may sort elsewhere)
 	next := ""
 	if step != 0 {
-		for i, row in collections.array_alloc_slice(&f.shown) {
+		for i, row in collections.to_slice(&f.shown) {
 			if f.listing.entries.data[i].name != r.name { continue }
-			if e := folder_row_entry(f, row + step); e != nil { next = strings.clone_or_empty(context.temp_allocator, e.name) }
+			if e := folder_row_entry(f, row + step); e != nil { next = (strings.clone(e.name, context.temp_allocator) or_else "") }
 			break
 		}
 	}
 	to := strings.trim_space(ui.line_edit_string(&r.field))
 	if to != fs.base(r.name) && to != "" {
 		if strings.contains_any(to, fs.SEPARATOR_STRING) || to == "." || to == ".." {
-			say(app, i18n.tr("A name cannot hold %s."), fmt.value(fs.SEPARATOR_STRING))
+			say(app, i18n.tr("A name cannot hold {}."), fs.SEPARATOR_STRING)
 			ui.line_edit_select_all(&r.field)
 			r.refused, r.focus_due = true, true
 			return
@@ -467,8 +468,8 @@ rename_next :: proc(app: ^App, t: ^Tab, next: string, renamed: bool) {
 	f := &t.folder
 	if renamed {
 		heap := os.heap_allocator()
-		memory.allocator_free_string(heap, t.reveal_name)
-		t.reveal_name = strings.clone_or_empty(heap, next)
+		memory.free(t.reveal_name, heap)
+		t.reveal_name = (strings.clone(next, heap) or_else "")
 	}
 	if folder_cursor_to_name(f, next) {
 		folder_pick(f, f.sel)
@@ -502,11 +503,11 @@ rename_ask :: proc(app: ^App, t: ^Tab, to, next: string) {
 	r.waiting = r.asked
 	// (in the tree the entry's name is a path from the tab's folder: renamed in its own folder)
 	from_path := fs.join(t.path, r.name, context.temp_allocator)
-	a := memory.allocator_new(heap, Rename_Ask)
+	a := (memory.new(Rename_Ask, heap) or_else nil)
 	a^ = {
 		app = app, tab = t.id, serial = r.asked,
-		name = strings.clone_or_empty(heap, r.name), to = strings.clone_or_empty(heap, to), next = strings.clone_or_empty(heap, next),
-		from_path = strings.clone_or_empty(heap, from_path), to_path = fs.join(fs.parent(from_path), to, heap),
+		name = (strings.clone(r.name, heap) or_else ""), to = (strings.clone(to, heap) or_else ""), next = (strings.clone(next, heap) or_else ""),
+		from_path = (strings.clone(from_path, heap) or_else ""), to_path = fs.join(fs.parent(from_path), to, heap),
 		listed = folder_find_name(&t.folder, fs.join(fs.parent(r.name), to, context.temp_allocator)) >= 0,
 	}
 	app.steps_due += 1
@@ -516,12 +517,12 @@ rename_ask :: proc(app: ^App, t: ^Tab, to, next: string) {
 @(private = "file")
 rename_ask_free :: proc(a: ^Rename_Ask) {
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, a.name)
-	memory.allocator_free_string(heap, a.to)
-	memory.allocator_free_string(heap, a.next)
-	memory.allocator_free_string(heap, a.from_path)
-	memory.allocator_free_string(heap, a.to_path)
-	memory.allocator_free(heap, a)
+	memory.free(a.name, heap)
+	memory.free(a.to, heap)
+	memory.free(a.next, heap)
+	memory.free(a.from_path, heap)
+	memory.free(a.to_path, heap)
+	memory.free(a, heap)
 }
 
 // On the edits' worker: the rename, never over a name.
@@ -541,7 +542,7 @@ rename_run :: proc(data: rawptr) {
 	case a.taken:   // (said on the interface's thread)
 	case case_only:
 		// (through a free name: renamed straight, a system may see the new name taken by the entry itself)
-		aside := fs.join(dir, fs.free_name(dir, fmt.printf_alloc(context.temp_allocator, "%s.renaming", fmt.value(a.to)), context.temp_allocator), context.temp_allocator)
+		aside := fs.join(dir, fs.free_name(dir, fmt.temp("{}.renaming", a.to), context.temp_allocator), context.temp_allocator)
 		a.err = fs.rename(a.from_path, aside)
 		if a.err == .None {
 			a.err = fs.rename(aside, a.to_path)
@@ -569,9 +570,9 @@ rename_done :: proc(data: rawptr, word: u64) {
 	if waits { r.waiting = 0 }
 	if a.taken || a.err != .None {
 		if a.taken {
-			say(app, i18n.tr("%s is already there."), fmt.value(a.to))
+			say(app, i18n.tr("{} is already there."), a.to)
 		} else {
-			say(app, i18n.tr("%s cannot be renamed: %s."), fmt.value(fs.base(a.name)), fmt.value(i18n.tr(fs.ERROR_REASON[a.err])))
+			say(app, i18n.tr("{} cannot be renamed: {}."), fs.base(a.name), i18n.tr(fs.ERROR_REASON[a.err]))
 		}
 		if waits {
 			ui.line_edit_select_all(&r.field)
@@ -581,8 +582,8 @@ rename_done :: proc(data: rawptr, word: u64) {
 	}
 	// (a folder or a file just made and named: its step says where it is now)
 	if n := app.undo.count; n > 0 && (app.undo.data[n - 1].kind == .New_Folder || app.undo.data[n - 1].kind == .New_File) && app.undo.data[n - 1].pairs[0][1] == a.from_path {
-		memory.allocator_free_string(heap, app.undo.data[n - 1].pairs[0][1])
-		app.undo.data[n - 1].pairs[0][1] = strings.clone_or_empty(heap, a.to_path)
+		memory.free(app.undo.data[n - 1].pairs[0][1], heap)
+		app.undo.data[n - 1].pairs[0][1] = (strings.clone(a.to_path, heap) or_else "")
 	} else {
 		undo_push(app, .Rename, [][2]string{{a.from_path, a.to_path}})
 	}
@@ -591,8 +592,8 @@ rename_done :: proc(data: rawptr, word: u64) {
 		if waits { rename_end(app) }
 		return
 	}
-	memory.allocator_free_string(heap, t.reveal_name)
-	t.reveal_name = strings.clone_or_empty(heap, a.to)
+	memory.free(t.reveal_name, heap)
+	t.reveal_name = (strings.clone(a.to, heap) or_else "")
 	tab_load(app, t)
 	if waits { rename_next(app, t, a.next, renamed = true) }
 }
@@ -619,8 +620,8 @@ make_ask :: proc(app: ^App, folder: bool) {
 	if t == nil { return }
 	if read_only_here(app, t) { return }
 	heap := os.heap_allocator()
-	a := memory.allocator_new(heap, Make_Ask)
-	a^ = {app = app, tab = t.id, dir = strings.clone_or_empty(heap, t.path), folder = folder}
+	a := (memory.new(Make_Ask, heap) or_else nil)
+	a^ = {app = app, tab = t.id, dir = (strings.clone(t.path, heap) or_else ""), folder = folder}
 	app.steps_due += 1
 	edit_submit(app, make_run, a)
 }
@@ -628,9 +629,9 @@ make_ask :: proc(app: ^App, folder: bool) {
 @(private = "file")
 make_ask_free :: proc(a: ^Make_Ask) {
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, a.dir)
-	memory.allocator_free_string(heap, a.name)
-	memory.allocator_free(heap, a)
+	memory.free(a.dir, heap)
+	memory.free(a.name, heap)
+	memory.free(a, heap)
 }
 
 // On the edits' worker: the first free name of "New folder", "New folder 2"... (or "New file.txt"...), made.
@@ -639,11 +640,11 @@ make_run :: proc(data: rawptr) {
 	a := (^Make_Ask)(data)
 	name := a.folder ? i18n.tr("New folder") : i18n.tr("New file.txt")
 	for n := 2; fs.exists(fs.join(a.dir, name, context.temp_allocator)); n += 1 {
-		name = a.folder ? fmt.printf_alloc(context.temp_allocator, i18n.tr("New folder %d"), fmt.value(n)) : fmt.printf_alloc(context.temp_allocator, i18n.tr("New file %d.txt"), fmt.value(n))
+		name = a.folder ? fmt.temp(i18n.tr("New folder {}"), n) : fmt.temp(i18n.tr("New file {}.txt"), n)
 	}
 	path := fs.join(a.dir, name, context.temp_allocator)
 	a.err = a.folder ? fs.make_folder(path) : fs.make_file(path)
-	a.name = strings.clone_or_empty(os.heap_allocator(), name)
+	a.name = (strings.clone(name, os.heap_allocator()) or_else "")
 	if !ui.post(&a.app.main.state, made_done, a) { make_ask_free(a) }
 }
 
@@ -657,7 +658,7 @@ made_done :: proc(data: rawptr, word: u64) {
 	answer_came(app)
 	app.steps_due -= 1
 	if a.err != .None {
-		say(app, a.folder ? i18n.tr("The folder cannot be made here: %s.") : i18n.tr("The file cannot be made here: %s."), fmt.value(i18n.tr(fs.ERROR_REASON[a.err])))
+		say(app, a.folder ? i18n.tr("The folder cannot be made here: {}.") : i18n.tr("The file cannot be made here: {}."), i18n.tr(fs.ERROR_REASON[a.err]))
 		return
 	}
 	path := fs.join(a.dir, a.name, context.temp_allocator)
@@ -665,8 +666,8 @@ made_done :: proc(data: rawptr, word: u64) {
 	t := find_tab(app, a.tab)
 	if t == nil || t.path != a.dir { return }
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, t.reveal_name)
-	t.reveal_name = strings.clone_or_empty(heap, a.name)
+	memory.free(t.reveal_name, heap)
+	t.reveal_name = (strings.clone(a.name, heap) or_else "")
 	tab_load(app, t)
 	rename_begin(app, t, a.name)
 }
@@ -693,16 +694,16 @@ terminal_at :: proc(app: ^App, dir: string) { launch(app, .Terminal, dir) }
 act_copy_path :: proc(app: ^App) {
 	t := current_tab(app)
 	if t == nil { return }
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(0, context.temp_allocator)
 	targets := folder_targets(&t.folder)
 	for e, i in targets {
-		if i > 0 { strings.allocator_builder_append_byte(&b, '\n') }
-		strings.allocator_builder_append_string(&b, fs.join(t.path, e.name, context.temp_allocator))
+		if i > 0 { strings.builder_write_byte(&b, '\n') }
+		strings.builder_write_string(&b, fs.join(t.path, e.name, context.temp_allocator))
 	}
-	if len(targets) == 0 { strings.allocator_builder_append_string(&b, t.path) }
-	platform.set_clipboard(app.main.win, strings.allocator_builder_to_string(&b))
+	if len(targets) == 0 { strings.builder_write_string(&b, t.path) }
+	platform.set_clipboard(app.main.win, strings.to_string(&b))
 	if len(targets) > 1 {
-		announce(app, .Good, i18n.tr(len(targets), "%d path copied.", "%d paths copied."), fmt.value(len(targets)))
+		announce(app, .Good, i18n.tr(len(targets), "{} path copied.", "{} paths copied."), len(targets))
 	} else {
 		announce(app, .Good, i18n.tr("The path is copied."))
 	}
@@ -740,7 +741,7 @@ act_folders_mixed :: proc(app: ^App) { pref_set_bool(app, "files.folders_first",
 @(private = "file")
 target_paths :: proc(t: ^Tab, allocator: Allocator = context.temp_allocator) -> []string {
 	targets := folder_targets(&t.folder)
-	out := memory.allocator_make_slice(allocator, string, len(targets))
+	out := (memory.make_slice(string, len(targets), allocator) or_else nil)
 	for e, i in targets { out[i] = entry_path(t, e, allocator) }
 	return out
 }
@@ -748,7 +749,7 @@ target_paths :: proc(t: ^Tab, allocator: Allocator = context.temp_allocator) -> 
 // The path of an entry of the tab's folder (a pointer into its listing): in the folder, or where the listing says it is
 // (an item of the Recycle Bin of Windows, listed by its original name).
 entry_path :: proc(t: ^Tab, e: ^fs.Entry, allocator: Allocator = context.temp_allocator) -> string {
-	if x, ok := fs.entry_trashed(&t.folder.listing, e); ok { return strings.clone_or_empty(allocator, x.item) }
+	if x, ok := fs.entry_trashed(&t.folder.listing, e); ok { return (strings.clone(x.item, allocator) or_else "") }
 	return fs.join(t.path, e.name, allocator)
 }
 
@@ -758,29 +759,29 @@ clipboard_put :: proc(app: ^App, cut: bool) {
 	if t == nil { return }
 	paths := target_paths(t)
 	if len(paths) == 0 { return }
-	platform.clipboard_set(app.main.win, {files = paths, files_cut = cut, text = strings.join(context.temp_allocator, paths, "\n") or_else ""})
+	platform.clipboard_set(app.main.win, {files = paths, files_cut = cut, text = strings.join(paths, "\n", context.temp_allocator) or_else ""})
 	// (what is cut is drawn dimmed until it is pasted: what was cut before is not any more)
 	cut_forget(app)
 	heap := os.heap_allocator()
 	if cut {
 		for p in paths {
-			if !collections.map_alloc_has(&app.cut, p) { collections.map_alloc_set(&app.cut, strings.clone_or_empty(heap, p), true) }
+			if !collections.has(&app.cut, p) { collections.set(&app.cut, (strings.clone(p, heap) or_else ""), true) }
 		}
 	}
-	announce(app, .Good, cut ? i18n.tr(len(paths), "%d item cut: paste them to move them.", "%d items cut: paste them to move them.") : i18n.tr(len(paths), "%d item copied.", "%d items copied."), fmt.value(len(paths)))
+	announce(app, .Good, cut ? i18n.tr(len(paths), "{} item cut: paste them to move them.", "{} items cut: paste them to move them.") : i18n.tr(len(paths), "{} item copied.", "{} items copied."), len(paths))
 }
 
 // The paths cut forgotten: none is drawn dimmed.
 cut_forget :: proc(app: ^App) {
 	heap := os.heap_allocator()
 	for entry in app.cut.entries {
-		if entry.state == .Occupied { memory.allocator_free_string(heap, entry.key) }
+		if entry.state == .Occupied { memory.free(entry.key, heap) }
 	}
-	collections.map_alloc_clear(&app.cut)
+	collections.clear(&app.cut)
 }
 
 // Whether `path` was cut and waits for its paste (its row, card or line is drawn dimmed).
-row_is_cut :: proc(app: ^App, path: string) -> bool { return collections.map_alloc_has(&app.cut, path) }
+row_is_cut :: proc(app: ^App, path: string) -> bool { return collections.has(&app.cut, path) }
 
 // row_is_cut for an entry of the tab (no path made while nothing is cut).
 entry_is_cut :: proc(app: ^App, t: ^Tab, e: fs.Entry) -> bool {
@@ -817,8 +818,8 @@ Paste_Asked :: struct {
 paste_to :: proc(app: ^App, t: ^Tab, dir: string) {
 	if read_only_here(app, t) { return }
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, app.paste.dir)   // (a paste asked again: the last one's answer is not waited for)
-	app.paste = {id = platform.clipboard_request(app.main.win, .Files), dir = strings.clone_or_empty(heap, dir)}
+	memory.free(app.paste.dir, heap)   // (a paste asked again: the last one's answer is not waited for)
+	app.paste = {id = platform.clipboard_request(app.main.win, .Files), dir = (strings.clone(dir, heap) or_else "")}
 }
 
 // An answer of the clipboard (app_input): the files of a paste, or the batch rename's names.
@@ -830,7 +831,7 @@ clipboard_answer :: proc(app: ^App, r: platform.Clipboard_Reply) {
 @(private = "file")
 paste_answer :: proc(app: ^App, r: platform.Clipboard_Reply) {
 	dir := app.paste.dir
-	defer memory.allocator_free_string(os.heap_allocator(), dir)
+	defer memory.free(dir, os.heap_allocator())
 	app.paste = {}
 	if !r.ok || len(r.files) == 0 {
 		say(app, i18n.tr("The clipboard holds no files."))
@@ -877,7 +878,7 @@ act_delete :: proc(app: ^App) {
 	if len(paths) == 0 { return }
 	// (named as the rows are: an item of the Recycle Bin by its original name, not its $R file's)
 	targets := folder_targets(&t.folder)
-	names := memory.allocator_make_slice(context.temp_allocator, string, len(targets))
+	names := (memory.make_slice(string, len(targets), context.temp_allocator) or_else nil)
 	for e, i in targets { names[i] = e.name }
 	confirm_delete(app, paths, names = names, records = shows_trash(t))
 }
@@ -905,8 +906,8 @@ act_empty_trash :: proc(app: ^App) {
 	if !shows_trash(t) { say(app, i18n.tr("Open the trash (trash:///) to empty it.")); return }
 	entries := fs.entries_slice(&t.folder.listing)
 	if len(entries) == 0 { say(app, i18n.tr("The trash is empty.")); return }
-	paths := memory.allocator_make_slice(context.temp_allocator, string, len(entries))
-	names := memory.allocator_make_slice(context.temp_allocator, string, len(entries))
+	paths := (memory.make_slice(string, len(entries), context.temp_allocator) or_else nil)
+	names := (memory.make_slice(string, len(entries), context.temp_allocator) or_else nil)
 	for i in 0 ..< len(entries) {
 		paths[i] = entry_path(t, &entries[i])
 		names[i] = entries[i].name
@@ -915,7 +916,7 @@ act_empty_trash :: proc(app: ^App) {
 }
 
 act_jobs_cancel :: proc(app: ^App) {
-	for job in collections.array_alloc_slice(&app.jobs.list) { job_cancel(job) }
+	for job in collections.to_slice(&app.jobs.list) { job_cancel(job) }
 }
 
 ////////////////////////////////
@@ -923,16 +924,16 @@ act_jobs_cancel :: proc(app: ^App) {
 
 bookmark_toggle :: proc(app: ^App, path: string) {
 	heap := os.heap_allocator()
-	for p, i in collections.array_alloc_slice(&app.bookmarks) {
+	for p, i in collections.to_slice(&app.bookmarks) {
 		if p == path {
-			memory.allocator_free_string(heap, p)
-			collections.array_alloc_ordered_remove(&app.bookmarks, i)
+			memory.free(p, heap)
+			collections.ordered_remove(&app.bookmarks, i)
 			announce(app, .Good, i18n.tr("Bookmark removed."))
 			return
 		}
 	}
-	collections.array_alloc_append(&app.bookmarks, strings.clone_or_empty(heap, path))
-	announce(app, .Good, i18n.tr("%s is bookmarked."), fmt.value(fs.base(path)))
+	collections.append(&app.bookmarks, (strings.clone(path, heap) or_else ""))
+	announce(app, .Good, i18n.tr("{} is bookmarked."), fs.base(path))
 }
 
 act_bookmark :: proc(app: ^App) { if t := current_tab(app); t != nil { bookmark_toggle(app, t.path) } }
@@ -947,14 +948,14 @@ act_bookmark_folder :: proc(app: ^App) {
 }
 
 bookmarked :: proc(app: ^App, path: string) -> bool {
-	for p in collections.array_alloc_slice(&app.bookmarks) { if p == path { return true } }
+	for p in collections.to_slice(&app.bookmarks) { if p == path { return true } }
 	return false
 }
 
 act_recents_clear :: proc(app: ^App) {
 	heap := os.heap_allocator()
-	for p in collections.array_alloc_slice(&app.recents) { memory.allocator_free_string(heap, p) }
-	collections.array_alloc_clear(&app.recents)
+	for p in collections.to_slice(&app.recents) { memory.free(p, heap) }
+	collections.clear(&app.recents)
 }
 
 // `path` on the clipboard, as text (a place of the sidebar).
@@ -996,16 +997,16 @@ act_every_type :: proc(app: ^App) {
 act_copy_name :: proc(app: ^App) {
 	t := current_tab(app)
 	if t == nil { return }
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(0, context.temp_allocator)
 	targets := folder_targets(&t.folder)
 	for e, i in targets {
-		if i > 0 { strings.allocator_builder_append_byte(&b, '\n') }
-		strings.allocator_builder_append_string(&b, fs.base(e.name))
+		if i > 0 { strings.builder_write_byte(&b, '\n') }
+		strings.builder_write_string(&b, fs.base(e.name))
 	}
 	if len(targets) == 0 { return }
-	platform.set_clipboard(app.main.win, strings.allocator_builder_to_string(&b))
+	platform.set_clipboard(app.main.win, strings.to_string(&b))
 	if len(targets) > 1 {
-		announce(app, .Good, i18n.tr(len(targets), "%d name copied.", "%d names copied."), fmt.value(len(targets)))
+		announce(app, .Good, i18n.tr(len(targets), "{} name copied.", "{} names copied."), len(targets))
 	} else {
 		announce(app, .Good, i18n.tr("The name is copied."))
 	}
@@ -1020,8 +1021,8 @@ act_open_folder :: proc(app: ^App) {
 	full := fs.join(t.path, e.name, context.temp_allocator)
 	tab_go(app, t, fs.parent(full))
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, t.reveal_name)
-	t.reveal_name = strings.clone_or_empty(heap, fs.base(full))
+	memory.free(t.reveal_name, heap)
+	t.reveal_name = (strings.clone(fs.base(full), heap) or_else "")
 }
 
 // The network searched again for its devices; the sidebar's Network section opens to show them.
@@ -1043,6 +1044,6 @@ tab_pick :: proc(app: ^App, i: int) {
 // thread).
 read_only_here :: proc(app: ^App, t: ^Tab) -> bool {
 	if !t.in_archive { return false }
-	say(app, "%s", fmt.value(i18n.tr(fs.ERROR_TEXT[.Read_Only])))
+	say(app, "{}", i18n.tr(fs.ERROR_TEXT[.Read_Only]))
 	return true
 }

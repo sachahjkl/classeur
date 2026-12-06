@@ -60,7 +60,7 @@ archive_split :: proc(path: string) -> (file, inner: string, ok: bool) {
 		if !found || info.kind != .File { continue }
 		rest := path[i + 1:]
 		for len(rest) > 0 && is_separator(rest[0]) { rest = rest[1:] }
-		inner_name, _ := strings.replace_all(context.temp_allocator, rest, "\\", "/")
+		inner_name, _ := strings.replace_all(rest, "\\", "/", context.temp_allocator)
 		return head, inner_name, true
 	}
 	return
@@ -83,7 +83,7 @@ with_index :: proc(file: string, body: proc(idx: ^archive.Index, user: rawptr) -
 	heap := os.heap_allocator()
 	if archives.kept.allocator.procedure == nil { archives.kept.allocator = heap }
 	archives.tick += 1
-	kept_slice := collections.array_alloc_slice(&archives.kept)
+	kept_slice := collections.to_slice(&archives.kept)
 	for &k in kept_slice {
 		if k.path != file { continue }
 		if k.mtime == info.mtime && k.size == info.size {
@@ -102,12 +102,12 @@ with_index :: proc(file: string, body: proc(idx: ^archive.Index, user: rawptr) -
 	if archives.kept.count >= ARCHIVES_KEPT {
 		oldest := 0
 		for k, i in kept_slice { if k.used < kept_slice[oldest].used { oldest = i } }
-		memory.allocator_free_string(heap, kept_slice[oldest].path)
+		memory.free(kept_slice[oldest].path, heap)
 		archive.index_destroy(&kept_slice[oldest].idx)
-		collections.array_alloc_unordered_remove(&archives.kept, oldest)
+		collections.unordered_remove(&archives.kept, oldest)
 	}
-	collections.array_alloc_append(&archives.kept, Kept{path = strings.clone_or_empty(heap, file), mtime = info.mtime, size = info.size, idx = idx, used = archives.tick})
-	kept_slice = collections.array_alloc_slice(&archives.kept)
+	collections.append(&archives.kept, Kept{path = strings.clone(file, heap) or_else "", mtime = info.mtime, size = info.size, idx = idx, used = archives.tick})
+	kept_slice = collections.to_slice(&archives.kept)
 	return body(&kept_slice[len(kept_slice) - 1].idx, user)
 }
 
@@ -124,15 +124,15 @@ archive_list :: proc(l: ^Listing, path, file, inner: string) -> Error {
 			// (a folder it names only through its files is a folder too)
 			is_dir := e != nil && e.dir
 			if e == nil {
-				prefix := strings.concatenate(context.temp_allocator, []string{a.inner, "/"}) or_else ""
-				for x in collections.array_alloc_slice(&idx.entries) { if strings.has_prefix(x.name, prefix) { is_dir = true; break } }
+				prefix := strings.concatenate([]string{a.inner, "/"}, context.temp_allocator) or_else ""
+				for x in collections.to_slice(&idx.entries) { if strings.has_prefix(x.name, prefix) { is_dir = true; break } }
 				if !is_dir { return .Not_Found }
 			}
 			if !is_dir { return .Not_A_Folder }
 		}
-		list := collections.array_alloc_make(context.temp_allocator, archive.Entry, 16)
+		list := collections.array_make(archive.Entry, 16, context.temp_allocator)
 		archive.children(idx, a.inner, &list)
-		for x in collections.array_alloc_slice(&list) {
+		for x in collections.to_slice(&list) {
 			name := x.name
 			if slash := strings.last_index_byte(name, '/'); slash >= 0 { name = name[slash + 1:] }
 			if name == "" || name == "." || name == ".." || strings.index_byte(name, '\\') >= 0 { continue }   // (no way out of its folder)
@@ -156,8 +156,8 @@ archive_stat :: proc(file, inner: string) -> (info: Info, ok: bool) {
 			a.ok = true
 			return .None
 		}
-		prefix := strings.concatenate(context.temp_allocator, []string{a.inner, "/"}) or_else ""
-		for x in collections.array_alloc_slice(&idx.entries) {
+		prefix := strings.concatenate([]string{a.inner, "/"}, context.temp_allocator) or_else ""
+		for x in collections.to_slice(&idx.entries) {
 			if strings.has_prefix(x.name, prefix) { a.info, a.ok = Info{kind = .Directory, size = -1}, true; break }
 		}
 		return .None
@@ -200,10 +200,10 @@ archive_take_out :: proc(path: string) -> string {
 	if !ok || inner == "" { return "" }
 	root := take_out_folder()
 	// (the person's alone: made readable by them only, and a folder of another's at that name is not used)
-	_ = os.make_directory_all_err(root)
-	if !os.is_directory(root) { return "" }
-	joined := strings.concatenate(context.temp_allocator, []string{file, "\x00", inner}) or_else ""
-	key := fmt.printf_alloc(context.temp_allocator, "%016x", fmt.value(hash.fnv64a(transmute([]u8)joined)))
+	_ = os.make_directory_all(root)
+	if !os.is_dir(root) { return "" }
+	joined := strings.concatenate([]string{file, "\x00", inner}, context.temp_allocator) or_else ""
+	key := fmt.temp("{:016x}", hash.fnv64a(transmute([]u8)joined))
 	out := join(join(root, key, context.temp_allocator), base(inner), context.temp_allocator)
 	if archive_copy(file, inner, out) != .None { return "" }
 	return out
@@ -211,5 +211,5 @@ archive_take_out :: proc(path: string) -> string {
 
 // At the end of the program: what was taken out of archives goes.
 archive_take_out_clear :: proc() {
-	_ = os.remove_tree(take_out_folder())
+	_ = os.remove_all(take_out_folder())
 }

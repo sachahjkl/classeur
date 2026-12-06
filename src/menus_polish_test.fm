@@ -81,8 +81,8 @@ test_trash_put_back_and_empty :: proc(t: ^testing.T) {
 		unwatched.run(t, proc(t: ^testing.T) {
 			dir := fixture(t)
 			data := fs.join(dir, ".data", context.temp_allocator)
-			before := strings.clone_or_empty(os.heap_allocator(), os.get_env(context.temp_allocator, "XDG_DATA_HOME"))
-			defer { _ = os.set_env("XDG_DATA_HOME", before); memory.allocator_free_string(os.heap_allocator(), before) }
+			before := (strings.clone(os.get_env("XDG_DATA_HOME", context.temp_allocator), os.heap_allocator()) or_else "")
+			defer { _ = os.set_env("XDG_DATA_HOME", before); memory.free(before, os.heap_allocator()) }
 			_ = os.set_env("XDG_DATA_HOME", data)
 			s, app := start(t, {dir}, size = {1200, 700})
 			ctx := context
@@ -161,8 +161,8 @@ test_sidebar_rows :: proc(t: ^testing.T) {
 
 		// two bookmarks, the first dragged under the second
 		if app.bookmarks.allocator.procedure == nil { app.bookmarks.allocator = os.heap_allocator() }
-		collections.array_alloc_append(&app.bookmarks, strings.clone_or_empty(context.allocator, fs.join(dir, "Documents", context.temp_allocator)))
-		collections.array_alloc_append(&app.bookmarks, strings.clone_or_empty(context.allocator, fs.join(dir, "Photos", context.temp_allocator)))
+		collections.append(&app.bookmarks, (strings.clone(fs.join(dir, "Documents", context.temp_allocator), context.allocator) or_else ""))
+		collections.append(&app.bookmarks, (strings.clone(fs.join(dir, "Photos", context.temp_allocator), context.allocator) or_else ""))
 		session.frames(s, 3)
 		first := session.get(s, "bookmark0").rect
 		second := session.get(s, "bookmark1").rect
@@ -183,15 +183,15 @@ test_crumb_drop_and_spring :: proc(t: ^testing.T) {
 		s, app := start(t, {fs.join(dir, "Documents", context.temp_allocator)}, size = {1200, 700})
 		tab := current_tab(app)
 		at: [2]f32
-		for z in collections.array_alloc_slice(&app.drop_zones_last) { if z.path == dir { at = (z.rect.min + z.rect.max) * 0.5 } }
+		for z in collections.to_slice(&app.drop_zones_last) { if z.path == dir { at = (z.rect.min + z.rect.max) * 0.5 } }
 		testing.expect(t, at != {}, "the parent's crumb takes a drop")
 		other := testkit.temp_folder(t, "classeur_menus_other")
 		a := fs.join(other, "a.txt", context.temp_allocator)
 		_ = os.write_entire_file(a, transmute([]u8)string("a"))
 		data: platform.Drag_Data
-		data.files = collections.array_alloc_make(context.temp_allocator, string, 1)
-		collections.array_alloc_append(&data.files, a)
-		defer collections.array_alloc_destroy(&data.files)
+		data.files = collections.array_make(string, 1, context.temp_allocator)
+		collections.append(&data.files, a)
+		defer collections.destroy(&data.files)
 		ctx := context
 		ctx.allocator = os.heap_allocator()
 		context = ctx
@@ -210,8 +210,8 @@ test_crumb_drop_and_spring :: proc(t: ^testing.T) {
 		point_at(t, tab, "notes.txt")
 		session.frames(s, 2)
 		to: [2]f32
-		photos_suffix := strings.concatenate(context.temp_allocator, []string{fs.SEPARATOR_STRING, "Photos"}) or_else ""
-		for z in collections.array_alloc_slice(&app.drop_zones_last) { if strings.has_suffix(z.path, photos_suffix) && z.rect.min.x > tab.cursor_rect.min.x - 1 { to = (z.rect.min + z.rect.max) * 0.5 } }
+		photos_suffix := strings.concatenate([]string{fs.SEPARATOR_STRING, "Photos"}, context.temp_allocator) or_else ""
+		for z in collections.to_slice(&app.drop_zones_last) { if strings.has_suffix(z.path, photos_suffix) && z.rect.min.x > tab.cursor_rect.min.x - 1 { to = (z.rect.min + z.rect.max) * 0.5 } }
 		testing.expect(t, to != {}, "the row of Photos")
 		from := [2]f32{tab.cursor_rect.min.x + 80, (tab.cursor_rect.min.y + tab.cursor_rect.max.y) * 0.5}
 		session.press(s, from)
@@ -284,23 +284,23 @@ test_open_with_no_application :: proc(t: ^testing.T) {
 		context = ctx
 		tab := current_tab(app)
 		point_at(t, tab, "notes.txt")
-		app.menu.open_with.handlers_of = proc(path: string, allocator: Allocator) -> []desktop.Handler { return memory.allocator_make_slice(allocator, desktop.Handler, 0) }
+		app.menu.open_with.handlers_of = proc(path: string, allocator: Allocator) -> []desktop.Handler { return (memory.make_slice(desktop.Handler, 0, allocator) or_else nil) }
 		app.menu.open_with.applications_of = proc(allocator: Allocator) -> []desktop.Handler {
-			out := memory.allocator_make_slice(allocator, desktop.Handler, 2)
-			out[0] = {id = strings.clone_or_empty(allocator, "editor.desktop"), name = strings.clone_or_empty(allocator, "Editor")}
-			out[1] = {id = strings.clone_or_empty(allocator, "hex.desktop"), name = strings.clone_or_empty(allocator, "Hex Viewer")}
+			out := (memory.make_slice(desktop.Handler, 2, allocator) or_else nil)
+			out[0] = {id = (strings.clone("editor.desktop", allocator) or_else ""), name = (strings.clone("Editor", allocator) or_else "")}
+			out[1] = {id = (strings.clone("hex.desktop", allocator) or_else ""), name = (strings.clone("Hex Viewer", allocator) or_else "")}
 			return out
 		}
 		#if desktop.OPEN_WITH_DIALOG {
 			app.menu.open_with.dialog = proc(path: string) -> bool {
-				return os.write_entire_file(fmt.printf_alloc(context.temp_allocator, "%s.dialog", fmt.value(path)), transmute([]byte)string("x"))
+				return os.write_entire_file(fmt.temp("{}.dialog", path), transmute([]byte)string("x")) == .None
 			}
 		}
 		session.frames(s, 2)
 		entry_menu_open(app, tab, {300, 20}, on_entry = true)
 		session.frames(s, 2)
 		row: ^ui.Box
-		for rank in 0 ..< 64 { if row = session.find(s, fmt.printf_alloc(context.temp_allocator, "mi_%d_open_with", fmt.value(rank))); row != nil { break } }
+		for rank in 0 ..< 64 { if row = session.find(s, fmt.temp("mi_{}_open_with", rank)); row != nil { break } }
 		if !testing.expect(t, row != nil, "the submenu's row") { return }
 		session.move(s, session.center(row))
 		session.advance(s, f64(s.state.feel.menu_hover_ms) + 40)
@@ -310,8 +310,8 @@ test_open_with_no_application :: proc(t: ^testing.T) {
 		session.click_text(s, "Choose an application…")
 		#if desktop.OPEN_WITH_DIALOG {
 			Asked :: struct { path: string }
-			marker := fmt.printf_alloc(context.temp_allocator, "%s.dialog", fmt.value(fs.join(dir, "notes.txt", context.temp_allocator)))
-			session.wait_until(s, Asked{marker}, proc(s: ^session.Session, a: Asked) -> bool { return os.path_exists(a.path) }, "the system's dialog")
+			marker := fmt.temp("{}.dialog", fs.join(dir, "notes.txt", context.temp_allocator))
+			session.wait_until(s, Asked{marker}, proc(s: ^session.Session, a: Asked) -> bool { return os.exists(a.path) }, "the system's dialog")
 			testing.expect(t, s.state.open_with_chooser == nil, "no chooser of the toolkit")
 			return
 		}

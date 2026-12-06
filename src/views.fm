@@ -31,9 +31,9 @@ INSPECTOR_MIN_EM :: 16
 // window of a torn-off tab (two processes would write one file).
 @(private = "file")
 views_file :: proc(app: ^App) -> string {
-	if app.session_path != "" { return strings.concatenate(context.temp_allocator, []string{app.session_path, ".views"}) or_else "" }
+	if app.session_path != "" { return strings.concatenate([]string{app.session_path, ".views"}, context.temp_allocator) or_else "" }
 	if app.headless || app.standalone { return "" }
-	return strings.concatenate(context.temp_allocator, []string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/views.txt"}) or_else ""
+	return strings.concatenate([]string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/views.txt"}, context.temp_allocator) or_else ""
 }
 
 // Once the window is made, before anything opens a view: the memory read, every view declared, the sidebar and the

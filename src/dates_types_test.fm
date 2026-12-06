@@ -53,17 +53,17 @@ test_date_setting :: proc(t: ^testing.T) {
 		ctx := context
 		ctx.allocator = os.heap_allocator()
 		context = ctx
-		ns := time.time_to_unix_nano(time.now())
+		ns := i64(time.instant_to_unix_nanoseconds(time.instant_now()))
 		dt, ok := local_datetime(app.tz, ns)
 		testing.expect(t, ok)
 		testing.expect_value(t, app.settings.date_format, Date_Format.ISO)
-		testing.expect_value(t, date_text(app, ns), fmt.printf_alloc(context.temp_allocator, "%04d-%02d-%02d %02d:%02d", fmt.value(dt.date.year), fmt.value(dt.date.month), fmt.value(dt.date.day), fmt.value(dt.time.hour), fmt.value(dt.time.minute)))
+		testing.expect_value(t, date_text(app, ns), fmt.temp("{:04d}-{:02d}-{:02d} {:02d}:{:02d}", dt.date.year, dt.date.month, dt.date.day, dt.time.hour, dt.time.minute))
 		_ = config.set_from_string(&app.prefs, "files.date_format", "day month year", .User)
 		settings_apply(app)
 		testing.expect_value(t, date_text(app, ns), date_format_text(dt, dt.date, .Day_Month_Year))
 		_ = config.set_from_string(&app.prefs, "files.date_format", "relative", .User)
 		settings_apply(app)
-		testing.expect_value(t, date_text(app, ns), fmt.printf_alloc(context.temp_allocator, "today %02d:%02d", fmt.value(dt.time.hour), fmt.value(dt.time.minute)))
+		testing.expect_value(t, date_text(app, ns), fmt.temp("today {:02d}:{:02d}", dt.time.hour, dt.time.minute))
 	})
 }
 
@@ -81,16 +81,17 @@ test_type_names :: proc(t: ^testing.T) {
 		testing.expect_value(t, type_text(app, fs.Entry{name = "Photos", kind = .Directory, flags = {.Link}}), "Folder link")
 		file := fs.Entry{name = "notes.zzqtype", kind = .File}
 		first := type_text(app, file)
-		_, asked := collections.map_alloc_get(&app.type_names, "zzqtype")
+		_, asked := collections.get(&app.type_names, "zzqtype")
 		testing.expect(t, asked, "the type asked")
 		if !asked { return }
 		testing.expect_value(t, first, "ZZQTYPE File")
-		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return collections.map_alloc_get_or_zero(&app.type_names, "zzqtype").known }, "the type's name")
-		name := collections.map_alloc_get_or_zero(&app.type_names, "zzqtype").name
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { tn, _ := collections.get(&app.type_names, "zzqtype"); return tn.known }, "the type's name")
+		tn, _ := collections.get(&app.type_names, "zzqtype")
+		name := tn.name
 		testing.expect_value(t, type_text(app, file), name != "" ? name : "ZZQTYPE File")
 		// (a file in a search's rows: its extension, not its folder's)
 		_ = type_text(app, fs.Entry{name = "sub.dir/readme", kind = .File})
-		_, wrong := collections.map_alloc_get(&app.type_names, "dir/readme")
+		_, wrong := collections.get(&app.type_names, "dir/readme")
 		testing.expect(t, !wrong, "the folder's dot is no extension")
 	})
 }

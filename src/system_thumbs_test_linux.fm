@@ -6,7 +6,6 @@
 // test's own (XDG_CACHE_HOME): never the person's thumbnailers nor their ~/.cache.
 
 #import "std:collections"
-fmt :: #import "std:format"
 #import "std:log"
 #import "std:memory"
 #import "std:os"
@@ -25,7 +24,7 @@ SYSTEM_THUMBS_ENV :: [3]string{"XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_CACHE_HOME
 // The PNG files a folder of the cache holds (not the temporary ones, whose names start with a dot).
 @(private = "file")
 cached_count :: proc(dir: string) -> int {
-	entries, err := os.read_directory_entries_err(context.temp_allocator, dir)
+	entries, err := os.read_directory(dir, context.temp_allocator)
 	if err != .None { return 0 }
 	n := 0
 	for e in entries { if strings.has_suffix(e.name, ".png") && !strings.has_prefix(e.name, ".") { n += 1 } }
@@ -34,10 +33,11 @@ cached_count :: proc(dir: string) -> int {
 
 @(private = "file")
 cp_on_path :: proc() -> bool {
-	for d in strings.split_alloc(context.temp_allocator, os.get_env(context.temp_allocator, "PATH"), ":") {
+	parts, _ := strings.split(os.get_env("PATH", context.temp_allocator), ":", context.temp_allocator)
+	for d in parts {
 		if d == "" { continue }
-		p := strings.concatenate(context.temp_allocator, []string{d, "/cp"}) or_else ""
-		if os.path_exists(p) && !os.is_directory(p) { return true }
+		p := strings.concatenate([]string{d, "/cp"}, context.temp_allocator) or_else ""
+		if os.exists(p) && !os.is_dir(p) { return true }
 	}
 	return false
 }
@@ -55,34 +55,34 @@ test_system_thumbnails :: proc(t: ^testing.T) {
 		// 300 x 400 to its output), an empty cache
 		data := fs.join(dir, ".xdg/data", context.temp_allocator)
 		cache := fs.join(dir, ".xdg/cache", context.temp_allocator)
-		_ = os.make_directory_all_err(fs.join(data, "mime", context.temp_allocator))
-		_ = os.make_directory_all_err(fs.join(data, "thumbnailers", context.temp_allocator))
-		_ = os.make_directory_all_err(cache)
+		_ = os.make_directory_all(fs.join(data, "mime", context.temp_allocator))
+		_ = os.make_directory_all(fs.join(data, "thumbnailers", context.temp_allocator))
+		_ = os.make_directory_all(cache)
 		w, h := 300, 400
-		px := memory.allocator_make_slice(context.temp_allocator, u8, w * h * 4)
+		px := (memory.make_slice(u8, w * h * 4, context.temp_allocator) or_else nil)
 		for i := 0; i < len(px); i += 4 { px[i], px[i + 3] = 255, 255 }
 		page := fs.join(dir, ".xdg/page.png", context.temp_allocator)
-		testing.expect(t, os.write_entire_file(page, png.encode(px, w, h, .Fast, context.temp_allocator)))
-		testing.expect(t, os.write_entire_file(fs.join(data, "mime/globs2", context.temp_allocator), transmute([]u8)string("50:application/pdf:*.pdf\n")))
-		exec := strings.concatenate(context.temp_allocator, []string{"cp ", desktop.escape_value(desktop.quote_exec_argument(page)), " %o"}) or_else ""
-		thumb_entry := strings.concatenate(context.temp_allocator, []string{"[Thumbnailer Entry]\nTryExec=cp\nExec=", exec, "\nMimeType=application/pdf;\n"}) or_else ""
-		testing.expect(t, os.write_entire_file(fs.join(data, "thumbnailers/page.thumbnailer", context.temp_allocator), transmute([]u8)thumb_entry))
+		testing.expect(t, os.write_entire_file(page, png.encode(px, w, h, .Fast, context.temp_allocator)) == .None)
+		testing.expect(t, os.write_entire_file(fs.join(data, "mime/globs2", context.temp_allocator), transmute([]u8)string("50:application/pdf:*.pdf\n")) == .None)
+		exec := strings.concatenate([]string{"cp ", desktop.escape_value(desktop.quote_exec_argument(page)), " %o"}, context.temp_allocator) or_else ""
+		thumb_entry := strings.concatenate([]string{"[Thumbnailer Entry]\nTryExec=cp\nExec=", exec, "\nMimeType=application/pdf;\n"}, context.temp_allocator) or_else ""
+		testing.expect(t, os.write_entire_file(fs.join(data, "thumbnailers/page.thumbnailer", context.temp_allocator), transmute([]u8)thumb_entry) == .None)
 		env := SYSTEM_THUMBS_ENV
 		before: [3]string
 		had: [3]bool
-		for name, i in env { before[i], had[i] = os.lookup_env(os.heap_allocator(), name) }
+		for name, i in env { before[i], had[i] = os.lookup_env(name, os.heap_allocator()) }
 		defer {
 			for name, i in env {
 				if had[i] { _ = os.set_env(name, before[i]) } else { _ = os.unset_env(name) }
-				memory.allocator_free_string(os.heap_allocator(), before[i])
+				memory.free(before[i], os.heap_allocator())
 			}
 		}
 		_ = os.set_env("XDG_DATA_HOME", data)
 		// (the test's folder first, the system's after it: the graphics drivers' files are found there, the renderer needs
 		// them; replaced, the window opened with no adapter and every later test with it)
-		dirs := os.get_env(context.temp_allocator, "XDG_DATA_DIRS")
+		dirs := os.get_env("XDG_DATA_DIRS", context.temp_allocator)
 		if dirs == "" { dirs = "/usr/local/share:/usr/share" }
-		_ = os.set_env("XDG_DATA_DIRS", strings.concatenate(context.temp_allocator, []string{data, ":", dirs}) or_else "")
+		_ = os.set_env("XDG_DATA_DIRS", strings.concatenate([]string{data, ":", dirs}, context.temp_allocator) or_else "")
 		_ = os.set_env("XDG_CACHE_HOME", cache)
 
 		s, app := start(t, {dir})
@@ -123,7 +123,7 @@ test_system_thumbnails :: proc(t: ^testing.T) {
 		state_of :: proc(app: ^App, tab: ^Tab, name: string) -> (ui.Thumb, bool) {
 			for e in fs.entries_slice(&tab.folder.listing) {
 				if e.name != name { continue }
-				th, found := collections.map_alloc_get(&app.thumbs.entries, ui.thumb_key(fs.join(tab.path, name, context.temp_allocator), e.size, e.mtime))
+				th, found := collections.get(&app.thumbs.entries, ui.thumb_key(fs.join(tab.path, name, context.temp_allocator), e.size, e.mtime))
 				if !found { return {}, false }
 				return th^, true
 			}
@@ -131,7 +131,7 @@ test_system_thumbnails :: proc(t: ^testing.T) {
 		}
 		for name in ([]string{"report 2.pdf", "report 10.pdf"}) {
 			th, asked := state_of(app, tab, name)
-			testing.expectf(t, asked && th.state == .Ready, "%s has its thumbnail: %d", fmt.value(name), fmt.value(int(th.state)))
+			testing.expectf(t, asked && th.state == .Ready, "{} has its thumbnail: {}", name, int(th.state))
 			testing.expect_value(t, th.size, [2]int{192, 256})
 		}
 		th, asked := state_of(app, tab, "notes.txt")

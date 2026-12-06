@@ -6,6 +6,7 @@
 // needs an answer (a name already taken) and when it ends. The interface owns the list of jobs; a job is freed by the
 // interface when it has ended and is no longer shown.
 
+#import "base:intrinsics"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:math"
@@ -91,12 +92,12 @@ jobs_stop :: proc(app: ^App) {
 	j := &app.jobs
 	sync.mutex_lock(&j.mutex)
 	j.quit = true
-	for job in collections.array_alloc_slice(&j.list) { sync.atomic_store(&job.cancel, true) }
+	for job in collections.to_slice(&j.list) { intrinsics.atomic_store(&job.cancel, true) }
 	sync.mutex_unlock(&j.mutex)
 	sync.cond_broadcast(&j.cond)
 	// (a job waiting for an answer is answered: skip)
-	for job in collections.array_alloc_slice(&j.list) {
-		if sync.atomic_load(&job.state) == .Asking {
+	for job in collections.to_slice(&j.list) {
+		if intrinsics.atomic_load(&job.state) == .Asking {
 			job.answer = .Skip
 			sync.sema_post(&job.answered)
 		}
@@ -105,56 +106,56 @@ jobs_stop :: proc(app: ^App) {
 		thread.join(j.thread)
 		thread.destroy(j.thread)
 	}
-	for job in collections.array_alloc_slice(&j.list) { job_free(job) }
-	collections.array_alloc_destroy(&j.list)
-	collections.array_alloc_destroy(&j.queue)
+	for job in collections.to_slice(&j.list) { job_free(job) }
+	collections.destroy(&j.list)
+	collections.destroy(&j.queue)
 	j^ = {}
 }
 
 // A new job, queued. `sources` are cloned.
 job_add :: proc(app: ^App, kind: Job_Kind, sources: []string, dest: string = "", policy: Conflict = Conflict.Ask, targets: []string = nil, undoing: bool = false) -> ^Job {
 	j := &app.jobs
-	job := memory.allocator_new(context.allocator, Job)
+	job := (memory.new(Job, context.allocator) or_else nil)
 	j.next_id += 1
 	job.id, job.kind, job.policy, job.app = j.next_id, kind, policy, app
-	job.sources = memory.allocator_make_slice(context.allocator, string, len(sources))
-	for s, i in sources { job.sources[i] = strings.clone_or_empty(context.allocator, s) }
-	job.dest = strings.clone_or_empty(context.allocator, dest)
+	job.sources = (memory.make_slice(string, len(sources), context.allocator) or_else nil)
+	for s, i in sources { job.sources[i] = (strings.clone(s, context.allocator) or_else "") }
+	job.dest = (strings.clone(dest, context.allocator) or_else "")
 	job.undoing = undoing
 	if targets != nil {
-		job.targets = memory.allocator_make_slice(context.allocator, string, len(targets))
-		for s, i in targets { job.targets[i] = strings.clone_or_empty(context.allocator, s) }
+		job.targets = (memory.make_slice(string, len(targets), context.allocator) or_else nil)
+		for s, i in targets { job.targets[i] = (strings.clone(s, context.allocator) or_else "") }
 	}
-	collections.array_alloc_append(&j.list, job)
+	collections.append(&j.list, job)
 	sync.mutex_lock(&j.mutex)
-	collections.array_alloc_append(&j.queue, job)
+	collections.append(&j.queue, job)
 	sync.mutex_unlock(&j.mutex)
 	sync.cond_signal(&j.cond)
 	return job
 }
 
 job_free :: proc(job: ^Job) {
-	for s in job.sources { memory.allocator_free_string(context.allocator, s) }
-	memory.allocator_free_slice(context.allocator, job.sources)
-	memory.allocator_free_string(context.allocator, job.dest)
-	for s in job.targets { memory.allocator_free_string(context.allocator, s) }
-	memory.allocator_free_slice(context.allocator, job.targets)
-	for d in collections.array_alloc_slice(&job.done) {
-		memory.allocator_free_string(context.allocator, d[0])
-		memory.allocator_free_string(context.allocator, d[1])
+	for s in job.sources { memory.free(s, context.allocator) }
+	memory.free(job.sources, context.allocator)
+	memory.free(job.dest, context.allocator)
+	for s in job.targets { memory.free(s, context.allocator) }
+	memory.free(job.targets, context.allocator)
+	for d in collections.to_slice(&job.done) {
+		memory.free(d[0], context.allocator)
+		memory.free(d[1], context.allocator)
 	}
-	collections.array_alloc_destroy(&job.done)
+	collections.destroy(&job.done)
 	undo_step_free(&job.redo_step)
-	memory.allocator_free_string(context.allocator, job.current)
-	for e in collections.array_alloc_slice(&job.errors) { memory.allocator_free_string(context.allocator, e) }
-	collections.array_alloc_destroy(&job.errors)
-	memory.allocator_free_string(context.allocator, job.ask_name)
-	memory.allocator_free(context.allocator, job)
+	memory.free(job.current, context.allocator)
+	for e in collections.to_slice(&job.errors) { memory.free(e, context.allocator) }
+	collections.destroy(&job.errors)
+	memory.free(job.ask_name, context.allocator)
+	memory.free(job, context.allocator)
 }
 
 job_cancel :: proc(job: ^Job) {
-	sync.atomic_store(&job.cancel, true)
-	if sync.atomic_load(&job.state) == .Asking {
+	intrinsics.atomic_store(&job.cancel, true)
+	if intrinsics.atomic_load(&job.state) == .Asking {
 		job.answer = .Skip
 		sync.sema_post(&job.answered)
 	}
@@ -162,7 +163,7 @@ job_cancel :: proc(job: ^Job) {
 
 // The job whose question the interface shows: the first that asks.
 job_asking :: proc(app: ^App) -> ^Job {
-	for job in collections.array_alloc_slice(&app.jobs.list) { if sync.atomic_load(&job.state) == .Asking { return job } }
+	for job in collections.to_slice(&app.jobs.list) { if intrinsics.atomic_load(&job.state) == .Asking { return job } }
 	return nil
 }
 
@@ -190,22 +191,22 @@ rate_step :: proc(prev: f64, bytes: i64, seconds: f64) -> f64 {
 // "12 s left", "2 min left", "1 h 5 min left" (rounded up: a minute left is not "0 min").
 eta_text :: proc(seconds: f64, allocator: Allocator = context.temp_allocator) -> string {
 	s := int(math.ceiling(max(seconds, 0)))
-	if s < 60 { return fmt.printf_alloc(allocator, i18n.tr("%d s left"), fmt.value(s)) }
-	if s < 3600 { return fmt.printf_alloc(allocator, i18n.tr("%d min left"), fmt.value((s + 59) / 60)) }
+	if s < 60 { return fmt.to_string(i18n.tr("{} s left"), s, allocator = allocator) }
+	if s < 3600 { return fmt.to_string(i18n.tr("{} min left"), (s + 59) / 60, allocator = allocator) }
 	h, m := s / 3600, (s % 3600 + 59) / 60
 	if m == 60 { h, m = h + 1, 0 }
-	if m == 0 { return fmt.printf_alloc(allocator, i18n.tr("%d h left"), fmt.value(h)) }
-	return fmt.printf_alloc(allocator, i18n.tr("%d h %d min left"), fmt.value(h), fmt.value(m))
+	if m == 0 { return fmt.to_string(i18n.tr("{} h left"), h, allocator = allocator) }
+	return fmt.to_string(i18n.tr("{} h {} min left"), h, m, allocator = allocator)
 }
 
 // Each frame, on the interface's thread: the speed steps from the bytes done (atomics: no lock, no disk). While the job
 // waits (an answer, its turn) the sampling stops, so the time it waits does not read as slowness.
 job_rate_update :: proc(app: ^App, job: ^Job, now: f64) {
-	if sync.atomic_load(&job.state) != .Running {
+	if intrinsics.atomic_load(&job.state) != .Running {
 		job.rate_ms = 0
 		return
 	}
-	done := sync.atomic_load(&job.bytes_done)
+	done := intrinsics.atomic_load(&job.bytes_done)
 	if job.rate_ms == 0 {
 		job.rate_ms, job.rate_bytes = now, done
 		if job.rate_from_ms == 0 { job.rate_from_ms = now }
@@ -220,24 +221,24 @@ job_rate_update :: proc(app: ^App, job: ^Job, now: f64) {
 // the time left only with a total to go by.
 job_rate_fields :: proc(job: ^Job, now: f64) -> string {
 	if job.rate <= 0 || job.rate_from_ms == 0 || now - job.rate_from_ms < JOB_RATE_AFTER_MS { return "" }
-	text := fmt.printf_alloc(context.temp_allocator, " · %s", fmt.value(timefmt.rate(job.rate)))
-	total, done := sync.atomic_load(&job.bytes_total), sync.atomic_load(&job.bytes_done)
-	if total > 0 && job.rate >= 1 { text = fmt.printf_alloc(context.temp_allocator, "%s · %s", fmt.value(text), fmt.value(eta_text(f64(max(total - done, 0)) / job.rate))) }
+	text := fmt.temp(" · {}", timefmt.rate(job.rate))
+	total, done := intrinsics.atomic_load(&job.bytes_total), intrinsics.atomic_load(&job.bytes_done)
+	if total > 0 && job.rate >= 1 { text = fmt.temp("{} · {}", text, eta_text(f64(max(total - done, 0)) / job.rate)) }
 	return text
 }
 
 // The footer's line for a job that runs: "Copying 3 of 40 · name · 42 MB/s · 2 min left".
 job_status_text :: proc(job: ^Job, now: f64) -> string {
-	st := sync.atomic_load(&job.state)
-	if st == .Counting { return fmt.printf_alloc(context.temp_allocator, i18n.tr("%s: counting…"), fmt.value(i18n.tr(JOB_VERB[job.kind]))) }
-	files, files_done := sync.atomic_load(&job.files_total), sync.atomic_load(&job.files_done)
-	return fmt.printf_alloc(context.temp_allocator, i18n.tr("%s %d of %d · %s%s"), fmt.value(i18n.tr(JOB_VERB[job.kind])), fmt.value(min(files_done + 1, files)), fmt.value(files), fmt.value(ui.text_shown(job_current(job))), fmt.value(job_rate_fields(job, now)))
+	st := intrinsics.atomic_load(&job.state)
+	if st == .Counting { return fmt.temp(i18n.tr("{}: counting…"), i18n.tr(JOB_VERB[job.kind])) }
+	files, files_done := intrinsics.atomic_load(&job.files_total), intrinsics.atomic_load(&job.files_done)
+	return fmt.temp(i18n.tr("{} {} of {} · {}{}"), i18n.tr(JOB_VERB[job.kind]), min(files_done + 1, files), files, ui.text_shown(job_current(job)), job_rate_fields(job, now))
 }
 
 job_current :: proc(job: ^Job, allocator: Allocator = context.temp_allocator) -> string {
 	sync.mutex_lock(&job.mutex)
 	defer sync.mutex_unlock(&job.mutex)
-	return strings.clone_or_empty(allocator, job.current)
+	return (strings.clone(job.current, allocator) or_else "")
 }
 
 // The ended jobs kept for the jobs' window (jobs_view.fm): the oldest go past this many.
@@ -247,11 +248,11 @@ JOBS_KEPT :: 50
 jobs_tidy :: proc(app: ^App) {
 	j := &app.jobs
 	ended := 0
-	for job in collections.array_alloc_slice(&j.list) { if job.ended_ms > 0 { ended += 1 } }
+	for job in collections.to_slice(&j.list) { if job.ended_ms > 0 { ended += 1 } }
 	for i := 0; i < j.list.count && ended > JOBS_KEPT; {
 		job := j.list.data[i]
 		if job.ended_ms > 0 {
-			collections.array_alloc_ordered_remove(&j.list, i)
+			collections.ordered_remove(&j.list, i)
 			job_free(job)
 			ended -= 1
 			continue
@@ -275,10 +276,10 @@ jobs_work :: proc(data: rawptr) {
 			return
 		}
 		job := j.queue.data[0]
-		collections.array_alloc_ordered_remove(&j.queue, 0)
+		collections.ordered_remove(&j.queue, 0)
 		sync.mutex_unlock(&j.mutex)
 		job_run(job)
-		memory.allocator_free_all(context.temp_allocator)
+		memory.free_all(context.temp_allocator)
 	}
 }
 
@@ -286,9 +287,9 @@ jobs_work :: proc(data: rawptr) {
 job_run :: proc(job: ^Job) {
 	switch job.kind {
 	case .Copy, .Move:
-		sync.atomic_store(&job.state, Job_State.Counting)
+		intrinsics.atomic_store(&job.state, Job_State.Counting)
 		for s in job.sources { count_tree(job, s) }
-		sync.atomic_store(&job.state, Job_State.Running)
+		intrinsics.atomic_store(&job.state, Job_State.Running)
 		for s, i in job.sources {
 			if cancelled(job) { break }
 			target := job.targets != nil ? job.targets[i] : fs.join(job.dest, fs.base(s), context.temp_allocator)
@@ -300,17 +301,17 @@ job_run :: proc(job: ^Job) {
 			if ok && !(merged && at == target) { job_did(job, s, at) }
 		}
 	case .Restore:
-		sync.atomic_store(&job.files_total, len(job.sources))
-		sync.atomic_store(&job.state, Job_State.Running)
+		intrinsics.atomic_store(&job.files_total, len(job.sources))
+		intrinsics.atomic_store(&job.state, Job_State.Running)
 		for s in job.sources {
 			if cancelled(job) { break }
 			set_current(job, fs.base(s))
 			restore_one(job, s)
-			sync.atomic_add(&job.files_done, 1)
+			intrinsics.atomic_add(&job.files_done, 1)
 		}
 	case .Trash, .Delete:
-		sync.atomic_store(&job.files_total, len(job.sources))
-		sync.atomic_store(&job.state, Job_State.Running)
+		intrinsics.atomic_store(&job.files_total, len(job.sources))
+		intrinsics.atomic_store(&job.state, Job_State.Running)
 		for s in job.sources {
 			if cancelled(job) { break }
 			set_current(job, fs.base(s))
@@ -320,17 +321,17 @@ job_run :: proc(job: ^Job) {
 			} else {
 				if !fsx.remove_tree(s) { job_error(job, s, .Other) }
 			}
-			sync.atomic_add(&job.files_done, 1)
+			intrinsics.atomic_add(&job.files_done, 1)
 		}
 	}
 	end: Job_State = .Done
 	if cancelled(job) { end = .Cancelled } else if job.errors.count > 0 { end = .Failed }
-	sync.atomic_store(&job.state, end)
+	intrinsics.atomic_store(&job.state, end)
 	_ = ui.post(&job.app.main.state, job_ended, job)   // (false: the program ends, nobody reads it)
 }
 
 @(private = "file")
-cancelled :: proc(job: ^Job) -> bool { return sync.atomic_load(&job.cancel) }
+cancelled :: proc(job: ^Job) -> bool { return intrinsics.atomic_load(&job.cancel) }
 
 @(private = "file")
 is_folder :: proc(path: string) -> bool {
@@ -342,15 +343,15 @@ is_folder :: proc(path: string) -> bool {
 @(private = "file")
 job_did :: proc(job: ^Job, source, now: string) {
 	sync.mutex_lock(&job.mutex)
-	collections.array_alloc_append(&job.done, [2]string{strings.clone_or_empty(context.allocator, source), strings.clone_or_empty(context.allocator, now)})
+	collections.append(&job.done, [2]string{(strings.clone(source, context.allocator) or_else ""), (strings.clone(now, context.allocator) or_else "")})
 	sync.mutex_unlock(&job.mutex)
 }
 
 @(private = "file")
 set_current :: proc(job: ^Job, name: string) {
 	sync.mutex_lock(&job.mutex)
-	memory.allocator_free_string(context.allocator, job.current)
-	job.current = strings.clone_or_empty(context.allocator, name)
+	memory.free(job.current, context.allocator)
+	job.current = (strings.clone(name, context.allocator) or_else "")
 	sync.mutex_unlock(&job.mutex)
 }
 
@@ -359,14 +360,14 @@ job_error :: proc(job: ^Job, path: string, e: fs.Error) {
 	if e == .Cancelled { return }
 	said := ""
 	switch job.kind {
-	case .Copy:    said = i18n.tr("%s cannot be copied: %s.")
-	case .Move:    said = i18n.tr("%s cannot be moved: %s.")
-	case .Trash:   said = i18n.tr("%s cannot be moved to the trash: %s.")
-	case .Delete:  said = i18n.tr("%s cannot be deleted: %s.")
-	case .Restore: said = i18n.tr("%s cannot be put back: %s.")
+	case .Copy:    said = i18n.tr("{} cannot be copied: {}.")
+	case .Move:    said = i18n.tr("{} cannot be moved: {}.")
+	case .Trash:   said = i18n.tr("{} cannot be moved to the trash: {}.")
+	case .Delete:  said = i18n.tr("{} cannot be deleted: {}.")
+	case .Restore: said = i18n.tr("{} cannot be put back: {}.")
 	}
 	sync.mutex_lock(&job.mutex)
-	collections.array_alloc_append(&job.errors, fmt.printf_alloc(context.allocator, said, fmt.value(fs.base(path)), fmt.value(i18n.tr(fs.ERROR_REASON[e]))))
+	collections.append(&job.errors, fmt.to_string(said, fs.base(path), i18n.tr(fs.ERROR_REASON[e]), allocator = context.allocator))
 	sync.mutex_unlock(&job.mutex)
 }
 
@@ -377,8 +378,8 @@ count_tree :: proc(job: ^Job, path: string) {
 	info, ok := fs.stat(path)
 	if !ok { return }
 	if info.kind != .Directory || .Link in info.flags {
-		sync.atomic_add(&job.files_total, 1)
-		if info.size > 0 { sync.atomic_add(&job.bytes_total, info.size) }
+		intrinsics.atomic_add(&job.files_total, 1)
+		if info.size > 0 { intrinsics.atomic_add(&job.bytes_total, info.size) }
 		return
 	}
 	l: fs.Listing
@@ -388,7 +389,7 @@ count_tree :: proc(job: ^Job, path: string) {
 }
 
 @(private = "file")
-on_bytes :: proc(user: rawptr, n: i64) { sync.atomic_add(&(^Job)(user).bytes_done, n) }
+on_bytes :: proc(user: rawptr, n: i64) { intrinsics.atomic_add(&(^Job)(user).bytes_done, n) }
 @(private = "file")
 on_cancelled :: proc(user: rawptr) -> bool { return cancelled((^Job)(user)) }
 
@@ -397,19 +398,19 @@ on_cancelled :: proc(user: rawptr) -> bool { return cancelled((^Job)(user)) }
 @(private = "file")
 resolve :: proc(job: ^Job, target: string, there, coming: fs.Info) -> Conflict {
 	if job.policy != .Ask { return job.policy }
-	memory.allocator_free_string(context.allocator, job.ask_name)
-	job.ask_name = strings.clone_or_empty(context.allocator, target)
+	memory.free(job.ask_name, context.allocator)
+	job.ask_name = (strings.clone(target, context.allocator) or_else "")
 	sync.mutex_lock(&job.mutex)
 	job.ask_there, job.ask_coming = there, coming
 	sync.mutex_unlock(&job.mutex)
-	sync.atomic_store(&job.state, Job_State.Asking)
+	intrinsics.atomic_store(&job.state, Job_State.Asking)
 	// (cancelled meanwhile, or nobody to ask: skipped; jobs_stop sets `cancel` before it looks for a job that asks)
 	if cancelled(job) || !ui.post(&job.app.main.state, job_asks, job) {
-		sync.atomic_store(&job.state, Job_State.Running)
+		intrinsics.atomic_store(&job.state, Job_State.Running)
 		return .Skip
 	}
 	sync.sema_wait(&job.answered)
-	sync.atomic_store(&job.state, Job_State.Running)
+	intrinsics.atomic_store(&job.state, Job_State.Running)
 	if job.answer_all { job.policy = job.answer }
 	return job.answer
 }
@@ -423,8 +424,8 @@ copy_one :: proc(job: ^Job, from, target: string) -> (at: string, ok: bool) {
 	if !found && !fs.exists(from) { job_error(job, from, .Not_Found); return }
 	to := target
 	is_dir := info.kind == .Directory && .Link not_in info.flags
-	if is_dir && (to == from || strings.has_prefix(to, strings.concatenate(context.temp_allocator, []string{from, fs.SEPARATOR_STRING}) or_else "")) {
-		append_line(job, fmt.printf_alloc(context.allocator, i18n.tr("%s cannot be copied into itself."), fmt.value(fs.base(from))))
+	if is_dir && (to == from || strings.has_prefix(to, strings.concatenate([]string{from, fs.SEPARATOR_STRING}, context.temp_allocator) or_else "")) {
+		append_line(job, fmt.to_string(i18n.tr("{} cannot be copied into itself."), fs.base(from), allocator = context.allocator))
 		return
 	}
 	set_current(job, fs.base(from))
@@ -463,7 +464,7 @@ copy_one :: proc(job: ^Job, from, target: string) -> (at: string, ok: bool) {
 		p := fs.Progress{user = job, on_bytes = on_bytes, cancelled = on_cancelled}
 		e = fs.copy_file(from, to, &p)
 	}
-	sync.atomic_add(&job.files_done, 1)
+	intrinsics.atomic_add(&job.files_done, 1)
 	if e != .None { job_error(job, from, e); return }
 	return to, true
 }
@@ -497,8 +498,8 @@ move_one :: proc(job: ^Job, from, target: string) -> (at: string, ok: bool) {
 	switch e {
 	case .None:
 		// (renamed in one step: its bytes count as done)
-		if info.size > 0 { sync.atomic_add(&job.bytes_done, info.size) }
-		sync.atomic_add(&job.files_done, 1)
+		if info.size > 0 { intrinsics.atomic_add(&job.bytes_done, info.size) }
+		intrinsics.atomic_add(&job.files_done, 1)
 		return to, true
 	case .Cross_Volume:
 		if copied, cok := copy_one(job, from, to); cok && !cancelled(job) {
@@ -538,7 +539,7 @@ restore_one :: proc(job: ^Job, s: string) {
 @(private = "file")
 append_line :: proc(job: ^Job, line: string) {
 	sync.mutex_lock(&job.mutex)
-	collections.array_alloc_append(&job.errors, line)
+	collections.append(&job.errors, line)
 	sync.mutex_unlock(&job.mutex)
 }
 
@@ -557,54 +558,54 @@ job_asks :: proc(data: rawptr, word: u64) {
 job_ended :: proc(data: rawptr, word: u64) {
 	job := (^Job)(data)
 	app := job.app
-	touched := collections.array_alloc_make(context.temp_allocator, string, 0)
-	if job.dest != "" { collections.array_alloc_append(&touched, job.dest) }
-	for s in job.sources { collections.array_alloc_append(&touched, fs.parent(s)) }
-	for s in job.targets { collections.array_alloc_append(&touched, fs.parent(s)) }
-	for d in collections.array_alloc_slice(&job.done) { collections.array_alloc_append(&touched, fs.parent(d[1])) }   // (a restore: where the items came back)
+	touched := collections.array_make(string, 0, context.temp_allocator)
+	if job.dest != "" { collections.append(&touched, job.dest) }
+	for s in job.sources { collections.append(&touched, fs.parent(s)) }
+	for s in job.targets { collections.append(&touched, fs.parent(s)) }
+	for d in collections.to_slice(&job.done) { collections.append(&touched, fs.parent(d[1])) }   // (a restore: where the items came back)
 	// (the trash's tab: on Windows its items are not in its folder, which is no folder of the disk)
-	if job.kind == .Trash || job.kind == .Restore || job.kind == .Delete { collections.array_alloc_append(&touched, fs.trash_files_dir()) }
+	if job.kind == .Trash || job.kind == .Restore || job.kind == .Delete { collections.append(&touched, fs.trash_files_dir()) }
 	if !job.undoing { undo_push_job(app, job) }
-	if job.redo_step.pairs != nil && sync.atomic_load(&job.state) == .Done {
-		collections.array_alloc_append(&app.redo, job.redo_step)
+	if job.redo_step.pairs != nil && intrinsics.atomic_load(&job.state) == .Done {
+		collections.append(&app.redo, job.redo_step)
 		job.redo_step = {}
 	}
-	touched_slice := collections.array_alloc_slice(&touched)
-	for p in collections.array_alloc_slice(&app.panels) {
-		for t in collections.array_alloc_slice(&p.tabs) {
+	touched_slice := collections.to_slice(&touched)
+	for p in collections.to_slice(&app.panels) {
+		for t in collections.to_slice(&p.tabs) {
 			// (a copy or a move into the tab's folder: what it made there is selected once the folder is read again)
 			if (job.kind == .Copy || job.kind == .Move) && job.dest != "" && t.path == job.dest {
 				tab_select_forget(t)
-				for d in collections.array_alloc_slice(&job.done) {
-					if fs.parent(d[1]) == t.path { collections.array_alloc_append(&t.select_names, strings.clone_or_empty(context.allocator, fs.base(d[1]))) }
+				for d in collections.to_slice(&job.done) {
+					if fs.parent(d[1]) == t.path { collections.append(&t.select_names, (strings.clone(fs.base(d[1]), context.allocator) or_else "")) }
 				}
 			}
 			for d in touched_slice { if t.path == d { tab_load(app, t); break } }
 		}
 	}
-	st := sync.atomic_load(&job.state)
+	st := intrinsics.atomic_load(&job.state)
 	n := len(job.sources)
 	said := ""
 	switch st {
-	case .Done:      said = fmt.printf_alloc(context.temp_allocator, job_done_text(job.kind, n), fmt.value(n))
+	case .Done:      said = fmt.temp(job_done_text(job.kind, n), n)
 	case .Failed:    said = job.errors.data[0]
-	case .Cancelled: said = fmt.printf_alloc(context.temp_allocator, i18n.tr("%s: cancelled."), fmt.value(i18n.tr(JOB_VERB[job.kind])))
+	case .Cancelled: said = fmt.temp(i18n.tr("{}: cancelled."), i18n.tr(JOB_VERB[job.kind]))
 	case .Waiting, .Counting, .Running, .Asking:
 	}
-	if said != "" { announce(app, st == .Done ? .Good : st == .Failed ? .Bad : .Info, "%s", fmt.value(said)) }
+	if said != "" { announce(app, st == .Done ? .Good : st == .Failed ? .Bad : .Info, "{}", said) }
 	job.ended_ms = ui.now_ms()
 	app_frames(app)
 }
 
-// What a job that ended well says: "%d items copied." (a whole sentence for each kind, its form for the count).
+// What a job that ended well says: "{} items copied." (a whole sentence for each kind, its form for the count).
 @(private = "file")
 job_done_text :: proc(kind: Job_Kind, n: int) -> string {
 	switch kind {
-	case .Copy:    return i18n.tr(n, "%d item copied.", "%d items copied.")
-	case .Move:    return i18n.tr(n, "%d item moved.", "%d items moved.")
-	case .Trash:   return i18n.tr(n, "%d item moved to the trash.", "%d items moved to the trash.")
-	case .Delete:  return i18n.tr(n, "%d item deleted.", "%d items deleted.")
-	case .Restore: return i18n.tr(n, "%d item put back.", "%d items put back.")
+	case .Copy:    return i18n.tr(n, "{} item copied.", "{} items copied.")
+	case .Move:    return i18n.tr(n, "{} item moved.", "{} items moved.")
+	case .Trash:   return i18n.tr(n, "{} item moved to the trash.", "{} items moved to the trash.")
+	case .Delete:  return i18n.tr(n, "{} item deleted.", "{} items deleted.")
+	case .Restore: return i18n.tr(n, "{} item put back.", "{} items put back.")
 	}
 	return ""
 }

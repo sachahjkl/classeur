@@ -24,11 +24,11 @@ DRIVE_REMOTE :: 4
 DRIVE_CDROM :: 5
 
 volumes :: proc(allocator: Allocator = context.allocator) -> []Volume {
-	out := collections.array_alloc_make(allocator, Volume, 8)
+	out := collections.array_make(Volume, 8, allocator)
 	mask := GetLogicalDrives()
 	for i in 0 ..< 26 {
 		if mask & (1 << uint(i)) == 0 { continue }
-		root := fmt.printf_alloc(context.temp_allocator, "%c:\\", fmt.value(rune('A' + i)))
+		root := fmt.temp("{:c}:\\", rune('A' + i))
 		wroot := win.utf8_to_wstring(root, context.temp_allocator)
 		kind := GetDriveTypeW(wroot)
 		name: [win.MAX_PATH + 1]u16
@@ -37,11 +37,11 @@ volumes :: proc(allocator: Allocator = context.allocator) -> []Volume {
 			label, _ = win.wstring_to_utf8(win.wstring(&name[0]), -1, context.temp_allocator)
 		}
 		if label == "" { label = kind == DRIVE_REMOVABLE ? i18n.tr("Removable drive") : kind == DRIVE_REMOTE ? i18n.tr("Network drive") : i18n.tr("Local disk") }
-		collections.array_alloc_append(&out, Volume{
-			path = strings.clone_or_empty(allocator, root),
-			label = fmt.printf_alloc(allocator, "%s (%c:)", fmt.value(label), fmt.value(rune('A' + i))),
+		collections.append(&out, Volume{
+			path = strings.clone(root, allocator) or_else "",
+			label = fmt.to_string("{} ({:c}:)", label, rune('A' + i), allocator = allocator),
 			removable = kind == DRIVE_REMOVABLE || kind == DRIVE_CDROM,
 		})
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }

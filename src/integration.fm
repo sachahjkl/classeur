@@ -53,7 +53,7 @@ classeur_parts :: proc(o: ^desktop.Integration_Options) {
 
 // (the places of a test come from the environment: CLASSEUR_DESKTOP_*)
 @(private = "file")
-env_lookup :: proc(name: string) -> string { return os.get_env(context.temp_allocator, name) }
+env_lookup :: proc(name: string) -> string { return os.get_env(name, context.temp_allocator) }
 
 ////////////////////////////////
 // The install (prefs_page.Install: the offer, the dialog, the settings' Installation page)

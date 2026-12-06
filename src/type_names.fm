@@ -28,11 +28,11 @@ Type_Name_Job :: struct {
 // The system's name of the type of the extension `ext` (without its dot); "" while it is asked, or when the system has
 // none.
 type_name :: proc(app: ^App, ext: string) -> string {
-	if t, ok := collections.map_alloc_get(&app.type_names, ext); ok { return t.name }
+	if t, ok := collections.get(&app.type_names, ext); ok { return t.name }
 	if app.type_names.count > TYPE_NAMES_KEPT { type_names_free(app) }
-	collections.map_alloc_set(&app.type_names, strings.clone_or_empty(context.allocator, ext), Type_Name{})
-	job := memory.allocator_new(context.allocator, Type_Name_Job)
-	job^ = {app = app, ext = strings.clone_or_empty(context.allocator, ext)}
+	collections.set(&app.type_names, (strings.clone(ext, context.allocator) or_else ""), Type_Name{})
+	job := (memory.new(Type_Name_Job, context.allocator) or_else nil)
+	job^ = {app = app, ext = (strings.clone(ext, context.allocator) or_else "")}
 	tasks.add(&app.thumb_pool, type_name_run, job, {urgent = true})   // (a tiny read: not after the pictures' decodes)
 	return ""
 }
@@ -40,15 +40,15 @@ type_name :: proc(app: ^App, ext: string) -> string {
 @(private = "file")
 type_name_run :: proc(data: rawptr) {
 	job := (^Type_Name_Job)(data)
-	job.name = desktop.type_name(strings.concatenate(context.temp_allocator, []string{"a.", job.ext}) or_else "")
+	job.name = desktop.type_name(strings.concatenate([]string{"a.", job.ext}, context.temp_allocator) or_else "")
 	if !ui.post(&job.app.main.state, type_name_done, job) { type_name_job_free(job) }
 }
 
 @(private = "file")
 type_name_job_free :: proc(job: ^Type_Name_Job) {
-	memory.allocator_free_string(context.allocator, job.ext)
-	memory.allocator_free_string(context.allocator, job.name)
-	memory.allocator_free(context.allocator, job)
+	memory.free(job.ext, context.allocator)
+	memory.free(job.name, context.allocator)
+	memory.free(job, context.allocator)
 }
 
 @(private = "file")
@@ -56,9 +56,9 @@ type_name_done :: proc(data: rawptr, word: u64) {
 	job := (^Type_Name_Job)(data)
 	defer type_name_job_free(job)
 	app := job.app
-	t, ok := collections.map_alloc_get_ptr(&app.type_names, job.ext)
-	if !ok { return }   // (the names were let go meanwhile)
-	memory.allocator_free_string(context.allocator, t.name)
+	t := collections.get_ptr(&app.type_names, job.ext)
+	if t == nil { return }   // (the names were let go meanwhile)
+	memory.free(t.name, context.allocator)
 	t^ = {name = job.name, known = true}
 	job.name = ""
 	app_frames(app)
@@ -67,8 +67,8 @@ type_name_done :: proc(data: rawptr, word: u64) {
 type_names_free :: proc(app: ^App) {
 	for entry in app.type_names.entries {
 		if entry.state != .Occupied { continue }
-		memory.allocator_free_string(context.allocator, entry.key)
-		memory.allocator_free_string(context.allocator, entry.value.name)
+		memory.free(entry.key, context.allocator)
+		memory.free(entry.value.name, context.allocator)
 	}
-	collections.map_alloc_clear(&app.type_names)
+	collections.clear(&app.type_names)
 }

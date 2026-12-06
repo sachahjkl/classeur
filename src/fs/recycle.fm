@@ -39,7 +39,7 @@ recycle_record_parse :: proc(data: []u8, allocator: Allocator = context.temp_all
 	case:
 		return
 	}
-	b := strings.allocator_builder_make(allocator)
+	b := strings.builder_make(0, allocator)
 	for i := 0; i + 1 < len(units); i += 2 {
 		u0 := u16(units[i]) | u16(units[i + 1]) << 8
 		if u0 == 0 { break }
@@ -51,16 +51,16 @@ recycle_record_parse :: proc(data: []u8, allocator: Allocator = context.temp_all
 				i += 2
 			}
 		}
-		strings.allocator_builder_append_rune(&b, cp)
+		_, _ = strings.builder_write_rune(&b, rune(cp))
 	}
-	r.from = strings.allocator_builder_to_string(&b)
+	r.from = strings.to_string(&b)
 	return r, r.from != ""
 }
 
 // A $I record (version 2) for an item that was at `from`: what the tests lay in a Recycle Bin of their own.
 recycle_record_bytes :: proc(from: string, size, at: i64, allocator: Allocator = context.temp_allocator) -> []u8 {
 	// (a byte of UTF-8 is never less than a unit of UTF-16)
-	w := memory.allocator_make_slice(context.temp_allocator, u16, len(from) + 1)
+	w, _ := memory.make_slice(u16, len(from) + 1, context.temp_allocator)
 	n := 0
 	for r in from {
 		encoded, cnt := unicode.utf16_encode_rune(u32(r))
@@ -70,7 +70,7 @@ recycle_record_bytes :: proc(from: string, size, at: i64, allocator: Allocator =
 		}
 	}
 	units := n + 1
-	out := memory.allocator_make_slice(allocator, u8, 28 + units * 2)
+	out, _ := memory.make_slice(u8, 28 + units * 2, allocator)
 	put_le(out, 0, 8, 2)
 	put_le(out, 8, 8, u64(size))
 	put_le(out, 16, 8, u64(at / 100 + FILETIME_1970))

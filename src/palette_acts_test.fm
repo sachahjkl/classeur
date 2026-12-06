@@ -36,7 +36,7 @@ test_palette_goes_to_a_command_s_button :: proc(t: ^testing.T) {
 		testing.expect(t, !ui.palette_is_open(&app.palette.pal), "the palette closed")
 		testing.expect_value(t, sidebar_shown(app), shown)
 		st := &app.main.state
-		lit := collections.map_alloc_get(&st.boxes, st.act_light.key) or_else nil
+		lit := collections.get(&st.boxes, st.act_light.key) or_else nil
 		testing.expect(t, lit != nil && lit.name == "sidebar", "the Sidebar button lit")
 	})
 }

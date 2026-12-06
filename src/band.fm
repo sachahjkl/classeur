@@ -56,7 +56,7 @@ band_update :: proc(app: ^App, t: ^Tab, pressed_row: bool, pressed_empty := fals
 	// (a folded group's title row is not selectable in folder_rows: the band leaves it as it is)
 	bytes: Band_Bytes
 	band_bytes_begin(b, &bytes, f)
-	running := ui.item_band_update(&b.band, &f.selection, folder_rows(f), box, lay, pressed_row, pressed_empty, fmt.printf_alloc(context.temp_allocator, "###band%d", fmt.value(t.id)), row_press)
+	running := ui.item_band_update(&b.band, &f.selection, folder_rows(f), box, lay, pressed_row, pressed_empty, fmt.temp("###band{}", t.id), row_press)
 	band_bytes_end(b, &bytes)
 	if running || b.pending { b.tab, b.frame = t.id, u64(app.frame) }
 	if !running { return }

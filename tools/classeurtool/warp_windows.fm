@@ -10,17 +10,17 @@ toolbox :: #import "trame:toolbox"
 // machines whose system d3d10warp.dll stops at Shader Model 6.8 (such as GitHub's windows-2025 runners). Release
 // archives never ship d3d10warp.dll.
 prepare_warp :: proc(p: toolbox.Project) -> bool {
-	src := fmt.printf_alloc(context.temp_allocator, "%s/build/d3d10warp.dll", fmt.value(toolbox.toolkit_dir(p)))
+	src := fmt.temp("{}/build/d3d10warp.dll", toolbox.toolkit_dir(p))
 	dst := "build/d3d10warp.dll"
-	_ = os.make_directory_all_err("build")
+	_ = os.make_directory_all("build")
 	data, ok := fsx.read_all(src, context.temp_allocator)
 	if !ok {
-		if os.path_exists(dst) { return true }
-		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "prepare_warp: %s cannot be read\n", fmt.value(src)))
+		if os.exists(dst) { return true }
+		_ = os.write_standard_error(fmt.temp("prepare_warp: {} cannot be read\n", src))
 		return false
 	}
-	if !os.write_entire_file(dst, data) && !os.path_exists(dst) {
-		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "prepare_warp: %s -> %s failed\n", fmt.value(src), fmt.value(dst)))
+	if os.write_entire_file(dst, data) != .None && !os.exists(dst) {
+		_ = os.write_standard_error(fmt.temp("prepare_warp: {} -> {} failed\n", src, dst))
 		return false
 	}
 	return true

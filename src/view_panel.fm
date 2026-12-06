@@ -4,13 +4,13 @@
 // menu), the columns' header, the list of the folder (only the rows in view are built: a folder of any size costs the
 // same per frame), and its footer (the filter, the counts). Its tabs are in the row at the top of the window (view.fm).
 
+#import "base:intrinsics"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:math"
 #import "std:memory"
 #import "std:slice"
 #import "std:strings"
-#import "std:sync"
 config :: #import "trame:config"
 draw :: #import "trame:draw"
 i18n :: #import "trame:i18n"
@@ -85,7 +85,7 @@ columns_read :: proc(app: ^App, shown, widths: string) {
 	l := &app.columns
 	keys := DETAIL_KEYS
 	ui.table_layout_reset(l)
-	names := strings.split_alloc(context.temp_allocator, shown, ",")
+	names, _ := strings.split(shown, ",", context.temp_allocator)
 	for k in 1 ..< len(Detail) { l.shown[k] = slice.contains(names, keys[Detail(k)]) }
 	ui.table_order_apply(l, slice.enumerated_array(&keys), shown)
 	ui.table_widths_apply(l, slice.enumerated_array(&keys), widths)
@@ -94,13 +94,13 @@ columns_read :: proc(app: ^App, shown, widths: string) {
 columns_save :: proc(app: ^App) {
 	l := &app.columns
 	keys := DETAIL_KEYS
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(0, context.temp_allocator)
 	for k in l.order {
 		if k == 0 || !l.shown[k] { continue }
-		if strings.builder_len(b) > 0 { strings.allocator_builder_append_byte(&b, ',') }
-		strings.allocator_builder_append_string(&b, keys[Detail(k)])
+		if strings.builder_len(&b) > 0 { strings.builder_write_byte(&b, ',') }
+		strings.builder_write_string(&b, keys[Detail(k)])
 	}
-	config.set_string(&app.prefs, "view.columns", strings.allocator_builder_to_string(&b))
+	config.set_string(&app.prefs, "view.columns", strings.to_string(&b))
 	config.set_string(&app.prefs, "view.column_widths", ui.table_widths_text(l, slice.enumerated_array(&keys)))
 }
 
@@ -150,14 +150,14 @@ panel_build :: proc(app: ^App, p: ^Panel, index: int, em: f32) -> ui.Rect {
 	focused := index == app.focus
 	// (.Fits_Width: a panel is as wide as the panels' split gives it, and its tabs in the title bar follow that split;
 	// what is in it, a tool bar or a long path, folds or is cut there and never pushes the next panel aside)
-	box := ui.build_box({.Clip, .Fits_Width}, fmt.printf_alloc(context.temp_allocator, "###panel%d", fmt.value(index)))
+	box := ui.build_box({.Clip, .Fits_Width}, fmt.temp("###panel{}", index))
 	if ui.parent(box) {
 		// a press anywhere in the panel makes it the one the keyboard works in; the keyboard goes back to the list unless
 		// the press was on a text field (a button, a column, a crumb keep no keyboard of their own)
 		if (ui.mouse_pressed() || ui.mouse_pressed(.Right)) && ui.hot_within(box.key) {
 			app.focus = index
 			t := panel_tab(p)
-			if t != nil && t.focus_due == .None && !slice.contains(collections.array_alloc_slice(&app.text_keys_before), ui.hot_key()) { t.focus_due = .List }
+			if t != nil && t.focus_due == .None && !slice.contains(collections.to_slice(&app.text_keys_before), ui.hot_key()) { t.focus_due = .List }
 		}
 		t := panel_tab(p)
 		if t == nil { return box.rect }
@@ -232,7 +232,7 @@ toolbar :: proc(app: ^App, p: ^Panel, t: ^Tab, index: int, em: f32) {
 			}
 			vrule(em)
 			if icon_action(app, "lock", lucide.LOCK, t.locked ? i18n.tr("Unlock the tab: folders open in it") : i18n.tr("Lock the tab: folders open in a new tab"), em, on = t.locked, command = act(focused, "lock")) { t.locked = !t.locked }
-			marked := slice.contains(collections.array_alloc_slice(&app.bookmarks), t.path)
+			marked := slice.contains(collections.to_slice(&app.bookmarks), t.path)
 			if icon_action(app, "bookmark", lucide.BOOKMARK, command_tip(app, "bookmark"), em, on = marked, command = act(focused, "bookmark")) { bookmark_toggle(app, t.path) }
 			vrule(em)
 		}
@@ -243,7 +243,7 @@ toolbar :: proc(app: ^App, p: ^Panel, t: ^Tab, index: int, em: f32) {
 			crumbs(app, t, em)
 		}
 		if ui.tags("weak") {
-			if icon_action(app, fmt.printf_alloc(context.temp_allocator, "panelmenu%d", fmt.value(index)), lucide.ELLIPSIS, i18n.tr("The panel's menu"), em) {
+			if icon_action(app, fmt.temp("panelmenu{}", index), lucide.ELLIPSIS, i18n.tr("The panel's menu"), em) {
 				app.focus = index
 				panel_menu_open(app, ui.mouse_pos())
 			}
@@ -262,7 +262,7 @@ crumbs :: proc(app: ^App, t: ^Tab, em: f32) {
 		// (a long path shows its end: the first crumbs go when the room is short)
 		room := frame.size.x - em * 2
 		first := 0
-		widths := memory.allocator_make_slice(context.temp_allocator, f32, len(parts))
+		widths := (memory.make_slice(f32, len(parts), context.temp_allocator) or_else nil)
 		total: f32
 		for c, i in parts {
 			// (a crumb's button as the toolkit lays it out, and its chevron. Its text and 2 em ran short of the padding by
@@ -294,7 +294,7 @@ crumbs :: proc(app: ^App, t: ^Tab, em: f32) {
 			ui.next_merge(control_look(em))
 			sig: ui.Signal
 			if !last { ui.push_tags("weak") }
-			sig = ui.button(fmt.printf_alloc(context.temp_allocator, "crumb%d", fmt.value(at)), name, o = {face = .Ghost})
+			sig = ui.button(fmt.temp("crumb{}", at), name, o = {face = .Ghost})
 			if !last { ui.pop_tags() }
 			// (files dropped on a crumb go into its folder, as on a row)
 			drop_zone(app, sig.box.rect, c.path)
@@ -315,7 +315,7 @@ address_field :: proc(app: ^App, t: ^Tab, em: f32) {
 	// the path's suggestions, GoTo's (goto_rows): the entries of the folder typed so far, or the places and every entry
 	// below this folder that the letters find (read on workers); Up and Down choose one, Tab completes the path to it,
 	// Enter goes there, a click too. Until the text is changed, the path shown is the tab's: no suggestion.
-	text := strings.clone_or_empty(context.temp_allocator, ui.line_edit_string(&t.address))
+	text := (strings.clone(ui.line_edit_string(&t.address), context.temp_allocator) or_else "")
 	shown := tab_display_path(t)
 	found: Goto_Rows
 	if text != shown { found = goto_rows(app, t.path, text) }
@@ -323,7 +323,7 @@ address_field :: proc(app: ^App, t: ^Tab, em: f32) {
 	n := min(len(rows), ADDRESS_ROWS)
 	key: ui.Key
 	frame: ui.Rect
-	popover_id := fmt.printf_alloc(context.temp_allocator, "###addr_suggest%d", fmt.value(t.id))
+	popover_id := fmt.temp("###addr_suggest{}", t.id)
 	over_suggestions := false
 	if r, shown := ui.popover_rect(popover_id); shown {
 		m := ui.mouse_pos()
@@ -339,7 +339,7 @@ address_field :: proc(app: ^App, t: ^Tab, em: f32) {
 			if ui.key_press(.Down) { t.address_sel = t.address_moved ? (t.address_sel + 1) % n : 0; t.address_moved = true }
 			if ui.key_press(.Up) { t.address_sel = t.address_moved ? (t.address_sel + n - 1) % n : n - 1; t.address_moved = true }
 			if ui.key_press(.Tab) {
-				ui.line_edit_set(&t.address, fmt.printf_alloc(context.temp_allocator, "%s%s", fmt.value(home_path(app, rows[clamp(t.address_sel, 0, n - 1)].path)), fmt.value(fs.SEPARATOR_STRING)))
+				ui.line_edit_set(&t.address, fmt.temp("{}{}", home_path(app, rows[clamp(t.address_sel, 0, n - 1)].path), fs.SEPARATOR_STRING))
 				t.address_sel, t.address_moved = 0, false
 			}
 		}
@@ -382,7 +382,7 @@ address_field :: proc(app: ^App, t: ^Tab, em: f32) {
 		if n == 0 {
 			if ui.tags("weak") {
 				ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.2)), font_size = em * 0.9, text_align = .Center})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###sugg_none", fmt.value(goto_none_text(text, found))))
+				ui.label(fmt.temp("{}###sugg_none", goto_none_text(text, found)))
 			}
 		}
 		for r, i in rows[:n] {
@@ -392,7 +392,7 @@ address_field :: proc(app: ^App, t: ^Tab, em: f32) {
 			flags := ui.Box_Flags{.Clickable, .Draw_Hot_Effects}
 			if on { flags += {.Draw_Background} }
 			sig: ui.Signal
-			if ui.row(.Center, flags, fmt.printf_alloc(context.temp_allocator, "###sugg%d", fmt.value(i))) {
+			if ui.row(.Center, flags, fmt.temp("###sugg{}", i)) {
 				sig = ui.signal(ui.parent_box())
 				ui.space(ui.SPACE_2)
 				path_icon(app, r.path, r.folder, em * 1.6)
@@ -402,7 +402,7 @@ address_field :: proc(app: ^App, t: ^Tab, em: f32) {
 				ui.matched_label("###label", ui.text_shown(r.label), r.ranges)
 				if ui.tags("weak") {
 					ui.next({width = ui.text_size(em * 0.5), height = ui.pct(1), font_size = math.round(em * 0.85)})
-					ui.label(fmt.printf_alloc(context.temp_allocator, "%s###kind", fmt.value(r.kind)))
+					ui.label(fmt.temp("{}###kind", r.kind))
 				}
 				ui.space(ui.SPACE_2)
 			}
@@ -416,14 +416,14 @@ address_field :: proc(app: ^App, t: ^Tab, em: f32) {
 		if len(rows) > n {
 			if ui.tags("weak") {
 				ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 1.7)), font_size = em * 0.85})
-				more := fmt.printf_alloc(context.temp_allocator, i18n.tr(len(rows) - n, "   and %d more: type a few more letters", "   and %d more: type a few more letters"), fmt.value(len(rows) - n))
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###sugg_more", fmt.value(more)))
+				more := fmt.temp(i18n.tr(len(rows) - n, "   and {} more: type a few more letters", "   and {} more: type a few more letters"), len(rows) - n)
+				ui.label(fmt.temp("{}###sugg_more", more))
 			}
 		}
 		if found.reading {
 			if ui.tags("weak") {
 				ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 1.7)), font_size = em * 0.85})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "   %s###sugg_reading", fmt.value(goto_reading_text(found.read))))
+				ui.label(fmt.temp("   {}###sugg_reading", goto_reading_text(found.read)))
 			}
 		}
 	}
@@ -509,7 +509,7 @@ column_funnel :: proc(app: ^App, t: ^Tab, key: fs.Sort_Key, title: string, hot: 
 	active := column_filtered(&t.folder, key)
 	if active || hot {
 		if !active { ui.push_tags("weak") }
-		if icon_action(app, fmt.printf_alloc(context.temp_allocator, "filter_%s", fmt.value(title)), lucide.FILTER, fmt.printf_alloc(context.temp_allocator, i18n.tr("Filter by %s"), fmt.value(title)), em * 0.8, on = active) {
+		if icon_action(app, fmt.temp("filter_{}", title), lucide.FILTER, fmt.temp(i18n.tr("Filter by {}"), title), em * 0.8, on = active) {
 			column_filter_open(app, t, key)
 		}
 		if !active { ui.pop_tags() }
@@ -626,7 +626,7 @@ check_box :: proc(app: ^App, id: string, on, some: bool, width: f32) -> bool {
 	d := ui.frame_new(Check_Draw)
 	d^ = {on ? 1 : 0, some, ui.color("text"), ui.color("accent"), ui.ink_on(ui.color("accent")), corner_k(), false}
 	ui.next({width = ui.px(width), height = ui.pct(1)})
-	b := ui.custom(fmt.printf_alloc(context.temp_allocator, "###%s", fmt.value(id)), check_draw, d, {.Clickable})
+	b := ui.custom(fmt.temp("###{}", id), check_draw, d, {.Clickable})
 	return ui.signal(b).clicked
 }
 
@@ -637,7 +637,7 @@ check_box :: proc(app: ^App, id: string, on, some: bool, width: f32) -> bool {
 icon_check :: proc(app: ^App, t: ^Tab, e: fs.Entry, row: int, selected: bool, em: f32) -> (over: bool) {
 	width := em * ICON_CELL_EM
 	ui.next({width = ui.px(width), height = ui.pct(1)})
-	cell := ui.build_box({}, fmt.printf_alloc(context.temp_allocator, "###check%d", fmt.value(row)))
+	cell := ui.build_box({}, fmt.temp("###check{}", row))
 	over = ui.pointer_on(cell)   // (the last layout's)
 	// (its box shows checked while the row is selected among others; unchecked, the icon comes back at once)
 	checked := selected && t.folder.selected.count > 1
@@ -678,7 +678,7 @@ empty_state :: proc(app: ^App, t: ^Tab, em: f32) -> bool {
 	case .Reading:
 	case .Error:   e = {icon = lucide.ALERT_CIRCLE, title = i18n.tr(fs.ERROR_TEXT[f.listing.error]), actions = {{text = i18n.tr("Go up"), icon = lucide.ARROW_UP, intent = .Primary}, {text = i18n.tr("Try again"), icon = lucide.REFRESH_CW}}}
 	case .Empty:   e = {icon = lucide.FOLDER_OPEN, title = i18n.tr("This folder is empty"), actions = {{text = i18n.tr("New folder"), icon = lucide.FOLDER_PLUS, intent = .Primary}, {text = i18n.tr("Paste"), icon = lucide.CLIPBOARD_PASTE}}}
-	case .Filter:  e = {icon = lucide.FOLDER_SEARCH, title = i18n.tr("No name matches"), note = fmt.printf_alloc(context.temp_allocator, i18n.tr("Nothing here has the letters %q."), fmt.value(f.filter)), actions = {{text = i18n.tr("Clear the filter"), icon = lucide.X, intent = .Primary}}}
+	case .Filter:  e = {icon = lucide.FOLDER_SEARCH, title = i18n.tr("No name matches"), note = fmt.temp(i18n.tr("Nothing here has the letters {:q}."), f.filter), actions = {{text = i18n.tr("Clear the filter"), icon = lucide.X, intent = .Primary}}}
 	case .Funnels: e = {icon = lucide.FILTER, title = i18n.tr("No row fits the filters"), note = i18n.tr("The types or the columns' funnels leave every row out."), actions = {{text = i18n.tr("Show every row"), icon = lucide.FILTER, intent = .Primary}}}
 	case .Hidden:  e = {icon = lucide.EYE_OFF, title = i18n.tr("Only hidden files are here"), actions = {{text = i18n.tr("Show hidden files"), icon = lucide.EYE, intent = .Primary}}}
 	}
@@ -688,7 +688,7 @@ empty_state :: proc(app: ^App, t: ^Tab, em: f32) -> bool {
 		if c == .Reading {
 			if ui.tags("weak") {
 				ui.next({width = ui.fill(), height = ui.px(em * 5), text_align = .Center})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###msg", fmt.value(i18n.tr("Reading…"))))
+				ui.label(fmt.temp("{}###msg", i18n.tr("Reading…")))
 			}
 		} else {
 			a := ui.empty_state("folder_empty", e)
@@ -728,7 +728,7 @@ folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32
 	t.vl.end_space = ui.dense(em * ROW_EM) * 0.5   // (a full list keeps an empty part: the rectangle, the folder's menu)
 	// (no labels: no type-ahead to read them; the ids' version: a frame that changed nothing does no pass over the rows)
 	// (a folded group's title row is not selectable: the list's own keys skip it as the folder's rules do)
-	rows, ok := ui.vlist("###list", &t.vl, collections.array_alloc_slice(&f.ids), selectable = collections.array_alloc_slice(&f.selectable), ids_version = f.ids_version)
+	rows, ok := ui.vlist("###list", &t.vl, collections.to_slice(&f.ids), selectable = collections.to_slice(&f.selectable), ids_version = f.ids_version)
 	if !ok { return }
 	// (the layout is the panels' together; each tab keeps its own sideways scroll)
 	defer if !names_only {
@@ -746,7 +746,7 @@ folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32
 	look := row_look(app, focused, em)
 	for row in rows.first ..< rows.last {
 		e := &f.listing.entries.data[f.shown.data[row]]
-		selected := collections.map_alloc_has(&f.selected, f.ids.data[row])
+		selected := collections.has(&f.selected, f.ids.data[row])
 		// a group's first row: its title above it (File Pilot's Group By)
 		title := ""
 		if f.group != .None && f.filter == "" {
@@ -756,7 +756,7 @@ folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32
 			if row == 0 || key != prev { title = key }
 		}
 		head_h := title != "" ? ui.dense(em * GROUP_HEAD_EM) : 0
-		folded := title != "" && collections.map_alloc_has(&f.folded, title)
+		folded := title != "" && collections.has(&f.folded, title)
 		// (the list's own fill of the cursor's row is clear: the row draws its pill itself; a folded group: its title alone)
 		ui.next({width = least > 0 ? ui.fill_least(least) : ui.fill(), height = ui.px(folded ? head_h : ui.dense(em * ROW_EM) + head_h), radius = 0, bg = ui.Color{}})
 		if selected && focused { ui.push_tags("selected") }
@@ -766,8 +766,8 @@ folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32
 		if sig.box != nil && e.kind == .Directory { sig.box.flags += {.Middle_Click} }
 		if selected && focused { ui.pop_tags() }
 		// (its neighbours selected too: one pill over them)
-		sel_up := row > 0 && collections.map_alloc_has(&f.selected, f.ids.data[row - 1])
-		sel_down := row + 1 < f.shown.count && collections.map_alloc_has(&f.selected, f.ids.data[row + 1])
+		sel_up := row > 0 && collections.has(&f.selected, f.ids.data[row - 1])
+		sel_down := row + 1 < f.shown.count && collections.has(&f.selected, f.ids.data[row + 1])
 		if !folded { row_paint(sig.box, look, selected, row == f.sel && (!selected || f.selected.count > 1), row & 1 == 1, head_h, sel_up, sel_down) }
 		empty := ui.item_band_row_press(row, sig, selected, t.vl.pressed_empty)
 		check := false
@@ -785,10 +785,10 @@ folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32
 						ui.next({height = ui.px(head_h * 0.8)})
 						glyph(app, folded ? lucide.CHEVRON_RIGHT : lucide.CHEVRON_DOWN, em * 1.3)
 						ui.next({width = ui.fill(), height = ui.px(head_h * 0.8), font_size = em * 0.9})
-						ui.label(fmt.printf_alloc(context.temp_allocator, "%s###g", fmt.value(i18n.tr(title))))   // (the key stays English: the folded groups are kept by it)
+						ui.label(fmt.temp("{}###g", i18n.tr(title)))   // (the key stays English: the folded groups are kept by it)
 						ui.pop_tags()
 						if gsig.clicked {
-							fold = strings.clone_or_empty(context.temp_allocator, title)   // (after the rows: they are being built)
+							fold = (strings.clone(title, context.temp_allocator) or_else "")   // (after the rows: they are being built)
 							clicked = true
 						}
 						hover_tip(gsig, folded ? i18n.tr("Unfold the group") : i18n.tr("Fold the group"))
@@ -1077,14 +1077,14 @@ entry_name :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, selected: bool, em: f32) {
 	if t.folder.tree && needle == "" {
 		ui.next({width = ui.fill(), height = ui.pct(1)})
 		if hidden { ui.push_tags("weak") }
-		ui.label(fmt.printf_alloc(context.temp_allocator, "%s###n", fmt.value(ui.text_shown(fs.base(e.name)))))
+		ui.label(fmt.temp("{}###n", ui.text_shown(fs.base(e.name))))
 		if hidden { ui.pop_tags() }
 		return
 	}
 	if !t.folder.flat && needle == "" {
 		ui.next({width = ui.fill(), height = ui.pct(1)})
 		if hidden { ui.push_tags("weak") }
-		ui.label(fmt.printf_alloc(context.temp_allocator, "%s###n", fmt.value(ui.text_shown(shown_name(app, e^)))))
+		ui.label(fmt.temp("{}###n", ui.text_shown(shown_name(app, e^))))
 		if hidden { ui.pop_tags() }
 		return
 	}
@@ -1115,7 +1115,7 @@ match_text :: proc(text: string, ranges: []ui.Fuzzy_Range, offset: int, selected
 		flags := ui.Box_Flags{.Draw_Text, .No_Text_Trunc}
 		if lit && !selected { flags += {.Draw_Background} }
 		ui.next({width = ui.text_size(0), height = ui.pct(1), text_pad = 0, fg = lit && !selected ? ui.color("match") : nil, bg = ui.color("match_bg"), radius = 0})
-		ui.build_box(flags, fmt.printf_alloc(context.temp_allocator, "%s###p%d", fmt.value(ui.text_shown(s)), fmt.value(n)))
+		ui.build_box(flags, fmt.temp("{}###p{}", ui.text_shown(s), n))
 	}
 	n := 0
 	for r in ranges {
@@ -1148,20 +1148,20 @@ footer :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 		} else if ui.tags("weak") {
 			// (content: the cursor's name, type and size)
 			ui.next({width = ui.fill(), height = ui.pct(1), font_size = em * 0.92, text_pad = em * ui.SPACE_2, flags = {.Selectable}})
-			ui.label(fmt.printf_alloc(context.temp_allocator, "%s###item_info", fmt.value(footer_info(app, t))))
+			ui.label(fmt.temp("{}###item_info", footer_info(app, t)))
 		}
 		if focused {
 			job_status(app, em)
 			failed := 0
-			for job in collections.array_alloc_slice(&app.jobs.list) { if sync.atomic_load(&job.state) == .Failed { failed += 1 } }
+			for job in collections.to_slice(&app.jobs.list) { if intrinsics.atomic_load(&job.state) == .Failed { failed += 1 } }
 			if app.jobs.list.count > 0 {
 				// (while jobs run: their progress beside the button that shows them)
 				if progress_t, running := jobs_progress(app); running {
 					ui.next({width = ui.text_size(em * 0.3), height = ui.pct(1)})
-					ui.label(fmt.printf_alloc(context.temp_allocator, "%s###jobs_pct", fmt.value(i18n.percent(f64(int(progress_t * 100)) / 100))))
+					ui.label(fmt.temp("{}###jobs_pct", i18n.percent(f64(int(progress_t * 100)) / 100)))
 				}
 				if ui.tags("weak") {
-					jobs_tip := failed > 0 ? fmt.printf_alloc(context.temp_allocator, i18n.tr(failed, "The jobs: %d failed (%s)", "The jobs: %d failed (%s)"), fmt.value(failed), fmt.value(command_keys(app, command_find("jobs")))) : command_tip(app, "jobs")
+					jobs_tip := failed > 0 ? fmt.temp(i18n.tr(failed, "The jobs: {} failed ({})", "The jobs: {} failed ({})"), failed, command_keys(app, command_find("jobs"))) : command_tip(app, "jobs")
 					if icon_action(app, "jobs", lucide.LAYERS_2, jobs_tip, em, on = failed > 0, command = "jobs") { act_jobs(app) }
 				}
 				if b := ui.box_from_key(ui.key_from_string(ui.parent_box().key, "###jobs")); b != nil { app.jobs_view.anchor = b.rect }
@@ -1173,17 +1173,17 @@ footer :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 			if ui.style({font_size = em * 0.92}) {
 				// (counted when the rows change: folder_refilter)
 				folders, files, folders_shown, files_shown := f.folders, f.files, f.folders_shown, f.files_shown
-				if t.walk != nil { stat(app, "walk", lucide.LOADER, fmt.printf_alloc(context.temp_allocator, "%s…", fmt.value(count_text(i64(tab_walked(t))))), i18n.tr("Entries read so far"), em) }
+				if t.walk != nil { stat(app, "walk", lucide.LOADER, fmt.temp("{}…", count_text(i64(tab_walked(t)))), i18n.tr("Entries read so far"), em) }
 				if f.selected.count > 0 {
 					bytes, _ := folder_selection_size(f)
-					sel_text := bytes > 0 ? fmt.printf_alloc(context.temp_allocator, "%d · %s", fmt.value(f.selected.count), fmt.value(timefmt.size(bytes))) : fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(f.selected.count))
+					sel_text := bytes > 0 ? fmt.temp("{} · {}", f.selected.count, timefmt.size(bytes)) : fmt.temp("{}", f.selected.count)
 					stat(app, "sel", lucide.LAYERS_2, sel_text, i18n.tr("Selected, and the size of their files"), em)
 				}
 				stat(app, "fol", lucide.FOLDER, shown_count_text(folders_shown, folders), folders_shown < folders ? i18n.tr("Folders shown, of all: a filter leaves some out") : i18n.tr("Folders"), em, lit = folders_shown < folders)
 				stat(app, "fil", lucide.FILE, shown_count_text(files_shown, files), files_shown < files ? i18n.tr("Files shown, of all: a filter leaves some out") : i18n.tr("Files"), em, lit = files_shown < files)
 				if t.has_space && t.space.total > 0 {
 					used := 100 - int(100 * f64(t.space.free) / f64(t.space.total))
-					stat(app, "disk", lucide.HARD_DRIVE, i18n.percent(f64(used) / 100), fmt.printf_alloc(context.temp_allocator, i18n.tr("%s free of %s"), fmt.value(timefmt.size(t.space.free)), fmt.value(timefmt.size(t.space.total))), em)
+					stat(app, "disk", lucide.HARD_DRIVE, i18n.percent(f64(used) / 100), fmt.temp(i18n.tr("{} free of {}"), timefmt.size(t.space.free), timefmt.size(t.space.total)), em)
 				}
 				ui.space(ui.SPACE_2)
 				zoom_pill(app, t, em)
@@ -1196,7 +1196,7 @@ footer :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 // A line between two cells of a strip, as high as the strip.
 cell_rule :: proc() {
 	ui.next({width = ui.px(max(1, ui.scale())), height = ui.pct(1), bg = ui.color("border")})
-	ui.build_box({.Draw_Background}, fmt.printf_alloc(context.temp_allocator, "###cell_rule%d", fmt.value(ui.parent_box().child_count)))
+	ui.build_box({.Draw_Background}, fmt.temp("###cell_rule{}", ui.parent_box().child_count))
 }
 
 // The corners of the zoom's bar and its slider's parts, `thick` across: the settings' rounding (`round`: corner_k()),
@@ -1223,7 +1223,7 @@ zoom_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 zoom_pill :: proc(app: ^App, t: ^Tab, em: f32) {
 	z := ZOOMS[clamp(t.zoom, 0, len(ZOOMS) - 1)]
 	d := ui.frame_new(Zoom_Draw)
-	shown := ui.anim(ui.key_from_string(0, fmt.printf_alloc(context.temp_allocator, "classeur_zoom%d", fmt.value(t.id))), f32(z.percent) / 100, 22)
+	shown := ui.anim(ui.key_from_string(0, fmt.temp("classeur_zoom{}", t.id)), f32(z.percent) / 100, 22)
 	d^ = {shown, selection_color(app), ui.color("border"), corner_k()}
 	ui.next({width = ui.px(em * 4.6), height = ui.px(em * 1.5), axis = .X, cross = .Center})
 	b := ui.custom("###zoom", zoom_draw, d, {.Clickable})
@@ -1234,7 +1234,7 @@ zoom_pill :: proc(app: ^App, t: ^Tab, em: f32) {
 		ui.spacer(ui.fill())
 		glyph(app, ZOOM_ICONS[clamp(t.zoom, 0, len(ZOOMS) - 1)], em * 1.3, fg)
 		ui.next({width = ui.text_size(em * 0.15), height = ui.pct(1), fg = fg})
-		ui.label(fmt.printf_alloc(context.temp_allocator, "%s###pct", fmt.value(i18n.percent(f64(z.percent) / 100))))
+		ui.label(fmt.temp("{}###pct", i18n.percent(f64(z.percent) / 100)))
 		ui.spacer(ui.fill())
 	}
 	sig := ui.signal(b)
@@ -1314,17 +1314,17 @@ zoom_slider_build :: proc(app: ^App, em: f32) {
 					flags := ui.Box_Flags{.Clickable, .Draw_Hot_Effects}
 					if on { flags += {.Draw_Background} }
 					rsig: ui.Signal
-					if ui.row(.Center, flags, fmt.printf_alloc(context.temp_allocator, "###zstep%d", fmt.value(step))) {
+					if ui.row(.Center, flags, fmt.temp("###zstep{}", step)) {
 						rsig = ui.signal(ui.parent_box())
 						if !on { ui.push_tags("weak") }
 						glyph(app, ZOOM_ICONS[step], em * 1.7)
 						if !on { ui.pop_tags() }
 						ui.space(ui.ICON_GAP)
 						ui.next({width = ui.fill(), height = ui.pct(1)})
-						ui.label(fmt.printf_alloc(context.temp_allocator, "%s###zn", fmt.value(i18n.tr(ZOOM_NAMES[step]))))
+						ui.label(fmt.temp("{}###zn", i18n.tr(ZOOM_NAMES[step])))
 						ui.push_tags("weak")
 						ui.next({width = ui.text_size(em * 0.5), height = ui.pct(1), font_size = em * 0.85})
-						ui.label(fmt.printf_alloc(context.temp_allocator, "%s###zp", fmt.value(i18n.percent(f64(ZOOMS[step].percent) / 100))))
+						ui.label(fmt.temp("{}###zp", i18n.percent(f64(ZOOMS[step].percent) / 100)))
 						ui.pop_tags()
 					}
 					if on { ui.pop_tags() }
@@ -1340,7 +1340,7 @@ zoom_slider_build :: proc(app: ^App, em: f32) {
 // A count of the footer: its number alone ("7"), or "3/7" when a filter leaves rows out.
 shown_count_text :: proc(shown, all: int) -> string {
 	if shown >= all { return count_text(i64(all)) }
-	return fmt.printf_alloc(context.temp_allocator, "%d/%s", fmt.value(shown), fmt.value(count_text(i64(all))))
+	return fmt.temp("{}/{}", shown, count_text(i64(all)))
 }
 
 // What the footer says at its left: the cursor's item (its name, its type, its size). Nothing when several rows are
@@ -1351,8 +1351,8 @@ footer_info :: proc(app: ^App, t: ^Tab) -> string {
 	e := folder_cursor_entry(f)
 	if e == nil { return "" }
 	name := ui.text_shown(fs.base(shown_name(app, e^)))
-	if e.size < 0 { return fmt.printf_alloc(context.temp_allocator, "%s · %s", fmt.value(name), fmt.value(type_text(app, e^))) }   // (a folder not measured)
-	return fmt.printf_alloc(context.temp_allocator, "%s · %s · %s", fmt.value(name), fmt.value(type_text(app, e^)), fmt.value(timefmt.size(e.size)))
+	if e.size < 0 { return fmt.temp("{} · {}", name, type_text(app, e^)) }   // (a folder not measured)
+	return fmt.temp("{} · {} · {}", name, type_text(app, e^), timefmt.size(e.size))
 }
 
 // A count of the footer: its icon and its number, its meaning in its tooltip. `lit`: in the accent (a filter leaves
@@ -1361,17 +1361,17 @@ footer_info :: proc(app: ^App, t: ^Tab) -> string {
 stat :: proc(app: ^App, id, icon, text, tip: string, em: f32, lit: bool = false) {
 	ui.next({width = ui.children_sum(), height = ui.pct(1)})
 	sig: ui.Signal
-	if ui.row(.Center, {.Clickable}, fmt.printf_alloc(context.temp_allocator, "###stat_%s", fmt.value(id))) {
+	if ui.row(.Center, {.Clickable}, fmt.temp("###stat_{}", id)) {
 		sig = ui.signal(ui.parent_box())
 		ui.space(ui.SPACE_2)
 		if ui.tags("weak") { glyph(app, icon, em * 1.5) }
 		ui.next({width = ui.text_size(em * 0.2), height = ui.pct(1), fg = lit ? ui.color("accent") : nil})
-		ui.label(fmt.printf_alloc(context.temp_allocator, "%s###v", fmt.value(text)))
+		ui.label(fmt.temp("{}###v", text))
 	}
 	if ui.hovered_for(sig) {
 		if ui.tooltip() {
 			ui.next({width = ui.text_size(em * 0.6), height = ui.px(ui.dense(em * 1.8))})
-			ui.label(fmt.printf_alloc(context.temp_allocator, "%s###tip", fmt.value(tip)))
+			ui.label(fmt.temp("{}###tip", tip))
 		}
 	}
 }
@@ -1497,9 +1497,9 @@ entry_tip :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, sig: ui.Signal) {
 	if !ui.hovered_for(sig) { return }
 	name := fs.base(e.name)
 	where_ := ""
-	if t.folder.flat && fs.parent(e.name) != "" { where_ = fmt.printf_alloc(context.temp_allocator, i18n.tr("In %s"), fmt.value(home_path(app, fs.join(t.path, fs.parent(e.name), context.temp_allocator)))) }
-	if x, ok := fs.entry_trashed(&t.folder.listing, e); ok && x.from != "" { where_ = fmt.printf_alloc(context.temp_allocator, i18n.tr("Deleted from %s"), fmt.value(home_path(app, x.from))) }
-	facts := e.kind == .Directory ? fmt.printf_alloc(context.temp_allocator, "%s · %s", fmt.value(type_text(app, e^)), fmt.value(date_text(app, e.mtime))) : fmt.printf_alloc(context.temp_allocator, "%s · %s · %s", fmt.value(type_text(app, e^)), fmt.value(timefmt.size(e.size)), fmt.value(date_text(app, e.mtime)))
+	if t.folder.flat && fs.parent(e.name) != "" { where_ = fmt.temp(i18n.tr("In {}"), home_path(app, fs.join(t.path, fs.parent(e.name), context.temp_allocator))) }
+	if x, ok := fs.entry_trashed(&t.folder.listing, e); ok && x.from != "" { where_ = fmt.temp(i18n.tr("Deleted from {}"), home_path(app, x.from)) }
+	facts := e.kind == .Directory ? fmt.temp("{} · {}", type_text(app, e^), date_text(app, e.mtime)) : fmt.temp("{} · {} · {}", type_text(app, e^), timefmt.size(e.size), date_text(app, e.mtime))
 	hover_tip(sig, name, facts, where_)
 }
 
@@ -1511,8 +1511,8 @@ tree_lead :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, em: f32) {
 	if e.kind == .Directory {
 		open := tab_tree_is_open(t, e.name)
 		if ui.tags("weak") {
-			if icon_action(app, fmt.printf_alloc(context.temp_allocator, "tree_%s", fmt.value(e.name)), open ? lucide.CHEVRON_DOWN : lucide.CHEVRON_RIGHT, open ? i18n.tr("Collapse here (Left)") : i18n.tr("Expand here (Right)"), em * 0.8) {
-				tab_tree_toggle(app, t, strings.clone_or_empty(context.temp_allocator, e.name))
+			if icon_action(app, fmt.temp("tree_{}", e.name), open ? lucide.CHEVRON_DOWN : lucide.CHEVRON_RIGHT, open ? i18n.tr("Collapse here (Left)") : i18n.tr("Expand here (Right)"), em * 0.8) {
+				tab_tree_toggle(app, t, (strings.clone(e.name, context.temp_allocator) or_else ""))
 			}
 		}
 	} else {

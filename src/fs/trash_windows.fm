@@ -31,7 +31,7 @@ RECYCLE_BIN :: `\\?\Recycle Bin`
 trash_files_dir :: proc(allocator: Allocator = context.temp_allocator) -> string { return RECYCLE_BIN }
 
 // trash:///<rest>: the Recycle Bin itself (no folder of it is a path to go to).
-trash_path :: proc(rest: string, allocator: Allocator = context.allocator) -> string { return strings.clone_or_empty(allocator, RECYCLE_BIN) }
+trash_path :: proc(rest: string, allocator: Allocator = context.allocator) -> string { return strings.clone(RECYCLE_BIN, allocator) or_else "" }
 
 // The folders read in place of each drive's $Recycle.Bin\<SID>: a test's own, never the person's. nil: the drives'.
 recycle_bins_override: []string
@@ -50,21 +50,21 @@ trash_title :: proc(path: string) -> string { return path == RECYCLE_BIN ? i18n.
 // unique as a folder's are ("a 2.txt" for a second "a.txt"): the rows, the selection and the cursor go by names.
 @(private = "file")
 recycle_list :: proc(l: ^Listing) {
-	taken := collections.map_alloc_make(context.temp_allocator, string, bool, 32)
+	taken := collections.map_make(string, bool, 32, context.temp_allocator)
 	for bin in recycle_bins() {
 		items: Listing
 		defer listing_destroy(&items)
 		if list_native(&items, bin) != .None { continue }
 		// (each $R item by its id: the listing already holds its kind, size and flags, no call per item)
-		entries := collections.array_alloc_slice(&items.entries)
-		by_id := collections.map_alloc_make(context.temp_allocator, string, int, len(entries))
+		entries := collections.to_slice(&items.entries)
+		by_id := collections.map_make(string, int, len(entries), context.temp_allocator)
 		for it, i in entries {
-			if strings.has_prefix(it.name, "$R") { _ = collections.map_alloc_set(&by_id, name_key(it.name[2:], context.temp_allocator), i) }
+			if strings.has_prefix(it.name, "$R") { _ = collections.set(&by_id, name_key(it.name[2:], context.temp_allocator), i) }
 		}
 		for it in entries {
 			if !strings.has_prefix(it.name, "$I") { continue }
 			// (a record whose item is gone shows nothing: Explorer shows none either)
-			i, found := collections.map_alloc_get(&by_id, name_key(it.name[2:], context.temp_allocator))
+			i, found := collections.get(&by_id, name_key(it.name[2:], context.temp_allocator))
 			if !found { continue }
 			data, rok := fsx.read_all(join(bin, it.name, context.temp_allocator), context.temp_allocator)
 			if !rok { continue }
@@ -73,11 +73,11 @@ recycle_list :: proc(l: ^Listing) {
 			item := entries[i]
 			name := base(r.from)
 			for n := 2; ; n += 1 {
-				_, exists_taken := collections.map_alloc_get(&taken, name_key(name, context.temp_allocator))
+				_, exists_taken := collections.get(&taken, name_key(name, context.temp_allocator))
 				if !exists_taken { break }
 				name = numbered_name(base(r.from), n, context.temp_allocator)
 			}
-			_ = collections.map_alloc_set(&taken, name_key(name, context.temp_allocator), true)
+			_ = collections.set(&taken, name_key(name, context.temp_allocator), true)
 			e := item
 			e.name = keep_name(l, name)
 			e.mtime = r.at
@@ -91,18 +91,18 @@ recycle_list :: proc(l: ^Listing) {
 @(private = "file")
 recycle_bins :: proc() -> []string {
 	if recycle_bins_override != nil { return recycle_bins_override }
-	out := collections.array_alloc_make(context.temp_allocator, string, 8)
+	out := collections.array_make(string, 8, context.temp_allocator)
 	sid := user_sid()
-	if sid == "" { return collections.array_alloc_slice(&out) }
+	if sid == "" { return collections.to_slice(&out) }
 	mask := GetLogicalDrives()
 	for i in 0 ..< 26 {
 		if mask & (1 << uint(i)) == 0 { continue }
-		root := fmt.printf_alloc(context.temp_allocator, "%c:\\", fmt.value(rune('A' + i)))
+		root := fmt.temp("{:c}:\\", rune('A' + i))
 		kind := GetDriveTypeW(win.utf8_to_wstring(root, context.temp_allocator))
 		if kind != DRIVE_FIXED && kind != DRIVE_REMOVABLE { continue }
-		collections.array_alloc_append(&out, strings.concatenate(context.temp_allocator, []string{root, "$Recycle.Bin\\", sid}) or_else "")
+		collections.append(&out, strings.concatenate([]string{root, "$Recycle.Bin\\", sid}, context.temp_allocator) or_else "")
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }
 
 // The person's SID as text ("S-1-5-21-..."): the name of their folder in each Recycle Bin. "": not known.

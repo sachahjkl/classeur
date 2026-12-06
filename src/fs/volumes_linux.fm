@@ -10,12 +10,12 @@ fsx :: #import "trame:fsx"
 i18n :: #import "trame:i18n"
 
 volumes :: proc(allocator: Allocator = context.allocator) -> []Volume {
-	out := collections.array_alloc_make(allocator, Volume, 4)
-	collections.array_alloc_append(&out, Volume{path = strings.clone_or_empty(allocator, "/"), label = strings.clone_or_empty(allocator, i18n.tr("File system"))})
+	out := collections.array_make(Volume, 4, allocator)
+	collections.append(&out, Volume{path = strings.clone("/", allocator) or_else "", label = strings.clone(i18n.tr("File system"), allocator) or_else ""})
 	data, ok := fsx.read_all("/proc/self/mountinfo", context.temp_allocator)
-	if !ok { return collections.array_alloc_slice(&out) }
+	if !ok { return collections.to_slice(&out) }
 	text := string(data)
-	for line in strings.split_lines_iterator(&text) {
+	for line in strings.lines_iterator(&text) {
 		// id parent major:minor root mount-point options ... - type source super-options
 		rest := line
 		field_idx := 0
@@ -27,9 +27,9 @@ volumes :: proc(allocator: Allocator = context.allocator) -> []Volume {
 		if mount_point == "" { continue }
 		at := unescape_octal(mount_point, context.temp_allocator)
 		if !is_person_mount(at) { continue }
-		collections.array_alloc_append(&out, Volume{path = strings.clone_or_empty(allocator, at), label = strings.clone_or_empty(allocator, base(at)), removable = true})
+		collections.append(&out, Volume{path = strings.clone(at, allocator) or_else "", label = strings.clone(base(at), allocator) or_else "", removable = true})
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }
 
 @(private = "file")
@@ -48,16 +48,16 @@ is_person_mount :: proc(at: string) -> bool {
 // (locations_linux.fm reads mountinfo too)
 unescape_octal :: proc(s: string, allocator: Allocator = context.allocator) -> string {
 	if strings.index_byte(s, '\\') < 0 { return s }
-	b := strings.allocator_builder_make(allocator)
+	b := strings.builder_make(0, allocator)
 	for i := 0; i < len(s); i += 1 {
 		if s[i] == '\\' && i + 3 < len(s) && is_octal(s[i + 1]) && is_octal(s[i + 2]) && is_octal(s[i + 3]) {
-			strings.allocator_builder_append_byte(&b, (s[i + 1] - '0') << 6 | (s[i + 2] - '0') << 3 | (s[i + 3] - '0'))
+			_ = strings.builder_write_byte(&b, (s[i + 1] - '0') << 6 | (s[i + 2] - '0') << 3 | (s[i + 3] - '0'))
 			i += 3
 			continue
 		}
-		strings.allocator_builder_append_byte(&b, s[i])
+		_ = strings.builder_write_byte(&b, s[i])
 	}
-	return strings.allocator_builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 is_octal :: proc(c: u8) -> bool { return c >= '0' && c <= '7' }

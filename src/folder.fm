@@ -55,7 +55,7 @@ Folder :: struct {
 	// allocation and no time zone per entry
 	entry_ids:    collections.Array(u64),         // the hash of its name
 	lowered:      collections.Array(string),      // its name in lower case, in `lower_arena` (its type: entry_type)
-	lower_arena:  os.Growing_Arena,
+	lower_arena:  memory.Growing_Arena,
 	days:         collections.Array(i32),         // its local day (day_number in `days_tz`): the date groups and filter
 	days_tz:      int,
 	// counted when the rows change, read by the footer (a frame does no pass over the entries)
@@ -77,28 +77,28 @@ Folder :: struct {
 
 folder_destroy :: proc(f: ^Folder) {
 	fs.listing_destroy(&f.listing)
-	memory.allocator_free_string(context.allocator, f.filter)
-	collections.map_alloc_destroy(&f.name_index)
+	memory.free(f.filter, context.allocator)
+	collections.destroy(&f.name_index)
 	for entry in f.types_off.entries {
-		if entry.state == .Occupied { memory.allocator_free_string(context.allocator, entry.key) }
+		if entry.state == .Occupied { memory.free(entry.key, context.allocator) }
 	}
-	collections.map_alloc_destroy(&f.types_off)
+	collections.destroy(&f.types_off)
 	for entry in f.folded.entries {
-		if entry.state == .Occupied { memory.allocator_free_string(context.allocator, entry.key) }
+		if entry.state == .Occupied { memory.free(entry.key, context.allocator) }
 	}
-	collections.map_alloc_destroy(&f.folded)
-	collections.array_alloc_destroy(&f.order)
-	collections.array_alloc_destroy(&f.shown)
-	collections.array_alloc_destroy(&f.ids)
-	collections.array_alloc_destroy(&f.selectable)
-	collections.array_alloc_destroy(&f.row_of)
-	collections.array_alloc_destroy(&f.entry_ids)
-	collections.array_alloc_destroy(&f.lowered)
-	os.growing_arena_destroy(&f.lower_arena)
-	collections.array_alloc_destroy(&f.days)
+	collections.destroy(&f.folded)
+	collections.destroy(&f.order)
+	collections.destroy(&f.shown)
+	collections.destroy(&f.ids)
+	collections.destroy(&f.selectable)
+	collections.destroy(&f.row_of)
+	collections.destroy(&f.entry_ids)
+	collections.destroy(&f.lowered)
+	memory.destroy(&f.lower_arena)
+	collections.destroy(&f.days)
 	ui.item_selection_destroy(&f.selection)
-	for x in collections.array_alloc_slice(&f.types) { memory.allocator_free_string(context.allocator, x.ext) }
-	collections.array_alloc_destroy(&f.types)
+	for x in collections.to_slice(&f.types) { memory.free(x.ext, context.allocator) }
+	collections.destroy(&f.types)
 	f^ = {}
 }
 
@@ -118,13 +118,13 @@ folder_view_copy :: proc(to, f: ^Folder) {
 	to.flat, to.tree = f.flat, f.tree
 	to.group, to.group_now, to.group_tz = f.group, f.group_now, f.group_tz
 	for entry in f.folded.entries {
-		if entry.state == .Occupied { collections.map_alloc_set(&to.folded, strings.clone_or_empty(context.allocator, entry.key), true) }
+		if entry.state == .Occupied { collections.set(&to.folded, (strings.clone(entry.key, context.allocator) or_else ""), true) }
 	}
 	to.sort, to.show_hidden = f.sort, f.show_hidden
-	to.filter = strings.clone_or_empty(context.allocator, f.filter)
+	to.filter = (strings.clone(f.filter, context.allocator) or_else "")
 	to.kinds = f.kinds
 	for entry in f.types_off.entries {
-		if entry.state == .Occupied { collections.map_alloc_set(&to.types_off, strings.clone_or_empty(context.allocator, entry.key), true) }
+		if entry.state == .Occupied { collections.set(&to.types_off, (strings.clone(entry.key, context.allocator) or_else ""), true) }
 	}
 	to.dates_off, to.sizes_off, to.filter_now = f.dates_off, f.sizes_off, f.filter_now
 }
@@ -137,10 +137,10 @@ folder_view_same :: proc(a, b: ^Folder) -> bool {
 	if a.dates_off != b.dates_off || a.sizes_off != b.sizes_off || a.filter_now != b.filter_now { return false }
 	if a.folded.count != b.folded.count || a.types_off.count != b.types_off.count { return false }
 	for entry in a.folded.entries {
-		if entry.state == .Occupied && !collections.map_alloc_has(&b.folded, entry.key) { return false }
+		if entry.state == .Occupied && !collections.has(&b.folded, entry.key) { return false }
 	}
 	for entry in a.types_off.entries {
-		if entry.state == .Occupied && !collections.map_alloc_has(&b.types_off, entry.key) { return false }
+		if entry.state == .Occupied && !collections.has(&b.types_off, entry.key) { return false }
 	}
 	return true
 }
@@ -154,13 +154,13 @@ folder_prepare :: proc(p: ^Folder, l: ^fs.Listing) {
 	p.days_tz = p.group_tz
 	folder_derive(p)
 	n := p.listing.entries.count
-	collections.map_alloc_clear(&p.name_index)
-	collections.map_alloc_reserve(&p.name_index, n)
-	for e, i in fs.entries_slice(&p.listing) { collections.map_alloc_set(&p.name_index, e.name, i) }
+	collections.clear(&p.name_index)
+	collections.reserve(&p.name_index, n)
+	for e, i in fs.entries_slice(&p.listing) { collections.set(&p.name_index, e.name, i) }
 	p.name_index_n = n
-	collections.array_alloc_resize(&p.order, n)
+	collections.resize(&p.order, n)
 	for i in 0 ..< n { p.order.data[i] = u32(i) }
-	fs.sort_order(fs.entries_slice(&p.listing), collections.array_alloc_slice(&p.order), p.sort)
+	fs.sort_order(fs.entries_slice(&p.listing), collections.to_slice(&p.order), p.sort)
 	if p.tree { tree_order(p) }
 	p.sel = -1
 	folder_refilter(p)
@@ -172,7 +172,7 @@ folder_prepare :: proc(p: ^Folder, l: ^fs.Listing) {
 // its name, by the names' index.
 folder_take :: proc(f, p: ^Folder) {
 	cursor_name := ""
-	if e := folder_cursor_entry(f); e != nil { cursor_name = strings.clone_or_empty(context.temp_allocator, e.name) }
+	if e := folder_cursor_entry(f); e != nil { cursor_name = (strings.clone(e.name, context.temp_allocator) or_else "") }
 	same := folder_view_same(f, p)
 
 	// (swapped: `p` takes the old ones, and frees them with its settings' copies)
@@ -199,8 +199,8 @@ folder_take :: proc(f, p: ^Folder) {
 
 	f.sel = -1
 	if !same {
-		for &o, i in collections.array_alloc_slice(&f.order) { o = u32(i) }
-		fs.sort_order(fs.entries_slice(&f.listing), collections.array_alloc_slice(&f.order), f.sort)
+		for &o, i in collections.to_slice(&f.order) { o = u32(i) }
+		fs.sort_order(fs.entries_slice(&f.listing), collections.to_slice(&f.order), f.sort)
 		if f.tree { tree_order(f) }
 		folder_refilter(f)
 	} else {
@@ -223,20 +223,21 @@ folder_derive :: proc(f: ^Folder) {
 	if from == len(entries) { return }
 	if from > len(entries) || f.lowered.count != from || f.days.count != from {
 		// (another listing under them: all made again)
-		collections.array_alloc_clear(&f.entry_ids)
-		collections.array_alloc_clear(&f.lowered)
-		collections.array_alloc_clear(&f.days)
-		os.growing_arena_free_all(&f.lower_arena)
+		collections.clear(&f.entry_ids)
+		collections.clear(&f.lowered)
+		collections.clear(&f.days)
+		memory.clear(&f.lower_arena)
 		from = 0
 	}
-	collections.array_alloc_reserve(&f.entry_ids, len(entries))
-	collections.array_alloc_reserve(&f.lowered, len(entries))
-	collections.array_alloc_reserve(&f.days, len(entries))
-	lower := os.growing_arena_allocator(&f.lower_arena)
+	collections.reserve(&f.entry_ids, len(entries))
+	collections.reserve(&f.lowered, len(entries))
+	collections.reserve(&f.days, len(entries))
+	if f.lower_arena.backing.procedure == nil { f.lower_arena = memory.growing_arena_make(os.page_allocator()) }
+	lower := memory.allocator(&f.lower_arena)
 	for e in entries[from:] {
-		collections.array_alloc_append(&f.entry_ids, hash.fnv64a(transmute([]u8)e.name))
-		collections.array_alloc_append(&f.lowered, strings.to_lower_alloc(lower, e.name))
-		collections.array_alloc_append(&f.days, i32(day_number(e.mtime, f.days_tz)))
+		collections.append(&f.entry_ids, hash.fnv64a(transmute([]u8)e.name))
+		collections.append(&f.lowered, (strings.to_lower(e.name, lower) or_else ""))
+		collections.append(&f.days, i32(day_number(e.mtime, f.days_tz)))
 	}
 }
 
@@ -249,7 +250,7 @@ folder_set_sort :: proc(f: ^Folder, s: fs.Sort) {
 	name := ""
 	if e := folder_cursor_entry(f); e != nil { name = e.name }
 	f.sort = s
-	fs.sort_order(fs.entries_slice(&f.listing), collections.array_alloc_slice(&f.order), f.sort)
+	fs.sort_order(fs.entries_slice(&f.listing), collections.to_slice(&f.order), f.sort)
 	if f.tree { tree_order(f) }
 	folder_refilter(f)
 	if name != "" { folder_cursor_to_name(f, name) }
@@ -263,28 +264,28 @@ folder_add_entries :: proc(f: ^Folder, batch: ^fs.Listing) {
 	for e in fs.entries_slice(batch) {
 		x := e
 		x.name = fs.keep_name(&f.listing, e.name)
-		collections.array_alloc_append(&f.listing.entries, x)
+		collections.append(&f.listing.entries, x)
 	}
 	if f.listing.entries.count == n { return }
 	f.name_index_n = -1   // (the names' index is made again when asked)
 	// the new ones sorted alone
-	added := memory.allocator_make_slice(context.temp_allocator, u32, f.listing.entries.count - n)
+	added := (memory.make_slice(u32, f.listing.entries.count - n, context.temp_allocator) or_else nil)
 	for &a, k in added { a = u32(n + k) }
 	fs.sort_order(fs.entries_slice(&f.listing), added, f.sort)
 	if f.tree {
-		for i in n ..< f.listing.entries.count { collections.array_alloc_append(&f.order, u32(i)) }
-		fs.sort_order(fs.entries_slice(&f.listing), collections.array_alloc_slice(&f.order), f.sort)
+		for i in n ..< f.listing.entries.count { collections.append(&f.order, u32(i)) }
+		fs.sort_order(fs.entries_slice(&f.listing), collections.to_slice(&f.order), f.sort)
 		tree_order(f)
 	} else {
 		// then merged with the order (the order of all is not sorted again); equal: the old one first
-		old := slice.clone_or_nil(context.temp_allocator, collections.array_alloc_slice(&f.order))
-		collections.array_alloc_clear(&f.order)
+		old := (slice.clone(collections.to_slice(&f.order), context.temp_allocator) or_else nil)
+		collections.clear(&f.order)
 		i, j := 0, 0
 		for i < len(old) || j < len(added) {
 			if j >= len(added) || i < len(old) && !fs.entry_less(f.listing.entries.data[added[j]], f.listing.entries.data[old[i]], f.sort) {
-				collections.array_alloc_append(&f.order, old[i]); i += 1
+				collections.append(&f.order, old[i]); i += 1
 			} else {
-				collections.array_alloc_append(&f.order, added[j]); j += 1
+				collections.append(&f.order, added[j]); j += 1
 			}
 		}
 	}
@@ -293,7 +294,7 @@ folder_add_entries :: proc(f: ^Folder, batch: ^fs.Listing) {
 	// (the tree's order, a folded group's title row: the rows made again)
 	if f.tree || f.folded.count > 0 {
 		name := ""
-		if e := folder_cursor_entry(f); e != nil { name = strings.clone_or_empty(context.temp_allocator, e.name) }
+		if e := folder_cursor_entry(f); e != nil { name = (strings.clone(e.name, context.temp_allocator) or_else "") }
 		folder_refilter(f)
 		if name != "" { folder_cursor_to_name(f, name) }
 		return
@@ -337,10 +338,10 @@ shown_before :: proc(f: ^Folder, a, b: Shown_Key) -> bool {
 @(private = "file")
 folder_merge_shown :: proc(f: ^Folder, added: []u32) {
 	entries := fs.entries_slice(&f.listing)
-	kept := collections.array_alloc_make(context.temp_allocator, Shown_Key, len(added))
-	for i in added { if folder_keeps(f, i) { collections.array_alloc_append(&kept, shown_key(f, i)) } }
+	kept := collections.array_make(Shown_Key, len(added), context.temp_allocator)
+	for i in added { if folder_keeps(f, i) { collections.append(&kept, shown_key(f, i)) } }
 	if kept.count == 0 { return }
-	kept_s := collections.array_alloc_slice(&kept)
+	kept_s := collections.to_slice(&kept)
 	// (stable: equal keys keep the sort's order)
 	slice.stable_sort_by(kept_s, proc(a, b: Shown_Key) -> bool {
 		if a.score != b.score { return a.score > b.score }
@@ -349,7 +350,7 @@ folder_merge_shown :: proc(f: ^Folder, added: []u32) {
 	})
 	// where each goes: before the first row shown it comes before (sorted, each search starts at the last one's place)
 	old_n := f.shown.count
-	at := memory.allocator_make_slice(context.temp_allocator, int, kept.count)
+	at := (memory.make_slice(int, kept.count, context.temp_allocator) or_else nil)
 	lo := 0
 	for k, j in kept_s {
 		hi := old_n
@@ -360,8 +361,8 @@ folder_merge_shown :: proc(f: ^Folder, added: []u32) {
 		at[j] = lo
 	}
 	// from the end: each old row moved once, by the number of new rows before it
-	collections.array_alloc_resize(&f.shown, old_n + kept.count)
-	collections.array_alloc_resize(&f.ids, old_n + kept.count)
+	collections.resize(&f.shown, old_n + kept.count)
+	collections.resize(&f.ids, old_n + kept.count)
 	src, dst := old_n - 1, f.shown.count - 1
 	for j := kept.count - 1; j >= 0; j -= 1 {
 		for src >= at[j] {
@@ -389,19 +390,19 @@ folder_merge_shown :: proc(f: ^Folder, added: []u32) {
 // The entry of a name in the listing (-1: none), by an index of the names made at the first ask after the listing changed.
 folder_find_name :: proc(f: ^Folder, name: string) -> int {
 	if f.name_index_n != f.listing.entries.count {
-		collections.map_alloc_clear(&f.name_index)
-		for e, i in fs.entries_slice(&f.listing) { collections.map_alloc_set(&f.name_index, e.name, i) }
+		collections.clear(&f.name_index)
+		for e, i in fs.entries_slice(&f.listing) { collections.set(&f.name_index, e.name, i) }
 		f.name_index_n = f.listing.entries.count
 	}
-	if idx, ok := collections.map_alloc_get(&f.name_index, name); ok { return idx }
+	if idx, ok := collections.get(&f.name_index, name); ok { return idx }
 	return -1
 }
 
 // The order again, the same sort (folders' sizes measured since): the cursor stays on its entry.
 folder_resort :: proc(f: ^Folder) {
 	name := ""
-	if e := folder_cursor_entry(f); e != nil { name = strings.clone_or_empty(context.temp_allocator, e.name) }
-	fs.sort_order(fs.entries_slice(&f.listing), collections.array_alloc_slice(&f.order), f.sort)
+	if e := folder_cursor_entry(f); e != nil { name = (strings.clone(e.name, context.temp_allocator) or_else "") }
+	fs.sort_order(fs.entries_slice(&f.listing), collections.to_slice(&f.order), f.sort)
 	if f.tree { tree_order(f) }
 	folder_refilter(f)
 	if name != "" { folder_cursor_to_name(f, name) }
@@ -428,12 +429,12 @@ folder_sort_by :: proc(f: ^Folder, key: fs.Sort_Key) {
 sort_first_down :: proc(key: fs.Sort_Key) -> bool { return key == .Modified || key == .Size }
 
 folder_set_filter :: proc(f: ^Folder, text: string) {
-	lower := strings.to_lower_alloc(context.temp_allocator, text)
+	lower := (strings.to_lower(text, context.temp_allocator) or_else "")
 	if lower == f.filter { return }
 	name := ""
-	if e := folder_cursor_entry(f); e != nil { name = strings.clone_or_empty(context.temp_allocator, e.name) }
-	memory.allocator_free_string(context.allocator, f.filter)
-	f.filter = strings.clone_or_empty(context.allocator, lower)
+	if e := folder_cursor_entry(f); e != nil { name = (strings.clone(e.name, context.temp_allocator) or_else "") }
+	memory.free(f.filter, context.allocator)
+	f.filter = (strings.clone(lower, context.allocator) or_else "")
 	folder_refilter(f)
 	// typing: the best match has the cursor (Enter opens it); the filter cleared: the cursor goes back to its row
 	if f.filter != "" {
@@ -449,7 +450,7 @@ Kind_Filter :: enum u8 { All, Files, Folders }
 
 // The type of a file as the popup counts it: its extension in lower case ("" none).
 type_key :: proc(e: fs.Entry) -> string {
-	return strings.to_lower_alloc(context.temp_allocator, fs.extension(fs.base(e.name)))
+	return (strings.to_lower(fs.extension(fs.base(e.name)), context.temp_allocator) or_else "")
 }
 
 // type_key of entry `i`, a slice of its lower-case name (no allocation).
@@ -467,11 +468,11 @@ folder_set_kinds :: proc(f: ^Folder, k: Kind_Filter) {
 
 // A type in or out of the rows.
 folder_toggle_type :: proc(f: ^Folder, ext: string) {
-	if collections.map_alloc_has(&f.types_off, ext) {
-		key, _ := collections.map_alloc_delete_key_kv(&f.types_off, ext)
-		memory.allocator_free_string(context.allocator, key)
+	if collections.has(&f.types_off, ext) {
+		key, _, _ := collections.remove_kv(&f.types_off, ext)
+		memory.free(key, context.allocator)
 	} else {
-		collections.map_alloc_set(&f.types_off, strings.clone_or_empty(context.allocator, ext), true)
+		collections.set(&f.types_off, (strings.clone(ext, context.allocator) or_else ""), true)
 	}
 	folder_refilter(f)
 	if f.sel < 0 && f.shown.count > 0 { f.sel = 0 }
@@ -480,14 +481,14 @@ folder_toggle_type :: proc(f: ^Folder, ext: string) {
 // Every type in or out at once (out: each type of the listing).
 folder_all_types :: proc(f: ^Folder, on: bool) {
 	for entry in f.types_off.entries {
-		if entry.state == .Occupied { memory.allocator_free_string(context.allocator, entry.key) }
+		if entry.state == .Occupied { memory.free(entry.key, context.allocator) }
 	}
-	collections.map_alloc_clear(&f.types_off)
+	collections.clear(&f.types_off)
 	if !on {
 		for e, i in fs.entries_slice(&f.listing) {
 			if e.kind == .Directory { continue }
 			k := entry_type(f, i)
-			if !collections.map_alloc_has(&f.types_off, k) { collections.map_alloc_set(&f.types_off, strings.clone_or_empty(context.allocator, k), true) }
+			if !collections.has(&f.types_off, k) { collections.set(&f.types_off, (strings.clone(k, context.allocator) or_else ""), true) }
 		}
 	}
 	folder_refilter(f)
@@ -497,22 +498,22 @@ Type_Count :: struct { ext: string, count: int }
 
 // The types of the files of the listing (the hidden ones as shown), the most common first.
 folder_types :: proc(f: ^Folder, allocator: Allocator = context.temp_allocator) -> []Type_Count {
-	counts := collections.map_alloc_make(context.temp_allocator, string, int, 0)
+	counts := collections.map_make(string, int, 0, context.temp_allocator)
 	for e, i in fs.entries_slice(&f.listing) {
 		if e.kind == .Directory { continue }
 		if !f.show_hidden && (.Hidden in e.flags || .System in e.flags) { continue }
 		k := entry_type(f, i)
-		if ptr, ok := collections.map_alloc_get_ptr(&counts, k); ok {
+		if ptr := collections.get_ptr(&counts, k); ptr != nil {
 			ptr^ += 1
 		} else {
-			collections.map_alloc_set(&counts, k, 1)
+			collections.set(&counts, k, 1)
 		}
 	}
-	out := collections.array_alloc_make(allocator, Type_Count, counts.count)
+	out := collections.array_make(Type_Count, counts.count, allocator)
 	for entry in counts.entries {
-		if entry.state == .Occupied { collections.array_alloc_append(&out, Type_Count{entry.key, entry.value}) }
+		if entry.state == .Occupied { collections.append(&out, Type_Count{entry.key, entry.value}) }
 	}
-	res := collections.array_alloc_slice(&out)
+	res := collections.to_slice(&out)
 	slice.sort_by(res, proc(a, b: Type_Count) -> bool { return a.count != b.count ? a.count > b.count : a.ext < b.ext })
 	return res
 }
@@ -520,13 +521,13 @@ folder_types :: proc(f: ^Folder, allocator: Allocator = context.temp_allocator) 
 // folder_types, kept: counted again only when the listing or its rows changed (or `types_due`), not at each frame the
 // popup is open.
 folder_types_kept :: proc(f: ^Folder) -> []Type_Count {
-	if f.types_made > 0 && !f.types_due && f.types_of == f.ids_version && f.types_n == f.listing.entries.count { return collections.array_alloc_slice(&f.types) }
-	for x in collections.array_alloc_slice(&f.types) { memory.allocator_free_string(context.allocator, x.ext) }
-	collections.array_alloc_clear(&f.types)
-	for x in folder_types(f) { collections.array_alloc_append(&f.types, Type_Count{strings.clone_or_empty(context.allocator, x.ext), x.count}) }
+	if f.types_made > 0 && !f.types_due && f.types_of == f.ids_version && f.types_n == f.listing.entries.count { return collections.to_slice(&f.types) }
+	for x in collections.to_slice(&f.types) { memory.free(x.ext, context.allocator) }
+	collections.clear(&f.types)
+	for x in folder_types(f) { collections.append(&f.types, Type_Count{(strings.clone(x.ext, context.allocator) or_else ""), x.count}) }
 	f.types_of, f.types_n, f.types_due = f.ids_version, f.listing.entries.count, false
 	f.types_made += 1
-	return collections.array_alloc_slice(&f.types)
+	return collections.to_slice(&f.types)
 }
 
 // Whether the types' popup leaves anything out.
@@ -558,7 +559,7 @@ folder_all_ranks :: proc(f: ^Folder, by: Group_By) {
 folder_set_show_hidden :: proc(f: ^Folder, show: bool) {
 	if f.show_hidden == show { return }
 	name := ""
-	if e := folder_cursor_entry(f); e != nil { name = strings.clone_or_empty(context.temp_allocator, e.name) }
+	if e := folder_cursor_entry(f); e != nil { name = (strings.clone(e.name, context.temp_allocator) or_else "") }
 	f.show_hidden = show
 	folder_refilter(f)
 	if name != "" { folder_cursor_to_name(f, name) }
@@ -572,49 +573,49 @@ folder_set_show_hidden :: proc(f: ^Folder, show: bool) {
 folder_refilter :: proc(f: ^Folder) {
 	folder_derive(f)
 	entries := fs.entries_slice(&f.listing)
-	collections.array_alloc_clear(&f.shown)
-	collections.array_alloc_clear(&f.selectable)
+	collections.clear(&f.shown)
+	collections.clear(&f.selectable)
 	f.size_max = 0
 	// with a filter, the rows best matched first (letters side by side, at the start of a word: ui.fuzzy_score); the
 	// order of the sort between equals
-	scores := collections.array_alloc_make(context.temp_allocator, int, 0)
-	for i in collections.array_alloc_slice(&f.order) {
+	scores := collections.array_make(int, 0, context.temp_allocator)
+	for i in collections.to_slice(&f.order) {
 		if !folder_keeps(f, i) { continue }
 		e := entries[i]
 		if f.filter != "" {
 			score, _, _ := ui.fuzzy_score(f.filter, fs.base(e.name))
-			collections.array_alloc_append(&scores, score)
+			collections.append(&scores, score)
 		}
-		collections.array_alloc_append(&f.shown, i)
+		collections.append(&f.shown, i)
 		f.size_max = max(f.size_max, e.size)
 	}
 	if f.group != .None && f.filter == "" {
 		// (grouped: by the group's rank, stable: the sort's order in each group)
 		Grouped :: struct { i: u32, rank: int, key: string }
-		g := memory.allocator_make_slice(context.temp_allocator, Grouped, f.shown.count)
-		for i, k in collections.array_alloc_slice(&f.shown) { rank, key := entry_rank(f, i, f.group, f.group_now); g[k] = {i, rank, key} }
+		g := (memory.make_slice(Grouped, f.shown.count, context.temp_allocator) or_else nil)
+		for i, k in collections.to_slice(&f.shown) { rank, key := entry_rank(f, i, f.group, f.group_now); g[k] = {i, rank, key} }
 		slice.stable_sort_by(g, proc(a, b: Grouped) -> bool { return a.rank != b.rank ? a.rank < b.rank : a.key < b.key })
 		// (a folded group keeps its first row: its title is drawn on it)
-		collections.array_alloc_clear(&f.shown)
+		collections.clear(&f.shown)
 		for x, k in g {
-			if k > 0 && g[k - 1].key == x.key && collections.map_alloc_has(&f.folded, x.key) { continue }
-			collections.array_alloc_append(&f.shown, x.i)
+			if k > 0 && g[k - 1].key == x.key && collections.has(&f.folded, x.key) { continue }
+			collections.append(&f.shown, x.i)
 			// (the one row of a folded group is its title)
-			if f.folded.count > 0 { collections.array_alloc_append(&f.selectable, !collections.map_alloc_has(&f.folded, x.key)) }
+			if f.folded.count > 0 { collections.append(&f.selectable, !collections.has(&f.folded, x.key)) }
 		}
 	}
 	if f.filter != "" {
 		Ranked :: struct { i: u32, score: int }
-		ranked := memory.allocator_make_slice(context.temp_allocator, Ranked, f.shown.count)
-		for i, k in collections.array_alloc_slice(&f.shown) { ranked[k] = {i, scores.data[k]} }
+		ranked := (memory.make_slice(Ranked, f.shown.count, context.temp_allocator) or_else nil)
+		for i, k in collections.to_slice(&f.shown) { ranked[k] = {i, scores.data[k]} }
 		slice.stable_sort_by(ranked, proc(a, b: Ranked) -> bool { return a.score > b.score })
 		for r, k in ranked { f.shown.data[k] = r.i }
 	}
-	collections.array_alloc_resize(&f.ids, f.shown.count)
-	collections.array_alloc_resize(&f.row_of, len(entries))
-	for &r in collections.array_alloc_slice(&f.row_of) { r = -1 }
+	collections.resize(&f.ids, f.shown.count)
+	collections.resize(&f.row_of, len(entries))
+	for &r in collections.to_slice(&f.row_of) { r = -1 }
 	f.folders_shown, f.files_shown = 0, 0
-	for i, row in collections.array_alloc_slice(&f.shown) {
+	for i, row in collections.to_slice(&f.shown) {
 		f.ids.data[row] = f.entry_ids.data[i]
 		f.row_of.data[i] = i32(row)
 		if entries[i].kind == .Directory { f.folders_shown += 1 } else { f.files_shown += 1 }
@@ -637,7 +638,7 @@ folder_keeps :: proc(f: ^Folder, i: u32) -> bool {
 	if !f.show_hidden && (.Hidden in e.flags || .System in e.flags) { return false }
 	folder := e.kind == .Directory
 	if (f.kinds == .Files && folder) || (f.kinds == .Folders && !folder) { return false }
-	if !folder && f.types_off.count > 0 && collections.map_alloc_has(&f.types_off, entry_type(f, int(i))) { return false }
+	if !folder && f.types_off.count > 0 && collections.has(&f.types_off, entry_type(f, int(i))) { return false }
 	if f.dates_off != {} { if r, _ := entry_rank(f, i, .Date, f.filter_now); r in f.dates_off { return false } }
 	if f.sizes_off != {} { if r, _ := entry_rank(f, i, .Size, 0); r in f.sizes_off { return false } }
 	return f.filter == "" || fuzzy_holds(f.lowered.data[i], f.filter)
@@ -650,7 +651,7 @@ folder_cursor_entry :: proc(f: ^Folder) -> ^fs.Entry {
 
 // The rows the selection is over: those shown, by their ids; a folded group's title row cannot be selected.
 folder_rows :: proc(f: ^Folder) -> ui.Item_Rows {
-	return {count = f.shown.count, ids = collections.array_alloc_slice(&f.ids), selectable = collections.array_alloc_slice(&f.selectable)}
+	return {count = f.shown.count, ids = collections.to_slice(&f.ids), selectable = collections.to_slice(&f.selectable)}
 }
 
 // The cursor on `row`, the selection as it is; the anchor dropped, so that a Shift range starts from the cursor (a
@@ -678,7 +679,7 @@ folder_row_selected :: proc(f: ^Folder, row: int) -> bool {
 
 // Whether entry `i` (of the listing, shown or not) is selected.
 folder_entry_selected :: proc(f: ^Folder, i: int) -> bool {
-	return i >= 0 && i < f.entry_ids.count && collections.map_alloc_has(&f.selected, f.entry_ids.data[i])
+	return i >= 0 && i < f.entry_ids.count && collections.has(&f.selected, f.entry_ids.data[i])
 }
 
 folder_select_none :: proc(f: ^Folder) { ui.item_selection_clear(&f.selection) }
@@ -714,18 +715,18 @@ folder_invert_selection :: proc(f: ^Folder) {
 // The entries an action applies to: the selection, else the entry at the cursor (Ctrl and the arrows took the cursor
 // off a selection that Escape cleared).
 folder_targets :: proc(f: ^Folder, allocator: Allocator = context.temp_allocator) -> []^fs.Entry {
-	out := collections.array_alloc_make(allocator, ^fs.Entry, 0)
+	out := collections.array_make(^fs.Entry, 0, allocator)
 	if f.selected.count > 0 {
-		for i, row in collections.array_alloc_slice(&f.shown) {
-			if collections.map_alloc_has(&f.selected, f.ids.data[row]) {
-				collections.array_alloc_append(&out, &f.listing.entries.data[i])
+		for i, row in collections.to_slice(&f.shown) {
+			if collections.has(&f.selected, f.ids.data[row]) {
+				collections.append(&out, &f.listing.entries.data[i])
 			}
 		}
 	}
 	if out.count == 0 {
-		if e := folder_cursor_entry(f); e != nil { collections.array_alloc_append(&out, e) }
+		if e := folder_cursor_entry(f); e != nil { collections.append(&out, e) }
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }
 
 // The total size of the selected files (folders count none), and how many entries are selected. The bytes are counted
@@ -735,8 +736,8 @@ folder_selection_size :: proc(f: ^Folder) -> (bytes: i64, files: int) {
 	if !f.bytes_known || f.bytes_of != f.version {
 		f.sel_bytes = 0
 		if f.selected.count > 0 {
-			for i, row in collections.array_alloc_slice(&f.shown) {
-				if collections.map_alloc_has(&f.selected, f.ids.data[row]) { f.sel_bytes += file_bytes(f.listing.entries.data[i]) }
+			for i, row in collections.to_slice(&f.shown) {
+				if collections.has(&f.selected, f.ids.data[row]) { f.sel_bytes += file_bytes(f.listing.entries.data[i]) }
 			}
 		}
 		f.bytes_of, f.bytes_known = f.version, true
@@ -764,31 +765,31 @@ fuzzy_holds :: proc(hay, needle: string) -> bool {
 // sort's order at each level.
 tree_order :: proc(f: ^Folder) {
 	entries := fs.entries_slice(&f.listing)
-	children := collections.map_alloc_make(context.temp_allocator, string, collections.Array(u32), 0)
-	for i in collections.array_alloc_slice(&f.order) {
+	children := collections.map_make(string, collections.Array(u32), 0, context.temp_allocator)
+	for i in collections.to_slice(&f.order) {
 		name := entries[i].name
 		cut := len(name) - 1
 		for cut >= 0 && !fs.is_separator(name[cut]) { cut -= 1 }
 		parent := cut > 0 ? name[:cut] : ""
-		if ptr, ok := collections.map_alloc_get_ptr(&children, parent); ok {
-			collections.array_alloc_append(ptr, i)
+		if ptr := collections.get_ptr(&children, parent); ptr != nil {
+			collections.append(ptr, i)
 		} else {
-			list := collections.array_alloc_make(context.temp_allocator, u32, 0)
-			collections.array_alloc_append(&list, i)
-			collections.map_alloc_set(&children, parent, list)
+			list := collections.array_make(u32, 0, context.temp_allocator)
+			collections.append(&list, i)
+			collections.set(&children, parent, list)
 		}
 	}
-	out := collections.array_alloc_make(context.temp_allocator, u32, f.order.count)
+	out := collections.array_make(u32, f.order.count, context.temp_allocator)
 	walk :: proc(entries: []fs.Entry, children: ^collections.Map(string, collections.Array(u32)), parent: string, out: ^collections.Array(u32), depth: int) {
-		list, ok := collections.map_alloc_get(children, parent)
+		list, ok := collections.get(children, parent)
 		if !ok || depth > 64 { return }
-		for i in collections.array_alloc_slice(&list) {
-			collections.array_alloc_append(out, i)
+		for i in collections.to_slice(&list) {
+			collections.append(out, i)
 			if entries[i].kind == .Directory { walk(entries, children, entries[i].name, out, depth + 1) }
 		}
 	}
 	walk(entries, &children, "", &out, 0)
-	copy(collections.array_alloc_slice(&f.order), collections.array_alloc_slice(&out))
+	copy(collections.to_slice(&f.order), collections.to_slice(&out))
 }
 
 // How deep an entry of the tree is (0: the folder's own).
@@ -804,7 +805,7 @@ Group_By :: enum u8 { None, Date, Type, Size }
 folder_set_group :: proc(f: ^Folder, g: Group_By, now: i64, tz: int) {
 	f.group, f.group_now, f.group_tz = g, now, tz
 	name := ""
-	if e := folder_cursor_entry(f); e != nil { name = strings.clone_or_empty(context.temp_allocator, e.name) }
+	if e := folder_cursor_entry(f); e != nil { name = (strings.clone(e.name, context.temp_allocator) or_else "") }
 	folder_refilter(f)
 	if name != "" { folder_cursor_to_name(f, name) }
 }
@@ -836,7 +837,7 @@ rank_of :: proc(f: ^Folder, e: fs.Entry, day: i64, by: Group_By, now: i64) -> (r
 	case .None:
 	case .Type:
 		if e.kind == .Directory { return 0, i18n.later("Folders") }
-		ext := strings.to_upper_alloc(context.temp_allocator, fs.extension(fs.base(e.name)))
+		ext := (strings.to_upper(fs.extension(fs.base(e.name)), context.temp_allocator) or_else "")
 		return 1, ext == "" ? i18n.later("No extension") : ext
 	case .Size:
 		if e.kind == .Directory { return 0, i18n.later("Folders") }
@@ -873,14 +874,14 @@ day_number :: proc(ns: i64, tz: int) -> i64 {
 
 // A group folded, or unfolded again.
 folder_fold :: proc(f: ^Folder, key: string) {
-	if collections.map_alloc_has(&f.folded, key) {
-		k, _ := collections.map_alloc_delete_key_kv(&f.folded, key)
-		memory.allocator_free_string(context.allocator, k)
+	if collections.has(&f.folded, key) {
+		k, _, _ := collections.remove_kv(&f.folded, key)
+		memory.free(k, context.allocator)
 	} else {
-		collections.map_alloc_set(&f.folded, strings.clone_or_empty(context.allocator, key), true)
+		collections.set(&f.folded, (strings.clone(key, context.allocator) or_else ""), true)
 	}
 	name := ""
-	if e := folder_cursor_entry(f); e != nil { name = strings.clone_or_empty(context.temp_allocator, e.name) }
+	if e := folder_cursor_entry(f); e != nil { name = (strings.clone(e.name, context.temp_allocator) or_else "") }
 	folder_refilter(f)
 	if name != "" { folder_cursor_to_name(f, name) }
 }

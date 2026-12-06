@@ -47,40 +47,40 @@ palette_free :: proc(p: ^Palette) {
 	ui.shortcuts_sheet_destroy(&p.sheet)
 	ui.palette_files_destroy(&p.files)
 	folders_cache_free(&p.folders_cache)
-	collections.array_alloc_destroy(&p.sheet_table)
-	collections.array_alloc_destroy(&p.table)
-	collections.array_alloc_destroy(&p.order)
-	collections.array_alloc_destroy(&p.line_of)
-	collections.array_alloc_destroy(&p.disabled)
-	collections.array_alloc_destroy(&p.gated)
-	collections.array_alloc_destroy(&p.layout_names)
+	collections.destroy(&p.sheet_table)
+	collections.destroy(&p.table)
+	collections.destroy(&p.order)
+	collections.destroy(&p.line_of)
+	collections.destroy(&p.disabled)
+	collections.destroy(&p.gated)
+	collections.destroy(&p.layout_names)
 	p^ = {}
 }
 
 // Where the palette's choices are kept: <state>/FromentSoftware/Classeur/palette_choices.txt, beside the tests' session
 // file for theirs, none (in memory only) when headless or standalone.
 palette_choices_file :: proc(app: ^App) -> string {
-	if app.session_path != "" { return strings.concatenate(context.temp_allocator, []string{app.session_path, ".choices"}) or_else "" }
+	if app.session_path != "" { return strings.concatenate([]string{app.session_path, ".choices"}, context.temp_allocator) or_else "" }
 	if app.headless || app.standalone { return "" }
-	return strings.concatenate(context.temp_allocator, []string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/palette_choices.txt"}) or_else ""
+	return strings.concatenate([]string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/palette_choices.txt"}, context.temp_allocator) or_else ""
 }
 
 // (once the window's state is made: the usage memory is read on its chores)
 palette_start :: proc(app: ^App) {
 	p := &app.palette
 	ui.palette_memory_open(&p.pal, &app.main.state, palette_choices_file(app))
-	for c, i in COMMANDS { if c.enabled != nil { collections.array_alloc_append(&p.gated, i) } }
+	for c, i in COMMANDS { if c.enabled != nil { collections.append(&p.gated, i) } }
 	assert(p.gated.count <= 64, "Palette.enabled holds a bit per gated command")
-	_ = collections.array_alloc_resize(&p.line_of, len(COMMANDS))
-	for &l in collections.array_alloc_slice(&p.line_of) { l = -1 }
+	_ = collections.resize(&p.line_of, len(COMMANDS))
+	for &l in collections.to_slice(&p.line_of) { l = -1 }
 	for g in 0 ..< len(COMMAND_GROUPS) {
 		for c, i in COMMANDS {
 			if command_group(c.id) != g { continue }
-			collections.array_alloc_append(&p.sheet_table, app.commands[i])
+			collections.append(&p.sheet_table, app.commands[i])
 			if tab_pick_command(c.id) { continue }
 			p.line_of.data[i] = p.table.count
-			collections.array_alloc_append(&p.table, app.commands[i])
-			collections.array_alloc_append(&p.order, i)
+			collections.append(&p.table, app.commands[i])
+			collections.append(&p.order, i)
 		}
 	}
 	// (the settings' page options read when the source needs them: the updater, the themes shown, as they are then)
@@ -134,11 +134,11 @@ tab_pick_command :: proc(id: string) -> bool {
 palette_disabled_keep :: proc(app: ^App) {
 	p := &app.palette
 	enabled: u64
-	for c, bit in collections.array_alloc_slice(&p.gated) { if COMMANDS[c].enabled(app) { enabled |= 1 << u64(bit) } }
+	for c, bit in collections.to_slice(&p.gated) { if COMMANDS[c].enabled(app) { enabled |= 1 << u64(bit) } }
 	if p.made && enabled == p.enabled { return }
 	p.made, p.enabled = true, enabled
-	_ = collections.array_alloc_resize(&p.disabled, p.order.count)
-	for ci, i in collections.array_alloc_slice(&p.order) {
+	_ = collections.resize(&p.disabled, p.order.count)
+	for ci, i in collections.to_slice(&p.order) {
 		c := &COMMANDS[ci]
 		p.disabled.data[i] = c.enabled != nil && !c.enabled(app)
 	}
@@ -149,7 +149,7 @@ palette_disabled_keep :: proc(app: ^App) {
 // colour (the toolkit's sheet reads the keymap).
 shortcuts_open :: proc(app: ^App) {
 	p := &app.palette
-	ui.shortcuts_sheet_open(&p.sheet, collections.array_alloc_slice(&p.sheet_table))
+	ui.shortcuts_sheet_open(&p.sheet, collections.to_slice(&p.sheet_table))
 }
 
 // At the top of each build, before anything is built: the commands given (compared by their version), then the choice.
@@ -161,7 +161,7 @@ palette_choose :: proc(app: ^App) {
 		if t := current_tab(app); t != nil && !t.in_archive && !shows_trash(t) { deep_ensure_index(app, t.path) }
 	}
 	palette_disabled_keep(app)
-	ui.palette_commands(&p.pal, collections.array_alloc_slice(&p.table), collections.array_alloc_slice(&p.disabled), {version = p.version, choices = palette_choices, user = app})
+	ui.palette_commands(&p.pal, collections.to_slice(&p.table), collections.to_slice(&p.disabled), {version = p.version, choices = palette_choices, user = app})
 	// (the toolkit's sources act in palette_chosen: a setting, a view's move, a key or an alias of one's own, go to)
 	if c, ok := ui.palette_chosen(&p.pal); ok { palette_run(app, c) }
 }

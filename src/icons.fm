@@ -49,26 +49,26 @@ Icon_Job :: struct {
 icon_key :: proc(app: ^App, path: string, folder: bool, px: int) -> string {
 	if folder {
 		special := path == app.home || fs.is_root(path)
-		for p in collections.array_alloc_slice(&app.places) { if p.path == path { special = true } }
+		for p in collections.to_slice(&app.places) { if p.path == path { special = true } }
 		for v in app.volumes { if v.path == path { special = true } }
-		return special ? fmt.printf_alloc(context.temp_allocator, "dir:%s@%d", fmt.value(path), fmt.value(px)) : fmt.printf_alloc(context.temp_allocator, "dir@%d", fmt.value(px))
+		return special ? fmt.temp("dir:{}@{}", path, px) : fmt.temp("dir@{}", px)
 	}
 	heap := os.heap_allocator()
 	name := fs.base(path)
-	key, known := collections.map_alloc_get(&app.icon_keys, name)
+	key, known := collections.get(&app.icon_keys, name)
 	if !known {
 		// (the toolkit's key may read the system's type database: asked on a worker, "" until it answers)
 		if app.icon_keys.count > ICON_KEYS_KEPT { icon_keys_free(app) }
-		collections.map_alloc_set(&app.icon_keys, strings.clone_or_empty(heap, name), "")
-		job := memory.allocator_new(heap, Icon_Key_Job)
-		job^ = {app = app, name = strings.clone_or_empty(heap, name), path = strings.clone_or_empty(heap, path)}
+		collections.set(&app.icon_keys, (strings.clone(name, heap) or_else ""), "")
+		job := (memory.new(Icon_Key_Job, heap) or_else nil)
+		job^ = {app = app, name = (strings.clone(name, heap) or_else ""), path = (strings.clone(path, heap) or_else "")}
 		tasks.add(&app.thumb_pool, icon_key_run, job, {urgent = true})
 		return ""
 	}
 	if key == "" { return "" }
 	// (a file with an icon of its own, a program's on Windows: its key is its path, not kept by its name)
-	if key == ICON_OWN { return fmt.printf_alloc(context.temp_allocator, "file:%s@%d", fmt.value(strings.to_lower_alloc(context.temp_allocator, path)), fmt.value(px)) }
-	return fmt.printf_alloc(context.temp_allocator, "%s@%d", fmt.value(key), fmt.value(px))
+	if key == ICON_OWN { return fmt.temp("file:{}@{}", (strings.to_lower(path, context.temp_allocator) or_else path), px) }
+	return fmt.temp("{}@{}", key, px)
 }
 
 // What icon_keys holds for a name whose files have icons of their own (the key is then made from each one's path).
@@ -93,10 +93,10 @@ icon_key_run :: proc(data: rawptr) {
 @(private = "file")
 icon_key_job_free :: proc(job: ^Icon_Key_Job) {
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, job.name)
-	memory.allocator_free_string(heap, job.path)
-	memory.allocator_free_string(heap, job.key)
-	memory.allocator_free(heap, job)
+	memory.free(job.name, heap)
+	memory.free(job.path, heap)
+	memory.free(job.key, heap)
+	memory.free(job, heap)
 }
 
 @(private = "file")
@@ -106,8 +106,8 @@ icon_key_done :: proc(data: rawptr, word: u64) {
 	app := job.app
 	heap := os.heap_allocator()
 	// (still asked: the keys may have been let go meanwhile)
-	if k, ok := collections.map_alloc_get_ptr(&app.icon_keys, job.name); ok && k^ == "" {
-		k^ = strings.has_prefix(job.key, ICON_OWN) ? strings.clone_or_empty(heap, ICON_OWN) : strings.clone_or_empty(heap, job.key)
+	if k := collections.get_ptr(&app.icon_keys, job.name); k != nil && k^ == "" {
+		k^ = strings.has_prefix(job.key, ICON_OWN) ? (strings.clone(ICON_OWN, heap) or_else "") : (strings.clone(job.key, heap) or_else "")
 		app_frames(app)
 	}
 }
@@ -118,11 +118,11 @@ icon_keys_free :: proc(app: ^App) {
 	heap := os.heap_allocator()
 	for entry in app.icon_keys.entries {
 		if entry.state == .Occupied {
-			memory.allocator_free_string(heap, entry.key)
-			memory.allocator_free_string(heap, entry.value)
+			memory.free(entry.key, heap)
+			memory.free(entry.value, heap)
 		}
 	}
-	collections.map_alloc_clear(&app.icon_keys)
+	collections.clear(&app.icon_keys)
 }
 
 // The sizes the pictures are made at: a size asked is the next one up, drawn smaller. A zoom that moves smoothly asks
@@ -140,16 +140,16 @@ sys_icon :: proc(app: ^App, path: string, folder: bool, px: int) -> (ic: ^Sys_Ic
 	made := icon_size_for(px)
 	key := icon_key(app, path, folder, made)
 	if key == "" { return nil, false, false }   // (its key asked: no picture for a frame or two)
-	if c, ok := collections.map_alloc_get_ptr(&app.icons_cache, key); ok {
+	if c := collections.get_ptr(&app.icons_cache, key); c != nil {
 		c.used = app.frame
 		if c.state == .Ready { return c, true, false }
 		stand, other_failed := icon_stand_in(app, key, made)
 		return stand, false, c.state == .Failed || other_failed
 	}
 	heap := os.heap_allocator()
-	collections.map_alloc_set(&app.icons_cache, strings.clone_or_empty(heap, key), Sys_Icon{state = .Asked, used = app.frame})
-	job := memory.allocator_new(heap, Icon_Job)
-	job^ = {app = app, key = strings.clone_or_empty(heap, key), path = strings.clone_or_empty(heap, path), folder = folder, px = made}
+	collections.set(&app.icons_cache, (strings.clone(key, heap) or_else ""), Sys_Icon{state = .Asked, used = app.frame})
+	job := (memory.new(Icon_Job, heap) or_else nil)
+	job^ = {app = app, key = (strings.clone(key, heap) or_else ""), path = (strings.clone(path, heap) or_else ""), folder = folder, px = made}
 	tasks.add(&app.thumb_pool, icon_run, job)
 	stand, other_failed := icon_stand_in(app, key, made)
 	return stand, false, other_failed
@@ -163,8 +163,8 @@ icon_stand_in :: proc(app: ^App, key: string, made: int) -> (best: ^Sys_Icon, fa
 	best_gap := max(int)
 	for s in ICON_SIZES {
 		if s == made { continue }
-		c, ok := collections.map_alloc_get_ptr(&app.icons_cache, fmt.printf_alloc(context.temp_allocator, "%s@%d", fmt.value(key[:at]), fmt.value(s)))
-		if !ok { continue }
+		c := collections.get_ptr(&app.icons_cache, fmt.temp("{}@{}", key[:at], s))
+		if c == nil { continue }
 		// (a size that failed: this one will too, the system has no picture for it)
 		if c.state == .Failed { failed = true }
 		if c.state != .Ready { continue }
@@ -184,10 +184,10 @@ icon_run :: proc(data: rawptr) {
 @(private = "file")
 icon_free :: proc(job: ^Icon_Job) {
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, job.key)
-	memory.allocator_free_string(heap, job.path)
+	memory.free(job.key, heap)
+	memory.free(job.path, heap)
 	desktop.file_icon_destroy(&job.icon, heap)
-	memory.allocator_free(heap, job)
+	memory.free(job, heap)
 }
 
 @(private = "file")
@@ -195,8 +195,8 @@ icon_done :: proc(data: rawptr, word: u64) {
 	job := (^Icon_Job)(data)
 	defer icon_free(job)
 	app := job.app
-	ic, ok := collections.map_alloc_get_ptr(&app.icons_cache, job.key)
-	if !ok { return }
+	ic := collections.get_ptr(&app.icons_cache, job.key)
+	if ic == nil { return }
 	if !job.ok || job.icon.size.x <= 0 {
 		ic.state = .Failed
 		return
@@ -212,21 +212,21 @@ icon_done :: proc(data: rawptr, word: u64) {
 icons_tidy :: proc(app: ^App) {
 	if app.icons_cache.count <= ICONS_KEPT { return }
 	Old :: struct { key: string, used: u64 }
-	all := collections.array_alloc_make(context.temp_allocator, Old, app.icons_cache.count)
+	all := collections.array_make(Old, app.icons_cache.count, context.temp_allocator)
 	for entry in app.icons_cache.entries {
 		if entry.state == .Occupied && entry.value.state != .Asked {
-			collections.array_alloc_append(&all, Old{entry.key, entry.value.used})
+			collections.append(&all, Old{entry.key, entry.value.used})
 		}
 	}
 	limit := app.frame
-	for o in collections.array_alloc_slice(&all) { limit = min(limit, o.used) }
+	for o in collections.to_slice(&all) { limit = min(limit, o.used) }
 	cut := limit + (app.frame - limit) / 4
 	heap := os.heap_allocator()
-	for o in collections.array_alloc_slice(&all) {
+	for o in collections.to_slice(&all) {
 		if o.used > cut || o.used == app.frame { continue }
-		key, ic := collections.map_alloc_delete_key_kv(&app.icons_cache, o.key)
+		key, ic, _ := collections.remove_kv(&app.icons_cache, o.key)
 		if ic.state == .Ready { render.destroy_texture(&app.shared.r, ic.tex) }
-		memory.allocator_free_string(heap, key)
+		memory.free(key, heap)
 	}
 }
 
@@ -235,12 +235,12 @@ icons_free :: proc(app: ^App) {
 	for entry in app.icons_cache.entries {
 		if entry.state == .Occupied {
 			if entry.value.state == .Ready { render.destroy_texture(&app.shared.r, entry.value.tex) }
-			memory.allocator_free_string(heap, entry.key)
+			memory.free(entry.key, heap)
 		}
 	}
-	collections.map_alloc_destroy(&app.icons_cache)
+	collections.destroy(&app.icons_cache)
 	icon_keys_free(app)
-	collections.map_alloc_destroy(&app.icon_keys)
+	collections.destroy(&app.icon_keys)
 }
 
 @(private = "file")
@@ -277,7 +277,7 @@ path_icon :: proc(app: ^App, path: string, folder: bool, width: f32) {
 	} else if failed {
 		// (no picture of the system's: no icon theme, a type it does not know): Lucide's folder or file
 		ui.next_merge({font = app.icons, text_align = .Center, font_size = math.round(width * 0.62)})
-		if ui.tags("weak") { ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.printf_alloc(context.temp_allocator, "%s###icon", fmt.value(folder ? lucide.FOLDER : lucide.FILE))) }
+		if ui.tags("weak") { ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###icon", folder ? lucide.FOLDER : lucide.FILE)) }
 	} else {
 		ui.build_box({}, "###icon")   // (the first time it is asked: an instant)
 	}

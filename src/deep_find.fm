@@ -58,11 +58,11 @@ Deep_Search :: struct {
 @(private = "file")
 deep_rows_free :: proc(rows: ^collections.Array(Deep_Row)) {
 	heap := os.heap_allocator()
-	for r in collections.array_alloc_slice(rows) {
-		memory.allocator_free_string(heap, r.path)
-		memory.allocator_free_slice(heap, r.ranges)
+	for r in collections.to_slice(rows) {
+		memory.free(r.path, heap)
+		memory.free(r.ranges, heap)
 	}
-	collections.array_alloc_clear(rows)
+	collections.clear(rows)
 }
 
 @(private = "file")
@@ -70,15 +70,15 @@ deep_close_async :: proc(app: ^App, idx: filesearch.Index) {
 	if idx == 0 { return }
 	Close_Job :: struct { idx: filesearch.Index }
 	heap := os.heap_allocator()
-	j := memory.allocator_new(heap, Close_Job)
+	j := (memory.new(Close_Job, heap) or_else nil)
 	j.idx = idx
 	if !tasks.add(&app.pool, proc(data: rawptr) {
 		j := (^Close_Job)(data)
 		filesearch.close(j.idx)
-		memory.allocator_free(os.heap_allocator(), j)
+		memory.free(j, os.heap_allocator())
 	}, j) {
 		filesearch.close(j.idx)
-		memory.allocator_free(heap, j)
+		memory.free(j, heap)
 	}
 }
 
@@ -97,9 +97,9 @@ deep_reset :: proc(app: ^App) {
 	d.last_match_ms = 0
 	deep_rows_free(&d.rows)
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, d.root)
-	memory.allocator_free_string(heap, d.asked)
-	memory.allocator_free_string(heap, d.rows_for)
+	memory.free(d.root, heap)
+	memory.free(d.asked, heap)
+	memory.free(d.rows_for, heap)
 	d.root, d.asked, d.rows_for = "", "", ""
 }
 
@@ -111,11 +111,11 @@ deep_free :: proc(app: ^App) {
 		d.fs_index = 0
 	}
 	deep_rows_free(&d.rows)
-	collections.array_alloc_destroy(&d.rows)
+	collections.destroy(&d.rows)
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, d.root)
-	memory.allocator_free_string(heap, d.asked)
-	memory.allocator_free_string(heap, d.rows_for)
+	memory.free(d.root, heap)
+	memory.free(d.asked, heap)
+	memory.free(d.rows_for, heap)
 	app.deep = {}
 }
 
@@ -126,19 +126,19 @@ deep_ensure_index :: proc(app: ^App, root: string) {
 	if d.root == root && (d.fs_index != 0 || d.opening) { return }
 	deep_reset(app)
 	heap := os.heap_allocator()
-	if d.rows.allocator.procedure == nil { d.rows = collections.array_alloc_make(heap, Deep_Row, 0) }
-	d.root = strings.clone_or_empty(heap, root)
+	if d.rows.allocator.procedure == nil { d.rows = collections.array_make(Deep_Row, 0, heap) }
+	d.root = (strings.clone(root, heap) or_else "")
 	d.opening = true
 	d.reading = true
 	d.open_serial += 1
 	frecency := ""
 	if !app.headless { frecency = platform.user_dir(.Data, FILESEARCH_FRECENCY_FOLDER, context.temp_allocator) }
-	job := memory.allocator_new(heap, Deep_Open_Job)
+	job := (memory.new(Deep_Open_Job, heap) or_else nil)
 	job^ = {
 		app          = app,
 		serial       = d.open_serial,
-		root         = strings.clone_or_empty(heap, root),
-		frecency_dir = frecency != "" ? strings.clone_or_empty(heap, frecency) : "",
+		root         = (strings.clone(root, heap) or_else ""),
+		frecency_dir = frecency != "" ? (strings.clone(frecency, heap) or_else "") : "",
 		watch        = !app.headless,
 	}
 	if !tasks.add(&app.pool, deep_open_run, job) {
@@ -166,7 +166,7 @@ deep_rows :: proc(app: ^App, root, query: string) -> (rows: []Deep_Row, reading:
 	deep_ensure_index(app, root)
 	if d.opening {
 		ui.wake_within(&app.main.state, DEEP_POLL_MS)
-		return collections.array_alloc_slice(&d.rows), true, d.read
+		return collections.to_slice(&d.rows), true, d.read
 	}
 	if d.fs_index == 0 { return nil, false, 0 }
 
@@ -177,7 +177,7 @@ deep_rows :: proc(app: ^App, root, query: string) -> (rows: []Deep_Row, reading:
 		deep_match_ask(app, query, now)
 	}
 	if d.reading { ui.wake_within(&app.main.state, DEEP_POLL_MS) }
-	return collections.array_alloc_slice(&d.rows), d.reading, d.read
+	return collections.to_slice(&d.rows), d.reading, d.read
 }
 
 ////////////////////////////////
@@ -198,9 +198,9 @@ Deep_Open_Job :: struct {
 @(private = "file")
 deep_open_free :: proc(j: ^Deep_Open_Job) {
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, j.root)
-	memory.allocator_free_string(heap, j.frecency_dir)
-	memory.allocator_free(heap, j)
+	memory.free(j.root, heap)
+	memory.free(j.frecency_dir, heap)
+	memory.free(j, heap)
 }
 
 @(private = "file")
@@ -264,31 +264,31 @@ Deep_Match :: struct {
 deep_match_free :: proc(m: ^Deep_Match) {
 	heap := os.heap_allocator()
 	deep_rows_free(&m.rows)
-	collections.array_alloc_destroy(&m.rows)
-	memory.allocator_free_string(heap, m.root)
-	memory.allocator_free_string(heap, m.query)
-	memory.allocator_free(heap, m)
+	collections.destroy(&m.rows)
+	memory.free(m.root, heap)
+	memory.free(m.query, heap)
+	memory.free(m, heap)
 }
 
 @(private = "file")
 deep_match_ask :: proc(app: ^App, query: string, now: f64) {
 	d := &app.deep
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, d.asked)
-	d.asked = strings.clone_or_empty(heap, query)
+	memory.free(d.asked, heap)
+	d.asked = (strings.clone(query, heap) or_else "")
 	d.asked_hidden = app.show_hidden
 	d.last_match_ms = now
 	d.serial += 1
 	d.in_flight = true
-	m := memory.allocator_new(heap, Deep_Match)
+	m := (memory.new(Deep_Match, heap) or_else nil)
 	m^ = {
 		app    = app,
 		idx    = d.fs_index,
-		root   = strings.clone_or_empty(heap, d.root),
-		query  = strings.clone_or_empty(heap, query),
+		root   = (strings.clone(d.root, heap) or_else ""),
+		query  = (strings.clone(query, heap) or_else ""),
 		hidden = app.show_hidden,
 		serial = d.serial,
-		rows   = collections.array_alloc_make(heap, Deep_Row, 0),
+		rows   = collections.array_make(Deep_Row, 0, heap),
 	}
 	if !tasks.add(&app.pool, deep_match_run, m) {
 		d.in_flight = false
@@ -309,7 +309,7 @@ deep_hidden :: proc(rel: string) -> bool {
 @(private = "file")
 deep_ranges :: proc(query, rel: string, hit_ranges: []filesearch.Match_Range, by_path: bool, allocator: Allocator) -> []ui.Fuzzy_Range {
 	if len(hit_ranges) > 0 {
-		out := memory.allocator_make_slice(allocator, ui.Fuzzy_Range, len(hit_ranges))
+		out := (memory.make_slice(ui.Fuzzy_Range, len(hit_ranges), allocator) or_else nil)
 		for r, i in hit_ranges { out[i] = {r[0], r[1]} }
 		return out
 	}
@@ -343,7 +343,7 @@ deep_match_run :: proc(data: rawptr) {
 		if info, ok := fs.stat(fs.join(m.root, rel, context.temp_allocator)); ok {
 			exact = fs.clean(rel, context.temp_allocator)
 			_, ranges, _ := ui.fuzzy_score(query, exact, heap)
-			collections.array_alloc_append(&m.rows, Deep_Row{path = strings.clone_or_empty(heap, exact), kind = info.kind, ranges = ranges, score = max(int)})
+			collections.append(&m.rows, Deep_Row{path = (strings.clone(exact, heap) or_else ""), kind = info.kind, ranges = ranges, score = max(int)})
 		}
 	}
 
@@ -357,8 +357,8 @@ deep_match_run :: proc(data: rawptr) {
 				if exact != "" && fs.clean(hit.path, context.temp_allocator) == exact { continue }
 				ranges := deep_ranges(query, hit.path, hit.ranges, by_path, heap)
 				kind: fs.Kind = hit.dir ? .Directory : .File
-				collections.array_alloc_append(&m.rows, Deep_Row{
-					path   = strings.clone_or_empty(heap, hit.path),
+				collections.append(&m.rows, Deep_Row{
+					path   = (strings.clone(hit.path, heap) or_else ""),
 					kind   = kind,
 					ranges = ranges,
 					score  = int(hit.score),
@@ -383,7 +383,7 @@ deep_match_done :: proc(data: rawptr, word: u64) {
 	d.read = m.scanned
 	deep_rows_free(&d.rows)
 	d.rows, m.rows = m.rows, d.rows
-	memory.allocator_free_string(heap, d.rows_for)
-	d.rows_for = strings.clone_or_empty(heap, m.query)
+	memory.free(d.rows_for, heap)
+	d.rows_for = (strings.clone(m.query, heap) or_else "")
 	app_frames(app)
 }

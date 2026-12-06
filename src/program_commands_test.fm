@@ -3,7 +3,6 @@
 // The program's own commands (program_actions.fm): each in the table with its words and keys, found in the palette by
 // the words a person types, and doing what it says on a headless window.
 
-fmt :: #import "std:format"
 #import "std:os"
 #import "std:strings"
 #import "std:testing"
@@ -28,10 +27,10 @@ test_program_commands_listed :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 		for id in PROGRAM_COMMANDS {
 			c := command_find(id)
-			if !testing.expectf(t, c != nil, "%s is a command", fmt.value(id)) { continue }
-			testing.expectf(t, len(c.tags) > 0, "%s has tags", fmt.value(id))
-			testing.expectf(t, len(c.keys) > 0 && c.keys[0].key != .None, "%s has a key", fmt.value(id))
-			testing.expectf(t, command_group(id) == len(COMMAND_GROUPS) - 1, "%s is in the Program group", fmt.value(id))
+			if !testing.expectf(t, c != nil, "{} is a command", id) { continue }
+			testing.expectf(t, len(c.tags) > 0, "{} has tags", id)
+			testing.expectf(t, len(c.keys) > 0 && c.keys[0].key != .None, "{} has a key", id)
+			testing.expectf(t, command_group(id) == len(COMMAND_GROUPS) - 1, "{} is in the Program group", id)
 		}
 	})
 }
@@ -76,7 +75,7 @@ test_theme_commands :: proc(t: ^testing.T) {
 		context = ctx
 		list := themes(app)
 		if len(list) < 2 { return }   // (one theme: nothing to step to)
-		before := strings.clone_or_empty(context.temp_allocator, app.settings.theme)   // (the theme in effect: the preference may say none)
+		before := (strings.clone(app.settings.theme, context.temp_allocator) or_else "")   // (the theme in effect: the preference may say none)
 		at := -1
 		for th, i in list { if th.name == before { at = i } }
 		session.key(s, .Period, {.Ctrl, .Shift, .Alt})
@@ -158,7 +157,7 @@ test_layout_commands :: proc(t: ^testing.T) {
 		session.key(s, .N, {.Ctrl})
 		session.frames(s, 1)
 		if testing.expect_value(t, app.opened.count, opened + 1) {
-			testing.expect_value(t, app.opened.data[opened], strings.concatenate(context.temp_allocator, []string{"window:", app.home}) or_else "")
+			testing.expect_value(t, app.opened.data[opened], strings.concatenate([]string{"window:", app.home}, context.temp_allocator) or_else "")
 		}
 		session.key(s, .D, {.Ctrl, .Shift})   // (a split: two panels)
 		session.key(s, .T, {.Ctrl})

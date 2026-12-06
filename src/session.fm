@@ -35,9 +35,9 @@ fs :: #import "fs"
 
 // Where the session is kept: <config>/FromentSoftware/Classeur/session, unless the tests gave theirs.
 session_file :: proc(app: ^App, allocator: Allocator = context.temp_allocator) -> string {
-	if app.session_path != "" { return strings.clone_or_empty(allocator, app.session_path) }
+	if app.session_path != "" { return (strings.clone(app.session_path, allocator) or_else "") }
 	if app.headless || app.standalone { return "" }
-	return strings.concatenate(allocator, []string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/session"}) or_else ""
+	return strings.concatenate([]string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/session"}, allocator) or_else ""
 }
 
 // `later`: written by its writer's thread (the session changed while the window runs); else now, waited for (the window
@@ -47,18 +47,18 @@ session_save :: proc(app: ^App, later: bool = false) {
 	if app.start_read == .Reading { return }
 	path := session_file(app)
 	if path == "" { return }
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(0, context.temp_allocator)
 	session_rest(app, &b)
-	store.writer_put(&app.session_writer, transmute([]u8)strings.allocator_builder_to_string(&b))
+	store.writer_put(&app.session_writer, transmute([]u8)strings.to_string(&b))
 	if !later { store.writer_flush(&app.session_writer) }
 }
 
 // What the session holds but the window's place.
 @(private = "file")
-session_rest :: proc(app: ^App, b: ^strings.Allocator_Builder) {
+session_rest :: proc(app: ^App, b: ^strings.Builder) {
 	panels_text(app, b)
-	for p in collections.array_alloc_slice(&app.bookmarks) { _ = fmt.printf_builder(b, "bookmark %s\n", fmt.value(p)) }
-	for p in collections.array_alloc_slice(&app.recents) { _ = fmt.printf_builder(b, "recent %s\n", fmt.value(p)) }
+	for p in collections.to_slice(&app.bookmarks) { _, _ = fmt.writeln(b, "bookmark {}", p) }
+	for p in collections.to_slice(&app.recents) { _, _ = fmt.writeln(b, "recent {}", p) }
 }
 
 // After a frame: the session written again when what it holds changed and stayed so SESSION_SETTLE_MS (the window's
@@ -69,9 +69,9 @@ SESSION_SETTLE_MS :: 400
 session_autosave :: proc(app: ^App) {
 	// (before the start's read came, session_written would note a text never written: session_save)
 	if app.start_read == .Reading || session_file(app) == "" || ui.active_key() != 0 { return }
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(0, context.temp_allocator)
 	session_rest(app, &b)
-	text := strings.allocator_builder_to_string(&b)
+	text := strings.to_string(&b)
 	if text == app.session_written {
 		app.session_changed_ms = 0
 		return
@@ -79,26 +79,26 @@ session_autosave :: proc(app: ^App) {
 	// (changed: written once it has not changed for a while; the loop is woken then, the window may be idle)
 	now := ui.now_ms()
 	if text != app.session_seen {
-		memory.allocator_free_string(context.allocator, app.session_seen)
-		app.session_seen = strings.clone_or_empty(context.allocator, text)
+		memory.free(app.session_seen, context.allocator)
+		app.session_seen = (strings.clone(text, context.allocator) or_else "")
 		app.session_changed_ms = now
 	}
 	if left := SESSION_SETTLE_MS - (now - app.session_changed_ms); left > 0 {
 		ui.wake_within(&app.main.state, int(left) + 1)   // (the loop sleeps: woken when it is due)
 		return
 	}
-	memory.allocator_free_string(context.allocator, app.session_written)
-	app.session_written = strings.clone_or_empty(context.allocator, text)
+	memory.free(app.session_written, context.allocator)
+	app.session_written = (strings.clone(text, context.allocator) or_else "")
 	session_save(app, later = true)
 }
 
 // The panels and their tabs as lines (the session's, a layout's).
-panels_text :: proc(app: ^App, b: ^strings.Allocator_Builder) {
-	_ = fmt.printf_builder(b, "focus %d\n", fmt.value(app.focus))
-	for p in collections.array_alloc_slice(&app.panels) {
-		_ = fmt.printf_builder(b, "panel %d%s\n", fmt.value(p.active), fmt.value(p.below ? " below" : ""))
-		for t in collections.array_alloc_slice(&p.tabs) {
-			_ = fmt.printf_builder(b, "tab %d %d %d %d %s\n", fmt.value(t.zoom), fmt.value(t.locked ? 1 : 0), fmt.value(int(t.folder.sort.key)), fmt.value(t.folder.sort.descending ? 1 : 0), fmt.value(t.path))
+panels_text :: proc(app: ^App, b: ^strings.Builder) {
+	_, _ = fmt.writeln(b, "focus {}", app.focus)
+	for p in collections.to_slice(&app.panels) {
+		_, _ = fmt.writeln(b, "panel {}{}", p.active, p.below ? " below" : "")
+		for t in collections.to_slice(&p.tabs) {
+			_, _ = fmt.writeln(b, "tab {} {} {} {} {}", t.zoom, t.locked ? 1 : 0, int(t.folder.sort.key), t.folder.sort.descending ? 1 : 0, t.path)
 		}
 	}
 }
@@ -110,14 +110,14 @@ panels_open :: proc(app: ^App, text: string) -> bool {
 	panel: ^Panel
 	focus := 0
 	first := app.panels.count
-	for line in strings.split_lines_iterator(&rest_text) {
+	for line in strings.lines_iterator(&rest_text) {
 		word, _, rest := strings.partition(line, " ")
 		switch word {
 		case "focus":
 			focus, _ = strconv.parse_int(rest)
 		case "panel":
-			panel = memory.allocator_new(context.allocator, Panel)
-			collections.array_alloc_append(&app.panels, panel)
+			panel = (memory.new(Panel, context.allocator) or_else nil)
+			collections.append(&app.panels, panel)
 			active_text, _, flags := strings.partition(rest, " ")
 			panel.active, _ = strconv.parse_int(active_text)
 			panel.below = flags == "below" && app.panels.count > first + 1
@@ -143,10 +143,10 @@ panels_open :: proc(app: ^App, text: string) -> bool {
 	for i := app.panels.count - 1; i >= first; i -= 1 {
 		if app.panels.data[i].tabs.count == 0 {
 			panel_destroy(app.panels.data[i])
-			collections.array_alloc_ordered_remove(&app.panels, i)
+			collections.ordered_remove(&app.panels, i)
 		}
 	}
-	for p in collections.array_alloc_slice(&app.panels) { p.active = clamp(p.active, 0, p.tabs.count - 1) }
+	for p in collections.to_slice(&app.panels) { p.active = clamp(p.active, 0, p.tabs.count - 1) }
 	app.focus = clamp(first + focus, 0, max(app.panels.count - 1, 0))
 	return app.panels.count > first
 }
@@ -181,13 +181,13 @@ start_read_ask :: proc(app: ^App, folders: []string) {
 		return
 	}
 	app.start_read = .Reading
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(0, context.temp_allocator)
 	panels_text(app, &b)
-	app.start_panels = strings.clone_or_empty(context.allocator, strings.allocator_builder_to_string(&b))
-	for f in folders { collections.array_alloc_append(&app.start_folders, strings.clone_or_empty(context.allocator, f)) }
+	app.start_panels = (strings.clone(strings.to_string(&b), context.allocator) or_else "")
+	for f in folders { collections.append(&app.start_folders, (strings.clone(f, context.allocator) or_else "")) }
 	app.answers_due += 1
-	r := memory.allocator_new(context.allocator, Start_Read_Job)
-	r^ = {app = app, gate = app.start_gate, session_path = strings.clone_or_empty(context.allocator, session_path), layouts_path = strings.clone_or_empty(context.allocator, layouts_path)}
+	r := (memory.new(Start_Read_Job, context.allocator) or_else nil)
+	r^ = {app = app, gate = app.start_gate, session_path = (strings.clone(session_path, context.allocator) or_else ""), layouts_path = (strings.clone(layouts_path, context.allocator) or_else "")}
 	tasks.add(&app.pool, start_read_run, r)
 }
 
@@ -208,19 +208,19 @@ start_read_run :: proc(data: rawptr) {
 @(private = "file")
 session_parse :: proc(r: ^Start_Read_Job, text: string) {
 	rest_text := text
-	panel_lines := strings.allocator_builder_make(context.allocator)
-	for line in strings.split_lines_iterator(&rest_text) {
+	panel_lines := strings.builder_make(0, context.allocator)
+	for line in strings.lines_iterator(&rest_text) {
 		word, _, rest := strings.partition(line, " ")
 		switch word {
 		case "focus", "panel", "tab":
-			_ = fmt.printf_builder(&panel_lines, "%s\n", fmt.value(line))
+			_, _ = fmt.writeln(&panel_lines, "{}", line)
 		case "bookmark":
-			if rest != "" { collections.array_alloc_append(&r.bookmarks, strings.clone_or_empty(context.allocator, rest)) }
+			if rest != "" { collections.append(&r.bookmarks, (strings.clone(rest, context.allocator) or_else "")) }
 		case "recent":
-			if rest != "" && r.recents.count < RECENTS_MAX { collections.array_alloc_append(&r.recents, strings.clone_or_empty(context.allocator, rest)) }
+			if rest != "" && r.recents.count < RECENTS_MAX { collections.append(&r.recents, (strings.clone(rest, context.allocator) or_else "")) }
 		}
 	}
-	r.panels = strings.allocator_builder_to_string(&panel_lines)
+	r.panels = strings.to_string(&panel_lines)
 }
 
 // On the interface's thread: the session's panels in place of the start's, unless the person acted first (then theirs
@@ -233,9 +233,9 @@ start_read_done :: proc(data: rawptr, word: u64) {
 	app.answers_due -= 1
 	app.start_read = .Applied
 	if r.panels != "" {
-		b := strings.allocator_builder_make(context.temp_allocator)
+		b := strings.builder_make(0, context.temp_allocator)
 		panels_text(app, &b)
-		if app.start_acted || strings.allocator_builder_to_string(&b) != app.start_panels {
+		if app.start_acted || strings.to_string(&b) != app.start_panels {
 			app.start_read = .Dropped
 		} else {
 			start_panels_replace(app, r.panels)
@@ -244,16 +244,16 @@ start_read_done :: proc(data: rawptr, word: u64) {
 	// (the file's bookmarks first, then those added since the start)
 	bookmarks := r.bookmarks
 	r.bookmarks = {}
-	for p in collections.array_alloc_slice(&app.bookmarks) {
-		if slice.contains(collections.array_alloc_slice(&bookmarks), p) { memory.allocator_free_string(context.allocator, p) } else { collections.array_alloc_append(&bookmarks, p) }
+	for p in collections.to_slice(&app.bookmarks) {
+		if slice.contains(collections.to_slice(&bookmarks), p) { memory.free(p, context.allocator) } else { collections.append(&bookmarks, p) }
 	}
-	collections.array_alloc_destroy(&app.bookmarks)
+	collections.destroy(&app.bookmarks)
 	app.bookmarks = bookmarks
 	// (the folders visited since the start first, as the synchronous read gave: their reads put them in front)
-	for p in collections.array_alloc_slice(&r.recents) {
-		if app.recents.count < RECENTS_MAX && !slice.contains(collections.array_alloc_slice(&app.recents), p) { collections.array_alloc_append(&app.recents, p) } else { memory.allocator_free_string(context.allocator, p) }
+	for p in collections.to_slice(&r.recents) {
+		if app.recents.count < RECENTS_MAX && !slice.contains(collections.to_slice(&app.recents), p) { collections.append(&app.recents, p) } else { memory.free(p, context.allocator) }
 	}
-	collections.array_alloc_clear(&r.recents)
+	collections.clear(&r.recents)
 	layouts_merge(app, &r.layouts)   // (after the state: it may write the layouts now)
 	start_read_forget(app)
 	app_frames(app)
@@ -266,38 +266,38 @@ start_panels_replace :: proc(app: ^App, text: string) {
 	old, old_focus := app.panels, app.focus
 	app.panels = {}
 	if !panels_open(app, text) {
-		collections.array_alloc_destroy(&app.panels)
+		collections.destroy(&app.panels)
 		app.panels, app.focus = old, old_focus
 		return
 	}
-	for p in collections.array_alloc_slice(&old) { panel_destroy(p) }
-	collections.array_alloc_destroy(&old)
-	folders_show(app, collections.array_alloc_slice(&app.start_folders))
+	for p in collections.to_slice(&old) { panel_destroy(p) }
+	collections.destroy(&old)
+	folders_show(app, collections.to_slice(&app.start_folders))
 	if t := current_tab(app); t != nil { t.focus_due = .List }
 }
 
 // What the start kept for the answer, let go (the answer came, or the window closed first).
 start_read_forget :: proc(app: ^App) {
-	memory.allocator_free_string(context.allocator, app.start_panels)
+	memory.free(app.start_panels, context.allocator)
 	app.start_panels = ""
-	for f in collections.array_alloc_slice(&app.start_folders) { memory.allocator_free_string(context.allocator, f) }
-	collections.array_alloc_destroy(&app.start_folders)
+	for f in collections.to_slice(&app.start_folders) { memory.free(f, context.allocator) }
+	collections.destroy(&app.start_folders)
 	app.start_folders = {}
 }
 
 @(private = "file")
 start_read_free :: proc(r: ^Start_Read_Job) {
-	memory.allocator_free_string(context.allocator, r.session_path)
-	memory.allocator_free_string(context.allocator, r.layouts_path)
-	memory.allocator_free_string(context.allocator, r.panels)
-	for p in collections.array_alloc_slice(&r.bookmarks) { memory.allocator_free_string(context.allocator, p) }
-	collections.array_alloc_destroy(&r.bookmarks)
-	for p in collections.array_alloc_slice(&r.recents) { memory.allocator_free_string(context.allocator, p) }
-	collections.array_alloc_destroy(&r.recents)
-	for x in collections.array_alloc_slice(&r.layouts) {
-		memory.allocator_free_string(context.allocator, x.name)
-		memory.allocator_free_string(context.allocator, x.text)
+	memory.free(r.session_path, context.allocator)
+	memory.free(r.layouts_path, context.allocator)
+	memory.free(r.panels, context.allocator)
+	for p in collections.to_slice(&r.bookmarks) { memory.free(p, context.allocator) }
+	collections.destroy(&r.bookmarks)
+	for p in collections.to_slice(&r.recents) { memory.free(p, context.allocator) }
+	collections.destroy(&r.recents)
+	for x in collections.to_slice(&r.layouts) {
+		memory.free(x.name, context.allocator)
+		memory.free(x.text, context.allocator)
 	}
-	collections.array_alloc_destroy(&r.layouts)
-	memory.allocator_free(context.allocator, r)
+	collections.destroy(&r.layouts)
+	memory.free(r, context.allocator)
 }

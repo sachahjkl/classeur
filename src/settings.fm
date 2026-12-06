@@ -5,8 +5,8 @@
 // them; the toolkit's standard ones go to the toolkit by themselves (prefs_page.standard_watch).
 
 #import "std:collections"
-fmt :: #import "std:format"
 #import "std:log"
+#import "std:memory"
 #import "std:os"
 #import "std:strings"
 config :: #import "trame:config"
@@ -72,12 +72,12 @@ Settings :: struct {
 }
 
 prefs_file :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate(allocator, []string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/prefs"}) or_else ""
+	return strings.concatenate([]string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/prefs"}, allocator) or_else ""
 }
 
 // Where the changes are written: the person's file; the tests', beside their session file (none: headless).
 prefs_path :: proc(app: ^App) -> string {
-	if app.session_path != "" { return strings.concatenate(context.temp_allocator, []string{app.session_path, ".prefs"}) or_else "" }
+	if app.session_path != "" { return strings.concatenate([]string{app.session_path, ".prefs"}, context.temp_allocator) or_else "" }
 	if app.headless { return "" }
 	return prefs_file()
 }
@@ -87,8 +87,8 @@ prefs_path :: proc(app: ^App) -> string {
 prefs_open :: proc(app: ^App, pref_args: []string = nil) {
 	app.prefs = config.prefs_make()
 	// (the toolkit's standard preferences first: their descriptions live in prefs_words, as long as the registry)
-	_ = os.growing_arena_init(&app.prefs_words)
-	prefs_page.standard_register(&app.prefs, prefs_page.STANDARD_ALL + {.Rows}, standard_defaults(), os.growing_arena_allocator(&app.prefs_words))
+	app.prefs_words = memory.growing_arena_make(os.page_allocator())
+	prefs_page.standard_register(&app.prefs, prefs_page.STANDARD_ALL + {.Rows}, standard_defaults(), memory.allocator(&app.prefs_words))
 	if r := config.ref_of(&app.prefs, prefs_page.SYSTEM_TITLE_PREF); r != config.NO_REF {
 		e := config.entry(&app.prefs, r)
 		// (offered where the system can draw a title bar: Windows, X11, a Wayland compositor with server-side ones;
@@ -100,7 +100,7 @@ prefs_open :: proc(app: ^App, pref_args: []string = nil) {
 	if !app.headless { _, _ = config.load_file(&app.prefs, prefs_file(), .User) }
 	// (the command line's over the file, for this run: its layer is not written back)
 	_, pref_problems := config.apply_args(&app.prefs, pref_args, context.temp_allocator)
-	for p in collections.array_alloc_slice(&pref_problems) { log.warn(p) }
+	for p in collections.to_slice(&pref_problems) { log.warn(p) }
 	if !app.headless {
 		// (general.language read, before any text is formatted for the window; the tests stay in English whatever the
 		// machine's language: they compare the texts)
@@ -123,12 +123,12 @@ prefs_close :: proc(app: ^App) {
 	prefs_page.standard_unwatch(&app.standard)
 	prefs_page.themes_file_destroy(&app.themes_file)
 	config.prefs_destroy(&app.prefs)
-	os.growing_arena_destroy(&app.prefs_words)
+	memory.destroy(&app.prefs_words)
 }
 
 // The person's own themes ([Name] sections of colours): made from the toolkit's template at the settings' first click.
 themes_file :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate(allocator, []string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/themes.txt"}) or_else ""
+	return strings.concatenate([]string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/themes.txt"}, allocator) or_else ""
 }
 
 // The emoji file the person named, read at the start. (The families are the toolkit's: standard_watch.)
@@ -144,7 +144,7 @@ prefs_tidy :: proc(app: ^App) {
 	// (the window's place, the toolkit's window.placement, kept as it moves: a crash or an update's restart finds it)
 	if !app.headless { prefs_page.placement_track(&app.placement, &app.prefs, app.main.win, ui.now_ms()) }
 	config.user_writer_save(&app.prefs_writer, &app.prefs)
-	if config.user_writer_failed(&app.prefs_writer) { say(app, i18n.tr("The settings cannot be written to %s"), fmt.value(prefs_path(app))) }
+	if config.user_writer_failed(&app.prefs_writer) { say(app, i18n.tr("The settings cannot be written to {}"), prefs_path(app)) }
 }
 
 // The values where the program reads them, the program changed to follow them.
@@ -174,15 +174,15 @@ settings_apply :: proc(app: ^App) {
 	hidden := config.bool_of(p, "files.show_hidden")
 	if hidden != app.show_hidden {
 		app.show_hidden = hidden
-		for q in collections.array_alloc_slice(&app.panels) {
-			for t in collections.array_alloc_slice(&q.tabs) { folder_set_show_hidden(&t.folder, hidden) }
+		for q in collections.to_slice(&app.panels) {
+			for t in collections.to_slice(&q.tabs) { folder_set_show_hidden(&t.folder, hidden) }
 		}
 	}
 	mixed := !config.bool_of(p, "files.folders_first")
 	if mixed != app.default_sort.mixed {
 		app.default_sort.mixed = mixed
-		for q in collections.array_alloc_slice(&app.panels) {
-			for t in collections.array_alloc_slice(&q.tabs) {
+		for q in collections.to_slice(&app.panels) {
+			for t in collections.to_slice(&q.tabs) {
 				sort := t.folder.sort
 				sort.mixed = mixed
 				folder_set_sort(&t.folder, sort)

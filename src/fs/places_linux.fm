@@ -12,11 +12,11 @@ platform :: #import "trame:platform"
 System_Place :: struct { name, path: string }
 
 system_places :: proc(allocator: Allocator = context.allocator) -> []System_Place {
-	out := collections.array_alloc_make(allocator, System_Place, 2)
-	collections.array_alloc_append(&out, System_Place{i18n.tr("Computer"), strings.clone_or_empty(allocator, "/")})
+	out := collections.array_make(System_Place, 2, allocator)
+	collections.append(&out, System_Place{i18n.tr("Computer"), strings.clone("/", allocator) or_else ""})
 	trash := join(platform.user_dir(.Data, "", context.temp_allocator), "Trash/files", context.temp_allocator)
 	if info, ok := stat(trash); ok && info.kind == .Directory {
-		collections.array_alloc_append(&out, System_Place{i18n.tr("Trash"), strings.clone_or_empty(allocator, trash)})
+		collections.append(&out, System_Place{i18n.tr("Trash"), strings.clone(trash, allocator) or_else ""})
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }

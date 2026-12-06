@@ -3,7 +3,6 @@
 // The inspector's cases besides one item read: several selected, a picture's pixels and place, a text cut, a folder's
 // rows opened, nothing under the cursor.
 
-fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
@@ -49,7 +48,7 @@ test_inspector_picture :: proc(t: ^testing.T) {
 		dir := make_fixture(t, {"notes.txt"})
 		// (wider than INSPECTOR_PICTURE_PX: what is shown is shrunk, the head says the file's own pixels)
 		w, h := 2000, 120
-		rgba := memory.allocator_make_slice(context.temp_allocator, u8, w * h * 4)
+		rgba := (memory.make_slice(u8, w * h * 4, context.temp_allocator) or_else nil)
 		for i in 0 ..< w * h { rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], rgba[i * 4 + 3] = 40, 120, 200, 255 }
 		_ = os.write_entire_file(fs.join(dir, "wide.png", context.temp_allocator), png.encode(rgba, w, h, .Fast, context.temp_allocator))
 		s, app := start(t, {dir})
@@ -63,7 +62,7 @@ test_inspector_picture :: proc(t: ^testing.T) {
 		pic := session.get(s, "insp_pic")
 		pane := session.get(s, "inspector")
 		gap := pane.rect.max.y - pic.rect.max.y
-		testing.expectf(t, gap >= 0 && gap < 40, "the picture's box ends at the pane's foot: %v short", fmt.value(gap))
+		testing.expectf(t, gap >= 0 && gap < 40, "the picture's box ends at the pane's foot: {} short", gap)
 	})
 }
 
@@ -71,7 +70,7 @@ test_inspector_picture :: proc(t: ^testing.T) {
 test_inspector_text_cut :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 		dir := make_fixture(t, {"short.txt"})
-		long := strings.repeat_alloc(context.temp_allocator, "a line of the long text\n", 4000)   // (96 000 bytes)
+		long, _ := strings.repeat("a line of the long text\n", 4000, context.temp_allocator)   // (96 000 bytes)
 		_ = os.write_entire_file(fs.join(dir, "long.txt", context.temp_allocator), transmute([]u8)long)
 		s, app := start(t, {dir})
 		tab := current_tab(app)

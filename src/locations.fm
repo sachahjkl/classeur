@@ -8,7 +8,6 @@
 // is, or the reason it is not is said.
 
 #import "std:collections"
-fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
@@ -54,9 +53,9 @@ location_say :: proc(app: ^App, text: string, e: location.Error) {
 	switch e {
 	case .None, .Not_Mounted:
 	case .Unsupported:
-		say(app, i18n.tr("%s: this system reaches no such place by a path."), fmt.value(text))
+		say(app, i18n.tr("{}: this system reaches no such place by a path."), text)
 	case .Not_A_Location:
-		say(app, i18n.tr("%s: not a place Classeur knows."), fmt.value(text))
+		say(app, i18n.tr("{}: not a place Classeur knows."), text)
 	}
 }
 
@@ -77,11 +76,11 @@ Share_Open :: struct {
 @(private = "file")
 share_open_start :: proc(app: ^App, text: string, tab: u64, history: bool) {
 	heap := os.heap_allocator()
-	for u in collections.array_alloc_slice(&app.mounting) { if u == text { return } }
-	collections.array_alloc_append(&app.mounting, strings.clone_or_empty(heap, text))
+	for u in collections.to_slice(&app.mounting) { if u == text { return } }
+	collections.append(&app.mounting, (strings.clone(text, heap) or_else ""))
 	app.answers_due += 1
-	m := memory.allocator_new(heap, Share_Open)
-	m^ = {app = app, text = strings.clone_or_empty(heap, text), tab = tab, history = history}
+	m := (memory.new(Share_Open, heap) or_else nil)
+	m^ = {app = app, text = (strings.clone(text, heap) or_else ""), tab = tab, history = history}
 	tasks.add(&app.pool, proc(data: rawptr) {
 		m := (^Share_Open)(data)
 		heap := os.heap_allocator()
@@ -95,9 +94,9 @@ share_open_start :: proc(app: ^App, text: string, tab: u64, history: bool) {
 				r, e = location.resolve(m.text, context.temp_allocator)
 				if e == .Not_Mounted { why = i18n.tr("it is mounted, but Classeur finds no folder for it") }
 			}
-			m.why = strings.clone_or_empty(heap, why)
+			m.why = (strings.clone(why, heap) or_else "")
 		}
-		m.path, m.e = strings.clone_or_empty(heap, r.path), e
+		m.path, m.e = (strings.clone(r.path, heap) or_else ""), e
 		// (the window gone meanwhile: nobody to tell)
 		if !ui.post(&m.app.main.state, share_opened, m, 0) { share_open_free(m) }
 	}, m)
@@ -106,17 +105,17 @@ share_open_start :: proc(app: ^App, text: string, tab: u64, history: bool) {
 @(private = "file")
 share_open_free :: proc(m: ^Share_Open) {
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, m.text)
-	memory.allocator_free_string(heap, m.path)
-	memory.allocator_free_string(heap, m.why)
-	memory.allocator_free(heap, m)
+	memory.free(m.text, heap)
+	memory.free(m.path, heap)
+	memory.free(m.why, heap)
+	memory.free(m, heap)
 }
 
 // The share is not mounted: the worker mounts it.
 @(private = "file")
 share_connecting :: proc(data: rawptr, word: u64) {
 	m := (^Share_Open)(data)
-	say(m.app, i18n.tr("Connecting to %s…"), fmt.value(m.text))
+	say(m.app, i18n.tr("Connecting to {}…"), m.text)
 	app_frames(m.app)
 }
 
@@ -129,16 +128,16 @@ share_opened :: proc(data: rawptr, word: u64) {
 	heap := os.heap_allocator()
 	defer share_open_free(m)
 	app.answers_due -= 1
-	for u, i in collections.array_alloc_slice(&app.mounting) {
+	for u, i in collections.to_slice(&app.mounting) {
 		if u == m.text {
-			memory.allocator_free_string(heap, u)
-			collections.array_alloc_ordered_remove(&app.mounting, i)
+			memory.free(u, heap)
+			collections.ordered_remove(&app.mounting, i)
 			break
 		}
 	}
 	if m.mounted { places_load(app) }
 	if m.why != "" {
-		say(app, "%s: %s", fmt.value(m.text), fmt.value(m.why))
+		say(app, "{}: {}", m.text, m.why)
 		return
 	}
 	if m.e != .None {

@@ -109,7 +109,7 @@ entry_less :: proc(a, b: Entry, s: Sort) -> bool {
 // Sorts `order` (indices into `entries`) by `s`: a merge sort, stable, n log n comparisons whatever the order it starts in.
 sort_order :: proc(entries: []Entry, order: []u32, s: Sort) {
 	if len(order) < 2 { return }
-	tmp := memory.allocator_make_slice(context.temp_allocator, u32, len(order))
+	tmp, _ := memory.make_slice(u32, len(order), context.temp_allocator)
 	merge_sort(entries, order, tmp, s)
 }
 

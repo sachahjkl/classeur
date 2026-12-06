@@ -5,7 +5,6 @@
 
 #import "base:intrinsics"
 #import "base:target"
-fmt :: #import "std:format"
 #import "std:os"
 #import "std:strings"
 linux :: #import "std:sys/linux"
@@ -27,7 +26,7 @@ fs :: #import "fs"
 set_file_unix_mtime :: proc(path: string, unix_sec: i64) {
 	#if target.OS == .Linux {
 		SYS_UTIMENSAT :: uintptr(280)
-		cpath := strings.clone_to_cstring(context.temp_allocator, path)
+		cpath, _ := strings.clone_to_cstring(path, context.temp_allocator)
 		times := [2]linux.Time_Specification{
 			{seconds = unix_sec, nanoseconds = 0},
 			{seconds = unix_sec, nanoseconds = 0},
@@ -98,14 +97,14 @@ test_conflict_files :: proc(t: ^testing.T) {
 
 		line := session.find_text(s, "There: ")
 		testing.expect(t, line != nil, "the file there")
-		if line != nil { testing.expectf(t, strings.contains(ui.box_text(line), "2001"), "its date (%s)", fmt.value(ui.box_text(line))) }
+		if line != nil { testing.expectf(t, strings.contains(ui.box_text(line), "2001"), "its date ({})", ui.box_text(line)) }
 		testing.expect(t, session.find_text(s, "Copied: ") != nil, "the file copied")
 		newer := session.find(s, "newer")
 		testing.expect(t, newer != nil, "the newer one marked")
 		if newer != nil { testing.expect(t, newer.parent != nil && newer.parent.name == "coming", "the copied one is the newer") }
 		// (its four choices still on one line, in the dialog)
 		if r, b := session.find(s, "replace"), session.find(s, "buttons"); r != nil && b != nil {
-			testing.expectf(t, r.rect.max.x <= b.rect.max.x + 0.5, "Replace in the dialog (%.1f <= %.1f)", fmt.value(r.rect.max.x), fmt.value(b.rect.max.x))
+			testing.expectf(t, r.rect.max.x <= b.rect.max.x + 0.5, "Replace in the dialog ({:.1f} <= {:.1f})", r.rect.max.x, b.rect.max.x)
 		}
 
 		session.click(s, "both")

@@ -41,12 +41,12 @@ Goto :: struct {
 goto_free :: proc(g: ^Goto) {
 	heap := os.heap_allocator()
 	ui.line_edit_destroy(&g.field)
-	memory.allocator_free_string(heap, g.dir)
-	memory.allocator_free_string(heap, g.asked)
-	for n in collections.array_alloc_slice(&g.names) { memory.allocator_free_string(heap, n) }
-	collections.array_alloc_destroy(&g.names)
-	for n in collections.array_alloc_slice(&g.files) { memory.allocator_free_string(heap, n) }
-	collections.array_alloc_destroy(&g.files)
+	memory.free(g.dir, heap)
+	memory.free(g.asked, heap)
+	for n in collections.to_slice(&g.names) { memory.free(n, heap) }
+	collections.destroy(&g.names)
+	for n in collections.to_slice(&g.files) { memory.free(n, heap) }
+	collections.destroy(&g.files)
 	g^ = {}
 }
 
@@ -63,7 +63,7 @@ act_goto_popup :: proc(app: ^App) {
 // runs, and resets headless (tests) where watching is off so newly created fixture files are picked up.
 goto_fresh :: proc(app: ^App) {
 	g := &app.goto
-	memory.allocator_free_string(os.heap_allocator(), g.asked)
+	memory.free(g.asked, os.heap_allocator())
 	g.asked = ""
 	if app.headless { deep_reset(app) }
 }
@@ -96,7 +96,7 @@ Goto_Rows :: struct {
 
 // "~/x" with the home folder in full (GoTo's, the palette's folders).
 expand_home :: proc(app: ^App, s: string) -> string {
-	if s == "~" { return strings.concatenate(context.temp_allocator, []string{app.home, fs.SEPARATOR_STRING}) or_else app.home }   // (its folders)
+	if s == "~" { return strings.concatenate([]string{app.home, fs.SEPARATOR_STRING}, context.temp_allocator) or_else app.home }   // (its folders)
 	if strings.has_prefix(s, "~/") || strings.has_prefix(s, "~\\") { return fs.join(app.home, s[2:], context.temp_allocator) }
 	return s
 }
@@ -115,14 +115,14 @@ goto_ask :: proc(app: ^App, dir: string) {
 	g := &app.goto
 	if dir == g.asked { return }
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, g.asked)
-	g.asked = strings.clone_or_empty(heap, dir)
-	job := memory.allocator_new(heap, Goto_Read)
+	memory.free(g.asked, heap)
+	g.asked = (strings.clone(dir, heap) or_else "")
+	job := (memory.new(Goto_Read, heap) or_else nil)
 	job^ = {
 		app   = app,
-		dir   = strings.clone_or_empty(heap, dir),
-		names = collections.array_alloc_make(heap, string, 8),
-		files = collections.array_alloc_make(heap, string, 8),
+		dir   = (strings.clone(dir, heap) or_else ""),
+		names = collections.array_make(string, 8, heap),
+		files = collections.array_make(string, 8, heap),
 	}
 	tasks.add(&app.pool, proc(data: rawptr) {
 		job := (^Goto_Read)(data)
@@ -131,7 +131,7 @@ goto_ask :: proc(app: ^App, dir: string) {
 		defer fs.listing_destroy(&l)
 		if fs.list(&l, job.dir) == .None {
 			for e in fs.entries_slice(&l) {
-				collections.array_alloc_append(e.kind == .Directory ? &job.names : &job.files, strings.clone_or_empty(heap, e.name))
+				collections.append(e.kind == .Directory ? &job.names : &job.files, (strings.clone(e.name, heap) or_else ""))
 			}
 		}
 		if !ui.post(&job.app.main.state, goto_read_done, job) { goto_read_free(job) }
@@ -141,12 +141,12 @@ goto_ask :: proc(app: ^App, dir: string) {
 @(private = "file")
 goto_read_free :: proc(job: ^Goto_Read) {
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, job.dir)
-	for n in collections.array_alloc_slice(&job.names) { memory.allocator_free_string(heap, n) }
-	collections.array_alloc_destroy(&job.names)
-	for n in collections.array_alloc_slice(&job.files) { memory.allocator_free_string(heap, n) }
-	collections.array_alloc_destroy(&job.files)
-	memory.allocator_free(heap, job)
+	memory.free(job.dir, heap)
+	for n in collections.to_slice(&job.names) { memory.free(n, heap) }
+	collections.destroy(&job.names)
+	for n in collections.to_slice(&job.files) { memory.free(n, heap) }
+	collections.destroy(&job.files)
+	memory.free(job, heap)
 }
 
 @(private = "file")
@@ -158,15 +158,15 @@ goto_read_done :: proc(data: rawptr, word: u64) {
 		return
 	}
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, g.dir)
-	for n in collections.array_alloc_slice(&g.names) { memory.allocator_free_string(heap, n) }
-	collections.array_alloc_destroy(&g.names)
-	for n in collections.array_alloc_slice(&g.files) { memory.allocator_free_string(heap, n) }
-	collections.array_alloc_destroy(&g.files)
+	memory.free(g.dir, heap)
+	for n in collections.to_slice(&g.names) { memory.free(n, heap) }
+	collections.destroy(&g.names)
+	for n in collections.to_slice(&g.files) { memory.free(n, heap) }
+	collections.destroy(&g.files)
 	g.dir, g.names, g.files = job.dir, job.names, job.files
-	slice.sort_by(collections.array_alloc_slice(&g.names), proc(a, b: string) -> bool { return fs.name_compare(a, b) < 0 })
+	slice.sort_by(collections.to_slice(&g.names), proc(a, b: string) -> bool { return fs.name_compare(a, b) < 0 })
 	app := job.app
-	memory.allocator_free(heap, job)
+	memory.free(job, heap)
 	app_frames(app)
 }
 
@@ -176,7 +176,7 @@ goto_read_done :: proc(data: rawptr, word: u64) {
 goto_rows :: proc(app: ^App, root, text: string) -> (out: Goto_Rows) {
 	if is_uri(text) { return }   // (a URI goes to tab_go as typed: do not search the local folder for its letters)
 	g := &app.goto
-	rows := collections.array_alloc_make(context.temp_allocator, Goto_Row, 0)
+	rows := collections.array_make(Goto_Row, 0, context.temp_allocator)
 	if fs.looks_like_path(text) {
 		full := expand_home(app, text)
 		// the folder named so far, and the letters after it
@@ -192,48 +192,48 @@ goto_rows :: proc(app: ^App, root, text: string) -> (out: Goto_Rows) {
 				if !ok { return }
 				// (a folder before a file of the same letters: a path goes on through folders)
 				if folder { score += 1 }
-				collections.array_alloc_append(rows, Goto_Row{fs.join(dir, name, context.temp_allocator), name, folder ? i18n.tr("Folder") : i18n.tr("File"), folder ? lucide.FOLDER : lucide.FILE, score, ranges, folder})
+				collections.append(rows, Goto_Row{fs.join(dir, name, context.temp_allocator), name, folder ? i18n.tr("Folder") : i18n.tr("File"), folder ? lucide.FOLDER : lucide.FILE, score, ranges, folder})
 			}
-			for n in collections.array_alloc_slice(&g.names) { add(&rows, app, dir, rest, n, true) }
-			for n in collections.array_alloc_slice(&g.files) { add(&rows, app, dir, rest, n, false) }
+			for n in collections.to_slice(&g.names) { add(&rows, app, dir, rest, n, true) }
+			for n in collections.to_slice(&g.files) { add(&rows, app, dir, rest, n, false) }
 		}
-		slice.stable_sort_by(collections.array_alloc_slice(&rows), proc(a, b: Goto_Row) -> bool { return a.score > b.score })
-		out.rows = collections.array_alloc_slice(&rows)
+		slice.stable_sort_by(collections.to_slice(&rows), proc(a, b: Goto_Row) -> bool { return a.score > b.score })
+		out.rows = collections.to_slice(&rows)
 		return
 	}
 	query := strings.trim_space(text)
-	seen := collections.map_alloc_make(context.temp_allocator, string, bool, 16)
+	seen := collections.map_make(string, bool, 16, context.temp_allocator)
 	// Keep place scores (ui.fuzzy_score) separate from deep_rows (fff-search): never compare two different score scales.
 	// Order when typing: exact relative path, places matching their own folder name, deep_rows (fff order), then places
 	// matching only scattered letters in their full path.
-	place_named := collections.array_alloc_make(context.temp_allocator, Goto_Row, 0)
-	place_path  := collections.array_alloc_make(context.temp_allocator, Goto_Row, 0)
+	place_named := collections.array_make(Goto_Row, 0, context.temp_allocator)
+	place_path  := collections.array_make(Goto_Row, 0, context.temp_allocator)
 	add_place :: proc(named, scattered: ^collections.Array(Goto_Row), seen: ^collections.Map(string, bool), app: ^App, query, path, kind, icon: string) {
-		if collections.map_alloc_has(seen, path) { return }
+		if collections.has(seen, path) { return }
 		label := home_path(app, path)
 		if query == "" {
-			collections.map_alloc_set(seen, path, true)
-			collections.array_alloc_append(named, Goto_Row{path, label, kind, icon, 0, nil, true})
+			collections.set(seen, path, true)
+			collections.append(named, Goto_Row{path, label, kind, icon, 0, nil, true})
 			return
 		}
 		score, ranges, ok := ui.fuzzy_score(query, label)
 		if !ok { return }
-		collections.map_alloc_set(seen, path, true)
+		collections.set(seen, path, true)
 		base := fs.base(path)
 		if base != "" {
 			if name_score, _, name_ok := ui.fuzzy_score(query, base); name_ok {
-				collections.array_alloc_append(named, Goto_Row{path, label, kind, icon, name_score, ranges, true})
+				collections.append(named, Goto_Row{path, label, kind, icon, name_score, ranges, true})
 				return
 			}
 		}
-		collections.array_alloc_append(scattered, Goto_Row{path, label, kind, icon, score, ranges, true})
+		collections.append(scattered, Goto_Row{path, label, kind, icon, score, ranges, true})
 	}
-	for p in collections.array_alloc_slice(&app.recents) { add_place(&place_named, &place_path, &seen, app, query, p, i18n.tr("Recent"), lucide.HISTORY) }
-	for p in collections.array_alloc_slice(&app.bookmarks) { add_place(&place_named, &place_path, &seen, app, query, p, i18n.tr("Bookmark"), lucide.BOOKMARK) }
-	for p in collections.array_alloc_slice(&app.places) { add_place(&place_named, &place_path, &seen, app, query, p.path, i18n.tr("Place"), lucide.HOME) }
+	for p in collections.to_slice(&app.recents) { add_place(&place_named, &place_path, &seen, app, query, p, i18n.tr("Recent"), lucide.HISTORY) }
+	for p in collections.to_slice(&app.bookmarks) { add_place(&place_named, &place_path, &seen, app, query, p, i18n.tr("Bookmark"), lucide.BOOKMARK) }
+	for p in collections.to_slice(&app.places) { add_place(&place_named, &place_path, &seen, app, query, p.path, i18n.tr("Place"), lucide.HOME) }
 	if query != "" {
-		slice.stable_sort_by(collections.array_alloc_slice(&place_named), proc(a, b: Goto_Row) -> bool { return a.score > b.score })
-		slice.stable_sort_by(collections.array_alloc_slice(&place_path), proc(a, b: Goto_Row) -> bool { return a.score > b.score })
+		slice.stable_sort_by(collections.to_slice(&place_named), proc(a, b: Goto_Row) -> bool { return a.score > b.score })
+		slice.stable_sort_by(collections.to_slice(&place_path), proc(a, b: Goto_Row) -> bool { return a.score > b.score })
 	}
 	deep: []Deep_Row
 	if root != "" && query != "" {
@@ -245,23 +245,23 @@ goto_rows :: proc(app: ^App, root, text: string) -> (out: Goto_Rows) {
 		r := deep[0]
 		path := fs.join(root, r.path, context.temp_allocator)
 		folder := r.kind == .Directory
-		collections.array_alloc_append(&rows, Goto_Row{path, r.path, folder ? i18n.tr("Folder") : i18n.tr("File"), folder ? lucide.FOLDER : lucide.FILE, r.score, r.ranges, folder})
-		collections.map_alloc_set(&seen, path, true)
+		collections.append(&rows, Goto_Row{path, r.path, folder ? i18n.tr("Folder") : i18n.tr("File"), folder ? lucide.FOLDER : lucide.FILE, r.score, r.ranges, folder})
+		collections.set(&seen, path, true)
 		deep_start = 1
 	}
 	// 2. Places/recents/bookmarks whose own folder name matches (or all of them when query is empty).
-	for r in collections.array_alloc_slice(&place_named) { collections.array_alloc_append(&rows, r) }
+	for r in collections.to_slice(&place_named) { collections.append(&rows, r) }
 	// 3. Deep search matches below the current folder, in fff-search's ranked order.
 	for r in deep[deep_start:] {
 		path := fs.join(root, r.path, context.temp_allocator)
-		if collections.map_alloc_has(&seen, path) { continue }
-		collections.map_alloc_set(&seen, path, true)
+		if collections.has(&seen, path) { continue }
+		collections.set(&seen, path, true)
 		folder := r.kind == .Directory
-		collections.array_alloc_append(&rows, Goto_Row{path, r.path, folder ? i18n.tr("Folder") : i18n.tr("File"), folder ? lucide.FOLDER : lucide.FILE, r.score, r.ranges, folder})
+		collections.append(&rows, Goto_Row{path, r.path, folder ? i18n.tr("Folder") : i18n.tr("File"), folder ? lucide.FOLDER : lucide.FILE, r.score, r.ranges, folder})
 	}
 	// 4. Places/recents/bookmarks matching only scattered letters along their full path.
-	for r in collections.array_alloc_slice(&place_path) { collections.array_alloc_append(&rows, r) }
-	out.rows = collections.array_alloc_slice(&rows)
+	for r in collections.to_slice(&place_path) { collections.append(&rows, r) }
+	out.rows = collections.to_slice(&rows)
 	return
 }
 
@@ -277,7 +277,7 @@ goto_none_text :: proc(text: string, found: Goto_Rows) -> string {
 
 // While the deep search reads: how far it went.
 goto_reading_text :: proc(read: int) -> string {
-	return fmt.printf_alloc(context.temp_allocator, i18n.tr(read, "Searching: %d item read", "Searching: %d items read"), fmt.value(read))
+	return fmt.temp(i18n.tr(read, "Searching: {} item read", "Searching: {} items read"), read)
 }
 
 // The folder GoTo searches below: the current tab's ("": none).
@@ -309,8 +309,8 @@ typed_is_whole :: proc(app: ^App, text: string) -> bool {
 	for cut > 0 && !fs.is_separator(full[cut - 1]) { cut -= 1 }
 	rest := full[cut:]
 	if g.dir != fs.clean(full[:cut], context.temp_allocator) { return false }
-	for n in collections.array_alloc_slice(&g.names) { if n == rest { return true } }
-	for n in collections.array_alloc_slice(&g.files) { if n == rest { return true } }
+	for n in collections.to_slice(&g.names) { if n == rest { return true } }
+	for n in collections.to_slice(&g.files) { if n == rest { return true } }
 	return false
 }
 
@@ -344,7 +344,7 @@ goto_view :: proc(v: ^ui.View, app: ^App) {
 			g.scroll = clamp(g.scroll, 0, max(n - GOTO_ROWS, 0))
 			// Tab: the path completed to the row chosen, ready for the next folder
 			if ui.key_press(.Tab) {
-				ui.line_edit_set(&g.field, fmt.printf_alloc(context.temp_allocator, "%s%s", fmt.value(home_path(app, rows[g.sel].path)), fmt.value(fs.SEPARATOR_STRING)))
+				ui.line_edit_set(&g.field, fmt.temp("{}{}", home_path(app, rows[g.sel].path), fs.SEPARATOR_STRING))
 				g.sel, g.scroll = 0, 0
 			}
 		}
@@ -387,7 +387,7 @@ goto_view :: proc(v: ^ui.View, app: ^App) {
 					flags := ui.Box_Flags{.Clickable, .Draw_Hot_Effects}
 					if selected { flags += {.Draw_Background} }
 					sig: ui.Signal
-					if ui.row(.Center, flags, fmt.printf_alloc(context.temp_allocator, "###goto_row%d", fmt.value(vi))) {
+					if ui.row(.Center, flags, fmt.temp("###goto_row{}", vi)) {
 						sig = ui.signal(ui.parent_box())
 						ui.space(ui.SPACE_3)
 						path_icon(app, r.path, r.folder, em * 1.7)
@@ -396,7 +396,7 @@ goto_view :: proc(v: ^ui.View, app: ^App) {
 						ui.matched_label("###label", ui.text_shown(r.label), r.ranges)
 						if ui.tags("weak") {
 							ui.next({width = ui.text_size(em * 0.5), height = ui.pct(1), font_size = math.round(em * 0.85)})
-							ui.label(fmt.printf_alloc(context.temp_allocator, "%s###kind", fmt.value(r.kind)))
+							ui.label(fmt.temp("{}###kind", r.kind))
 						}
 						ui.space(ui.SPACE_3)
 					}
@@ -408,7 +408,7 @@ goto_view :: proc(v: ^ui.View, app: ^App) {
 			if n == 0 && text != "" {
 				if ui.tags("weak") {
 					ui.next({width = ui.px(pw), height = ui.px(ui.dense(em * 3.5)), text_align = .Center})
-					ui.label(fmt.printf_alloc(context.temp_allocator, "%s###goto_none", fmt.value(goto_none_text(text, found))))
+					ui.label(fmt.temp("{}###goto_none", goto_none_text(text, found)))
 				}
 			}
 			ui.hline(ui.px(pw))
@@ -417,10 +417,10 @@ goto_view :: proc(v: ^ui.View, app: ^App) {
 				ui.space(ui.SPACE_4)
 				if ui.tags("weak") {
 					ui.next({width = ui.fill(), height = ui.pct(1), font_size = math.round(em * 0.85)})
-					ui.label(fmt.printf_alloc(context.temp_allocator, "%s###goto_help", fmt.value(i18n.tr("Up, Down: choose   Tab: complete the path   Enter: go   Esc: close"))))
+					ui.label(fmt.temp("{}###goto_help", i18n.tr("Up, Down: choose   Tab: complete the path   Enter: go   Esc: close")))
 					if found.reading {
 						ui.next({width = ui.text_size(em * 0.5), height = ui.pct(1), font_size = math.round(em * 0.85)})
-						ui.label(fmt.printf_alloc(context.temp_allocator, "%s###goto_reading", fmt.value(goto_reading_text(found.read))))
+						ui.label(fmt.temp("{}###goto_reading", goto_reading_text(found.read)))
 					}
 				}
 				ui.space(ui.SPACE_4)
@@ -428,7 +428,7 @@ goto_view :: proc(v: ^ui.View, app: ^App) {
 		}
 	}
 	if go_to != "" {
-		path := strings.clone_or_empty(context.temp_allocator, go_to)
+		path := (strings.clone(go_to, context.temp_allocator) or_else "")
 		if goto_path(app, path) { ui.view_end(v, 0) }
 	}
 }

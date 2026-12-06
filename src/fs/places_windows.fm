@@ -10,7 +10,7 @@ i18n :: #import "trame:i18n"
 System_Place :: struct { name, path: string }
 
 system_places :: proc(allocator: Allocator = context.allocator) -> []System_Place {
-	out := memory.allocator_make_slice(allocator, System_Place, 1)
+	out, _ := memory.make_slice(System_Place, 1, allocator)
 	out[0] = {i18n.tr("Recycle Bin"), RECYCLE_BIN}
 	return out
 }

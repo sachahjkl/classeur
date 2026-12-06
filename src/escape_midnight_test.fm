@@ -24,8 +24,8 @@ test_escape_ends_bookmark_drag :: proc(t: ^testing.T) {
 		ctx := context
 		ctx.allocator = os.heap_allocator()
 		context = ctx
-		collections.array_alloc_append(&app.bookmarks, strings.clone_or_empty(context.allocator, fs.join(dir, "Documents", context.temp_allocator)))
-		collections.array_alloc_append(&app.bookmarks, strings.clone_or_empty(context.allocator, fs.join(dir, "Photos", context.temp_allocator)))
+		collections.append(&app.bookmarks, (strings.clone(fs.join(dir, "Documents", context.temp_allocator), context.allocator) or_else ""))
+		collections.append(&app.bookmarks, (strings.clone(fs.join(dir, "Photos", context.temp_allocator), context.allocator) or_else ""))
 		session.frames(s, 3)
 		tab := current_tab(app)
 		first := session.get(s, "bookmark0").rect
@@ -47,7 +47,7 @@ test_escape_ends_bookmark_drag :: proc(t: ^testing.T) {
 		session.move(s, from)
 		session.release(s, from)
 		session.frames(s, 3)
-		bms := collections.array_alloc_slice(&app.bookmarks)
+		bms := collections.to_slice(&app.bookmarks)
 		testing.expect_value(t, fs.base(bms[0]), "Documents")
 		testing.expect_value(t, fs.base(bms[1]), "Photos")
 		testing.expect_value(t, tab.path, dir)
@@ -77,19 +77,19 @@ test_relative_date_after_midnight :: proc(t: ^testing.T) {
 		context = ctx
 		_ = config.set_from_string(&app.prefs, "files.date_format", "relative", .User)
 		settings_apply(app)
-		ns := time.time_to_unix_nano(time.now())
+		ns := i64(time.instant_to_unix_nanoseconds(time.instant_now()))
 		dt, ok := local_datetime(app.tz, ns)
 		testing.expect(t, ok)
 		// (the day read again: the wake asked)
 		app.today_frame = app.frame + 1
 		_ = date_text(app, ns)
 		wake := ui.wake_ms(&app.main.state)
-		testing.expectf(t, wake > 0 && wake <= 86_400_000 + MIDNIGHT_MARGIN_MS, "a wake by the next midnight: %d", fmt.value(wake))
+		testing.expectf(t, wake > 0 && wake <= 86_400_000 + MIDNIGHT_MARGIN_MS, "a wake by the next midnight: {}", wake)
 
 		app.today_frame, app.today = app.frame, dt.date
-		testing.expect_value(t, date_text(app, ns), fmt.printf_alloc(context.temp_allocator, "today %02d:%02d", fmt.value(dt.time.hour), fmt.value(dt.time.minute)))
+		testing.expect_value(t, date_text(app, ns), fmt.temp("today {:02d}:{:02d}", dt.time.hour, dt.time.minute))
 		next := time.plain_date_add_days(dt.date, 1)
 		app.today = next
-		testing.expect_value(t, date_text(app, ns), fmt.printf_alloc(context.temp_allocator, "yesterday %02d:%02d", fmt.value(dt.time.hour), fmt.value(dt.time.minute)))
+		testing.expect_value(t, date_text(app, ns), fmt.temp("yesterday {:02d}:{:02d}", dt.time.hour, dt.time.minute))
 	})
 }

@@ -48,11 +48,11 @@ Batch :: struct {
 
 batch_free :: proc(b: ^Batch) {
 	batch_clear(b)
-	collections.array_alloc_destroy(&b.names)
-	collections.array_alloc_destroy(&b.mtimes)
-	collections.array_alloc_destroy(&b.ids)
-	collections.map_alloc_destroy(&b.taken)
-	collections.array_alloc_destroy(&b.list)
+	collections.destroy(&b.names)
+	collections.destroy(&b.mtimes)
+	collections.destroy(&b.ids)
+	collections.destroy(&b.taken)
+	collections.destroy(&b.list)
 	ui.line_edit_destroy(&b.pattern)
 	ui.line_edit_destroy(&b.find)
 	ui.line_edit_destroy(&b.replace)
@@ -62,19 +62,19 @@ batch_free :: proc(b: ^Batch) {
 @(private = "file")
 batch_clear :: proc(b: ^Batch) {
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, b.dir)
+	memory.free(b.dir, heap)
 	b.dir = ""
-	for s in collections.array_alloc_slice(&b.names) { memory.allocator_free_string(heap, s) }
-	for s in collections.array_alloc_slice(&b.ids) { memory.allocator_free_string(heap, s) }
-	for s in collections.array_alloc_slice(&b.list) { memory.allocator_free_string(heap, s) }
+	for s in collections.to_slice(&b.names) { memory.free(s, heap) }
+	for s in collections.to_slice(&b.ids) { memory.free(s, heap) }
+	for s in collections.to_slice(&b.list) { memory.free(s, heap) }
 	for entry in b.taken.entries {
-		if entry.state == .Occupied { memory.allocator_free_string(heap, entry.key) }
+		if entry.state == .Occupied { memory.free(entry.key, heap) }
 	}
-	collections.map_alloc_clear(&b.taken)
-	collections.array_alloc_clear(&b.names)
-	collections.array_alloc_clear(&b.mtimes)
-	collections.array_alloc_clear(&b.ids)
-	collections.array_alloc_clear(&b.list)
+	collections.clear(&b.taken)
+	collections.clear(&b.names)
+	collections.clear(&b.mtimes)
+	collections.clear(&b.ids)
+	collections.clear(&b.list)
 	b.list_asked = 0
 }
 
@@ -85,12 +85,12 @@ batch_names_answer :: proc(app: ^App, r: platform.Clipboard_Reply) {
 	b.list_asked = 0
 	if !ui.view_is_open(&app.views, BATCH_VIEW) { return }
 	heap := os.heap_allocator()
-	if b.list.allocator.procedure == nil { b.list = collections.array_alloc_make(heap, string, 0) }
-	for s in collections.array_alloc_slice(&b.list) { memory.allocator_free_string(heap, s) }
-	collections.array_alloc_clear(&b.list)
+	if b.list.allocator.procedure == nil { b.list = collections.array_make(string, 0, heap) }
+	for s in collections.to_slice(&b.list) { memory.free(s, heap) }
+	collections.clear(&b.list)
 	rest := strings.trim_right_space(r.text)
-	for line in strings.split_lines_iterator(&rest) {
-		collections.array_alloc_append(&b.list, strings.clone_or_empty(heap, strings.trim_space(line)))
+	for line in strings.lines_iterator(&rest) {
+		collections.append(&b.list, (strings.clone(strings.trim_space(line), heap) or_else ""))
 	}
 }
 
@@ -98,31 +98,31 @@ batch_open :: proc(app: ^App, t: ^Tab) {
 	if read_only_here(app, t) { return }
 	heap := os.heap_allocator()
 	b := &app.batch
-	if b.names.allocator.procedure == nil { b.names = collections.array_alloc_make(heap, string, 0) }
-	if b.mtimes.allocator.procedure == nil { b.mtimes = collections.array_alloc_make(heap, i64, 0) }
-	if b.ids.allocator.procedure == nil { b.ids = collections.array_alloc_make(heap, string, 0) }
-	if b.taken.allocator.procedure == nil { b.taken = collections.map_alloc_make(heap, string, bool, 0) }
-	if b.list.allocator.procedure == nil { b.list = collections.array_alloc_make(heap, string, 0) }
+	if b.names.allocator.procedure == nil { b.names = collections.array_make(string, 0, heap) }
+	if b.mtimes.allocator.procedure == nil { b.mtimes = collections.array_make(i64, 0, heap) }
+	if b.ids.allocator.procedure == nil { b.ids = collections.array_make(string, 0, heap) }
+	if b.taken.allocator.procedure == nil { b.taken = collections.map_make(string, bool, 0, heap) }
+	if b.list.allocator.procedure == nil { b.list = collections.array_make(string, 0, heap) }
 	batch_clear(b)
 	b.tab, b.focus_due, b.scroll, b.casing = t.id, true, 0, .Keep
-	b.dir = strings.clone_or_empty(heap, t.path)
+	b.dir = (strings.clone(t.path, heap) or_else "")
 	b.tz = app.tz
 	alphabet := "abcdefghijkmnpqrstuvwxyz23456789"
-	mine := collections.map_alloc_make(context.temp_allocator, string, bool, 8)
-	for e in folder_targets(&t.folder) { collections.map_alloc_set(&mine, e.name, true) }
+	mine := collections.map_make(string, bool, 8, context.temp_allocator)
+	for e in folder_targets(&t.folder) { collections.set(&mine, e.name, true) }
 	for e in fs.entries_slice(&t.folder.listing) {
-		if !collections.map_alloc_has(&mine, e.name) {
-			collections.map_alloc_set(&b.taken, fs.name_key(e.name, heap), true)
+		if !collections.has(&mine, e.name) {
+			collections.set(&b.taken, fs.name_key(e.name, heap), true)
 		}
 	}
 	for e in folder_targets(&t.folder) {
-		collections.array_alloc_append(&b.names, strings.clone_or_empty(heap, e.name))
-		collections.array_alloc_append(&b.mtimes, e.mtime)
+		collections.append(&b.names, (strings.clone(e.name, heap) or_else ""))
+		collections.append(&b.mtimes, e.mtime)
 		raw: [8]u8
 		crypto.rand_bytes(raw[:])
 		id: [8]u8
 		for idx in 0 ..< 8 { id[idx] = alphabet[int(raw[idx]) % len(alphabet)] }
-		collections.array_alloc_append(&b.ids, strings.clone_or_empty(heap, string(id[:])))
+		collections.append(&b.ids, (strings.clone(string(id[:]), heap) or_else ""))
 	}
 	ui.line_edit_set(&b.pattern, "{name}")
 	ui.line_edit_select_all(&b.pattern)
@@ -148,7 +148,7 @@ batch_name :: proc(b: ^Batch, i: int, allocator: Allocator = context.temp_alloca
 	if b.list.count > 0 {
 		out = i < b.list.count ? b.list.data[i] : old
 	} else {
-		sb := strings.allocator_builder_make(context.temp_allocator)
+		sb := strings.builder_make(0, context.temp_allocator)
 		pat := ui.line_edit_string(&b.pattern)
 		for k := 0; k < len(pat); {
 			if pat[k] == '{' {
@@ -160,42 +160,44 @@ batch_name :: proc(b: ^Batch, i: int, allocator: Allocator = context.temp_alloca
 					}
 				}
 			}
-			strings.allocator_builder_append_byte(&sb, pat[k])
+			strings.builder_write_byte(&sb, pat[k])
 			k += 1
 		}
-		if ext != "" && !strings.contains(pat, "{ext}") { fmt.printf_builder(&sb, ".%s", fmt.value(ext)) }
-		out = strings.allocator_builder_to_string(&sb)
+		if ext != "" && !strings.contains(pat, "{ext}") { _, _ = fmt.write(&sb, ".{}", ext) }
+		out = strings.to_string(&sb)
 	}
 	if find := ui.line_edit_string(&b.find); find != "" {
-		out, _ = strings.replace_all(context.temp_allocator, out, find, ui.line_edit_string(&b.replace))
+		out, _ = strings.replace_all(out, find, ui.line_edit_string(&b.replace), context.temp_allocator)
 	}
 	switch b.casing {
 	case .Keep:
-	case .Lower: out = strings.to_lower_alloc(context.temp_allocator, out)
-	case .Upper: out = strings.to_upper_alloc(context.temp_allocator, out)
+	case .Lower: out = (strings.to_lower(out, context.temp_allocator) or_else out)
+	case .Upper: out = (strings.to_upper(out, context.temp_allocator) or_else out)
 	}
-	return strings.clone_or_empty(allocator, strings.trim_space(out))
+	return (strings.clone(strings.trim_space(out), allocator) or_else "")
 }
 
 @(private = "file")
-batch_field :: proc(sb: ^strings.Allocator_Builder, b: ^Batch, i: int, field, stem, ext: string) -> bool {
+batch_field :: proc(sb: ^strings.Builder, b: ^Batch, i: int, field, stem, ext: string) -> bool {
 	name, _, arg := strings.partition(field, ":")
 	switch name {
-	case "name": strings.allocator_builder_append_string(sb, stem)
-	case "ext":  strings.allocator_builder_append_string(sb, ext)
-	case "id":   strings.allocator_builder_append_string(sb, b.ids.data[i])
+	case "name": strings.builder_write_string(sb, stem)
+	case "ext":  strings.builder_write_string(sb, ext)
+	case "id":   strings.builder_write_string(sb, b.ids.data[i])
 	case "n":
 		width, _ := strconv.parse_int(arg)
-		fmt.printf_builder(sb, "%0*d", fmt.value(max(width, 1)), fmt.value(i + 1))
+		num := fmt.temp("{}", i + 1)
+		for _ in len(num) ..< max(width, 1) { _ = strings.builder_write_byte(sb, '0') }
+		_, _ = strings.builder_write_string(sb, num)
 	case "date", "time":
 		// (the local time, as the list shows it)
 		dt, _ := local_datetime(b.tz, b.mtimes.data[i])
 		y, mon, d := int(dt.date.year), int(dt.date.month), int(dt.date.day)
 		h, mi, sec := int(dt.time.hour), int(dt.time.minute), int(dt.time.second)
 		if name == "date" {
-			fmt.printf_builder(sb, "%04d-%02d-%02d", fmt.value(y), fmt.value(mon), fmt.value(d))
+			_, _ = fmt.write(sb, "{:04d}-{:02d}-{:02d}", y, mon, d)
 		} else {
-			fmt.printf_builder(sb, "%02d-%02d-%02d", fmt.value(h), fmt.value(mi), fmt.value(sec))
+			_, _ = fmt.write(sb, "{:02d}-{:02d}-{:02d}", h, mi, sec)
 		}
 	case:
 		return false
@@ -207,21 +209,21 @@ batch_field :: proc(sb: ^strings.Allocator_Builder, b: ^Batch, i: int, field, st
 // file system while the pattern is typed.
 @(private = "file")
 batch_problems :: proc(b: ^Batch, news: []string) -> []string {
-	out := memory.allocator_make_slice(context.temp_allocator, string, len(news))
-	seen := collections.map_alloc_make(context.temp_allocator, string, int, len(news))
+	out := (memory.make_slice(string, len(news), context.temp_allocator) or_else nil)
+	seen := collections.map_make(string, int, len(news), context.temp_allocator)
 	for n in news {
 		k := fs.name_key(n, context.temp_allocator)
-		prev, _ := collections.map_alloc_get(&seen, k)
-		collections.map_alloc_set(&seen, k, prev + 1)
+		prev, _ := collections.get(&seen, k)
+		collections.set(&seen, k, prev + 1)
 	}
 	for n, i in news {
 		k := fs.name_key(n, context.temp_allocator)
-		seen_count, _ := collections.map_alloc_get(&seen, k)
+		seen_count, _ := collections.get(&seen, k)
 		switch {
 		case n == "":                                                               out[i] = i18n.tr("empty")
 		case strings.contains_any(n, fs.SEPARATOR_STRING) || n == "." || n == "..": out[i] = i18n.tr("not a name")
 		case seen_count > 1:                                                        out[i] = i18n.tr("twice")
-		case collections.map_alloc_has(&b.taken, k):                                out[i] = i18n.tr("taken")
+		case collections.has(&b.taken, k):                                out[i] = i18n.tr("taken")
 		}
 	}
 	return out
@@ -242,22 +244,22 @@ Batch_Ask :: struct {
 batch_apply :: proc(app: ^App, news: []string) {
 	heap := os.heap_allocator()
 	b := &app.batch
-	pairs := collections.array_alloc_make(heap, [2]string, len(news))
+	pairs := collections.array_make([2]string, len(news), heap)
 	for n, i in news {
 		if n == b.names.data[i] { continue }
-		collections.array_alloc_append(&pairs, [2]string{fs.join(b.dir, b.names.data[i], heap), fs.join(b.dir, n, heap)})
+		collections.append(&pairs, [2]string{fs.join(b.dir, b.names.data[i], heap), fs.join(b.dir, n, heap)})
 	}
 	if pairs.count == 0 {
-		collections.array_alloc_destroy(&pairs)
+		collections.destroy(&pairs)
 		if t := find_tab(app, b.tab); t != nil { tab_load(app, t) }
 		return
 	}
-	a := memory.allocator_new(heap, Batch_Ask)
+	a := (memory.new(Batch_Ask, heap) or_else nil)
 	a^ = {app = app, tab = b.tab, pairs = pairs}
 	app.steps_due += 1
 	edit_submit(app, proc(data: rawptr) {
 		a := (^Batch_Ask)(data)
-		a.done = renames_swap(collections.array_alloc_slice(&a.pairs), back = false)
+		a.done = renames_swap(collections.to_slice(&a.pairs), back = false)
 		if !ui.post(&a.app.main.state, batch_done, a) { batch_ask_free(a) }
 	}, a)
 }
@@ -265,12 +267,12 @@ batch_apply :: proc(app: ^App, news: []string) {
 @(private = "file")
 batch_ask_free :: proc(a: ^Batch_Ask) {
 	heap := os.heap_allocator()
-	for p in collections.array_alloc_slice(&a.pairs) {
-		memory.allocator_free_string(heap, p[0])
-		memory.allocator_free_string(heap, p[1])
+	for p in collections.to_slice(&a.pairs) {
+		memory.free(p[0], heap)
+		memory.free(p[1], heap)
 	}
-	collections.array_alloc_destroy(&a.pairs)
-	memory.allocator_free(heap, a)
+	collections.destroy(&a.pairs)
+	memory.free(a, heap)
 }
 
 // On the interface's thread: the step of the undo, said; the folder read again, whatever came of the renames.
@@ -286,9 +288,9 @@ batch_done :: proc(data: rawptr, word: u64) {
 		say(app, i18n.tr("The names could not all be given: nothing was renamed."))
 		return
 	}
-	pairs := collections.array_alloc_slice(&a.pairs)
+	pairs := collections.to_slice(&a.pairs)
 	undo_push(app, .Rename, pairs)
-	announce(app, .Good, i18n.tr(len(pairs), "%d item renamed.", "%d items renamed."), fmt.value(len(pairs)))
+	announce(app, .Good, i18n.tr(len(pairs), "{} item renamed.", "{} items renamed."), len(pairs))
 }
 
 // The view: the three fields, the options, the old names and the new ones. As a dialog it is as wide as the window
@@ -299,8 +301,8 @@ batch_view :: proc(v: ^ui.View, app: ^App) {
 	em := ui.font_size()
 	n := b.names.count
 	pw := v.presentation == .Dialog ? min(em * BATCH_WIDTH_EM, app.room * ui.scale() * 0.94) : ui.view_room(v).x
-	ui.view_title(v, fmt.printf_alloc(context.temp_allocator, i18n.tr(n, "Rename %d item", "Rename %d items"), fmt.value(n)))
-	news := memory.allocator_make_slice(context.temp_allocator, string, n)
+	ui.view_title(v, fmt.temp(i18n.tr(n, "Rename {} item", "Rename {} items"), n))
+	news := (memory.make_slice(string, n, context.temp_allocator) or_else nil)
 	for i in 0 ..< n { news[i] = batch_name(b, i) }
 	problems := batch_problems(b, news)
 	bad := 0
@@ -333,8 +335,8 @@ batch_view :: proc(v: ^ui.View, app: ^App) {
 				if ui.button("blist", b.list.count > 0 ? i18n.tr("Pattern again") : i18n.tr("Names from the clipboard")).clicked {
 					if b.list.count > 0 {
 						heap := os.heap_allocator()
-						for s in collections.array_alloc_slice(&b.list) { memory.allocator_free_string(heap, s) }
-						collections.array_alloc_clear(&b.list)
+						for s in collections.to_slice(&b.list) { memory.free(s, heap) }
+						collections.clear(&b.list)
 					} else {
 						// (the clipboard's owner may be another program, slow or hung: the names come in a later frame)
 						b.list_asked = platform.clipboard_request(app.main.win, .Text)
@@ -351,7 +353,7 @@ batch_view :: proc(v: ^ui.View, app: ^App) {
 					ui.space(ui.SPACE_4)
 					if ui.style({font_size = em * 0.85}) {
 						ui.next({width = ui.fill()})
-						ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###bhelp", fmt.value(i18n.tr("{name} the name without its extension · {ext} the extension · {n} a number from 1 ({n:3}: 001) · {date} the date modified · {time} its time · {id} a short id of its own"))))
+						ui.paragraph(fmt.temp("{}###bhelp", i18n.tr("{name} the name without its extension · {ext} the extension · {n} a number from 1 ({n:3}: 001) · {date} the date modified · {time} its time · {id} a short id of its own")))
 					}
 					ui.space(ui.SPACE_4)
 				}
@@ -367,19 +369,19 @@ batch_view :: proc(v: ^ui.View, app: ^App) {
 					i := b.scroll + vi
 					problem := problems[i]
 					ui.next({width = ui.px(pw), height = ui.px(ui.dense(em * 2.0))})
-					if ui.row(.Center, id = fmt.printf_alloc(context.temp_allocator, "###brow%d", fmt.value(vi))) {
+					if ui.row(.Center, id = fmt.temp("###brow{}", vi)) {
 						ui.space(ui.SPACE_4)
 						path_icon(app, fs.join(b.dir, b.names.data[i], context.temp_allocator), false, em * 1.5)
 						ui.space(ui.ICON_GAP)
 						if ui.tags("weak") {
 							// (content: the names before and after, to check and copy)
 							ui.next({width = ui.pct(0.42), height = ui.pct(1), flags = {.Selectable}})
-							ui.label(fmt.printf_alloc(context.temp_allocator, "%s###old", fmt.value(ui.text_shown(b.names.data[i]))))
+							ui.label(fmt.temp("{}###old", ui.text_shown(b.names.data[i])))
 						}
 						if ui.tags("weak") { glyph(app, lucide.ARROW_RIGHT, em * 1.4) }
 						ui.space(ui.ICON_GAP)
 						ui.next({width = ui.fill(), height = ui.pct(1), fg = problem != "" ? ui.color("bad text") : nil, flags = {.Selectable}})
-						ui.label(problem != "" ? fmt.printf_alloc(context.temp_allocator, "%s (%s)###new", fmt.value(ui.text_shown(news[i])), fmt.value(problem)) : fmt.printf_alloc(context.temp_allocator, "%s###new", fmt.value(ui.text_shown(news[i]))))
+						ui.label(problem != "" ? fmt.temp("{} ({})###new", ui.text_shown(news[i]), problem) : fmt.temp("{}###new", ui.text_shown(news[i])))
 						ui.space(ui.SPACE_4)
 					}
 				}
@@ -390,8 +392,8 @@ batch_view :: proc(v: ^ui.View, app: ^App) {
 			if ui.dialog_buttons("batch_buttons") {
 				if ui.tags("weak") {
 					ui.next({width = ui.text_size(em * 0.6), height = ui.px(ui.dense(em * 2.2)), font_size = em * 0.85})
-					state_text := bad > 0 ? fmt.printf_alloc(context.temp_allocator, i18n.tr(bad, "%d name cannot be given.", "%d names cannot be given."), fmt.value(bad)) : i18n.tr("Esc: close")
-					ui.label(fmt.printf_alloc(context.temp_allocator, "%s###bstate", fmt.value(state_text)))
+					state_text := bad > 0 ? fmt.temp(i18n.tr(bad, "{} name cannot be given.", "{} names cannot be given."), bad) : i18n.tr("Esc: close")
+					ui.label(fmt.temp("{}###bstate", state_text))
 				}
 				ui.next({width = ui.text_size(em * 1.2), height = ui.px(ui.dense(em * 2.2))})
 				if ui.button("bcancel", i18n.tr("Cancel")).clicked { ui.view_end(v, ui.VIEW_CANCELLED) }
@@ -410,11 +412,11 @@ batch_view :: proc(v: ^ui.View, app: ^App) {
 @(private = "file")
 batch_field_row :: proc(app: ^App, label, id: string, field: ^ui.Line_Edit, hint: string, em, pw: f32, focus := false) -> (committed: bool) {
 	ui.next({width = ui.px(pw), height = ui.px(ui.dense(em * 2.6))})
-	if ui.row(.Center, id = fmt.printf_alloc(context.temp_allocator, "%s_row", fmt.value(id))) {
+	if ui.row(.Center, id = fmt.temp("{}_row", id)) {
 		ui.space(ui.SPACE_4)
 		if ui.tags("weak") {
 			ui.next({width = ui.px(em * 6), height = ui.pct(1)})
-			ui.label(fmt.printf_alloc(context.temp_allocator, "%s###lab", fmt.value(label)))
+			ui.label(fmt.temp("{}###lab", label))
 		}
 		key := ui.key_from_string(ui.parent_box().key, id)
 		ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.1))})

@@ -17,7 +17,7 @@ test_recycle_record :: proc(t: ^testing.T) {
 	testing.expect_value(t, r.at, at)
 
 	// version 1: the path in 260 units, ended by a zero
-	v1 := memory.allocator_make_slice(context.temp_allocator, u8, 24 + 520)
+	v1, _ := memory.make_slice(u8, 24 + 520, context.temp_allocator)
 	copy(v1, data[:24])
 	v1[0] = 1
 	path := "D:\\old.doc"
@@ -28,7 +28,7 @@ test_recycle_record :: proc(t: ^testing.T) {
 	// what is not a record
 	_, short := recycle_record_parse(data[:20])
 	testing.expect(t, !short, "cut short")
-	v3 := memory.allocator_make_slice(context.temp_allocator, u8, len(data))
+	v3, _ := memory.make_slice(u8, len(data), context.temp_allocator)
 	copy(v3, data)
 	v3[0] = 3
 	_, other := recycle_record_parse(v3)

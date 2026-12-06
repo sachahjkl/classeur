@@ -40,7 +40,7 @@ op_error :: proc(e: linux.Errno) -> Error {
 }
 
 @(private = "file")
-cpath :: proc(path: string) -> cstring { return strings.clone_to_cstring(context.temp_allocator, path) }
+cpath :: proc(path: string) -> cstring { return strings.clone_to_cstring(path, context.temp_allocator) or_else nil }
 
 copy_file_native :: proc(from, to: string, p: ^Progress = nil) -> Error {
 	src, oerr := linux.open(cpath(from), {.CLOEXEC})
@@ -71,7 +71,7 @@ copy_file_native :: proc(from, to: string, p: ^Progress = nil) -> Error {
 			}
 			n = int(ret)
 		} else {
-			buf := memory.allocator_make_slice(context.temp_allocator, u8, COPY_BUFFER)
+			buf, _ := memory.make_slice(u8, COPY_BUFFER, context.temp_allocator)
 			r, rerr := linux.read(src, buf)
 			if rerr != .NONE { return op_error(rerr) }
 			n = r

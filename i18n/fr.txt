@@ -1,14 +1,14 @@
 # classeur's texts in French (docs/i18n.md of gui_toolkit). Written by `classeurtool i18n fr`; a translation left empty is the English.
 language fr
 
-en %s cannot be taken out of its archive.
-fr Impossible d'extraire %s de son archive.
+en {} cannot be taken out of its archive.
+fr Impossible d'extraire {} de son archive.
 
-en No application opens %s.
-fr Aucune application n'ouvre %s.
+en No application opens {}.
+fr Aucune application n'ouvre {}.
 
-en %s cannot start.
-fr %s ne peut pas démarrer.
+en {} cannot start.
+fr {} ne peut pas démarrer.
 
 en No terminal was found: set $TERMINAL.
 fr Aucun terminal trouvé : définissez la variable $TERMINAL.
@@ -16,14 +16,14 @@ fr Aucun terminal trouvé : définissez la variable $TERMINAL.
 en Rename from the item's own folder: the search lists items of several folders.
 fr Renommez l'élément depuis son dossier : la recherche affiche des éléments de plusieurs dossiers.
 
-en A name cannot hold %s.
-fr Un nom ne peut pas contenir %s.
+en A name cannot hold {}.
+fr Un nom ne peut pas contenir {}.
 
-en %s is already there.
-fr %s existe déjà.
+en {} is already there.
+fr {} existe déjà.
 
-en %s cannot be renamed: %s.
-fr %s ne peut pas être renommé : %s.
+en {} cannot be renamed: {}.
+fr {} ne peut pas être renommé : {}.
 
 en New folder
 fr Nouveau dossier
@@ -31,22 +31,22 @@ fr Nouveau dossier
 en New file.txt
 fr Nouveau fichier.txt
 
-en New folder %d
-fr Nouveau dossier %d
+en New folder {}
+fr Nouveau dossier {}
 
-en New file %d.txt
-fr Nouveau fichier %d.txt
+en New file {}.txt
+fr Nouveau fichier {}.txt
 
-en The folder cannot be made here: %s.
-fr Impossible de créer le dossier ici : %s.
+en The folder cannot be made here: {}.
+fr Impossible de créer le dossier ici : {}.
 
-en The file cannot be made here: %s.
-fr Impossible de créer le fichier ici : %s.
+en The file cannot be made here: {}.
+fr Impossible de créer le fichier ici : {}.
 
-en %d path copied.
-en+ %d paths copied.
-fr %d chemin d'accès copié.
-fr+ %d chemins d'accès copiés.
+en {} path copied.
+en+ {} paths copied.
+fr {} chemin d'accès copié.
+fr+ {} chemins d'accès copiés.
 
 en The path is copied.
 fr Chemin d'accès copié.
@@ -57,15 +57,15 @@ fr Fichiers cachés affichés.
 en Hidden files are hidden.
 fr Fichiers cachés masqués.
 
-en %d item cut: paste them to move them.
-en+ %d items cut: paste them to move them.
-fr %d élément coupé : collez-le pour le déplacer.
-fr+ %d éléments coupés : collez-les pour les déplacer.
+en {} item cut: paste them to move them.
+en+ {} items cut: paste them to move them.
+fr {} élément coupé : collez-le pour le déplacer.
+fr+ {} éléments coupés : collez-les pour les déplacer.
 
-en %d item copied.
-en+ %d items copied.
-fr %d élément copié.
-fr+ %d éléments copiés.
+en {} item copied.
+en+ {} items copied.
+fr {} élément copié.
+fr+ {} éléments copiés.
 
 en The clipboard holds no files.
 fr Le presse-papiers ne contient aucun fichier.
@@ -85,13 +85,13 @@ fr La corbeille est vide.
 en Bookmark removed.
 fr Retiré des favoris.
 
-en %s is bookmarked.
-fr %s a été ajouté aux favoris.
+en {} is bookmarked.
+fr {} a été ajouté aux favoris.
 
-en %d name copied.
-en+ %d names copied.
-fr %d nom copié.
-fr+ %d noms copiés.
+en {} name copied.
+en+ {} names copied.
+fr {} nom copié.
+fr+ {} noms copiés.
 
 en The name is copied.
 fr Nom copié.
@@ -114,15 +114,15 @@ fr déjà utilisé
 en The names could not all be given: nothing was renamed.
 fr Certains noms ne peuvent pas être attribués : aucun élément n'a été renommé.
 
-en %d item renamed.
-en+ %d items renamed.
-fr %d élément renommé.
-fr+ %d éléments renommés.
+en {} item renamed.
+en+ {} items renamed.
+fr {} élément renommé.
+fr+ {} éléments renommés.
 
-en Rename %d item
-en+ Rename %d items
-fr Renommer %d élément
-fr+ Renommer %d éléments
+en Rename {} item
+en+ Rename {} items
+fr Renommer {} élément
+fr+ Renommer {} éléments
 
 en Pattern
 fr Modèle
@@ -166,10 +166,10 @@ fr Noms du presse-papiers
 en {name} the name without its extension · {ext} the extension · {n} a number from 1 ({n:3}: 001) · {date} the date modified · {time} its time · {id} a short id of its own
 fr {name} : le nom sans son extension · {ext} : l'extension · {n} : un numéro à partir de 1 ({n:3} : 001) · {date} : la date de modification · {time} : son heure · {id} : un identifiant court, propre à chaque élément
 
-en %d name cannot be given.
-en+ %d names cannot be given.
-fr %d nom ne peut pas être attribué.
-fr+ %d noms ne peuvent pas être attribués.
+en {} name cannot be given.
+en+ {} names cannot be given.
+fr {} nom ne peut pas être attribué.
+fr+ {} noms ne peuvent pas être attribués.
 
 en Esc: close
 fr Échap : fermer
@@ -549,13 +549,13 @@ fr Réinitialiser la disposition
 en Clear thumbnails
 fr Effacer les miniatures
 
-en Delete %s for good?
-fr Supprimer définitivement « %s » ?
+en Delete {} for good?
+fr Supprimer définitivement « {} » ?
 
-en Delete %d item for good?
-en+ Delete %d items for good?
-fr Supprimer définitivement %d élément ?
-fr+ Supprimer définitivement %d éléments ?
+en Delete {} item for good?
+en+ Delete {} items for good?
+fr Supprimer définitivement {} élément ?
+fr+ Supprimer définitivement {} éléments ?
 
 en It does not go to the trash: this cannot be undone.
 fr Il ne passe pas par la corbeille : cette action est irréversible.
@@ -575,16 +575,16 @@ fr Vider la corbeille
 en Its item is deleted for good: this cannot be undone.
 fr L'élément qu'elle contient sera supprimé définitivement : cette action est irréversible.
 
-en Its %d item is deleted for good: this cannot be undone.
-en+ Its %d items are deleted for good: this cannot be undone.
-fr %d élément sera supprimé définitivement : cette action est irréversible.
-fr+ %d éléments seront supprimés définitivement : cette action est irréversible.
+en Its {} item is deleted for good: this cannot be undone.
+en+ Its {} items are deleted for good: this cannot be undone.
+fr {} élément sera supprimé définitivement : cette action est irréversible.
+fr+ {} éléments seront supprimés définitivement : cette action est irréversible.
 
 en A name is taken
 fr Un nom est déjà utilisé
 
-en %s is already in %s
-fr %s est déjà dans %s
+en {} is already in {}
+fr {} est déjà dans {}
 
 en There
 fr Existant
@@ -620,16 +620,16 @@ fr Dossier
 en · newer
 fr · plus récent
 
-en %d item
-en+ %d items
-fr %d élément
-fr+ %d éléments
+en {} item
+en+ {} items
+fr {} élément
+fr+ {} éléments
 
-en Move to %s
-fr Déplacer vers %s
+en Move to {}
+fr Déplacer vers {}
 
-en Copy to %s
-fr Copier vers %s
+en Copy to {}
+fr Copier vers {}
 
 en Folders
 fr Dossiers
@@ -688,8 +688,8 @@ fr Programme
 en File
 fr Fichier
 
-en %s File
-fr Fichier %s
+en {} File
+fr Fichier {}
 
 en This folder does not exist.
 fr Ce dossier n'existe pas.
@@ -808,10 +808,10 @@ fr Recherche sous ce dossier…
 en Nothing below this folder has these letters.
 fr Rien sous ce dossier ne contient ces lettres.
 
-en Searching: %d item read
-en+ Searching: %d items read
-fr Recherche : %d élément lu
-fr+ Recherche : %d éléments lus
+en Searching: {} item read
+en+ Searching: {} items read
+fr Recherche : {} élément lu
+fr+ Recherche : {} éléments lus
 
 en Go to: a path, or a few letters of a file or folder below
 fr Aller à : un chemin, ou quelques lettres d'un fichier ou d'un dossier en dessous
@@ -831,39 +831,39 @@ fr Ce dossier est vide.
 en Nothing selected.
 fr Aucun élément sélectionné.
 
-en %d folders
-en+ %d folders
-fr %d dossier
-fr+ %d dossiers
+en {} folders
+en+ {} folders
+fr {} dossier
+fr+ {} dossiers
 
-en %d files
-en+ %d files
-fr %d fichier
-fr+ %d fichiers
+en {} files
+en+ {} files
+fr {} fichier
+fr+ {} fichiers
 
 en Reading…
 fr Lecture…
 
-en The first %s are shown.
-fr Seuls les %s premiers sont affichés.
+en The first {} are shown.
+fr Seuls les {} premiers sont affichés.
 
-en and %d more
-en+ and %d more
-fr et %d autre
-fr+ et %d autres
+en and {} more
+en+ and {} more
+fr et {} autre
+fr+ et {} autres
 
 en No preview for this kind of file.
 fr Aucun aperçu disponible pour ce type de fichier.
 
-en %d folder
-en+ %d folders
-fr %d dossier
-fr+ %d dossiers
+en {} folder
+en+ {} folders
+fr {} dossier
+fr+ {} dossiers
 
-en %d file
-en+ %d files
-fr %d fichier
-fr+ %d fichiers
+en {} file
+en+ {} files
+fr {} fichier
+fr+ {} fichiers
 
 en Where
 fr Emplacement
@@ -898,129 +898,129 @@ fr Suppression
 en Putting back
 fr Restauration
 
-en %d s left
-fr %d s restantes
+en {} s left
+fr {} s restantes
 
-en %d min left
-fr %d min restantes
+en {} min left
+fr {} min restantes
 
-en %d h left
-fr %d h restantes
+en {} h left
+fr {} h restantes
 
-en %d h %d min left
-fr %d h %d min restantes
+en {} h {} min left
+fr {} h {} min restantes
 
-en %s: counting…
-fr %s : comptage…
+en {}: counting…
+fr {} : comptage…
 
-en %s %d of %d · %s%s
-fr %s %d sur %d · %s%s
+en {} {} of {} · {}{}
+fr {} {} sur {} · {}{}
 
-en %s cannot be copied: %s.
-fr %s ne peut pas être copié : %s.
+en {} cannot be copied: {}.
+fr {} ne peut pas être copié : {}.
 
-en %s cannot be moved: %s.
-fr %s ne peut pas être déplacé : %s.
+en {} cannot be moved: {}.
+fr {} ne peut pas être déplacé : {}.
 
-en %s cannot be moved to the trash: %s.
-fr %s ne peut pas être mis à la corbeille : %s.
+en {} cannot be moved to the trash: {}.
+fr {} ne peut pas être mis à la corbeille : {}.
 
-en %s cannot be deleted: %s.
-fr %s ne peut pas être supprimé : %s.
+en {} cannot be deleted: {}.
+fr {} ne peut pas être supprimé : {}.
 
-en %s cannot be put back: %s.
-fr %s ne peut pas être restauré : %s.
+en {} cannot be put back: {}.
+fr {} ne peut pas être restauré : {}.
 
-en %s cannot be copied into itself.
-fr %s ne peut pas être copié dans lui-même.
+en {} cannot be copied into itself.
+fr {} ne peut pas être copié dans lui-même.
 
-en %s: cancelled.
-fr %s : opération annulée.
+en {}: cancelled.
+fr {} : opération annulée.
 
-en %d item moved.
-en+ %d items moved.
-fr %d élément déplacé.
-fr+ %d éléments déplacés.
+en {} item moved.
+en+ {} items moved.
+fr {} élément déplacé.
+fr+ {} éléments déplacés.
 
-en %d item moved to the trash.
-en+ %d items moved to the trash.
-fr %d élément mis à la corbeille.
-fr+ %d éléments mis à la corbeille.
+en {} item moved to the trash.
+en+ {} items moved to the trash.
+fr {} élément mis à la corbeille.
+fr+ {} éléments mis à la corbeille.
 
-en %d item deleted.
-en+ %d items deleted.
-fr %d élément supprimé.
-fr+ %d éléments supprimés.
+en {} item deleted.
+en+ {} items deleted.
+fr {} élément supprimé.
+fr+ {} éléments supprimés.
 
-en %d item put back.
-en+ %d items put back.
-fr %d élément restauré.
-fr+ %d éléments restaurés.
+en {} item put back.
+en+ {} items put back.
+fr {} élément restauré.
+fr+ {} éléments restaurés.
 
-en %s again.
-fr %s : nouvelle tentative.
+en {} again.
+fr {} : nouvelle tentative.
 
-en Copying %s and %d more to %s
-en+ Copying %s and %d more to %s
-fr Copie de %s et %d autre vers %s
-fr+ Copie de %s et %d autres vers %s
+en Copying {} and {} more to {}
+en+ Copying {} and {} more to {}
+fr Copie de {} et {} autre vers {}
+fr+ Copie de {} et {} autres vers {}
 
-en Copying %s and %d more
-en+ Copying %s and %d more
-fr Copie de %s et %d autre
-fr+ Copie de %s et %d autres
+en Copying {} and {} more
+en+ Copying {} and {} more
+fr Copie de {} et {} autre
+fr+ Copie de {} et {} autres
 
-en Copying %s to %s
-fr Copie de %s vers %s
+en Copying {} to {}
+fr Copie de {} vers {}
 
-en Copying %s
-fr Copie de %s
+en Copying {}
+fr Copie de {}
 
-en Moving %s and %d more to %s
-en+ Moving %s and %d more to %s
-fr Déplacement de %s et %d autre vers %s
-fr+ Déplacement de %s et %d autres vers %s
+en Moving {} and {} more to {}
+en+ Moving {} and {} more to {}
+fr Déplacement de {} et {} autre vers {}
+fr+ Déplacement de {} et {} autres vers {}
 
-en Moving %s and %d more
-en+ Moving %s and %d more
-fr Déplacement de %s et %d autre
-fr+ Déplacement de %s et %d autres
+en Moving {} and {} more
+en+ Moving {} and {} more
+fr Déplacement de {} et {} autre
+fr+ Déplacement de {} et {} autres
 
-en Moving %s to %s
-fr Déplacement de %s vers %s
+en Moving {} to {}
+fr Déplacement de {} vers {}
 
-en Moving %s
-fr Déplacement de %s
+en Moving {}
+fr Déplacement de {}
 
-en Moving to the trash %s and %d more
-en+ Moving to the trash %s and %d more
-fr Mise à la corbeille de %s et %d autre
-fr+ Mise à la corbeille de %s et %d autres
+en Moving to the trash {} and {} more
+en+ Moving to the trash {} and {} more
+fr Mise à la corbeille de {} et {} autre
+fr+ Mise à la corbeille de {} et {} autres
 
-en Moving to the trash %s
-fr Mise à la corbeille de %s
+en Moving to the trash {}
+fr Mise à la corbeille de {}
 
-en Deleting %s and %d more
-en+ Deleting %s and %d more
-fr Suppression de %s et %d autre
-fr+ Suppression de %s et %d autres
+en Deleting {} and {} more
+en+ Deleting {} and {} more
+fr Suppression de {} et {} autre
+fr+ Suppression de {} et {} autres
 
-en Deleting %s
-fr Suppression de %s
+en Deleting {}
+fr Suppression de {}
 
-en Putting back %s and %d more
-en+ Putting back %s and %d more
-fr Restauration de %s et %d autre
-fr+ Restauration de %s et %d autres
+en Putting back {} and {} more
+en+ Putting back {} and {} more
+fr Restauration de {} et {} autre
+fr+ Restauration de {} et {} autres
 
-en Putting back %s
-fr Restauration de %s
+en Putting back {}
+fr Restauration de {}
 
 en No job yet
 fr Aucune tâche
 
-en Jobs: %d
-fr Tâches : %d
+en Jobs: {}
+fr Tâches : {}
 
 en Background
 fr En arrière-plan
@@ -1031,8 +1031,8 @@ fr en attente
 en counting…
 fr comptage…
 
-en %d of %d%s
-fr %d sur %d%s
+en {} of {}{}
+fr {} sur {}{}
 
 en asks
 fr attend une réponse
@@ -1040,10 +1040,10 @@ fr attend une réponse
 en done
 fr terminée
 
-en %d failed
-en+ %d failed
-fr %d en échec
-fr+ %d en échec
+en {} failed
+en+ {} failed
+fr {} en échec
+fr+ {} en échec
 
 ctx a job's state
 en cancelled
@@ -1052,28 +1052,28 @@ fr annulée
 en Retry
 fr Réessayer
 
-en     and %d more
-en+     and %d more
-fr     et %d autre
-fr+     et %d autres
+en     and {} more
+en+     and {} more
+fr     et {} autre
+fr+     et {} autres
 
-en The last %d of %d   Esc: to the background
-fr Les %d dernières sur %d   Échap : en arrière-plan
+en The last {} of {}   Esc: to the background
+fr Les {} dernières sur {}   Échap : en arrière-plan
 
 en They run on in the background   Esc: hide
 fr Elles continuent en arrière-plan   Échap : masquer
 
-en Layout %s saved again.
-fr Disposition %s mise à jour.
+en Layout {} saved again.
+fr Disposition {} mise à jour.
 
-en Layout %s saved.
-fr Disposition %s enregistrée.
+en Layout {} saved.
+fr Disposition {} enregistrée.
 
-en Layout %s deleted.
-fr Disposition %s supprimée.
+en Layout {} deleted.
+fr Disposition {} supprimée.
 
-en Layout %d
-fr Disposition %d
+en Layout {}
+fr Disposition {}
 
 en Save the panels shown as a layout
 fr Enregistrer les panneaux affichés comme une disposition
@@ -1093,25 +1093,25 @@ fr Aucune disposition enregistrée : Ctrl+Alt+S enregistre les panneaux affiché
 en Delete a layout
 fr Supprimer une disposition
 
-en %s: this system reaches no such place by a path.
-fr %s : ce système ne permet pas d'accéder à ce type d'emplacement par un chemin d'accès.
+en {}: this system reaches no such place by a path.
+fr {} : ce système ne permet pas d'accéder à ce type d'emplacement par un chemin d'accès.
 
-en %s: not a place Classeur knows.
-fr %s : emplacement inconnu de Classeur.
+en {}: not a place Classeur knows.
+fr {} : emplacement inconnu de Classeur.
 
 en it is mounted, but Classeur finds no folder for it
 fr il est monté, mais Classeur ne trouve pas son dossier
 
-en Connecting to %s…
-fr Connexion à %s…
+en Connecting to {}…
+fr Connexion à {}…
 
 en Paste into this folder
 fr Coller dans ce dossier
 
-en Rename %d item…
-en+ Rename %d items…
-fr Renommer %d élément…
-fr+ Renommer %d éléments…
+en Rename {} item…
+en+ Rename {} items…
+fr Renommer {} élément…
+fr+ Renommer {} éléments…
 
 en Remove the bookmark
 fr Retirer des favoris
@@ -1170,8 +1170,8 @@ fr Afficher
 en Open in a new tab
 fr Ouvrir dans un nouvel onglet
 
-en Panel %d
-fr Panneau %d
+en Panel {}
+fr Panneau {}
 
 en Home
 fr Dossier personnel
@@ -1200,8 +1200,8 @@ fr Impossible d'ouvrir une fenêtre.
 en The version is copied.
 fr Version copiée.
 
-en Theme: %s.
-fr Thème : %s.
+en Theme: {}.
+fr Thème : {}.
 
 en Compact rows.
 fr Lignes compactes.
@@ -1215,8 +1215,8 @@ fr Animations activées.
 en Animations off.
 fr Animations désactivées.
 
-en Text size: %v.
-fr Taille du texte : %v.
+en Text size: {}.
+fr Taille du texte : {}.
 
 en The thumbnails are cleared.
 fr Miniatures effacées.
@@ -1269,8 +1269,8 @@ fr Ouverture en un clic
 en Opens an item with one click instead of two.
 fr Ouvre un élément en un clic au lieu de deux.
 
-en The settings cannot be written to %s
-fr Impossible d'enregistrer les réglages dans %s
+en The settings cannot be written to {}
+fr Impossible d'enregistrer les réglages dans {}
 
 en General
 fr Général
@@ -1314,8 +1314,8 @@ fr Réseau
 en Places
 fr Emplacements
 
-en %s: bookmark a folder
-fr %s : ajouter un dossier aux favoris
+en {}: bookmark a folder
+fr {} : ajouter un dossier aux favoris
 
 en Filter…
 fr Filtrer…
@@ -1335,8 +1335,8 @@ fr Replier la section
 en Open the section
 fr Déplier la section
 
-en %s free of %s
-fr %s disponibles sur %s
+en {} free of {}
+fr {} disponibles sur {}
 
 en Click a section's heading first: its keys move that one.
 fr Cliquez d'abord sur le titre d'une section : les raccourcis déplacent cette section.
@@ -1347,8 +1347,8 @@ fr Recherche…
 en No device found
 fr Aucun appareil trouvé
 
-en Open %s
-fr Ouvrir %s
+en Open {}
+fr Ouvrir {}
 
 en Permissions
 fr Permissions
@@ -1476,17 +1476,17 @@ fr Rien à rétablir.
 en The rename cannot be done again.
 fr Le renommage ne peut pas être rétabli.
 
-en %s cannot be made again.
-fr %s ne peut pas être recréé.
+en {} cannot be made again.
+fr {} ne peut pas être recréé.
 
-en %s is there again: the rename cannot be undone.
-fr %s existe de nouveau : le renommage ne peut pas être annulé.
+en {} is there again: the rename cannot be undone.
+fr {} existe de nouveau : le renommage ne peut pas être annulé.
 
 en The rename cannot be undone.
 fr Le renommage ne peut pas être annulé.
 
-en %s is not empty now: it stays.
-fr %s n'est plus vide : il est conservé.
+en {} is not empty now: it stays.
+fr {} n'est plus vide : il est conservé.
 
 en Locked: folders open in a new tab
 fr Verrouillé : les dossiers s'ouvrent dans un nouvel onglet
@@ -1515,13 +1515,13 @@ fr Menu du panneau
 en A middle click opens it in a new tab
 fr Un clic du milieu l'ouvre dans un nouvel onglet
 
-en    and %d more: type a few more letters
-en+    and %d more: type a few more letters
-fr    et %d autre : tapez quelques lettres de plus
-fr+    et %d autres : tapez quelques lettres de plus
+en    and {} more: type a few more letters
+en+    and {} more: type a few more letters
+fr    et {} autre : tapez quelques lettres de plus
+fr+    et {} autres : tapez quelques lettres de plus
 
-en Filter by %s
-fr Filtrer par %s
+en Filter by {}
+fr Filtrer par {}
 
 en Try again
 fr Réessayer
@@ -1532,8 +1532,8 @@ fr Ce dossier est vide
 en No name matches
 fr Aucun nom ne correspond
 
-en Nothing here has the letters %q.
-fr Rien ici ne contient les lettres %q.
+en Nothing here has the letters {:q}.
+fr Rien ici ne contient les lettres {:q}.
 
 en Clear the filter
 fr Effacer le filtre
@@ -1559,10 +1559,10 @@ fr Déplier le groupe
 en Fold the group
 fr Replier le groupe
 
-en The jobs: %d failed (%s)
-en+ The jobs: %d failed (%s)
-fr Tâches : %d en échec (%s)
-fr+ Tâches : %d en échec (%s)
+en The jobs: {} failed ({})
+en+ The jobs: {} failed ({})
+fr Tâches : {} en échec ({})
+fr+ Tâches : {} en échec ({})
 
 en Entries read so far
 fr Éléments lus jusqu'à présent
@@ -1606,11 +1606,11 @@ fr Types affichés : fichiers, dossiers, extensions
 en Clear the filter, leave the search (Escape)
 fr Effacer le filtre, quitter la recherche (Échap)
 
-en In %s
-fr Dans %s
+en In {}
+fr Dans {}
 
-en Deleted from %s
-fr Supprimé de %s
+en Deleted from {}
+fr Supprimé de {}
 
 en Collapse here (Left)
 fr Replier ici (Gauche)

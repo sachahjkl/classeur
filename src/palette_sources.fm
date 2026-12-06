@@ -51,16 +51,16 @@ tabs_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette
 	app := (^App)(src.user)
 	a: ui.Palette_Answer
 	al := ui.palette_answer_allocator(&a)
-	items := collections.array_alloc_make(al, ui.Palette_Item, 0)
-	for panel, pi in collections.array_alloc_slice(&app.panels) {
-		group := app.panels.count > 1 ? fmt.printf_alloc(context.temp_allocator, i18n.tr("Panel %d"), fmt.value(pi + 1)) : ""
-		for t in collections.array_alloc_slice(&panel.tabs) {
-			collections.array_alloc_append(&items, ui.palette_item_clone({
-				id = fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(t.id)), title = tab_title(app, t), detail = home_path(app, t.path), icon = lucide.FOLDER, group = group,
+	items := collections.array_make(ui.Palette_Item, 0, al)
+	for panel, pi in collections.to_slice(&app.panels) {
+		group := app.panels.count > 1 ? fmt.temp(i18n.tr("Panel {}"), pi + 1) : ""
+		for t in collections.to_slice(&panel.tabs) {
+			collections.append(&items, ui.palette_item_clone({
+				id = fmt.temp("{}", t.id), title = tab_title(app, t), detail = home_path(app, t.path), icon = lucide.FOLDER, group = group,
 			}, al))
 		}
 	}
-	a.items = collections.array_alloc_slice(&items)
+	a.items = collections.to_slice(&items)
 	ui.palette_answer(q, &a)
 }
 
@@ -82,9 +82,9 @@ tabs_poll :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source) {
 	h: u64 = 14695981039346656037   // (FNV-1a)
 	mix :: proc(h: ^u64, x: u64) { h^ = (h^ ~ x) * 1099511628211 }
 	mix(&h, u64(app.focus))
-	for panel in collections.array_alloc_slice(&app.panels) {
+	for panel in collections.to_slice(&app.panels) {
 		mix(&h, u64(panel.active) + 1)
-		for t in collections.array_alloc_slice(&panel.tabs) {
+		for t in collections.to_slice(&panel.tabs) {
 			mix(&h, t.id)
 			for i in 0 ..< len(t.path) { mix(&h, u64(t.path[i])) }
 		}
@@ -99,8 +99,8 @@ tabs_poll :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source) {
 palette_tab_chosen :: proc(app: ^App, id: string) {
 	n, ok := strconv.parse_u64(id)
 	if !ok { return }
-	for panel, pi in collections.array_alloc_slice(&app.panels) {
-		for t, i in collections.array_alloc_slice(&panel.tabs) {
+	for panel, pi in collections.to_slice(&app.panels) {
+		for t, i in collections.to_slice(&panel.tabs) {
 			if t.id != n { continue }
 			app.focus, panel.active = pi, i
 			keys_to(app, .List)
@@ -138,25 +138,25 @@ Folder_Place :: struct { path, icon: string }
 @(private = "file")
 folders_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
 	app := (^App)(src.user)
-	job := memory.allocator_new(context.allocator, Folders_Job)
+	job := (memory.new(Folders_Job, context.allocator) or_else nil)
 	job.app, job.q, job.show_hidden = app, q, app.show_hidden
 	al := ui.palette_answer_allocator(&job.answer)
 	text := strings.trim_space(q.query)
-	job.words, job.home = strings.clone_or_empty(al, text), strings.clone_or_empty(al, app.home)
+	job.words, job.home = (strings.clone(text, al) or_else ""), (strings.clone(app.home, al) or_else "")
 	if q.prefix == .Paths && text != "" {
 		full := fs.looks_like_path(text) ? expand_home(app, text) : fs.join(fs.SEPARATOR_STRING, text, context.temp_allocator)
 		cut := len(full)
 		for cut > 0 && !fs.is_separator(full[cut - 1]) { cut -= 1 }
 		if cut > 0 {
 			job.dir = fs.clean(full[:cut], al)
-			job.rest = strings.clone_or_empty(al, full[cut:])
+			job.rest = (strings.clone(full[cut:], al) or_else "")
 		}
 	}
-	places := collections.array_alloc_make(al, Folder_Place, app.recents.count + app.bookmarks.count + app.places.count)
-	for x in collections.array_alloc_slice(&app.recents) { collections.array_alloc_append(&places, Folder_Place{strings.clone_or_empty(al, x), lucide.HISTORY}) }
-	for x in collections.array_alloc_slice(&app.bookmarks) { collections.array_alloc_append(&places, Folder_Place{strings.clone_or_empty(al, x), lucide.BOOKMARK}) }
-	for x in collections.array_alloc_slice(&app.places) { collections.array_alloc_append(&places, Folder_Place{strings.clone_or_empty(al, x.path), lucide.HOME}) }
-	job.places = collections.array_alloc_slice(&places)
+	places := collections.array_make(Folder_Place, app.recents.count + app.bookmarks.count + app.places.count, al)
+	for x in collections.to_slice(&app.recents) { collections.append(&places, Folder_Place{(strings.clone(x, al) or_else ""), lucide.HISTORY}) }
+	for x in collections.to_slice(&app.bookmarks) { collections.append(&places, Folder_Place{(strings.clone(x, al) or_else ""), lucide.BOOKMARK}) }
+	for x in collections.to_slice(&app.places) { collections.append(&places, Folder_Place{(strings.clone(x.path, al) or_else ""), lucide.HOME}) }
+	job.places = collections.to_slice(&places)
 	tasks.add(&app.pool, folders_run, job)
 }
 
@@ -172,9 +172,9 @@ Folders_Cache :: struct {
 
 folders_cache_free :: proc(c: ^Folders_Cache) {
 	heap := os.heap_allocator()   // (what the chores made it with)
-	memory.allocator_free_string(heap, c.path)
-	for n in collections.array_alloc_slice(&c.names) { memory.allocator_free_string(heap, n) }
-	collections.array_alloc_destroy(&c.names)
+	memory.free(c.path, heap)
+	for n in collections.to_slice(&c.names) { memory.free(n, heap) }
+	collections.destroy(&c.names)
 	c^ = {}
 }
 
@@ -185,8 +185,8 @@ folders_names :: proc(c: ^Folders_Cache, dir: string) -> (names: []string, err: 
 	info, known := fs.stat(dir)
 	sync.mutex_lock(&c.mutex)
 	if known && c.path == dir && c.mtime == info.mtime {
-		names = slice.clone_or_nil(context.temp_allocator, collections.array_alloc_slice(&c.names))   // (the strings stay the cache's until a newer listing: copied too)
-		for &n in names { n = strings.clone_or_empty(context.temp_allocator, n) }
+		names = (slice.clone(collections.to_slice(&c.names), context.temp_allocator) or_else nil)   // (the strings stay the cache's until a newer listing: copied too)
+		for &n in names { n = (strings.clone(n, context.temp_allocator) or_else "") }
 		sync.mutex_unlock(&c.mutex)
 		return names, .None
 	}
@@ -194,20 +194,20 @@ folders_names :: proc(c: ^Folders_Cache, dir: string) -> (names: []string, err: 
 	l: fs.Listing
 	defer fs.listing_destroy(&l)
 	if e := fs.list(&l, dir); e != .None { return nil, e }
-	out := collections.array_alloc_make(context.temp_allocator, string, l.entries.count)
-	for e in fs.entries_slice(&l) { if e.kind == .Directory { collections.array_alloc_append(&out, strings.clone_or_empty(context.temp_allocator, e.name)) } }
+	out := collections.array_make(string, l.entries.count, context.temp_allocator)
+	for e in fs.entries_slice(&l) { if e.kind == .Directory { collections.append(&out, (strings.clone(e.name, context.temp_allocator) or_else "")) } }
 	if known {
 		heap := os.heap_allocator()
 		sync.mutex_lock(&c.mutex)
-		memory.allocator_free_string(heap, c.path)
-		for n in collections.array_alloc_slice(&c.names) { memory.allocator_free_string(heap, n) }
-		collections.array_alloc_clear(&c.names)
+		memory.free(c.path, heap)
+		for n in collections.to_slice(&c.names) { memory.free(n, heap) }
+		collections.clear(&c.names)
 		if c.names.allocator.procedure == nil { c.names.allocator = heap }
-		c.path, c.mtime = strings.clone_or_empty(heap, dir), info.mtime
-		for n in collections.array_alloc_slice(&out) { collections.array_alloc_append(&c.names, strings.clone_or_empty(heap, n)) }
+		c.path, c.mtime = (strings.clone(dir, heap) or_else ""), info.mtime
+		for n in collections.to_slice(&out) { collections.append(&c.names, (strings.clone(n, heap) or_else "")) }
 		sync.mutex_unlock(&c.mutex)
 	}
-	return collections.array_alloc_slice(&out), .None
+	return collections.to_slice(&out), .None
 }
 
 // (on a worker) The folders of the path's folder that the letters find, best first, then the places the words find; the
@@ -215,42 +215,42 @@ folders_names :: proc(c: ^Folders_Cache, dir: string) -> (names: []string, err: 
 @(private = "file")
 folders_run :: proc(data: rawptr) {
 	job := (^Folders_Job)(data)
-	defer memory.allocator_free(context.allocator, job)
+	defer memory.free(job, context.allocator)
 	al := ui.palette_answer_allocator(&job.answer)
-	items := collections.array_alloc_make(al, ui.Palette_Item, 0)
-	seen := collections.map_alloc_make(context.temp_allocator, string, bool, 0)
+	items := collections.array_make(ui.Palette_Item, 0, al)
+	seen := collections.map_make(string, bool, 0, context.temp_allocator)
 	if job.dir != "" {
 		if names, err := folders_names(&job.app.palette.folders_cache, job.dir); err != .None {
 			job.failed = err
 		} else {
 			Found :: struct { name: string, score: int }
-			found := collections.array_alloc_make(context.temp_allocator, Found, 0)
+			found := collections.array_make(Found, 0, context.temp_allocator)
 			for name in names {
 				if !job.show_hidden && strings.has_prefix(name, ".") && !strings.has_prefix(job.rest, ".") { continue }
-				if job.rest == "" { collections.array_alloc_append(&found, Found{name, 0}); continue }
-				if score, _, ok := ui.fuzzy_score(job.rest, name); ok { collections.array_alloc_append(&found, Found{name, score}) }
+				if job.rest == "" { collections.append(&found, Found{name, 0}); continue }
+				if score, _, ok := ui.fuzzy_score(job.rest, name); ok { collections.append(&found, Found{name, score}) }
 			}
-			slice.sort_by(collections.array_alloc_slice(&found), proc(a, b: Found) -> bool { return a.score != b.score ? a.score > b.score : fs.name_compare(a.name, b.name) < 0 })
+			slice.sort_by(collections.to_slice(&found), proc(a, b: Found) -> bool { return a.score != b.score ? a.score > b.score : fs.name_compare(a.name, b.name) < 0 })
 			shown := home_shown(job.home, job.dir)
-			for f in collections.array_alloc_slice(&found) {
+			for f in collections.to_slice(&found) {
 				path := fs.join(job.dir, f.name, al)
-				collections.map_alloc_set(&seen, path, true)
-				collections.array_alloc_append(&items, ui.Palette_Item{id = path, title = strings.clone_or_empty(al, f.name), detail = strings.clone_or_empty(al, shown), icon = lucide.FOLDER, completion = folder_completion(path, al)})
+				collections.set(&seen, path, true)
+				collections.append(&items, ui.Palette_Item{id = path, title = (strings.clone(f.name, al) or_else ""), detail = (strings.clone(shown, al) or_else ""), icon = lucide.FOLDER, completion = folder_completion(path, al)})
 			}
 		}
 	}
 	for x in job.places {
-		if collections.map_alloc_has(&seen, x.path) { continue }
+		if collections.has(&seen, x.path) { continue }
 		label := home_shown(job.home, x.path)
 		if job.words != "" {
 			if _, _, ok := ui.fuzzy_score(job.words, label); !ok { continue }
 		}
-		collections.map_alloc_set(&seen, x.path, true)
+		collections.set(&seen, x.path, true)
 		name := fs.base(x.path)
 		if name == "" { name = x.path }
-		collections.array_alloc_append(&items, ui.Palette_Item{id = x.path, title = strings.clone_or_empty(al, name), detail = strings.clone_or_empty(al, label), icon = x.icon, completion = folder_completion(x.path, al)})
+		collections.append(&items, ui.Palette_Item{id = x.path, title = (strings.clone(name, al) or_else ""), detail = (strings.clone(label, al) or_else ""), icon = x.icon, completion = folder_completion(x.path, al)})
 	}
-	job.answer.items = collections.array_alloc_slice(&items)
+	job.answer.items = collections.to_slice(&items)
 	// (the answer taken whole; a folder that could not be read, and nothing else found, says so)
 	if job.failed != .None && len(job.answer.items) == 0 {
 		_ = ui.palette_answer_error(job.q, i18n.tr(fs.ERROR_TEXT[job.failed]))
@@ -264,15 +264,15 @@ folders_run :: proc(data: rawptr) {
 // come after it). A path that starts with a separator is its own prefix.
 @(private = "file")
 folder_completion :: proc(path: string, allocator: Allocator = context.allocator) -> string {
-	if len(path) > 0 && path[0] == '/' { return strings.concatenate(allocator, []string{path, fs.SEPARATOR_STRING}) or_else "" }
-	return strings.concatenate(allocator, []string{"/", path, fs.SEPARATOR_STRING}) or_else ""
+	if len(path) > 0 && path[0] == '/' { return strings.concatenate([]string{path, fs.SEPARATOR_STRING}, allocator) or_else "" }
+	return strings.concatenate([]string{"/", path, fs.SEPARATOR_STRING}, allocator) or_else ""
 }
 
 // The path with "~" for the home folder (home_path's, for a worker: the home is the job's copy).
 @(private = "file")
 home_shown :: proc(home, path: string) -> string {
 	if path == home { return "~" }
-	if strings.has_prefix(path, home) && len(path) > len(home) && fs.is_separator(path[len(home)]) { return fmt.printf_alloc(context.temp_allocator, "~%s", fmt.value(path[len(home):])) }
+	if strings.has_prefix(path, home) && len(path) > len(home) && fs.is_separator(path[len(home)]) { return fmt.temp("~{}", path[len(home):]) }
 	return path
 }
 
@@ -283,5 +283,5 @@ palette_folder_chosen :: proc(app: ^App, path: string, mods: platform.Modifiers)
 		if p != nil { tab_open(app, p, path, p.active + 1) }
 		return
 	}
-	_ = goto_path(app, strings.clone_or_empty(context.temp_allocator, path))
+	_ = goto_path(app, (strings.clone(path, context.temp_allocator) or_else ""))
 }

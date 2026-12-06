@@ -64,14 +64,14 @@ test_paste_of_another_program_s_cut :: proc(t: ^testing.T) {
 		testing.expect(t, fs.exists(source), "an answer nothing asked for moves nothing")
 
 		ASKED :: LATE + 1
-		app.paste = {id = ASKED, dir = strings.clone_or_empty(context.allocator, dest)}
+		app.paste = {id = ASKED, dir = (strings.clone(dest, context.allocator) or_else "")}
 		platform.inject_event(app.main.win, {kind = .Clipboard_Data, clipboard = {id = ASKED, format = .Files, ok = true, cut = true, files = []string{source}}})
 		wait_jobs(s)
 		testing.expect(t, fs.exists(fs.join(dest, "b.txt", context.temp_allocator)), "moved into Dest")
 		testing.expect(t, !fs.exists(source), "and gone from where it was")
 
 		// an empty clipboard: said, nothing done
-		app.paste = {id = ASKED + 1, dir = strings.clone_or_empty(context.allocator, dest)}
+		app.paste = {id = ASKED + 1, dir = (strings.clone(dest, context.allocator) or_else "")}
 		platform.inject_event(app.main.win, {kind = .Clipboard_Data, clipboard = {id = ASKED + 1, format = .Files}})
 		session.frames(s, 3)
 		testing.expect_value(t, app.paste.id, u64(0))
@@ -101,7 +101,7 @@ test_batch_names_from_the_clipboard :: proc(t: ^testing.T) {
 		platform.set_clipboard(app.main.win, "one\ntwo\n")
 		session.click_text(s, "Names from the clipboard")
 		session.wait_until(s, proc(s: ^session.Session) -> bool { return (^App)(s.user).batch.list.count == 2 }, "the names")
-		list := collections.array_alloc_slice(&app.batch.list)
+		list := collections.to_slice(&app.batch.list)
 		testing.expect_value(t, list[0], "one")
 		testing.expect_value(t, list[1], "two")
 		testing.expect_value(t, app.batch.list_asked, u64(0))

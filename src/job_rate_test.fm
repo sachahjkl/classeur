@@ -49,9 +49,9 @@ test_job_status_rate :: proc(t: ^testing.T) {
 		ctx := context
 		ctx.allocator = os.heap_allocator()
 		context = ctx
-		job := memory.allocator_new(context.allocator, Job)
+		job := (memory.new(Job, context.allocator) or_else nil)
 		defer job_free(job)
-		job.kind, job.state, job.current = .Copy, .Running, strings.clone_or_empty(context.allocator, "big.iso")
+		job.kind, job.state, job.current = .Copy, .Running, (strings.clone("big.iso", context.allocator) or_else "")
 		job.files_total, job.files_done = 40, 2
 		job.bytes_total, job.bytes_done = 100 * MB + 120 * 42 * MB, 100 * MB
 

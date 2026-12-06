@@ -36,7 +36,7 @@ date_text :: proc(app: ^App, ns: i64, allocator: Allocator = context.temp_alloca
 		// (today read once a frame, not for each row shown)
 		if app.today_frame != app.frame || app.today.year == 0 {
 			app.today_frame = app.frame
-			if now, nok := local_datetime(app.tz, time.time_to_unix_nano(time.now())); nok {
+			if now, nok := local_datetime(app.tz, i64(time.instant_to_unix_nanoseconds(time.instant_now()))); nok {
 				app.today = now.date
 				// (an idle window draws no frame: woken just past midnight, its "Today" becomes "Yesterday")
 				ui.wake_within(&app.main.state, int(ms_to_midnight(now.time)) + MIDNIGHT_MARGIN_MS)
@@ -64,7 +64,7 @@ date_format_text :: proc(dt: time.Plain_Date_Time, today: time.Plain_Date, forma
 	switch format {
 	case .ISO:
 	case .Day_Month_Year:
-		return fmt.printf_alloc(allocator, "%s %s", fmt.value(timefmt.date(ms, 0, year = true)), fmt.value(timefmt.clock(ms, 0)))
+		return fmt.to_string("{} {}", timefmt.date(ms, 0, year = true), timefmt.clock(ms, 0), allocator = allocator)
 	case .Relative:
 		// (today's midnight: moment reads its day and its year alone)
 		now, now_ok := wall_ms(time.Plain_Date_Time{date = today})
@@ -91,16 +91,16 @@ type_text :: proc(app: ^App, e: fs.Entry, allocator: Allocator = context.temp_al
 	}
 	ext := fs.extension(fs.base(e.name))   // (a search's rows are named by their path below the folder)
 	if ext == "" { return .Executable in e.flags ? i18n.tr("Program") : i18n.tr("File") }
-	if name := type_name(app, ext); name != "" { return strings.clone_or_empty(allocator, name) }
-	return fmt.printf_alloc(allocator, i18n.tr("%s File"), fmt.value(strings.to_upper_alloc(context.temp_allocator, ext)))
+	if name := type_name(app, ext); name != "" { return (strings.clone(name, allocator) or_else "") }
+	return fmt.to_string(i18n.tr("{} File"), (strings.to_upper(ext, context.temp_allocator) or_else ext), allocator = allocator)
 }
 
 // "984", "7.3K", "12K", "1.2M": a count in a narrow column.
 count_text :: proc(n: i64, allocator: Allocator = context.temp_allocator) -> string {
 	switch {
-	case n < 1000:      return fmt.printf_alloc(allocator, "%d", fmt.value(n))
-	case n < 10_000:    return fmt.printf_alloc(allocator, "%sK", fmt.value(i18n.decimal(f64(n) / 1000, 1)))
-	case n < 1_000_000: return fmt.printf_alloc(allocator, "%dK", fmt.value(n / 1000))
+	case n < 1000:      return fmt.to_string("{}", n, allocator = allocator)
+	case n < 10_000:    return fmt.to_string("{}K", i18n.decimal(f64(n) / 1000, 1), allocator = allocator)
+	case n < 1_000_000: return fmt.to_string("{}K", n / 1000, allocator = allocator)
 	}
-	return fmt.printf_alloc(allocator, "%sM", fmt.value(i18n.decimal(f64(n) / 1_000_000, 1)))
+	return fmt.to_string("{}M", i18n.decimal(f64(n) / 1_000_000, 1), allocator = allocator)
 }

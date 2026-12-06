@@ -29,10 +29,10 @@ Confirm :: struct {
 
 confirm_free :: proc(c: ^Confirm) {
 	heap := os.heap_allocator()
-	for p in collections.array_alloc_slice(&c.paths) { memory.allocator_free_string(heap, p) }
-	collections.array_alloc_destroy(&c.paths)
-	for n in collections.array_alloc_slice(&c.names) { memory.allocator_free_string(heap, n) }
-	collections.array_alloc_destroy(&c.names)
+	for p in collections.to_slice(&c.paths) { memory.free(p, heap) }
+	collections.destroy(&c.paths)
+	for n in collections.to_slice(&c.names) { memory.free(n, heap) }
+	collections.destroy(&c.names)
 	c^ = {}
 }
 
@@ -41,27 +41,27 @@ confirm_free :: proc(c: ^Confirm) {
 confirm_delete :: proc(app: ^App, paths: []string, trash := false, names: []string = nil, records := false) {
 	heap := os.heap_allocator()
 	c := &app.confirm
-	if c.paths.allocator.procedure == nil { c.paths = collections.array_alloc_make(heap, string, 0) }
-	if c.names.allocator.procedure == nil { c.names = collections.array_alloc_make(heap, string, 0) }
-	for p in collections.array_alloc_slice(&c.paths) { memory.allocator_free_string(heap, p) }
-	collections.array_alloc_clear(&c.paths)
-	for n in collections.array_alloc_slice(&c.names) { memory.allocator_free_string(heap, n) }
-	collections.array_alloc_clear(&c.names)
+	if c.paths.allocator.procedure == nil { c.paths = collections.array_make(string, 0, heap) }
+	if c.names.allocator.procedure == nil { c.names = collections.array_make(string, 0, heap) }
+	for p in collections.to_slice(&c.paths) { memory.free(p, heap) }
+	collections.clear(&c.paths)
+	for n in collections.to_slice(&c.names) { memory.free(n, heap) }
+	collections.clear(&c.names)
 	for p, i in paths {
-		collections.array_alloc_append(&c.paths, strings.clone_or_empty(heap, p))
-		collections.array_alloc_append(&c.names, strings.clone_or_empty(heap, names != nil && i < len(names) ? names[i] : fs.base(p)))
+		collections.append(&c.paths, (strings.clone(p, heap) or_else ""))
+		collections.append(&c.names, (strings.clone(names != nil && i < len(names) ? names[i] : fs.base(p), heap) or_else ""))
 	}
 	c.trash, c.records = trash, trash || records
 	n := c.paths.count
 	if n == 0 { return }
 	// the toolkit's question: what is deleted named, Enter cancels
-	shown := collections.array_alloc_slice(&c.names)
-	title := n == 1 ? fmt.printf_alloc(context.temp_allocator, i18n.tr("Delete %s for good?"), fmt.value(shown[0])) : fmt.printf_alloc(context.temp_allocator, i18n.tr(n, "Delete %d item for good?", "Delete %d items for good?"), fmt.value(n))
+	shown := collections.to_slice(&c.names)
+	title := n == 1 ? fmt.temp(i18n.tr("Delete {} for good?"), shown[0]) : fmt.temp(i18n.tr(n, "Delete {} item for good?", "Delete {} items for good?"), n)
 	note := n == 1 ? i18n.tr("It does not go to the trash: this cannot be undone.") : i18n.tr("They do not go to the trash: this cannot be undone.")
 	act := i18n.tr("Delete")
 	if c.trash {
 		title, act = i18n.tr("Empty the trash?"), i18n.tr("Empty the trash")
-		note = n == 1 ? i18n.tr("Its item is deleted for good: this cannot be undone.") : fmt.printf_alloc(context.temp_allocator, i18n.tr(n, "Its %d item is deleted for good: this cannot be undone.", "Its %d items are deleted for good: this cannot be undone."), fmt.value(n))
+		note = n == 1 ? i18n.tr("Its item is deleted for good: this cannot be undone.") : fmt.temp(i18n.tr(n, "Its {} item is deleted for good: this cannot be undone.", "Its {} items are deleted for good: this cannot be undone."), n)
 	}
 	ui.confirm_open(CONFIRM_DELETE_VIEW, {title = title, note = note, lines = shown, act = act})
 }
@@ -77,16 +77,16 @@ dialogs_build :: proc(app: ^App) {
 
 @(private = "file")
 about_diagnostics :: proc(app: ^App) -> string {
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(0, context.temp_allocator)
 	ai := render.adapter_info(&app.shared.r)
 	if ai.name != "" || ai.api != "" {
-		fmt.printf_builder(&b, "Renderer: %s (%s)%s", fmt.value(ai.name), fmt.value(ai.api), fmt.value(ai.software ? ", software" : ""))
+		_, _ = fmt.write(&b, "Renderer: {} ({}){}", ai.name, ai.api, ai.software ? ", software" : "")
 	}
 	if app.settings.theme != "" {
-		if strings.allocator_builder_len(b) > 0 { strings.allocator_builder_append_byte(&b, '\n') }
-		fmt.printf_builder(&b, "Theme: %s", fmt.value(app.settings.theme))
+		if strings.builder_len(&b) > 0 { _ = strings.builder_write_byte(&b, '\n') }
+		_, _ = fmt.write(&b, "Theme: {}", app.settings.theme)
 	}
-	return strings.allocator_builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 // About Classeur: toolkit's generic modal with the program's logo (ui.set_logo), built-in "What's new" jumping to Settings, links via launch,
@@ -113,13 +113,13 @@ about_build :: proc(app: ^App) {
 confirm_follow :: proc(app: ^App) {
 	c := &app.confirm
 	if ui.confirm_answer(CONFIRM_DELETE_VIEW) == .Confirmed && c.paths.count > 0 {
-		job_add(app, .Delete, collections.array_alloc_slice(&c.paths))
+		job_add(app, .Delete, collections.to_slice(&c.paths))
 		// (then their records, by a job after it: the jobs run one after the other; a record's path is made from the
 		// item's, with no disk read)
 		if c.records {
-			records := collections.array_alloc_make(context.temp_allocator, string, 0)
-			for p in collections.array_alloc_slice(&c.paths) { if r := fs.trash_record(p); r != "" { collections.array_alloc_append(&records, r) } }
-			if records.count > 0 { job_add(app, .Delete, collections.array_alloc_slice(&records)) }
+			records := collections.array_make(string, 0, context.temp_allocator)
+			for p in collections.to_slice(&c.paths) { if r := fs.trash_record(p); r != "" { collections.append(&records, r) } }
+			if records.count > 0 { job_add(app, .Delete, collections.to_slice(&records)) }
 		}
 	}
 }
@@ -162,7 +162,7 @@ conflict_view :: proc(view: ^ui.View, app: ^App) {
 	if job == nil || job.id != v.job { return }
 	em := ui.font_size()
 	answer := Conflict.Ask
-	ui.view_title(view, fmt.printf_alloc(context.temp_allocator, i18n.tr("%s is already in %s"), fmt.value(ui.text_shown(fs.base(job.ask_name))), fmt.value(ui.text_shown(fs.base(fs.parent(job.ask_name))))))
+	ui.view_title(view, fmt.temp(i18n.tr("{} is already in {}"), ui.text_shown(fs.base(job.ask_name)), ui.text_shown(fs.base(fs.parent(job.ask_name)))))
 	if ui.dialog_body("body") {
 		// (the two files side by side, as the job read them: which to keep is seen before it is chosen)
 		sync.mutex_lock(&job.mutex)
@@ -173,7 +173,7 @@ conflict_view :: proc(view: ^ui.View, app: ^App) {
 		ui.space(ui.LINE_GAP)
 		if ui.tags("weak") {
 			ui.next({width = ui.fill()})
-			ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###text", fmt.value(i18n.tr("Replace it, keep both (the new one numbered), or skip it."))))
+			ui.paragraph(fmt.temp("{}###text", i18n.tr("Replace it, keep both (the new one numbered), or skip it.")))
 		}
 		ui.space(ui.LINE_GAP)
 		ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.0))})
@@ -207,15 +207,15 @@ conflict_view :: proc(view: ^ui.View, app: ^App) {
 conflict_file_line :: proc(app: ^App, word: string, f, other: fs.Info, em: f32, id: string) {
 	what := f.kind == .Directory ? i18n.tr("Folder") : timefmt.size(f.size)
 	text := what
-	if date := date_text(app, f.mtime); date != "" { text = fmt.printf_alloc(context.temp_allocator, "%s · %s", fmt.value(what), fmt.value(date)) }
+	if date := date_text(app, f.mtime); date != "" { text = fmt.temp("{} · {}", what, date) }
 	ui.next({width = ui.fill(), height = ui.px(em * 1.5)})
 	if ui.row(.Center, id = id) {
 		ui.next({width = ui.text_size(0, 0), height = ui.pct(1), flags = {.Selectable}})   // (content: its size and date)
-		ui.label(fmt.printf_alloc(context.temp_allocator, "%s: %s###file", fmt.value(word), fmt.value(text)))
+		ui.label(fmt.temp("{}: {}###file", word, text))
 		if other.mtime != 0 && f.mtime > other.mtime {
 			ui.space(ui.SPACE_1)
 			ui.next({width = ui.text_size(0, 0), height = ui.pct(1), fg = ui.color("accent")})
-			ui.label(fmt.printf_alloc(context.temp_allocator, "%s###newer", fmt.value(i18n.tr("· newer"))))
+			ui.label(fmt.temp("{}###newer", i18n.tr("· newer")))
 		}
 	}
 }

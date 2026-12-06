@@ -5,7 +5,6 @@
 // person's is never read nor touched. (Windows only: the body is the system's; its imports are kept on the others.)
 
 #import "base:target"
-@(require) fmt :: #import "std:format"
 @(require) #import "std:memory"
 @(require) #import "std:os"
 @(require) #import "std:slice"
@@ -27,23 +26,23 @@ test_recycle_bin_tab :: proc(t: ^testing.T) {
 			bin := fs.clean(testkit.temp_folder(t, "classeur_bin"), context.temp_allocator)
 			// what Windows lays: the item ($R<id>) and its record ($I<id>), which says where it was
 			lay :: proc(bin, id, from, text: string, folder := false) {
-				item := fs.join(bin, strings.concatenate(context.temp_allocator, []string{"$R", id}) or_else "", context.temp_allocator)
+				item := fs.join(bin, strings.concatenate([]string{"$R", id}, context.temp_allocator) or_else "", context.temp_allocator)
 				if folder {
-					_ = os.make_directory_all_err(item)
+					_ = os.make_directory_all(item)
 					item = fs.join(item, "inside.txt", context.temp_allocator)
 				}
 				_ = os.write_entire_file(item, transmute([]u8)text)
 				record := fs.recycle_record_bytes(from, i64(len(text)), 1_762_000_000_000_000_000)
-				_ = os.write_entire_file(fs.join(bin, strings.concatenate(context.temp_allocator, []string{"$I", id}) or_else "", context.temp_allocator), record)
+				_ = os.write_entire_file(fs.join(bin, strings.concatenate([]string{"$I", id}, context.temp_allocator) or_else "", context.temp_allocator), record)
 			}
 			lay(bin, "A1.txt", fs.join(dir, "notes.txt", context.temp_allocator), "first")
 			lay(bin, "B2.txt", fs.join(dir, "Documents\\notes.txt", context.temp_allocator), "second")
 			lay(bin, "C3", fs.join(dir, "Gone\\Old", context.temp_allocator), "old", folder = true)
 			// (a record whose item is gone: not listed)
 			_ = os.write_entire_file(fs.join(bin, "$ID4.txt", context.temp_allocator), fs.recycle_record_bytes(fs.join(dir, "lost.txt", context.temp_allocator), 1, 0))
-			bins := []string{strings.clone_or_empty(os.heap_allocator(), bin)}
+			bins := []string{(strings.clone(bin, os.heap_allocator()) or_else "")}
 			fs.recycle_bins_override = bins
-			defer { fs.recycle_bins_override = nil; memory.allocator_free_string(os.heap_allocator(), bins[0]) }
+			defer { fs.recycle_bins_override = nil; memory.free(bins[0], os.heap_allocator()) }
 
 			s, app := start(t, {dir}, size = {1200, 700})
 			ctx := context
@@ -58,7 +57,7 @@ test_recycle_bin_tab :: proc(t: ^testing.T) {
 			names := shown_names(tab)
 			entries := fs.entries_slice(&tab.folder.listing)
 			testing.expect_value(t, len(entries), 3)
-			for n in ([]string{"notes.txt", "notes 2.txt", "Old"}) { testing.expectf(t, slice.contains(names, n), "%s listed by its original name", fmt.value(n)) }
+			for n in ([]string{"notes.txt", "notes 2.txt", "Old"}) { testing.expectf(t, slice.contains(names, n), "{} listed by its original name", n) }
 			old := folder_find_name(&tab.folder, "Old")
 			if old >= 0 {
 				x, ok := fs.entry_trashed(&tab.folder.listing, &entries[old])
@@ -80,7 +79,7 @@ test_recycle_bin_tab :: proc(t: ^testing.T) {
 			entries = fs.entries_slice(&tab.folder.listing)
 			for i in 0 ..< len(entries) {
 				x, ok := fs.entry_trashed(&tab.folder.listing, &entries[i])
-				if ok && strings.has_suffix(x.item, "$RA1.txt") { first = strings.clone_or_empty(context.temp_allocator, entries[i].name) }
+				if ok && strings.has_suffix(x.item, "$RA1.txt") { first = (strings.clone(entries[i].name, context.temp_allocator) or_else "") }
 			}
 			testing.expect(t, first != "", "the item from the fixture's folder")
 			point_at(t, tab, first)

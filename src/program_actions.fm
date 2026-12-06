@@ -47,7 +47,7 @@ act_app_new_window :: proc(app: ^App) {
 			return
 		}
 	}
-	if app.headless { collections.array_alloc_append(&app.opened, strings.concatenate(os.heap_allocator(), []string{"window:", app.home}) or_else "") }
+	if app.headless { collections.append(&app.opened, strings.concatenate([]string{"window:", app.home}, os.heap_allocator()) or_else "") }
 	app_frames(app)
 }
 
@@ -102,7 +102,7 @@ theme_step :: proc(app: ^App, by: int) {
 	for t, i in list { if t.name == app.settings.theme { at = i } }
 	name := list[((at + by) % n + n) % n].name
 	pref_set_string(app, prefs_page.THEME_PREF, name)
-	say(app, i18n.tr("Theme: %s."), fmt.value(name))
+	say(app, i18n.tr("Theme: {}."), name)
 }
 
 act_app_density :: proc(app: ^App) {
@@ -110,7 +110,7 @@ act_app_density :: proc(app: ^App) {
 		_ = config.reset(&app.prefs, "appearance.density")
 		settings_apply(app)
 	} else {
-		pref_set_string(app, "appearance.density", fmt.printf_alloc(context.temp_allocator, "%v", fmt.value(DENSITY_COMPACT)))
+		pref_set_string(app, "appearance.density", fmt.temp("{}", DENSITY_COMPACT))
 	}
 	say(app, app.settings.compact ? i18n.tr("Compact rows.") : i18n.tr("Comfortable rows."))
 }
@@ -131,15 +131,15 @@ act_app_text_smaller :: proc(app: ^App) { text_size_step(app, -TEXT_STEP) }
 act_app_text_reset :: proc(app: ^App) {
 	_ = config.reset(&app.prefs, prefs_page.FONT_SIZE_PREF)
 	settings_apply(app)
-	say(app, i18n.tr("Text size: %v."), fmt.value(app.settings.font_size))
+	say(app, i18n.tr("Text size: {}."), app.settings.font_size)
 }
 
 @(private = "file")
 text_size_step :: proc(app: ^App, by: f32) {
 	size := clamp(app.settings.font_size + by, prefs_page.FONT_SIZE_MIN, prefs_page.FONT_SIZE_MAX)
 	if size == app.settings.font_size { return }
-	pref_set_string(app, prefs_page.FONT_SIZE_PREF, fmt.printf_alloc(context.temp_allocator, "%v", fmt.value(size)))
-	say(app, i18n.tr("Text size: %v."), fmt.value(app.settings.font_size))
+	pref_set_string(app, prefs_page.FONT_SIZE_PREF, fmt.temp("{}", size))
+	say(app, i18n.tr("Text size: {}."), app.settings.font_size)
 }
 
 @(private = "file")
@@ -156,8 +156,8 @@ pref_set_string :: proc(app: ^App, name, text: string) {
 
 // Every tab read again (F5 for them all).
 act_app_reload_all :: proc(app: ^App) {
-	for p in collections.array_alloc_slice(&app.panels) {
-		for t in collections.array_alloc_slice(&p.tabs) { tab_load(app, t) }
+	for p in collections.to_slice(&app.panels) {
+		for t in collections.to_slice(&p.tabs) { tab_load(app, t) }
 	}
 }
 

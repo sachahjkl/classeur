@@ -25,7 +25,7 @@ network_find :: proc(app: ^App) {
 	app.devices_asked += 1
 	app.devices_searching = true
 	app.answers_due += 1
-	r := memory.allocator_new(heap, Devices_Found)
+	r := (memory.new(Devices_Found, heap) or_else nil)
 	r^ = {app = app, serial = app.devices_asked, offline = app.headless}
 	tasks.add(&app.pool, proc(data: rawptr) {
 		r := (^Devices_Found)(data)
@@ -51,13 +51,13 @@ devices_found :: proc(data: rawptr, word: u64) {
 devices_found_free :: proc(r: ^Devices_Found) {
 	heap := os.heap_allocator()
 	if r.devices != nil { fs.devices_destroy(r.devices, heap) }
-	memory.allocator_free(heap, r)
+	memory.free(r, heap)
 }
 
 devices_free :: proc(app: ^App) {
 	heap := os.heap_allocator()
 	if app.devices != nil { fs.devices_destroy(app.devices, heap) }
 	app.devices = nil
-	for u in collections.array_alloc_slice(&app.side_device_uris) { memory.allocator_free_string(heap, u) }
-	collections.array_alloc_destroy(&app.side_device_uris)
+	for u in collections.to_slice(&app.side_device_uris) { memory.free(u, heap) }
+	collections.destroy(&app.side_device_uris)
 }

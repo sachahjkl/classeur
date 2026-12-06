@@ -52,9 +52,9 @@ test_tab_window_in_process :: proc(t: ^testing.T) {
 		app.hub.handoff_id = moved.id
 		app.hub.handoff_from = win2.window_id
 		data: platform.Drag_Data
-		data.custom = collections.array_alloc_make(context.allocator, platform.Drag_Entry, 1)
-		collections.array_alloc_append(&data.custom, platform.Drag_Entry{TAB_MIME, tab_mime_data(int(os.get_pid()), win2.window_id, moved.id, moved.path)})
-		defer collections.array_alloc_destroy(&data.custom)
+		data.custom = collections.array_make(platform.Drag_Entry, 1, context.allocator)
+		collections.append(&data.custom, platform.Drag_Entry{TAB_MIME, tab_mime_data(int(os.pid()), win2.window_id, moved.id, moved.path)})
+		defer collections.destroy(&data.custom)
 		session.frames(s, 2)
 		at := (app.tab_rects_last.data[0].rect.min + app.tab_rects_last.data[0].rect.max) * 0.5
 		platform.drop_inject(app.main.win, .Drop_Enter, at, &data, {.Move})

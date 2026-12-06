@@ -4,7 +4,6 @@
 // relative path typed whole; a click on the crumbs opens the path field, never a dialog.
 
 #import "std:collections"
-fmt :: #import "std:format"
 #import "std:os"
 #import "std:testing"
 unwatched :: #import "trame:testkit/unwatched"
@@ -40,7 +39,7 @@ test_goto_deep :: proc(t: ^testing.T) {
 		logo := fs.join(dir, "packages/web/public/brand/logo.svg", context.temp_allocator)
 		// Regression: a recent path with scattered matching letters (like Windows AppData\Local\Temp\gui_toolkit)
 		// must never outrank a direct filename match from trame:filesearch.
-		collections.array_alloc_append(&app.recents, fs.clean("/Users/runner/AppData/Local/Temp/gui_toolkit-classeur-42"))
+		collections.append(&app.recents, fs.clean("/Users/runner/AppData/Local/Temp/gui_toolkit-classeur-42"))
 
 		// a few letters of a name four folders down: that file, and not the one under the hidden .git
 		session.key(s, .G, {.Ctrl})
@@ -90,7 +89,7 @@ test_crumbs_keep_their_empty_part :: proc(t: ^testing.T) {
 		// (the parts drawn end before the row does: the spacer after them, the empty part, keeps a width)
 		end: f32
 		for b := crumbs.first; b != nil; b = b.next { if b.rect.max.y > b.rect.min.y { end = max(end, b.rect.max.x) } }
-		testing.expectf(t, crumbs.rect.max.x - end > 8, "an empty part at the end: the parts end at %f in (%.1f,%.1f)-(%.1f,%.1f)", fmt.value(end), fmt.value(crumbs.rect.min.x), fmt.value(crumbs.rect.min.y), fmt.value(crumbs.rect.max.x), fmt.value(crumbs.rect.max.y))
+		testing.expectf(t, crumbs.rect.max.x - end > 8, "an empty part at the end: the parts end at {:f} in ({:.1f},{:.1f})-({:.1f},{:.1f})", end, crumbs.rect.min.x, crumbs.rect.min.y, crumbs.rect.max.x, crumbs.rect.max.y)
 		session.click_at(s, {crumbs.rect.max.x - 4, (crumbs.rect.min.y + crumbs.rect.max.y) * 0.5})
 		session.frames(s, 2)
 		testing.expect(t, tab.address_open, "the path field")

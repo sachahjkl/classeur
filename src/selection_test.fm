@@ -15,25 +15,25 @@ fs :: #import "fs"
 @(private = "file")
 sized_listing :: proc(sizes: []i64) -> (l: fs.Listing) {
 	l.path = fs.keep_name(&l, "/x")
-	l.entries = collections.array_alloc_make(context.allocator, fs.Entry, len(sizes))
+	l.entries = collections.array_make(fs.Entry, len(sizes), context.allocator)
 	for size, i in sizes {
-		collections.array_alloc_append(&l.entries, fs.Entry{name = fs.keep_name(&l, fmt.printf_alloc(context.temp_allocator, "%c.txt", fmt.value('a' + rune(i)))), kind = .File, size = size})
+		collections.append(&l.entries, fs.Entry{name = fs.keep_name(&l, fmt.temp("{:c}.txt", 'a' + rune(i))), kind = .File, size = size})
 	}
 	return
 }
 
 @(private = "file")
 selected_names :: proc(f: ^Folder) -> string {
-	b := strings.allocator_builder_make(context.temp_allocator)
-	strings.allocator_builder_append_byte(&b, '[')
+	b := strings.builder_make(0, context.temp_allocator)
+	strings.builder_write_byte(&b, '[')
 	for e, i in folder_targets(f) {
-		if i > 0 { strings.allocator_builder_append_string(&b, ", ") }
-		strings.allocator_builder_append_byte(&b, '"')
-		strings.allocator_builder_append_string(&b, e.name)
-		strings.allocator_builder_append_byte(&b, '"')
+		if i > 0 { strings.builder_write_string(&b, ", ") }
+		strings.builder_write_byte(&b, '"')
+		strings.builder_write_string(&b, e.name)
+		strings.builder_write_byte(&b, '"')
 	}
-	strings.allocator_builder_append_byte(&b, ']')
-	return strings.allocator_builder_to_string(&b)
+	strings.builder_write_byte(&b, ']')
+	return strings.to_string(&b)
 }
 
 // Ctrl toggles, Shift a range from the anchor (a second one nearer makes it smaller), Ctrl+Shift adds the range; the
@@ -129,7 +129,7 @@ test_list_selection_keys :: proc(t: ^testing.T) {
 		session.key(s, .X, {.Ctrl})
 		session.frames(s, 2)
 		for name in ([]string{"a.txt", "b.txt", "d.txt"}) {
-			testing.expectf(t, row_is_cut(app, fs.join(dir, name, context.temp_allocator)), "%s cut", fmt.value(name))
+			testing.expectf(t, row_is_cut(app, fs.join(dir, name, context.temp_allocator)), "{} cut", name)
 		}
 		testing.expect(t, !row_is_cut(app, fs.join(dir, "c.txt", context.temp_allocator)), "c.txt not cut")
 

@@ -1,6 +1,5 @@
 #module classeur
 
-fmt :: #import "std:format"
 #import "std:testing"
 session :: #import "trame:testkit/session"
 
@@ -17,6 +16,6 @@ test_the_head_keeps_its_button_when_the_sidebar_closes :: proc(t: ^testing.T) {
 	testing.expect(t, session.find(s, "logo") == nil, "no logo in a head too narrow for it")
 	head, button, tabs := session.find(s, "head"), session.find(s, "sidebar"), session.find(s, "tabs0")
 	if !testing.expect(t, head != nil && button != nil && tabs != nil, "the head, its button and the first tabs") { return }
-	testing.expectf(t, button.rect.min.x >= head.rect.min.x && button.rect.max.x <= head.rect.max.x, "the button [%.1f..%.1f] inside the head [%.1f..%.1f]", fmt.value(button.rect.min.x), fmt.value(button.rect.max.x), fmt.value(head.rect.min.x), fmt.value(head.rect.max.x))
-	testing.expectf(t, tabs.rect.min.x >= head.rect.max.x - 1, "the tabs %.1f after the head %.1f", fmt.value(tabs.rect.min.x), fmt.value(head.rect.max.x))
+	testing.expectf(t, button.rect.min.x >= head.rect.min.x && button.rect.max.x <= head.rect.max.x, "the button [{:.1f}..{:.1f}] inside the head [{:.1f}..{:.1f}]", button.rect.min.x, button.rect.max.x, head.rect.min.x, head.rect.max.x)
+	testing.expectf(t, tabs.rect.min.x >= head.rect.max.x - 1, "the tabs {:.1f} after the head {:.1f}", tabs.rect.min.x, head.rect.max.x)
 }

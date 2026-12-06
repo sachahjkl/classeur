@@ -14,9 +14,9 @@ ui :: #import "trame:ui"
 @(test)
 test_band_from_a_row :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		list := collections.array_alloc_make(context.temp_allocator, string)
-		for i in 0 ..< 200 { collections.array_alloc_append(&list, fmt.printf_alloc(context.temp_allocator, "file %03d.txt", fmt.value(i))) }
-		dir := make_fixture(t, collections.array_alloc_slice(&list))
+		list := collections.array_make(string, 0, context.temp_allocator)
+		for i in 0 ..< 200 { collections.append(&list, fmt.temp("file {:03d}.txt", i)) }
+		dir := make_fixture(t, collections.to_slice(&list))
 		s, app := start(t, []string{dir}, size = [2]int{1000, 700})
 		ctx := context
 		ctx.allocator = os.heap_allocator()
@@ -31,7 +31,7 @@ test_band_from_a_row :: proc(t: ^testing.T) {
 				lb.view_target.y, lb.view_off.y = scroll, scroll
 				session.frames(s, 4)
 				lb = band_box(tab)
-				first := session.get(s, "n", within = session.get(s, fmt.printf_alloc(context.temp_allocator, "lrow_%d", fmt.value(tab.vl.first))))
+				first := session.get(s, "n", within = session.get(s, fmt.temp("lrow_{}", tab.vl.first)))
 				// (just after the name's text, over the rows under it)
 				from := ui.Vec2{math.round(first.rect.min.x + first.text_pad + first.text_dim.x + 12), lb.rect.min.y + 100}
 				to := ui.Vec2{from.x - 60, lb.rect.min.y + 240}
@@ -39,25 +39,25 @@ test_band_from_a_row :: proc(t: ^testing.T) {
 				testing.expect(t, app.band.pending, "waits")
 				session.move(s, to)
 				session.frames(s, 2)
-				testing.expectf(t, app.band.active && tab.folder.selected.count > 2, "zoom %d, %f: a rectangle", fmt.value(zoom), fmt.value(scroll))
+				testing.expectf(t, app.band.active && tab.folder.selected.count > 2, "zoom {}, {:f}: a rectangle", zoom, scroll)
 				testing.expect(t, !app.file_drag && app.drag_paths.count == 0, "no file dragged")
-				if b := session.find(s, fmt.printf_alloc(context.temp_allocator, "band%d", fmt.value(tab.id))); testing.expect(t, b != nil, "its box") {
-					testing.expectf(t, b.rect == ui.Rect{{to.x, from.y}, {from.x, to.y}}, "zoom %d, %f: (%.1f,%.1f)-(%.1f,%.1f)", fmt.value(zoom), fmt.value(scroll), fmt.value(b.rect.min.x), fmt.value(b.rect.min.y), fmt.value(b.rect.max.x), fmt.value(b.rect.max.y))
+				if b := session.find(s, fmt.temp("band{}", tab.id)); testing.expect(t, b != nil, "its box") {
+					testing.expectf(t, b.rect == ui.Rect{{to.x, from.y}, {from.x, to.y}}, "zoom {}, {:f}: ({:.1f},{:.1f})-({:.1f},{:.1f})", zoom, scroll, b.rect.min.x, b.rect.min.y, b.rect.max.x, b.rect.max.y)
 				}
 				session.release(s, to)
 				session.advance(s, session.SEPARATE_CLICK_MS)
 				session.click_at(s, from)
 				session.frames(s, 2)
-				testing.expectf(t, tab.folder.selected.count == 1, "zoom %d, %f: a click picks one", fmt.value(zoom), fmt.value(scroll))
+				testing.expectf(t, tab.folder.selected.count == 1, "zoom {}, {:f}: a click picks one", zoom, scroll)
 				session.advance(s, session.SEPARATE_CLICK_MS)
 			}
-			row := session.get(s, fmt.printf_alloc(context.temp_allocator, "lrow_%d", fmt.value(tab.vl.first + (tab.vl.last - tab.vl.first) / 2)))
+			row := session.get(s, fmt.temp("lrow_{}", tab.vl.first + (tab.vl.last - tab.vl.first) / 2))
 			name := session.get(s, "n", within = row).rect
 			at := ui.Vec2{name.min.x + 12, (name.min.y + name.max.y) * 0.5}
 			session.press(s, at)
 			session.move(s, at + {0, 40})
 			session.frames(s, 2)
-			testing.expectf(t, app.file_drag && !app.band.active && !app.band.pending, "zoom %d: the name drags the file", fmt.value(zoom))
+			testing.expectf(t, app.file_drag && !app.band.active && !app.band.pending, "zoom {}: the name drags the file", zoom)
 			session.key(s, .Escape)
 			session.release(s, at + {0, 40})
 			session.frames(s, 2)
@@ -69,9 +69,9 @@ test_band_from_a_row :: proc(t: ^testing.T) {
 @(test)
 test_columns_stay_under_a_band :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		list := collections.array_alloc_make(context.temp_allocator, string)
-		for i in 0 ..< 400 { collections.array_alloc_append(&list, fmt.printf_alloc(context.temp_allocator, "file %03d.txt", fmt.value(i))) }
-		dir := make_fixture(t, collections.array_alloc_slice(&list))
+		list := collections.array_make(string, 0, context.temp_allocator)
+		for i in 0 ..< 400 { collections.append(&list, fmt.temp("file {:03d}.txt", i)) }
+		dir := make_fixture(t, collections.to_slice(&list))
 		s, app := start(t, []string{dir}, size = [2]int{1000, 700})
 		ctx := context
 		ctx.allocator = os.heap_allocator()
@@ -89,12 +89,12 @@ test_columns_stay_under_a_band :: proc(t: ^testing.T) {
 			if i == 0 { s.buttons += {.Left} }
 			session.event(s, {kind = i == 0 ? .Mouse_Press : .Mouse_Move, button = .Left, pos = p, mods = {.Ctrl}})
 			session.frames(s, 3)
-			testing.expectf(t, band_box(tab).view_target.x == 1500, "step %d: %f", fmt.value(i), fmt.value(band_box(tab).view_target.x))
+			testing.expectf(t, band_box(tab).view_target.x == 1500, "step {}: {:f}", i, band_box(tab).view_target.x)
 		}
 		testing.expect(t, app.band.active, "a rectangle")
 		s.buttons -= {.Left}
 		session.event(s, {kind = .Mouse_Release, button = .Left, pos = at + {300, 180}, mods = {.Ctrl}})
 		session.frames(s, 4)
-		testing.expectf(t, band_box(tab).view_target.x == 1500, "let go: %f", fmt.value(band_box(tab).view_target.x))
+		testing.expectf(t, band_box(tab).view_target.x == 1500, "let go: {:f}", band_box(tab).view_target.x)
 	})
 }

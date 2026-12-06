@@ -1,18 +1,17 @@
 #module classeurtool
 
 #import "std:collections"
-fmt :: #import "std:format"
 #import "std:testing"
 
 // Each command of the tool has a name of its own and says what it does.
 @(test)
 the_commands_have_names_of_their_own :: proc(t: ^testing.T) {
-	seen := collections.map_alloc_make(context.temp_allocator, string, bool, 24)
+	seen := collections.map_make(string, bool, 24, context.temp_allocator)
 	for c in commands() {
-		_, dup := collections.map_alloc_get(&seen, c.name)
-		testing.expectf(t, !dup, "%s twice", fmt.value(c.name))
-		testing.expectf(t, c.usage != "" && (c.run != nil || c.run_with != nil), "%s says what it does", fmt.value(c.name))
-		_ = collections.map_alloc_set(&seen, c.name, true)
+		_, dup := collections.get(&seen, c.name)
+		testing.expectf(t, !dup, "{} twice", c.name)
+		testing.expectf(t, c.usage != "" && (c.run != nil || c.run_with != nil), "{} says what it does", c.name)
+		_ = collections.set(&seen, c.name, true)
 	}
 }
 

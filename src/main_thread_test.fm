@@ -3,11 +3,13 @@
 // The interface's thread never waits: a program started (the system's application, a terminal) and the settings written
 // run on the workers; whether a folder is in an archive is the read's answer, kept in its tab.
 
+#import "base:intrinsics"
 #import "std:collections"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
 #import "std:sync"
+time :: #import "std:temporal"
 #import "std:testing"
 thread :: #import "std:threads"
 config :: #import "trame:config"
@@ -29,17 +31,17 @@ test_open_on_a_worker :: proc(t: ^testing.T) {
 		ctx.allocator = os.heap_allocator()
 		context = ctx
 		tab := current_tab(app)
-		launched :: proc(s: ^session.Session) -> bool { return sync.atomic_load(&(^App)(s.user).launched_on) != 0 }
+		launched :: proc(s: ^session.Session) -> bool { return intrinsics.atomic_load(&(^App)(s.user).launched_on) != 0 }
 		point_at(t, tab, "notes.txt")
 		act_open_system(app)
 		testing.expect(t, app.opened.count == 1 && fs.base(app.opened.data[0]) == "notes.txt", "noted")
 		session.wait_until(s, launched, "the worker's start")
-		testing.expect(t, sync.atomic_load(&app.launched_on) != sync.current_thread_id(), "the application started by a worker")
-		sync.atomic_store(&app.launched_on, 0)
+		testing.expect(t, intrinsics.atomic_load(&app.launched_on) != sync.current_thread_id(), "the application started by a worker")
+		intrinsics.atomic_store(&app.launched_on, 0)
 		act_terminal(app)
 		testing.expect(t, strings.has_prefix(app.opened.data[app.opened.count - 1], "terminal:"), "noted")
 		session.wait_until(s, launched, "the worker's start")
-		testing.expect(t, sync.atomic_load(&app.launched_on) != sync.current_thread_id(), "the terminal started by a worker")
+		testing.expect(t, intrinsics.atomic_load(&app.launched_on) != sync.current_thread_id(), "the terminal started by a worker")
 	})
 }
 
@@ -51,10 +53,10 @@ test_prefs_written_on_a_worker :: proc(t: ^testing.T) {
 		ctx := context
 		ctx.allocator = os.heap_allocator()
 		context = ctx
-		dir := strings.clone_or_empty(context.allocator, testkit.temp_folder(t, "classeur_prefs"))
-		defer memory.allocator_free_string(context.allocator, dir)
+		dir := (strings.clone(testkit.temp_folder(t, "classeur_prefs"), context.allocator) or_else "")
+		defer memory.free(dir, context.allocator)
 		file := fs.join(dir, ".session")
-		defer memory.allocator_free_string(context.allocator, file)
+		defer memory.free(file, context.allocator)
 		app := app_open({folders = {dir}, headless = true, session = file})
 		testing.expect(t, app != nil)
 		if app == nil { return }
@@ -63,19 +65,19 @@ test_prefs_written_on_a_worker :: proc(t: ^testing.T) {
 		pref_set_bool(app, "files.show_hidden", true)
 		// (handed to the writer's thread by a frame: written by it, the frame waits for nothing)
 		// (not in the temporary memory: each round of the loop frees it)
-		path := strings.concatenate(context.allocator, []string{file, ".prefs"}) or_else ""
-		defer memory.allocator_free_string(context.allocator, path)
+		path := strings.concatenate([]string{file, ".prefs"}, context.allocator) or_else ""
+		defer memory.free(path, context.allocator)
 		for _ in 0 ..< 2000 {
 			app_frame(app)
 			if data, ok := fsx.read_all(path, context.temp_allocator); ok && strings.contains(string(data), "files.show_hidden") { break }
-			thread.sleep_milliseconds(1)
+			thread.sleep(1 * time.Millisecond)
 		}
-		testing.expect(t, os.path_exists(path), "on disk")
+		testing.expect(t, os.exists(path), "on disk")
 		q := config.prefs_make()
 		defer config.prefs_destroy(&q)
 		_ = config.register(&q, PREF_DEFS[:])
 		_, problems := config.load_file(&q, path, .User)
-		defer collections.array_alloc_destroy(&problems)
+		defer collections.destroy(&problems)
 		testing.expect(t, config.bool_of(&q, "files.show_hidden"), "the change on disk")
 		text, ok := config.user_text(&q, "other.version")
 		testing.expect(t, ok && text == "kept", "another version's preference kept")
@@ -90,7 +92,7 @@ test_archive_known_from_the_read :: proc(t: ^testing.T) {
 		files := FIXTURE
 		dir := make_fixture(t, files[:])
 		zip := fs.join(dir, "real.zip", context.temp_allocator)
-		testing.expect(t, os.write_entire_file(zip, stored_zip({{"inner/hello.txt", "hello"}})))
+		testing.expect(t, os.write_entire_file(zip, stored_zip({{"inner/hello.txt", "hello"}})) == .None)
 		s, app := start(t, {zip})
 		ctx := context
 		ctx.allocator = os.heap_allocator()

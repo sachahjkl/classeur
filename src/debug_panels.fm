@@ -6,20 +6,18 @@
 // what the interface's thread owns; the jobs' counters are read as the jobs' view reads them (atomics). A release build
 // compiles them away (debug.ENABLED).
 
+#import "base:intrinsics"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
-#import "std:reflect"
-#import "std:sync"
 debug :: #import "trame:debug"
 update :: #import "trame:update"
 ui :: #import "trame:ui"
 
 @(private = "file")
-watch_val :: proc(label: string, v: $T) {
-	val := v
-	debug.watch(label, reflect.Any{data = &val, id = typeid_of(T)})
+watch_val :: proc(label: string, v: any) {
+	debug.watch(label, v)
 }
 
 // Once, as the window opens: the panels' procedures on its State, in the order of the window's tabs (a test gives a
@@ -118,12 +116,12 @@ debug_watcher :: proc(app: ^App) {
 	w := &app.watch
 	watch_val("on", w.on)
 	watch_val("folders", w.given.count)
-	for p, i in collections.array_alloc_slice(&w.given) { watch_val(fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(i)), p) }
+	for p, i in collections.to_slice(&w.given) { watch_val(fmt.temp("{}", i), p) }
 	// (the list compared empty: the next frame gives the watcher every folder again, as at the start)
 	if debug.act("Give the folders again") {
 		heap := os.heap_allocator()
-		for p in collections.array_alloc_slice(&w.given) { memory.allocator_free_string(heap, p) }
-		collections.array_alloc_clear(&w.given)
+		for p in collections.to_slice(&w.given) { memory.free(p, heap) }
+		collections.clear(&w.given)
 	}
 	// (what a change the watcher saw does: the tab reads its folder, or again once its read comes)
 	if debug.act("Simulate a change here") {
@@ -168,15 +166,15 @@ debug_file_search :: proc(app: ^App) {
 @(private = "file")
 debug_jobs :: proc(app: ^App) {
 	watch_val("jobs", app.jobs.list.count)
-	for job in collections.array_alloc_slice(&app.jobs.list) {
-		if debug.section(fmt.printf_alloc(context.temp_allocator, "%d %s", fmt.value(job.id), fmt.value(JOB_VERB[job.kind]))) {
-			watch_val("state", Job_State(sync.atomic_load(&job.state)))
-			watch_val("files", fmt.printf_alloc(context.temp_allocator, "%d of %d", fmt.value(sync.atomic_load(&job.files_done)), fmt.value(sync.atomic_load(&job.files_total))))
-			watch_val("bytes", fmt.printf_alloc(context.temp_allocator, "%d of %d", fmt.value(sync.atomic_load(&job.bytes_done)), fmt.value(sync.atomic_load(&job.bytes_total))))
+	for job in collections.to_slice(&app.jobs.list) {
+		if debug.section(fmt.temp("{} {}", job.id, JOB_VERB[job.kind])) {
+			watch_val("state", Job_State(intrinsics.atomic_load(&job.state)))
+			watch_val("files", fmt.temp("{} of {}", intrinsics.atomic_load(&job.files_done), intrinsics.atomic_load(&job.files_total)))
+			watch_val("bytes", fmt.temp("{} of {}", intrinsics.atomic_load(&job.bytes_done), intrinsics.atomic_load(&job.bytes_total)))
 			watch_val("to", job.dest)
 		}
 	}
-	if debug.act("Cancel every job") { for job in collections.array_alloc_slice(&app.jobs.list) { job_cancel(job) } }
+	if debug.act("Cancel every job") { for job in collections.to_slice(&app.jobs.list) { job_cancel(job) } }
 }
 
 // The updater (none headless, nor in a window torn off): its phase and what it found.

@@ -155,13 +155,13 @@ test_share_name_read_with_the_folder :: proc(t: ^testing.T) {
 		ctx := context
 		ctx.allocator = os.heap_allocator()
 		context = ctx
-		run := strings.clone_or_empty(context.allocator, testkit.temp_folder(t, "classeur_run"))
-		defer memory.allocator_free_string(context.allocator, run)
+		run := (strings.clone(testkit.temp_folder(t, "classeur_run"), context.allocator) or_else "")
+		defer memory.free(run, context.allocator)
 		share := fs.join(run, "gvfs/smb-share:server=nas,share=docs")
-		defer memory.allocator_free_string(context.allocator, share)
-		_ = os.make_directory_all_err(share)
-		before := strings.clone_or_empty(context.allocator, os.get_env(context.temp_allocator, "XDG_RUNTIME_DIR"))
-		defer { _ = os.set_env("XDG_RUNTIME_DIR", before); memory.allocator_free_string(context.allocator, before) }
+		defer memory.free(share, context.allocator)
+		_ = os.make_directory_all(share)
+		before := (strings.clone(os.get_env("XDG_RUNTIME_DIR", context.temp_allocator), context.allocator) or_else "")
+		defer { _ = os.set_env("XDG_RUNTIME_DIR", before); memory.free(before, context.allocator) }
 		_ = os.set_env("XDG_RUNTIME_DIR", run)
 		files := FIXTURE
 		dir := make_fixture(t, files[:])

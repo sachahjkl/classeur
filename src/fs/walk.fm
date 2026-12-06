@@ -5,6 +5,7 @@
 // read; links to folders are listed, not followed. The walk hands what it found so far to `progress` as it goes, so that
 // a search shows its results while it reads.
 
+#import "base:intrinsics"
 #import "std:collections"
 #import "std:memory"
 #import "std:os"
@@ -45,9 +46,9 @@ walk :: proc(l: ^Listing, root: string, count: ^int = nil, stop: proc(user: rawp
 	listing_reset(l)
 	l.path = keep_name(l, root)
 	w := Walk{l = l, root = root, count = count, stop = stop, user = user, first = true}
-	w.pending = collections.array_alloc_make(os.heap_allocator(), string, 16)
-	defer collections.array_alloc_destroy(&w.pending)
-	collections.array_alloc_append(&w.pending, "")
+	w.pending = collections.array_make(string, 16, os.heap_allocator())
+	defer collections.destroy(&w.pending)
+	collections.append(&w.pending, "")
 	// the root first, alone: its error is the walk's, and the threads start with its folders
 	walk_one(&w)
 	if l.error != .None { return l.error }
@@ -84,11 +85,11 @@ walk :: proc(l: ^Listing, root: string, count: ^int = nil, stop: proc(user: rawp
 walk_progress :: proc(w: ^Walk, given: int, progress: Walk_Progress) -> int {
 	batch: Listing
 	sync.mutex_lock(&w.lock)
-	all := collections.array_alloc_slice(&w.l.entries)
+	all := collections.to_slice(&w.l.entries)
 	n := len(all)
 	if n > given {
 		batch.path = keep_name(&batch, w.l.path)
-		batch.entries = collections.array_alloc_make(os.heap_allocator(), Entry, n - given)
+		batch.entries = collections.array_make(Entry, n - given, os.heap_allocator())
 		for e in all[given:n] {
 			x := e
 			x.name = keep_name(&batch, e.name)
@@ -103,7 +104,7 @@ walk_progress :: proc(w: ^Walk, given: int, progress: Walk_Progress) -> int {
 @(private = "file")
 walk_thread :: proc(data: rawptr) {
 	w := (^Walk)(data)
-	for walk_one(w) { memory.allocator_free_all(context.temp_allocator) }
+	for walk_one(w) { memory.free_all(context.temp_allocator) }
 }
 
 // Reads one folder of the queue (waiting for one while others are being read). False: the walk is over.
@@ -117,7 +118,7 @@ walk_one :: proc(w: ^Walk) -> bool {
 		sync.mutex_unlock(&w.lock)
 		return false
 	}
-	rel, _ := collections.array_alloc_pop(&w.pending)
+	rel, _ := collections.pop(&w.pending)
 	first := w.first
 	w.first = false
 	w.busy += 1
@@ -136,14 +137,14 @@ walk_one :: proc(w: ^Walk) -> bool {
 		if first { w.l.error = err; w.done = true }
 		return !first
 	}
-	one_entries := collections.array_alloc_slice(&one.entries)
+	one_entries := collections.to_slice(&one.entries)
 	for e in one_entries {
 		x := e
-		x.name = rel == "" ? keep_name(w.l, e.name) : keep_name(w.l, strings.concatenate(context.temp_allocator, []string{rel, SEPARATOR_STRING, e.name}) or_else e.name)
+		x.name = rel == "" ? keep_name(w.l, e.name) : keep_name(w.l, strings.concatenate([]string{rel, SEPARATOR_STRING, e.name}, context.temp_allocator) or_else e.name)
 		listing_append_entry(w.l, x)
-		if e.kind == .Directory && .Link not_in e.flags { collections.array_alloc_append(&w.pending, x.name) }
+		if e.kind == .Directory && .Link not_in e.flags { collections.append(&w.pending, x.name) }
 	}
-	if w.count != nil { sync.atomic_add(w.count, len(one_entries)) }
+	if w.count != nil { intrinsics.atomic_add(w.count, len(one_entries)) }
 	// (the root alone read and nothing below it: over)
 	if w.pending.count == 0 && w.busy == 0 { w.done = true }
 	return true

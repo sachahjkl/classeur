@@ -23,21 +23,21 @@ fs :: #import "fs"
 // The name of the large folder's file `i`.
 @(private = "file")
 large_name :: proc(i: int) -> string {
-	return fmt.printf_alloc(context.temp_allocator, "n%d.%s", fmt.value(i), fmt.value(i % LARGE_EVERY_MD == 0 ? "md" : "txt"))
+	return fmt.temp("n{}.{}", i, i % LARGE_EVERY_MD == 0 ? "md" : "txt")
 }
 
 @(private = "file")
 perf_names_str :: proc(names: []string) -> string {
-	b := strings.allocator_builder_make(context.temp_allocator)
-	strings.allocator_builder_append_byte(&b, '[')
+	b := strings.builder_make(0, context.temp_allocator)
+	strings.builder_write_byte(&b, '[')
 	for n, i in names {
-		if i > 0 { strings.allocator_builder_append_string(&b, ", ") }
-		strings.allocator_builder_append_byte(&b, '"')
-		strings.allocator_builder_append_string(&b, n)
-		strings.allocator_builder_append_byte(&b, '"')
+		if i > 0 { strings.builder_write_string(&b, ", ") }
+		strings.builder_write_byte(&b, '"')
+		strings.builder_write_string(&b, n)
+		strings.builder_write_byte(&b, '"')
 	}
-	strings.allocator_builder_append_byte(&b, ']')
-	return strings.allocator_builder_to_string(&b)
+	strings.builder_write_byte(&b, ']')
+	return strings.to_string(&b)
 }
 
 @(private = "file")
@@ -65,10 +65,10 @@ test_large_folder :: proc(t: ^testing.T) {
 		testing.expect_value(t, f.listing.entries.count, LARGE_FOLDER)
 		testing.expect_value(t, f.shown.count, LARGE_FOLDER)
 		entries := fs.entries_slice(&f.listing)
-		shown := collections.array_alloc_slice(&f.shown)
+		shown := collections.to_slice(&f.shown)
 		for k in 1 ..< len(shown) {
 			if fs.entry_less(entries[shown[k]], entries[shown[k - 1]], f.sort) {
-				testing.expectf(t, false, "row %d out of order", fmt.value(k))
+				testing.expectf(t, false, "row {} out of order", k)
 				break
 			}
 		}
@@ -107,9 +107,9 @@ test_large_folder :: proc(t: ^testing.T) {
 		testing.expect_value(t, f.shown.count, want)
 		testing.expect_value(t, f.files_shown, want)
 		testing.expect_value(t, f.listing.entries.data[f.shown.data[0]].name, "n1999.txt")
-		for i in collections.array_alloc_slice(&f.shown) {
+		for i in collections.to_slice(&f.shown) {
 			if !fuzzy_holds(f.listing.entries.data[i].name, LARGE_FILTER) {
-				testing.expectf(t, false, "%s kept", fmt.value(f.listing.entries.data[i].name))
+				testing.expectf(t, false, "{} kept", f.listing.entries.data[i].name)
 				break
 			}
 		}
@@ -127,8 +127,8 @@ test_large_folder :: proc(t: ^testing.T) {
 		// a paste of many names: they are selected when the folder is read again, the cursor on the first
 		// (owned: the tab deletes them)
 		if tab.select_names.allocator.procedure == nil { tab.select_names.allocator = os.heap_allocator() }
-		for i := LARGE_FOLDER - 1; i >= 0; i -= 2 { collections.array_alloc_append(&tab.select_names, strings.clone_or_empty(context.allocator, large_name(i))) }
-		collections.array_alloc_append(&tab.select_names, strings.clone_or_empty(context.allocator, "gone.txt"))
+		for i := LARGE_FOLDER - 1; i >= 0; i -= 2 { collections.append(&tab.select_names, (strings.clone(large_name(i), context.allocator) or_else "")) }
+		collections.append(&tab.select_names, (strings.clone("gone.txt", context.allocator) or_else ""))
 		tab_load(app, tab)
 		wait_read(s)
 		testing.expect_value(t, f.selected.count, LARGE_FOLDER / 2)
@@ -152,9 +152,9 @@ test_folder_take_settings_changed :: proc(t: ^testing.T) {
 		defer folder_destroy(&f)
 		listing :: proc(sizes: []i64) -> (l: fs.Listing) {
 			l.path = fs.keep_name(&l, "/x")
-			l.entries = collections.array_alloc_make(context.allocator, fs.Entry, len(sizes))
+			l.entries = collections.array_make(fs.Entry, len(sizes), context.allocator)
 			for size, i in sizes {
-				collections.array_alloc_append(&l.entries, fs.Entry{name = fs.keep_name(&l, fmt.printf_alloc(context.temp_allocator, "%c.txt", fmt.value('a' + rune(i)))), kind = .File, size = size})
+				collections.append(&l.entries, fs.Entry{name = fs.keep_name(&l, fmt.temp("{:c}.txt", 'a' + rune(i))), kind = .File, size = size})
 			}
 			return
 		}
@@ -173,9 +173,9 @@ test_folder_take_settings_changed :: proc(t: ^testing.T) {
 		again := listing({1, 2, 3, 4, 5})
 		folder_prepare(&p, &again)
 		folder_take(&f, &p)
-		names := collections.array_alloc_make(context.temp_allocator, string, f.shown.count)
-		for i in collections.array_alloc_slice(&f.shown) { collections.array_alloc_append(&names, f.listing.entries.data[i].name) }
-		testing.expect_value(t, perf_names_str(collections.array_alloc_slice(&names)), `["e.txt", "d.txt", "c.txt", "b.txt", "a.txt"]`)
+		names := collections.array_make(string, f.shown.count, context.temp_allocator)
+		for i in collections.to_slice(&f.shown) { collections.append(&names, f.listing.entries.data[i].name) }
+		testing.expect_value(t, perf_names_str(collections.to_slice(&names)), `["e.txt", "d.txt", "c.txt", "b.txt", "a.txt"]`)
 		testing.expect_value(t, f.selected.count, 2)
 		testing.expect(t, folder_entry_selected(&f, folder_find_name(&f, "b.txt")) && folder_entry_selected(&f, folder_find_name(&f, "c.txt")), "the names selected")
 		testing.expect_value(t, folder_cursor_entry(&f).name, "b.txt")   // (the last picked)
@@ -194,20 +194,20 @@ test_folder_date_filter_days :: proc(t: ^testing.T) {
 		context = ctx
 		f: Folder
 		defer folder_destroy(&f)
-		now := time.time_to_unix_nano(time.now())
+		now := i64(time.instant_to_unix_nanoseconds(time.instant_now()))
 		DAY :: i64(24 * time.Hour)
 		l: fs.Listing
 		l.path = fs.keep_name(&l, "/x")
-		l.entries = collections.array_alloc_make(context.allocator, fs.Entry, 3)
-		collections.array_alloc_append(&l.entries, fs.Entry{name = fs.keep_name(&l, "today.txt"), kind = .File, mtime = now})
-		collections.array_alloc_append(&l.entries, fs.Entry{name = fs.keep_name(&l, "older.txt"), kind = .File, mtime = now - 400 * DAY})
-		collections.array_alloc_append(&l.entries, fs.Entry{name = fs.keep_name(&l, "none.txt"), kind = .File})
+		l.entries = collections.array_make(fs.Entry, 3, context.allocator)
+		collections.append(&l.entries, fs.Entry{name = fs.keep_name(&l, "today.txt"), kind = .File, mtime = now})
+		collections.append(&l.entries, fs.Entry{name = fs.keep_name(&l, "older.txt"), kind = .File, mtime = now - 400 * DAY})
+		collections.append(&l.entries, fs.Entry{name = fs.keep_name(&l, "none.txt"), kind = .File})
 		folder_set_listing(&f, &l)
 		testing.expect_value(t, f.days.count, 3)
 		today, _ := group_rank(&f, f.listing.entries.data[folder_find_name(&f, "today.txt")], .Date, now)
 		folder_toggle_rank(&f, .Date, today, now, nil)
-		names := collections.array_alloc_make(context.temp_allocator, string, f.shown.count)
-		for i in collections.array_alloc_slice(&f.shown) { collections.array_alloc_append(&names, f.listing.entries.data[i].name) }
-		testing.expect_value(t, perf_names_str(collections.array_alloc_slice(&names)), `["none.txt", "older.txt"]`)
+		names := collections.array_make(string, f.shown.count, context.temp_allocator)
+		for i in collections.to_slice(&f.shown) { collections.append(&names, f.listing.entries.data[i].name) }
+		testing.expect_value(t, perf_names_str(collections.to_slice(&names)), `["none.txt", "older.txt"]`)
 	})
 }

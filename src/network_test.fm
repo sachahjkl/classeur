@@ -5,7 +5,6 @@
 
 #import "base:target"
 #import "std:collections"
-fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
@@ -25,15 +24,15 @@ Packet :: struct {
 
 @(private = "file")
 packet_new :: proc() -> Packet {
-	p := Packet{b = collections.array_alloc_make(context.temp_allocator, u8, 64)}
-	_ = collections.array_alloc_resize(&p.b, 12)
+	p := Packet{b = collections.array_make(u8, 64, context.temp_allocator)}
+	_ = collections.resize(&p.b, 12)
 	return p
 }
 
 @(private = "file")
 put16 :: proc(p: ^Packet, v: int) {
-	collections.array_alloc_append(&p.b, u8(v >> 8))
-	collections.array_alloc_append(&p.b, u8(v))
+	collections.append(&p.b, u8(v >> 8))
+	collections.append(&p.b, u8(v))
 }
 
 // A name written out; where it starts (what a pointer to it says).
@@ -42,10 +41,10 @@ put_name :: proc(p: ^Packet, name: string) -> int {
 	at := p.b.count
 	rest := name
 	for label in strings.split_iterator(&rest, ".") {
-		collections.array_alloc_append(&p.b, u8(len(label)))
-		collections.array_alloc_append_slice(&p.b, transmute([]u8)label)
+		collections.append(&p.b, u8(len(label)))
+		collections.append_slice(&p.b, transmute([]u8)label)
 	}
-	collections.array_alloc_append(&p.b, 0)
+	collections.append(&p.b, 0)
 	return at
 }
 
@@ -53,8 +52,8 @@ put_name :: proc(p: ^Packet, name: string) -> int {
 @(private = "file")
 record_begin :: proc(p: ^Packet, owner: string, type: int, pointer := -1) -> int {
 	if pointer >= 0 {
-		collections.array_alloc_append(&p.b, u8(0xC0 | pointer >> 8))
-		collections.array_alloc_append(&p.b, u8(pointer))
+		collections.append(&p.b, u8(0xC0 | pointer >> 8))
+		collections.append(&p.b, u8(pointer))
 	} else {
 		put_name(p, owner)
 	}
@@ -79,7 +78,7 @@ record_end :: proc(p: ^Packet, size_at: int) {
 packet_done :: proc(p: ^Packet) -> []u8 {
 	p.b.data[2], p.b.data[3] = 0x84, 0
 	p.b.data[6], p.b.data[7] = u8(p.records >> 8), u8(p.records)
-	return collections.array_alloc_slice(&p.b)
+	return collections.to_slice(&p.b)
 }
 
 // A NAS that shares by SMB and WebDAV (its folder in TXT), its address, and a printer's service that shares no file.
@@ -96,7 +95,7 @@ nas_answer :: proc() -> []u8 {
 	put_name(&p, "nas.local")
 	record_end(&p, at)
 	at = record_begin(&p, "nas.local", fs.DNS_A)
-	collections.array_alloc_append_slice(&p.b, []u8{192, 168, 1, 10})
+	collections.append_slice(&p.b, []u8{192, 168, 1, 10})
 	record_end(&p, at)
 	at = record_begin(&p, "_webdav._tcp.local", fs.DNS_PTR)
 	put_name(&p, "NAS._webdav._tcp.local")
@@ -109,8 +108,8 @@ nas_answer :: proc() -> []u8 {
 	record_end(&p, at)
 	at = record_begin(&p, "NAS._webdav._tcp.local", fs.DNS_TXT)
 	txt := "path=/dav"
-	collections.array_alloc_append(&p.b, u8(len(txt)))
-	collections.array_alloc_append_slice(&p.b, transmute([]u8)txt)
+	collections.append(&p.b, u8(len(txt)))
+	collections.append_slice(&p.b, transmute([]u8)txt)
 	record_end(&p, at)
 	at = record_begin(&p, "_ipp._tcp.local", fs.DNS_PTR)
 	put_name(&p, "Printer._ipp._tcp.local")
@@ -124,9 +123,9 @@ test_network_answer_read :: proc(t: ^testing.T) {
 	records, ok := fs.dns_parse(data)
 	testing.expect(t, ok, "the answer is read")
 	testing.expect_value(t, records.count, 7)
-	list := collections.array_alloc_make(context.allocator, fs.Network_Device, 4)
-	defer fs.devices_destroy(collections.array_alloc_slice(&list))
-	fs.devices_from_records(&list, collections.array_alloc_slice(&records))
+	list := collections.array_make(fs.Network_Device, 4, context.allocator)
+	defer fs.devices_destroy(collections.to_slice(&list))
+	fs.devices_from_records(&list, collections.to_slice(&records))
 	// (one device: the two services of one host; the printer's is no file service)
 	if !testing.expect_value(t, list.count, 1) { return }
 	d := list.data[0]
@@ -145,7 +144,7 @@ test_network_malformed_refused :: proc(t: ^testing.T) {
 	// (every packet cut short: refused, nothing read past its end)
 	for n in 0 ..< len(data) {
 		_, ok := fs.dns_parse(data[:n])
-		testing.expectf(t, !ok, "cut at %d: refused", fmt.value(n))
+		testing.expectf(t, !ok, "cut at {}: refused", n)
 	}
 	// a name whose pointer points to itself
 	loop := []u8{0, 0, 0x84, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 120, 0, 4, 1, 2, 3, 4}
@@ -167,8 +166,8 @@ test_network_malformed_refused :: proc(t: ^testing.T) {
 
 @(test)
 test_network_devices_merged :: proc(t: ^testing.T) {
-	list := collections.array_alloc_make(context.allocator, fs.Network_Device, 4)
-	defer fs.devices_destroy(collections.array_alloc_slice(&list))
+	list := collections.array_make(fs.Network_Device, 4, context.allocator)
+	defer fs.devices_destroy(collections.to_slice(&list))
 	fs.device_add(&list, "Shelf", "shelf.local", "", "sftp", "sftp://shelf.local/")
 	// (its Windows name: the same host; SMB comes before SFTP)
 	fs.device_add(&list, "SHELF", "SHELF", "", "smb", "smb://SHELF/")
@@ -212,10 +211,10 @@ test_network_section :: proc(t: ^testing.T) {
 		testing.expect_value(t, app.devices_asked, asked + 1)
 		wait_read(s)
 		testing.expect(t, !app.devices_searching, "the search answered")
-		list := collections.array_alloc_make(context.allocator, fs.Network_Device, 2)
+		list := collections.array_make(fs.Network_Device, 2, context.allocator)
 		fs.device_add(&list, "Shelf", "shelf.local", "", "sftp", "sftp://shelf.local/")
 		if app.devices != nil { fs.devices_destroy(app.devices) }
-		app.devices = collections.array_alloc_slice(&list)
+		app.devices = collections.to_slice(&list)
 		session.frames(s, 3)
 		testing.expect(t, session.find_text(s, "Shelf") != nil, "the device listed")
 		testing.expect(t, session.find_text(s, "No device found") == nil, "no line of none")
@@ -231,13 +230,13 @@ test_network_device_opens :: proc(t: ^testing.T) {
 		ctx := context
 		ctx.allocator = os.heap_allocator()
 		context = ctx
-		run := strings.clone_or_empty(context.allocator, testkit.temp_folder(t, "classeur_run"))
-		defer memory.allocator_free_string(context.allocator, run)
+		run := (strings.clone(testkit.temp_folder(t, "classeur_run"), context.allocator) or_else "")
+		defer memory.free(run, context.allocator)
 		share := fs.join(run, "gvfs/sftp:host=shelf.local")
-		defer memory.allocator_free_string(context.allocator, share)
-		_ = os.make_directory_all_err(fs.join(share, "Backups", context.temp_allocator))
-		before := strings.clone_or_empty(context.allocator, os.get_env(context.temp_allocator, "XDG_RUNTIME_DIR"))
-		defer { _ = os.set_env("XDG_RUNTIME_DIR", before); memory.allocator_free_string(context.allocator, before) }
+		defer memory.free(share, context.allocator)
+		_ = os.make_directory_all(fs.join(share, "Backups", context.temp_allocator))
+		before := (strings.clone(os.get_env("XDG_RUNTIME_DIR", context.temp_allocator), context.allocator) or_else "")
+		defer { _ = os.set_env("XDG_RUNTIME_DIR", before); memory.free(before, context.allocator) }
 		_ = os.set_env("XDG_RUNTIME_DIR", run)
 		files := FIXTURE
 		dir := make_fixture(t, files[:])
@@ -246,11 +245,11 @@ test_network_device_opens :: proc(t: ^testing.T) {
 		ctx2.allocator = os.heap_allocator()
 		context = ctx2
 		app.side_open[.Bookmarks], app.side_open[.Storage], app.side_open[.Places] = false, false, false
-		list := collections.array_alloc_make(context.allocator, fs.Network_Device, 2)
+		list := collections.array_make(fs.Network_Device, 2, context.allocator)
 		fs.device_add(&list, "Shelf", "shelf.local", "", "sftp", "sftp://shelf.local/")
 		fs.device_add(&list, "Shelf", "shelf.local", "", "ftp", "ftp://shelf.local/")
 		if app.devices != nil { fs.devices_destroy(app.devices) }
-		app.devices = collections.array_alloc_slice(&list)
+		app.devices = collections.to_slice(&list)
 		session.frames(s, 3)
 		session.click(s, "device0")
 		wait_read(s)
@@ -271,13 +270,13 @@ test_address_uri :: proc(t: ^testing.T) {
 		ctx := context
 		ctx.allocator = os.heap_allocator()
 		context = ctx
-		run := strings.clone_or_empty(context.allocator, testkit.temp_folder(t, "classeur_run"))
-		defer memory.allocator_free_string(context.allocator, run)
+		run := (strings.clone(testkit.temp_folder(t, "classeur_run"), context.allocator) or_else "")
+		defer memory.free(run, context.allocator)
 		share := fs.join(run, "gvfs/sftp:host=workhorse,user=sacha")
-		defer memory.allocator_free_string(context.allocator, share)
-		_ = os.make_directory_all_err(share)
-		before := strings.clone_or_empty(context.allocator, os.get_env(context.temp_allocator, "XDG_RUNTIME_DIR"))
-		defer { _ = os.set_env("XDG_RUNTIME_DIR", before); memory.allocator_free_string(context.allocator, before) }
+		defer memory.free(share, context.allocator)
+		_ = os.make_directory_all(share)
+		before := (strings.clone(os.get_env("XDG_RUNTIME_DIR", context.temp_allocator), context.allocator) or_else "")
+		defer { _ = os.set_env("XDG_RUNTIME_DIR", before); memory.free(before, context.allocator) }
 		_ = os.set_env("XDG_RUNTIME_DIR", run)
 		files := FIXTURE
 		dir := make_fixture(t, files[:])
@@ -306,18 +305,18 @@ test_sftp_ssh_uri_navigation :: proc(t: ^testing.T) {
 		ctx := context
 		ctx.allocator = os.heap_allocator()
 		context = ctx
-		run := strings.clone_or_empty(context.allocator, testkit.temp_folder(t, "classeur_run"))
-		defer memory.allocator_free_string(context.allocator, run)
+		run := (strings.clone(testkit.temp_folder(t, "classeur_run"), context.allocator) or_else "")
+		defer memory.free(run, context.allocator)
 		share := fs.join(run, "gvfs/sftp:host=workhorse,user=sacha")
-		defer memory.allocator_free_string(context.allocator, share)
+		defer memory.free(share, context.allocator)
 		home_sub := fs.join(share, "home/sacha")
-		defer memory.allocator_free_string(context.allocator, home_sub)
+		defer memory.free(home_sub, context.allocator)
 		etc_sub := fs.join(share, "etc")
-		defer memory.allocator_free_string(context.allocator, etc_sub)
-		_ = os.make_directory_all_err(home_sub)
-		_ = os.make_directory_all_err(etc_sub)
-		before := strings.clone_or_empty(context.allocator, os.get_env(context.temp_allocator, "XDG_RUNTIME_DIR"))
-		defer { _ = os.set_env("XDG_RUNTIME_DIR", before); memory.allocator_free_string(context.allocator, before) }
+		defer memory.free(etc_sub, context.allocator)
+		_ = os.make_directory_all(home_sub)
+		_ = os.make_directory_all(etc_sub)
+		before := (strings.clone(os.get_env("XDG_RUNTIME_DIR", context.temp_allocator), context.allocator) or_else "")
+		defer { _ = os.set_env("XDG_RUNTIME_DIR", before); memory.free(before, context.allocator) }
 		_ = os.set_env("XDG_RUNTIME_DIR", run)
 		files := FIXTURE
 		dir := make_fixture(t, files[:])

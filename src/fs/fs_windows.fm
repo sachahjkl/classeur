@@ -58,7 +58,7 @@ attributes_entry :: proc(attrs: win.DWORD, size_high, size_low: win.DWORD, mtime
 @(private)
 list_native :: proc(l: ^Listing, path: string) -> Error {
 	sep := strings.has_suffix(path, "\\") || strings.has_suffix(path, "/") ? "" : "\\"
-	joined := strings.concatenate(context.temp_allocator, []string{path, sep, "*"}) or_else ""
+	joined := strings.concatenate([]string{path, sep, "*"}, context.temp_allocator) or_else ""
 	pattern := win.utf8_to_wstring(joined, context.temp_allocator)
 	data: win.WIN32_FIND_DATAW
 	h := FindFirstFileExW(pattern, FIND_EX_INFO_BASIC, &data, FIND_EX_SEARCH_NAME_MATCH, nil, FIND_FIRST_EX_LARGE_FETCH)
@@ -102,16 +102,16 @@ properties_native :: proc(path: string) -> (p: Properties, ok: bool) {
 	data: win.WIN32_FILE_ATTRIBUTE_DATA
 	if !bool(win.GetFileAttributesExW(win.utf8_to_wstring(path, context.temp_allocator), .GetFileExInfoStandard, &data)) { return }
 	p.created, p.accessed = filetime_ns(data.ftCreationTime), filetime_ns(data.ftLastAccessTime)
-	words := collections.array_alloc_make(context.temp_allocator, string, 6)
+	words := collections.array_make(string, 6, context.temp_allocator)
 	a := data.dwFileAttributes
-	if a & win.FILE_ATTRIBUTE_READONLY != 0 { collections.array_alloc_append(&words, i18n.tr("Read only")) }
-	if a & win.FILE_ATTRIBUTE_HIDDEN != 0 { collections.array_alloc_append(&words, i18n.tr("Hidden")) }
-	if a & win.FILE_ATTRIBUTE_SYSTEM != 0 { collections.array_alloc_append(&words, i18n.tr("System")) }
-	if a & win.FILE_ATTRIBUTE_ARCHIVE != 0 { collections.array_alloc_append(&words, i18n.tr("Archive")) }
+	if a & win.FILE_ATTRIBUTE_READONLY != 0 { collections.append(&words, i18n.tr("Read only")) }
+	if a & win.FILE_ATTRIBUTE_HIDDEN != 0 { collections.append(&words, i18n.tr("Hidden")) }
+	if a & win.FILE_ATTRIBUTE_SYSTEM != 0 { collections.append(&words, i18n.tr("System")) }
+	if a & win.FILE_ATTRIBUTE_ARCHIVE != 0 { collections.append(&words, i18n.tr("Archive")) }
 	FILE_ATTRIBUTE_COMPRESSED :: win.DWORD(0x00000800)
 	FILE_ATTRIBUTE_ENCRYPTED  :: win.DWORD(0x00004000)
-	if a & FILE_ATTRIBUTE_COMPRESSED != 0 { collections.array_alloc_append(&words, i18n.tr("Compressed")) }
-	if a & FILE_ATTRIBUTE_ENCRYPTED != 0 { collections.array_alloc_append(&words, i18n.tr("Encrypted")) }
-	p.permissions, _ = strings.join(context.temp_allocator, collections.array_alloc_slice(&words), ", ")
+	if a & FILE_ATTRIBUTE_COMPRESSED != 0 { collections.append(&words, i18n.tr("Compressed")) }
+	if a & FILE_ATTRIBUTE_ENCRYPTED != 0 { collections.append(&words, i18n.tr("Encrypted")) }
+	p.permissions, _ = strings.join(collections.to_slice(&words), ", ", context.temp_allocator)
 	return p, true
 }

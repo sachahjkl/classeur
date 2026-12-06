@@ -3,6 +3,7 @@
 // The running program: one window, its panels of tabs, the workers that read the file system. The interface is built
 // each frame from the App (view.fm); the workers change nothing of it themselves: their results come through ui.post.
 
+#import "base:intrinsics"
 #import "std:collections"
 fmt :: #import "std:format"
 log :: #import "std:log"
@@ -204,7 +205,7 @@ App :: struct {
 	prefs_writer:   config.User_Writer,               // never waits for a disk, the latest text wins
 	placement:      prefs_page.Placement_Keeper,      // the window's place, the toolkit's window.placement
 	layouts_writer: store.Writer,
-	prefs_words:    os.Growing_Arena,                 // the standard preferences' descriptions (the registry keeps them: settings.fm)
+	prefs_words:    memory.Growing_Arena,                 // the standard preferences' descriptions (the registry keeps them: settings.fm)
 	crash_bar:      crash_bar.Bar,                    // the report of the last session, which did not end cleanly: a bar at the top
 	mounting:     collections.Array(string),          // owned: the shares being found or mounted on a worker (locations.fm)
 	shares:       []location.Share,                   // the shares of the network mounted now (the sidebar's Network section)
@@ -254,8 +255,8 @@ hub_open_window :: proc(hub: ^App_Hub, o: Open_Options, show := true) -> ^App {
 	if app == nil { return nil }
 	{
 		sync.mutex_lock(&hub.lock)
-		if hub.windows.allocator.procedure == nil { hub.windows = collections.array_alloc_make(os.heap_allocator(), ^App, 2) }
-		collections.array_alloc_append(&hub.windows, app)
+		if hub.windows.allocator.procedure == nil { hub.windows = collections.array_make(^App, 2, os.heap_allocator()) }
+		collections.append(&hub.windows, app)
 		sync.mutex_unlock(&hub.lock)
 	}
 	if show && !app.headless {
@@ -280,7 +281,7 @@ hub_close_window :: proc(hub: ^App_Hub, index: int, server: ^^instance.Server = 
 	if w.restart { hub.restart = true }
 	{
 		sync.mutex_lock(&hub.lock)
-		collections.array_alloc_ordered_remove(&hub.windows, index)
+		collections.ordered_remove(&hub.windows, index)
 		sync.mutex_unlock(&hub.lock)
 	}
 	updates_stop(w)
@@ -308,7 +309,7 @@ hub_handoff_tick :: proc(hub: ^App_Hub) {
 hub_destroy :: proc(hub: ^App_Hub) {
 	hub_handoff_clear(hub)
 	for hub.windows.count > 0 { hub_close_window(hub, hub.windows.count - 1) }
-	collections.array_alloc_destroy(&hub.windows)
+	collections.destroy(&hub.windows)
 	hub^ = {}
 }
 
@@ -341,7 +342,7 @@ app_run :: proc(folders: []string, setup_asked := false, standalone := false, pr
 		program_logger = {}
 		host.program_end(&program)
 	}
-	if moved_why != "" { log.warn(fmt.printf_alloc(context.temp_allocator, "classeur: the settings' folder stays under its old name: %s", fmt.value(moved_why))) }
+	if moved_why != "" { log.warnf("classeur: the settings' folder stays under its old name: {}", moved_why) }
 	hub: App_Hub
 	defer hub_destroy(&hub)
 	app := hub_open_window(&hub, {folders = folders, standalone = standalone, pref_args = pref_args}, show = false)
@@ -362,9 +363,9 @@ app_run :: proc(folders: []string, setup_asked := false, standalone := false, pr
 	if setup_asked && !app.headless { prefs_page.install_open(&app.install) }
 	if !standalone { updates_start(app) }   // (one updater: the main window's; secondary windows leave the file alone)
 	for hub.windows.count > 0 {
-		hosts := collections.array_alloc_make(context.temp_allocator, ^host.Host, hub.windows.count)
-		for w in collections.array_alloc_slice(&hub.windows) { collections.array_alloc_append(&hosts, &w.main) }
-		host.hosts_wait(collections.array_alloc_slice(&hosts))
+		hosts := collections.array_make(^host.Host, hub.windows.count, context.temp_allocator)
+		for w in collections.to_slice(&hub.windows) { collections.append(&hosts, &w.main) }
+		host.hosts_wait(collections.to_slice(&hosts))
 		for i := 0; i < hub.windows.count; i += 1 {
 			w := hub.windows.data[i]
 			if !platform.is_closed(w.main.win) { app_frame(w) }
@@ -400,27 +401,27 @@ app_running :: proc() -> bool { return instance.running({name = app_instance_nam
 app_quit :: proc() -> bool { return instance.quit({name = app_instance_name()}) }
 
 app_message_make :: proc(token: string, folders: []string) -> string {
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(0, context.temp_allocator)
 	if token != "" {
-		strings.allocator_builder_append_string(&b, APP_MESSAGE_TOKEN)
-		strings.allocator_builder_append_string(&b, token)
-		strings.allocator_builder_append_byte(&b, '\n')
+		strings.builder_write_string(&b, APP_MESSAGE_TOKEN)
+		strings.builder_write_string(&b, token)
+		strings.builder_write_byte(&b, '\n')
 	}
 	for f, i in folders {
-		if i > 0 { strings.allocator_builder_append_byte(&b, '\n') }
-		strings.allocator_builder_append_string(&b, f)
+		if i > 0 { strings.builder_write_byte(&b, '\n') }
+		strings.builder_write_string(&b, f)
 	}
-	return strings.allocator_builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 app_message_read :: proc(text: string) -> (token: string, folders: []string) {
-	list := collections.array_alloc_make(context.temp_allocator, string, 0)
+	list := collections.array_make(string, 0, context.temp_allocator)
 	rest := text
-	for line in strings.split_lines_iterator(&rest) {
+	for line in strings.lines_iterator(&rest) {
 		if strings.has_prefix(line, APP_MESSAGE_TOKEN) { token = line[len(APP_MESSAGE_TOKEN):]; continue }
-		if line != "" { collections.array_alloc_append(&list, line) }
+		if line != "" { collections.append(&list, line) }
 	}
-	return token, collections.array_alloc_slice(&list)
+	return token, collections.to_slice(&list)
 }
 
 @(private = "file")
@@ -448,11 +449,11 @@ app_message :: proc(user: rawptr, message: []byte) {
 	defer sync.mutex_unlock(&hub.lock)
 	if hub.windows.count == 0 { return }
 	heap := os.heap_allocator()
-	msg := memory.allocator_new(heap, Message_Open)
-	msg^ = {hub = hub, text = strings.clone_or_empty(heap, string(message))}
+	msg := (memory.new(Message_Open, heap) or_else nil)
+	msg^ = {hub = hub, text = (strings.clone(string(message), heap) or_else "")}
 	if !ui.post(&hub.windows.data[0].main.state, app_message_open, msg) {
-		memory.allocator_free_string(heap, msg.text)
-		memory.allocator_free(heap, msg)
+		memory.free(msg.text, heap)
+		memory.free(msg, heap)
 	}
 }
 
@@ -460,7 +461,7 @@ app_message :: proc(user: rawptr, message: []byte) {
 @(private = "file")
 app_message_quit :: proc(data: rawptr, word: u64) {
 	hub := (^App_Hub)(data)
-	for w in collections.array_alloc_slice(&hub.windows) { act_app_quit(w) }
+	for w in collections.to_slice(&hub.windows) { act_app_quit(w) }
 }
 
 // The folders of a second start, each in a new tab of the active (or first) window; the window comes to the front.
@@ -469,13 +470,13 @@ app_message_open :: proc(data: rawptr, word: u64) {
 	msg := (^Message_Open)(data)
 	heap := os.heap_allocator()
 	defer {
-		memory.allocator_free_string(heap, msg.text)
-		memory.allocator_free(heap, msg)
+		memory.free(msg.text, heap)
+		memory.free(msg, heap)
 	}
 	hub := msg.hub
 	if hub == nil || hub.windows.count == 0 { return }
 	app := hub.windows.data[0]
-	for w in collections.array_alloc_slice(&hub.windows) { if w.main.win != nil && w.main.win.active { app = w; break } }
+	for w in collections.to_slice(&hub.windows) { if w.main.win != nil && w.main.win.active { app = w; break } }
 	p := current_panel(app)
 	token, folders := app_message_read(msg.text)
 	folders_show(app, folders)
@@ -487,7 +488,7 @@ app_message_open :: proc(data: rawptr, word: u64) {
 // Opens the window and its first tabs. nil: no window (said why).
 app_open :: proc(o: Open_Options) -> ^App {
 	heap := os.heap_allocator()
-	app := memory.allocator_new(heap, App)
+	app := (memory.new(App, heap) or_else nil)
 	app.hub = o.hub
 	if o.hub != nil {
 		app.shared = &o.hub.shared
@@ -500,9 +501,9 @@ app_open :: proc(o: Open_Options) -> ^App {
 	first_window := app.shared.main == nil
 	app.headless = o.headless
 	app.system_thumbs = !o.headless
-	app.session_path = strings.clone_or_empty(heap, o.session)
+	app.session_path = (strings.clone(o.session, heap) or_else "")
 	app.standalone = o.standalone
-	app.exe = strings.clone_or_empty(heap, process.executable_path())
+	app.exe = (strings.clone(process.executable_path(), heap) or_else "")
 	app.home = o.home != "" ? fs.clean(o.home, heap) : fs.home(heap)
 	app.tz = timefmt.local_offset_minutes()
 
@@ -510,53 +511,53 @@ app_open :: proc(o: Open_Options) -> ^App {
 	size := o.size != [2]int{} ? o.size : WINDOW_SIZE
 	if !host.host_open(&app.main, app.shared, {title = APP_TITLE, size = size, integrated_title = !o.headless, headless = o.headless}, view_build, app) {
 		log.error("classeur: no window")
-		memory.allocator_free_string(heap, app.session_path)
-		memory.allocator_free_string(heap, app.exe)
-		memory.allocator_free_string(heap, app.home)
-		memory.allocator_free(heap, app)
+		memory.free(app.session_path, heap)
+		memory.free(app.exe, heap)
+		memory.free(app.home, heap)
+		memory.free(app, heap)
 		return nil
 	}
-	app.icons_cache = collections.map_alloc_make(heap, string, Sys_Icon, 0)
-	app.icon_keys = collections.map_alloc_make(heap, string, string, 0)
-	app.type_names = collections.map_alloc_make(heap, string, Type_Name, 0)
-	app.measures = collections.map_alloc_make(heap, string, Measure, 0)
-	app.measure_asks = collections.map_alloc_make(heap, u64, ^Measure_Ask, 0)
-	app.recents = collections.array_alloc_make(heap, string, 0)
-	app.bookmarks = collections.array_alloc_make(heap, string, 0)
-	app.undo = collections.array_alloc_make(heap, Undo_Step, 0)
-	app.redo = collections.array_alloc_make(heap, Undo_Step, 0)
-	app.volume_space = collections.array_alloc_make(heap, fs.Space, 0)
-	app.panel_rects = collections.array_alloc_make(heap, ui.Rect, 0)
-	app.panels = collections.array_alloc_make(heap, ^Panel, 0)
-	app.closed_tabs = collections.array_alloc_make(heap, string, 0)
-	app.places = collections.array_alloc_make(heap, Place, 0)
-	app.tab_rects = collections.array_alloc_make(heap, Tab_Rect, 0)
-	app.tab_rects_last = collections.array_alloc_make(heap, Tab_Rect, 0)
-	app.cut = collections.map_alloc_make(heap, string, bool, 0)
-	app.text_keys = collections.array_alloc_make(heap, ui.Key, 0)
-	app.text_keys_before = collections.array_alloc_make(heap, ui.Key, 0)
-	app.drop_zones = collections.array_alloc_make(heap, Drop_Zone, 0)
-	app.drop_zones_last = collections.array_alloc_make(heap, Drop_Zone, 0)
-	app.drag_paths = collections.array_alloc_make(heap, string, 0)
-	app.mounting = collections.array_alloc_make(heap, string, 0)
-	app.side_device_uris = collections.array_alloc_make(heap, string, 0)
-	app.start_folders = collections.array_alloc_make(heap, string, 0)
-	app.opened = collections.array_alloc_make(heap, string, 0)
-	app.goto.names = collections.array_alloc_make(heap, string, 0)
-	app.goto.files = collections.array_alloc_make(heap, string, 0)
-	app.deep.rows = collections.array_alloc_make(heap, Deep_Row, 0)
-	app.batch.names = collections.array_alloc_make(heap, string, 0)
-	app.batch.mtimes = collections.array_alloc_make(heap, i64, 0)
-	app.batch.ids = collections.array_alloc_make(heap, string, 0)
-	app.batch.taken = collections.map_alloc_make(heap, string, bool, 0)
-	app.batch.list = collections.array_alloc_make(heap, string, 0)
-	app.confirm.paths = collections.array_alloc_make(heap, string, 0)
-	app.confirm.names = collections.array_alloc_make(heap, string, 0)
-	app.layouts.list = collections.array_alloc_make(heap, Layout, 0)
+	app.icons_cache = collections.map_make(string, Sys_Icon, 0, heap)
+	app.icon_keys = collections.map_make(string, string, 0, heap)
+	app.type_names = collections.map_make(string, Type_Name, 0, heap)
+	app.measures = collections.map_make(string, Measure, 0, heap)
+	app.measure_asks = collections.map_make(u64, ^Measure_Ask, 0, heap)
+	app.recents = collections.array_make(string, 0, heap)
+	app.bookmarks = collections.array_make(string, 0, heap)
+	app.undo = collections.array_make(Undo_Step, 0, heap)
+	app.redo = collections.array_make(Undo_Step, 0, heap)
+	app.volume_space = collections.array_make(fs.Space, 0, heap)
+	app.panel_rects = collections.array_make(ui.Rect, 0, heap)
+	app.panels = collections.array_make(^Panel, 0, heap)
+	app.closed_tabs = collections.array_make(string, 0, heap)
+	app.places = collections.array_make(Place, 0, heap)
+	app.tab_rects = collections.array_make(Tab_Rect, 0, heap)
+	app.tab_rects_last = collections.array_make(Tab_Rect, 0, heap)
+	app.cut = collections.map_make(string, bool, 0, heap)
+	app.text_keys = collections.array_make(ui.Key, 0, heap)
+	app.text_keys_before = collections.array_make(ui.Key, 0, heap)
+	app.drop_zones = collections.array_make(Drop_Zone, 0, heap)
+	app.drop_zones_last = collections.array_make(Drop_Zone, 0, heap)
+	app.drag_paths = collections.array_make(string, 0, heap)
+	app.mounting = collections.array_make(string, 0, heap)
+	app.side_device_uris = collections.array_make(string, 0, heap)
+	app.start_folders = collections.array_make(string, 0, heap)
+	app.opened = collections.array_make(string, 0, heap)
+	app.goto.names = collections.array_make(string, 0, heap)
+	app.goto.files = collections.array_make(string, 0, heap)
+	app.deep.rows = collections.array_make(Deep_Row, 0, heap)
+	app.batch.names = collections.array_make(string, 0, heap)
+	app.batch.mtimes = collections.array_make(i64, 0, heap)
+	app.batch.ids = collections.array_make(string, 0, heap)
+	app.batch.taken = collections.map_make(string, bool, 0, heap)
+	app.batch.list = collections.array_make(string, 0, heap)
+	app.confirm.paths = collections.array_make(string, 0, heap)
+	app.confirm.names = collections.array_make(string, 0, heap)
+	app.layouts.list = collections.array_make(Layout, 0, heap)
 	h := &app.main
 	win := h.win
 	// (the commands' ids known before the preferences read the person's keys, and before the first command_pressed)
-	app.commands = memory.allocator_make_slice(heap, ui.Command, len(COMMANDS))
+	app.commands = (memory.make_slice(ui.Command, len(COMMANDS), heap) or_else nil)
 	commands_make(app.commands)
 	ui.keymap_known(&app.keymap, app.commands)
 	ui.keymap_use(&h.state, &app.keymap)
@@ -606,8 +607,8 @@ app_open :: proc(o: Open_Options) -> ^App {
 	if !app.headless && !app.standalone { prefs_page.placement_restore(&app.placement, &app.prefs, app.main.win) }
 	// The start's tabs at once: the session's come back when a worker has read them (start_read_done), so a settings'
 	// folder on a share that does not answer never keeps the window from opening.
-	first := memory.allocator_new(heap, Panel)
-	collections.array_alloc_append(&app.panels, first)
+	first := (memory.new(Panel, heap) or_else nil)
+	collections.append(&app.panels, first)
 	if o.tab != nil {
 		tab_adopt(app, first, o.tab)
 	} else if len(o.folders) == 0 {
@@ -630,7 +631,7 @@ folders_show :: proc(app: ^App, folders: []string) {
 	if p == nil { return }
 	next: for f in folders {
 		want := fs.clean(f, context.temp_allocator)
-		for t, i in collections.array_alloc_slice(&p.tabs) {
+		for t, i in collections.to_slice(&p.tabs) {
 			if t.path == want {
 				p.active = i
 				continue next
@@ -680,20 +681,20 @@ pools_start :: proc(app: ^App) {
 // Stops a pool, dropping queued work, waiting on its condition variable at most until `until`. False when a hung task
 // still runs at the deadline (its thread and App memory are left to process exit).
 @(private = "file")
-pool_stop_until :: proc(p: ^tasks.Pool, until: time.Tick) -> bool {
-	left := max(time.tick_diff(os.tick_now(), until), time.Millisecond)
+pool_stop_until :: proc(p: ^tasks.Pool, until: time.Monotonic_Instant) -> bool {
+	left := max(time.monotonic_diff(time.monotonic_now(), until), time.Millisecond)
 	return tasks.stop(p, proc(data: rawptr) {}, left)
 }
 
 app_close :: proc(app: ^App) {
-	sync.atomic_store(&app.network_cancel, true)
+	intrinsics.atomic_store(&app.network_cancel, true)
 	watcher_stop(app)
 	jobs_stop(app)
 	// the walks and the measures running end at their next folder; no tab points to its walk any more (its job is
 	// freed by its worker once the posts are refused)
-	for p in collections.array_alloc_slice(&app.panels) {
-		for t in collections.array_alloc_slice(&p.tabs) {
-			if t.walk != nil { sync.atomic_store(&t.walk.cancel, true) }
+	for p in collections.to_slice(&app.panels) {
+		for t in collections.to_slice(&p.tabs) {
+			if t.walk != nil { intrinsics.atomic_store(&t.walk.cancel, true) }
 			t.walk = nil
 		}
 	}
@@ -703,7 +704,7 @@ app_close :: proc(app: ^App) {
 	ui.post_close(&app.main.state)
 	// A read of a share that hangs never ends: the workers get until QUIT_WAIT_MS, then one still in its task is left
 	// to the process's end. It still reads the App: then it is not freed.
-	until := time.tick_add(os.tick_now(), QUIT_WAIT_MS * time.Millisecond)
+	until := time.monotonic_advance(time.monotonic_now(), QUIT_WAIT_MS * time.Millisecond)
 	reads_ended := pool_stop_until(&app.pool, until)
 	edits_ended := pool_stop_until(&app.edit_pool, until)
 	if !app.headless && platform.is_window_visible(app.main.win) { prefs_page.placement_keep(&app.placement, &app.prefs, app.main.win) }
@@ -716,7 +717,7 @@ app_close :: proc(app: ^App) {
 	thumbs_free(app)
 	icons_free(app)
 	type_names_free(app)
-	collections.map_alloc_destroy(&app.type_names)
+	collections.destroy(&app.type_names)
 	inspector_free(app)   // (before the renderer goes: the textures are its)
 	devtools.stop(app.devtools)
 	// (again for a window app_run did not end: it does nothing the second time; the vendor's mark goes with it, before
@@ -730,18 +731,18 @@ app_close :: proc(app: ^App) {
 	host.host_close(&app.main)
 	if !reads_ended || !edits_ended || !measures_ended || !thumbs_ended { return }
 	app_free(app)
-	memory.allocator_free(os.heap_allocator(), app)
+	memory.free(app, os.heap_allocator())
 }
 
 @(private = "file")
 app_free :: proc(app: ^App) {
 	heap := os.heap_allocator()
-	for p in collections.array_alloc_slice(&app.panels) { panel_destroy(p) }
-	collections.array_alloc_destroy(&app.panels)
-	for p in collections.array_alloc_slice(&app.closed_tabs) { memory.allocator_free_string(heap, p) }
-	collections.array_alloc_destroy(&app.closed_tabs)
+	for p in collections.to_slice(&app.panels) { panel_destroy(p) }
+	collections.destroy(&app.panels)
+	for p in collections.to_slice(&app.closed_tabs) { memory.free(p, heap) }
+	collections.destroy(&app.closed_tabs)
 	places_free(app)
-	collections.array_alloc_destroy(&app.places)
+	collections.destroy(&app.places)
 	devices_free(app)
 	palette_free(&app.palette)
 	entry_menu_free(&app.menu)
@@ -750,51 +751,51 @@ app_free :: proc(app: ^App) {
 	batch_free(&app.batch)
 	band_free(&app.band)
 	layouts_free(&app.layouts)
-	memory.allocator_free_string(heap, app.exe)
+	memory.free(app.exe, heap)
 	tab_image_free(app)
-	collections.array_alloc_destroy(&app.tab_rects)
+	collections.destroy(&app.tab_rects)
 	ui.table_layout_destroy(&app.columns)
-	collections.array_alloc_destroy(&app.tab_rects_last)
+	collections.destroy(&app.tab_rects_last)
 	rename_free(&app.rename)
 	cut_forget(app)
-	collections.map_alloc_destroy(&app.cut)
-	memory.allocator_free_string(heap, app.paste.dir)
+	collections.destroy(&app.cut)
+	memory.free(app.paste.dir, heap)
 	confirm_free(&app.confirm)
 	options_free(&app.options)
 	licence_close(app)
 	prefs_close(app)
 	ui.keymap_destroy(&app.keymap)   // (after prefs_close: the standard watch writes its changes until then)
-	memory.allocator_free_slice(heap, app.commands)
-	memory.allocator_free_string(heap, app.home)
-	memory.allocator_free_string(heap, app.session_path)
-	memory.allocator_free_string(heap, app.status)
-	collections.array_alloc_destroy(&app.text_keys)
+	memory.free(app.commands, heap)
+	memory.free(app.home, heap)
+	memory.free(app.session_path, heap)
+	memory.free(app.status, heap)
+	collections.destroy(&app.text_keys)
 	measures_free(app)
-	for p in collections.array_alloc_slice(&app.recents) { memory.allocator_free_string(heap, p) }
-	collections.array_alloc_destroy(&app.recents)
-	for p in collections.array_alloc_slice(&app.bookmarks) { memory.allocator_free_string(heap, p) }
-	collections.array_alloc_destroy(&app.bookmarks)
+	for p in collections.to_slice(&app.recents) { memory.free(p, heap) }
+	collections.destroy(&app.recents)
+	for p in collections.to_slice(&app.bookmarks) { memory.free(p, heap) }
+	collections.destroy(&app.bookmarks)
 	undo_free(app)
 	dnd_free(app)
-	memory.allocator_free_string(heap, app.vol_from)
-	memory.allocator_free_string(heap, app.vol_to)
-	memory.allocator_free_string(heap, app.tab_coming_path)
-	memory.allocator_free_string(heap, app.session_written)
-	memory.allocator_free_string(heap, app.session_seen)
+	memory.free(app.vol_from, heap)
+	memory.free(app.vol_to, heap)
+	memory.free(app.tab_coming_path, heap)
+	memory.free(app.session_written, heap)
+	memory.free(app.session_seen, heap)
 	start_read_forget(app)   // (a window closed before the start's read came)
 	store.writer_close(&app.session_writer)
 	prefs_page.placement_keeper_destroy(&app.placement)
 	_ = config.user_writer_stop(&app.prefs_writer, &app.prefs)
 	store.writer_close(&app.layouts_writer)
-	for u in collections.array_alloc_slice(&app.mounting) { memory.allocator_free_string(heap, u) }
-	collections.array_alloc_destroy(&app.mounting)
+	for u in collections.to_slice(&app.mounting) { memory.free(u, heap) }
+	collections.destroy(&app.mounting)
 	ui.line_edit_destroy(&app.side_filter)
-	memory.allocator_free_string(heap, app.side_row_path)
-	collections.array_alloc_destroy(&app.volume_space)
-	collections.array_alloc_destroy(&app.panel_rects)
-	collections.array_alloc_destroy(&app.text_keys_before)
-	for p in collections.array_alloc_slice(&app.opened) { memory.allocator_free_string(heap, p) }
-	collections.array_alloc_destroy(&app.opened)
+	memory.free(app.side_row_path, heap)
+	collections.destroy(&app.volume_space)
+	collections.destroy(&app.panel_rects)
+	collections.destroy(&app.text_keys_before)
+	for p in collections.to_slice(&app.opened) { memory.free(p, heap) }
+	collections.destroy(&app.opened)
 }
 
 // What each build is given: the palette and the base style.
@@ -814,24 +815,24 @@ app_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
 app_frames :: proc(app: ^App) { host.host_settle(&app.main) }
 
 // A message in the window for a few seconds (a toast): what went wrong, a hint, a state just changed.
-say :: proc(app: ^App, format: string, args: ..fmt.Value) {
-	status_keep(app, fmt.printf_alloc(context.temp_allocator, format, ..args))
+say :: proc(app: ^App, format: string, args: ..any) {
+	status_keep(app, fmt.temp(format, ..args))
 	// (in the main window's toasts whatever general.messages says: a message said between builds, a task's, shows there)
 	if !app.headless { ui.announce(&app.announcer, .Info, app.status, in_window = true) }
 }
 
 // A finished act (copied, saved, deleted, moved), said where general.messages says: the system's notifications, the
 // window, or nowhere. A failure (.Bad) is always said.
-announce :: proc(app: ^App, kind: ui.Toast_Kind, format: string, args: ..fmt.Value) {
-	status_keep(app, fmt.printf_alloc(context.temp_allocator, format, ..args))
+announce :: proc(app: ^App, kind: ui.Toast_Kind, format: string, args: ..any) {
+	status_keep(app, fmt.temp(format, ..args))
 	if !app.headless { ui.announce(&app.announcer, kind, app.status) }
 }
 
 @(private = "file")
 status_keep :: proc(app: ^App, text: string) {
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, app.status)
-	app.status = strings.clone_or_empty(heap, text)
+	memory.free(app.status, heap)
+	app.status = (strings.clone(text, heap) or_else "")
 }
 
 // How round classeur's own drawings are (the rows' pill, the boxes) against the default: 1 at appearance.rounding's
@@ -846,14 +847,14 @@ selection_color :: proc(app: ^App) -> ui.Color { return ui.color("selection") }
 
 // The themes the window can show: the toolkit's (gui_toolkit docs/themes.md), the same as its other programs', then the
 // person's own (themes.txt).
-themes :: proc(app: ^App) -> []ui.Theme_Def { return collections.array_alloc_slice(&app.themes_file.all) }
+themes :: proc(app: ^App) -> []ui.Theme_Def { return collections.to_slice(&app.themes_file.all) }
 
 // The window's input before the interface: Ctrl+wheel over a panel zooms its view (File Pilot's), and the list under it
 // does not scroll. The clipboard's answers go to what asked for them.
 @(private = "file")
 app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 	app := (^App)(h.user)
-	out := collections.array_alloc_make(context.temp_allocator, platform.Event, len(events))
+	out := collections.array_make(platform.Event, len(events), context.temp_allocator)
 	for e in events {
 		// (a key or a press before the session came: what it does is the person's, a late session drops its panels;
 		// a filter typed or a selection is not in panels_text)
@@ -872,7 +873,7 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 			clipboard_answer(app, e.clipboard)
 		}
 		if e.kind == .Scroll && .Ctrl in e.mods {
-			for r, i in collections.array_alloc_slice(&app.panel_rects) {
+			for r, i in collections.to_slice(&app.panel_rects) {
 				if i >= app.panels.count { break }
 				if e.pos.x < r.min.x || e.pos.x >= r.max.x || e.pos.y < r.min.y || e.pos.y >= r.max.y { continue }
 				if t := panel_tab(app.panels.data[i]); t != nil && e.delta.y != 0 {
@@ -881,7 +882,7 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 			}
 			continue
 		}
-		collections.array_alloc_append(&out, e)
+		collections.append(&out, e)
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }

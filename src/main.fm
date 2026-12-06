@@ -45,22 +45,22 @@ run :: proc(given: []string) -> cli.Exit {
 	// (--install, --uninstall and --status: no window; --setup: the window, the install's dialog open)
 	cmd, rest := setup.command_of(given)
 	if setup.command_alone(cmd) { return setup.command_run(cmd, setup_options(), process.console_write) }
-	args := collections.array_alloc_slice(&rest)
-	folders := collections.array_alloc_make(context.temp_allocator, string, 0)
+	args := collections.to_slice(&rest)
+	folders := collections.array_make(string, 0, context.temp_allocator)
 	// (the toolkit's `--pref name=value`, as every program takes it: kept for the registry, which app_run makes, and
 	// never read as a folder)
-	pref_args := collections.array_alloc_make(context.temp_allocator, string, 0)
+	pref_args := collections.array_make(string, 0, context.temp_allocator)
 	setup_asked, standalone := cmd == .Setup, false
 	for i := 0; i < len(args); i += 1 {
 		a := args[i]
 		if a == "--pref" && i + 1 < len(args) {
-			collections.array_alloc_append(&pref_args, a)
-			collections.array_alloc_append(&pref_args, args[i + 1])
+			collections.append(&pref_args, a)
+			collections.append(&pref_args, args[i + 1])
 			i += 1
 			continue
 		}
 		if strings.has_prefix(a, "--pref=") {
-			collections.array_alloc_append(&pref_args, a)
+			collections.append(&pref_args, a)
 			continue
 		}
 		switch a {
@@ -68,15 +68,15 @@ run :: proc(given: []string) -> cli.Exit {
 			standalone = true
 			continue
 		case "version", "--version":
-			_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "classeur %s\n", fmt.value(APP_VERSION)))
+			_ = os.write_standard_output(fmt.temp("classeur {}\n", APP_VERSION))
 			return .Done
 		case "help", "-h", "--help":
 			_ = os.write_standard_output(USAGE)
 			return .Done
 		}
 		// (absolute: a second start hands them to the first, which runs in another folder)
-		abs, err := os.get_absolute_path(a, context.temp_allocator)
-		collections.array_alloc_append(&folders, err == .None ? abs : a)
+		abs, err := os.absolute_path(a, context.temp_allocator)
+		collections.append(&folders, err == .None ? abs : a)
 	}
-	return app_run(collections.array_alloc_slice(&folders), setup_asked, standalone, collections.array_alloc_slice(&pref_args))
+	return app_run(collections.to_slice(&folders), setup_asked, standalone, collections.to_slice(&pref_args))
 }

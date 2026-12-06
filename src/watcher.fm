@@ -36,8 +36,8 @@ watcher_stop :: proc(app: ^App) {
 		thread.destroy(w.thread)
 		fsx.watch_close(&w.watch)
 	}
-	for p in collections.array_alloc_slice(&w.given) { memory.allocator_free_string(context.allocator, p) }
-	collections.array_alloc_destroy(&w.given)
+	for p in collections.to_slice(&w.given) { memory.free(p, context.allocator) }
+	collections.destroy(&w.given)
 	w^ = {}
 }
 
@@ -45,18 +45,18 @@ watcher_stop :: proc(app: ^App) {
 watcher_update :: proc(app: ^App) {
 	w := &app.watch
 	if !w.on { return }
-	paths := collections.array_alloc_make(context.temp_allocator, string, 8)
-	for p in collections.array_alloc_slice(&app.panels) {
-		for t in collections.array_alloc_slice(&p.tabs) {
-			if !slice.contains(collections.array_alloc_slice(&paths), t.path) { collections.array_alloc_append(&paths, t.path) }
+	paths := collections.array_make(string, 8, context.temp_allocator)
+	for p in collections.to_slice(&app.panels) {
+		for t in collections.to_slice(&p.tabs) {
+			if !slice.contains(collections.to_slice(&paths), t.path) { collections.append(&paths, t.path) }
 		}
 	}
-	ps := collections.array_alloc_slice(&paths)
+	ps := collections.to_slice(&paths)
 	slice.sort(ps)
-	if slice.equal(ps, collections.array_alloc_slice(&w.given)) { return }
-	for p in collections.array_alloc_slice(&w.given) { memory.allocator_free_string(context.allocator, p) }
-	collections.array_alloc_clear(&w.given)
-	for p in ps { collections.array_alloc_append(&w.given, strings.clone_or_empty(context.allocator, p)) }
+	if slice.equal(ps, collections.to_slice(&w.given)) { return }
+	for p in collections.to_slice(&w.given) { memory.free(p, context.allocator) }
+	collections.clear(&w.given)
+	for p in ps { collections.append(&w.given, (strings.clone(p, context.allocator) or_else "")) }
 	fsx.watch_set(&w.watch, ps)
 }
 
@@ -67,11 +67,11 @@ watcher_work :: proc(data: rawptr) {
 		changed, closed := fsx.watch_wait(&w.watch)
 		if closed { return }
 		for p in changed {
-			c := memory.allocator_new(context.allocator, Changed)
-			c^ = {app = w.app, path = strings.clone_or_empty(context.allocator, p)}
+			c := (memory.new(Changed, context.allocator) or_else nil)
+			c^ = {app = w.app, path = (strings.clone(p, context.allocator) or_else "")}
 			if !ui.post(&w.app.main.state, folder_changed, c) { changed_free(c) }
 		}
-		memory.allocator_free_all(context.temp_allocator)
+		memory.free_all(context.temp_allocator)
 	}
 }
 
@@ -83,8 +83,8 @@ Changed :: struct {
 
 @(private = "file")
 changed_free :: proc(c: ^Changed) {
-	memory.allocator_free_string(context.allocator, c.path)
-	memory.allocator_free(context.allocator, c)
+	memory.free(c.path, context.allocator)
+	memory.free(c, context.allocator)
 }
 
 // On the interface's thread: the tabs on that folder read it again (a tab reading it: once its read comes, load_done).
@@ -92,8 +92,8 @@ changed_free :: proc(c: ^Changed) {
 folder_changed :: proc(data: rawptr, word: u64) {
 	c := (^Changed)(data)
 	defer changed_free(c)
-	for p in collections.array_alloc_slice(&c.app.panels) {
-		for t in collections.array_alloc_slice(&p.tabs) {
+	for p in collections.to_slice(&c.app.panels) {
+		for t in collections.to_slice(&p.tabs) {
 			if t.path != c.path { continue }
 			if t.loading { t.reload_due = true } else { tab_load(c.app, t) }
 		}

@@ -7,7 +7,6 @@
 // it was unpacked, is updated when the settings' Check now asks. A copy from the Nix store is left to Nix (the Updater
 // says so).
 
-fmt :: #import "std:format"
 platform :: #import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
 update :: #import "trame:update"
@@ -28,7 +27,7 @@ updates_stop :: proc(app: ^App) { prefs_page.updates_stop(&app.updates) }
 updates_follow :: proc(app: ^App) {
 	if changed, st := prefs_page.updates_follow(&app.updates); changed {
 		app_frames(app)   // (the badge shows the new phase)
-		if words, _ := update.notice(st); words != "" { say(app, "%s", fmt.value(words)) }
+		if words, _ := update.notice(st); words != "" { say(app, "{}", words) }
 	}
 }
 

@@ -52,13 +52,13 @@ places_load :: proc(app: ^App) {
 	app.places_asked += 1
 	app.places_language = i18n.version()
 	app.answers_due += 1
-	r := memory.allocator_new(heap, Places_Read)
+	r := (memory.new(Places_Read, heap) or_else nil)
 	r^ = {
 		app    = app,
 		serial = app.places_asked,
-		home   = strings.clone_or_empty(heap, app.home),
-		places = collections.array_alloc_make(heap, Place, 8),
-		space  = collections.array_alloc_make(heap, fs.Space, 4),
+		home   = (strings.clone(app.home, heap) or_else ""),
+		places = collections.array_make(Place, 8, heap),
+		space  = collections.array_make(fs.Space, 4, heap),
 	}
 	tasks.add(&app.pool, places_run, r)
 }
@@ -69,24 +69,24 @@ places_run :: proc(data: rawptr) {
 	heap := os.heap_allocator()
 	known := KNOWN
 	for k in known {
-		path := k.folder == .Home ? strings.clone_or_empty(heap, r.home) : platform.known_folder_path(k.folder, heap)
+		path := k.folder == .Home ? (strings.clone(r.home, heap) or_else "") : platform.known_folder_path(k.folder, heap)
 		info, ok := fs.stat(path)
 		// (a folder the system names but that is the home itself, or missing, is left out)
 		if path == "" || !ok || info.kind != .Directory || (k.folder != .Home && path == r.home) {
-			memory.allocator_free_string(heap, path)
+			memory.free(path, heap)
 			continue
 		}
-		collections.array_alloc_append(&r.places, Place{name = strings.clone_or_empty(heap, i18n.tr(k.name)), path = path})
+		collections.append(&r.places, Place{name = (strings.clone(i18n.tr(k.name), heap) or_else ""), path = path})
 	}
 	// the root of the system (File Pilot's This PC) and the trash, as the system has them
 	for sp in fs.system_places(context.temp_allocator) {
-		collections.array_alloc_append(&r.places, Place{name = strings.clone_or_empty(heap, sp.name), path = strings.clone_or_empty(heap, sp.path)})
+		collections.append(&r.places, Place{name = (strings.clone(sp.name, heap) or_else ""), path = (strings.clone(sp.path, heap) or_else "")})
 	}
 	r.volumes = fs.volumes(heap)
 	r.shares = location.shares(heap)
 	for v in r.volumes {
 		sp, _ := fs.space(v.path)
-		collections.array_alloc_append(&r.space, sp)
+		collections.append(&r.space, sp)
 	}
 	if !ui.post(&r.app.main.state, places_done, r) { places_read_free(r) }
 }
@@ -110,25 +110,25 @@ places_done :: proc(data: rawptr, word: u64) {
 @(private = "file")
 places_read_free :: proc(r: ^Places_Read) {
 	heap := os.heap_allocator()
-	for p in collections.array_alloc_slice(&r.places) {
-		memory.allocator_free_string(heap, p.name)
-		memory.allocator_free_string(heap, p.path)
+	for p in collections.to_slice(&r.places) {
+		memory.free(p.name, heap)
+		memory.free(p.path, heap)
 	}
-	collections.array_alloc_destroy(&r.places)
+	collections.destroy(&r.places)
 	if r.volumes != nil { fs.volumes_destroy(r.volumes, heap) }
 	if r.shares != nil { location.shares_destroy(r.shares, heap) }
-	collections.array_alloc_destroy(&r.space)
-	memory.allocator_free_string(heap, r.home)
-	memory.allocator_free(heap, r)
+	collections.destroy(&r.space)
+	memory.free(r.home, heap)
+	memory.free(r, heap)
 }
 
 places_free :: proc(app: ^App) {
 	heap := os.heap_allocator()
-	for p in collections.array_alloc_slice(&app.places) {
-		memory.allocator_free_string(heap, p.name)
-		memory.allocator_free_string(heap, p.path)
+	for p in collections.to_slice(&app.places) {
+		memory.free(p.name, heap)
+		memory.free(p.path, heap)
 	}
-	collections.array_alloc_clear(&app.places)
+	collections.clear(&app.places)
 	if app.volumes != nil { fs.volumes_destroy(app.volumes, heap) }
 	app.volumes = nil
 	if app.shares != nil { location.shares_destroy(app.shares, heap) }

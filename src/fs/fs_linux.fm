@@ -71,12 +71,12 @@ statx_time :: proc(t: linux.Statx_Timestamp) -> i64 { return t.tv_sec * 1_000_00
 
 @(private)
 list_native :: proc(l: ^Listing, path: string) -> Error {
-	cpath := strings.clone_to_cstring(context.temp_allocator, path)
+	cpath, _ := strings.clone_to_cstring(path, context.temp_allocator)
 	dfd, oerr := linux.open(cpath, {.DIRECTORY, .CLOEXEC})
 	if oerr != .NONE { return errno_error(oerr) }
 	defer _ = linux.close(dfd)
 
-	buf := memory.allocator_make_slice(context.temp_allocator, u8, DIRENT_BUFFER)
+	buf, _ := memory.make_slice(u8, DIRENT_BUFFER, context.temp_allocator)
 	for {
 		n, gerr := linux.getdents(dfd, buf)
 		if gerr != .NONE { return errno_error(gerr) }
@@ -122,13 +122,14 @@ stat_entry :: proc(dfd: i32, name: cstring, e: ^Entry) -> bool {
 
 stat_native :: proc(path: string) -> (info: Info, ok: bool) {
 	e := Entry{size = -1}
-	if !stat_entry(linux.AT_FDCWD, strings.clone_to_cstring(context.temp_allocator, path), &e) { return }
+	cpath, _ := strings.clone_to_cstring(path, context.temp_allocator)
+	if !stat_entry(linux.AT_FDCWD, cpath, &e) { return }
 	return Info{kind = e.kind, size = e.size, mtime = e.mtime, flags = e.flags}, true
 }
 
 space :: proc(path: string) -> (s: Space, ok: bool) {
 	st: Stat_FS
-	cpath := strings.clone_to_cstring(context.temp_allocator, path)
+	cpath, _ := strings.clone_to_cstring(path, context.temp_allocator)
 	ret := i64(intrinsics.syscall(SYS_STATFS, uintptr(rawptr(cpath)), uintptr(&st)))
 	if ret < 0 { return }
 	unit := st.f_frsize > 0 ? st.f_frsize : st.f_bsize
@@ -138,29 +139,30 @@ space :: proc(path: string) -> (s: Space, ok: bool) {
 // Its birth and access times, its permissions, its owner (the names of /etc/passwd and /etc/group, else the numbers).
 properties_native :: proc(path: string) -> (p: Properties, ok: bool) {
 	sx: linux.Statx
-	if linux.statx(linux.AT_FDCWD, strings.clone_to_cstring(context.temp_allocator, path), {}, {.MODE, .UID, .GID, .ATIME, .BTIME}, &sx) != .NONE { return }
+	cpath, _ := strings.clone_to_cstring(path, context.temp_allocator)
+	if linux.statx(linux.AT_FDCWD, cpath, {}, {.MODE, .UID, .GID, .ATIME, .BTIME}, &sx) != .NONE { return }
 	if .BTIME in sx.mask { p.created = statx_time(sx.btime) }
 	p.accessed = statx_time(sx.atime)
 	bits := u32(sx.mode) & 0o777
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(0, context.temp_allocator)
 	letters := "rwx"
 	for i in 0 ..< 9 {
 		on := bits & (1 << u32(8 - i)) != 0
-		strings.allocator_builder_append_byte(&b, on ? letters[i % 3] : '-')
+		_ = strings.builder_write_byte(&b, on ? letters[i % 3] : '-')
 	}
-	p.permissions = fmt.printf_alloc(context.temp_allocator, "%s (%o)", fmt.value(strings.allocator_builder_to_string(&b)), fmt.value(bits))
-	p.owner = fmt.printf_alloc(context.temp_allocator, "%s:%s", fmt.value(id_name("/etc/passwd", u32(sx.uid))), fmt.value(id_name("/etc/group", u32(sx.gid))))
+	p.permissions = fmt.temp("{} ({:o})", strings.to_string(&b), bits)
+	p.owner = fmt.temp("{}:{}", id_name("/etc/passwd", u32(sx.uid)), id_name("/etc/group", u32(sx.gid)))
 	return p, true
 }
 
 // The name of a number in /etc/passwd or /etc/group ("name:x:number:..."), else the number.
 @(private = "file")
 id_name :: proc(file: string, id: u32) -> string {
-	id_str := fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(id))
+	id_str := fmt.temp("{}", id)
 	if data, ok := fsx.read_all(file, context.temp_allocator); ok {
 		text := string(data)
-		for line in strings.split_lines_iterator(&text) {
-			parts := strings.split_alloc(context.temp_allocator, line, ":")
+		for line in strings.lines_iterator(&text) {
+			parts, _ := strings.split(line, ":", context.temp_allocator)
 			if len(parts) >= 3 && parts[2] == id_str { return parts[0] }
 		}
 	}

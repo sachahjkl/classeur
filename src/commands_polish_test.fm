@@ -18,9 +18,9 @@ fs :: #import "fs"
 test_command_titles_short :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 		for c in COMMANDS {
-			words := strings.fields_alloc(context.temp_allocator, c.title)
-			testing.expectf(t, len(words) >= 1 && len(words) <= 4, "%s: %q has %d words", fmt.value(c.id), fmt.value(c.title), fmt.value(len(words)))
-			testing.expectf(t, !strings.contains(c.title, ":"), "%s: %q has a colon", fmt.value(c.id), fmt.value(c.title))
+			words, _ := strings.fields(c.title, context.temp_allocator)
+			testing.expectf(t, len(words) >= 1 && len(words) <= 4, "{}: {:q} has {} words", c.id, c.title, len(words))
+			testing.expectf(t, !strings.contains(c.title, ":"), "{}: {:q} has a colon", c.id, c.title)
 		}
 	})
 }
@@ -53,7 +53,7 @@ test_command_icons_distinct :: proc(t: ^testing.T) {
 			for b in COMMANDS[i + 1:] {
 				if a.icon != b.icon { continue }
 				fa := family(families, a.id)
-				testing.expectf(t, fa >= 0 && fa == family(families, b.id), "%s and %s share an icon", fmt.value(a.id), fmt.value(b.id))
+				testing.expectf(t, fa >= 0 && fa == family(families, b.id), "{} and {} share an icon", a.id, b.id)
 			}
 		}
 	})
@@ -92,16 +92,16 @@ test_palette_tabs :: proc(t: ^testing.T) {
 		p := current_panel(app)
 		tab_open(app, p, fs.join(dir, "Documents", context.temp_allocator), p.active + 1)
 		wait_read(s)
-		tabs_slice := collections.array_alloc_slice(&p.tabs)
+		tabs_slice := collections.to_slice(&p.tabs)
 		first_tab := tabs_slice[0].id
 		session.key(s, .K, {.Ctrl})
-		prefixes_joined, _ := strings.join(context.temp_allocator, ui.palette_prefixes(&app.palette.pal), ", ")
+		prefixes_joined, _ := strings.join(ui.palette_prefixes(&app.palette.pal), ", ", context.temp_allocator)
 		testing.expect_value(t, prefixes_joined, "> Commands, @ Tabs, / Paths, : Settings")
 		session.type_text(s, "tab 3")
 		palette_ranked(s)
 		for k in 0 ..< ui.palette_row_count(&app.palette.pal) {
 			c := palette_row_command(app, k)
-			testing.expectf(t, c < 0 || !tab_pick_command(COMMANDS[c].id), "row %d: %s is out of the palette", fmt.value(k), fmt.value(c >= 0 ? COMMANDS[c].id : ""))
+			testing.expectf(t, c < 0 || !tab_pick_command(COMMANDS[c].id), "row {}: {} is out of the palette", k, c >= 0 ? COMMANDS[c].id : "")
 		}
 		ui.line_edit_set(&app.palette.pal.field, "@")
 		palette_ranked(s)
@@ -111,7 +111,7 @@ test_palette_tabs :: proc(t: ^testing.T) {
 		}
 		testing.expect_value(t, tabs, 2)
 		// the first tab, chosen by its folder's name
-		ui.line_edit_set(&app.palette.pal.field, fmt.printf_alloc(context.temp_allocator, "@%s", fmt.value(tab_title(app, collections.array_alloc_slice(&p.tabs)[0]))))
+		ui.line_edit_set(&app.palette.pal.field, fmt.temp("@{}", tab_title(app, collections.to_slice(&p.tabs)[0])))
 		palette_ranked(s)
 		session.key(s, .Return)
 		session.wait_until(s, proc(s: ^session.Session) -> bool { return !ui.palette_is_open(&(^App)(s.user).palette.pal) }, "chosen")
@@ -134,7 +134,7 @@ test_palette_folders :: proc(t: ^testing.T) {
 		session.key(s, .K, {.Ctrl})
 		want := fs.join(dir, "Documents", context.temp_allocator)
 		typed := fs.join(dir, "Doc", context.temp_allocator)
-		if typed[0] != '/' { typed = fmt.printf_alloc(context.temp_allocator, "/%s", fmt.value(typed)) }   // (a drive's path after the prefix)
+		if typed[0] != '/' { typed = fmt.temp("/{}", typed) }   // (a drive's path after the prefix)
 		ui.line_edit_set(&app.palette.pal.field, typed)
 		palette_ranked(s)
 		src, id, ok := ui.palette_row(&app.palette.pal, 0)

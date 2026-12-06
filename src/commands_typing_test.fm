@@ -15,17 +15,17 @@ ui :: #import "trame:ui"
 @(test)
 test_command_keys_typing_text :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		typing := collections.array_alloc_make(context.temp_allocator, string)
+		typing := collections.array_make(string, 0, context.temp_allocator)
 		for c in COMMANDS {
 			for k in c.keys {
 				if !ui.command_key_types_text(k) { continue }
-				testing.expectf(t, !c.in_text, "%s: %s types text and runs while a field has the keyboard", fmt.value(c.id), fmt.value(ui.chord_text(k)))
-				collections.array_alloc_append(&typing, fmt.printf_alloc(context.temp_allocator, "%s: %s", fmt.value(c.id), fmt.value(platform.key_english(k.key))))
+				testing.expectf(t, !c.in_text, "{}: {} types text and runs while a field has the keyboard", c.id, ui.chord_text(k))
+				collections.append(&typing, fmt.temp("{}: {}", c.id, platform.key_english(k.key)))
 			}
 		}
-		got := collections.array_alloc_slice(&typing)
-		joined, _ := strings.join(context.temp_allocator, got, ", ")
-		testing.expectf(t, slice.equal(got, []string{"up: Backspace", "inspector: Space"}), "keys that type text: [%s]", fmt.value(joined))
+		got := collections.to_slice(&typing)
+		joined, _ := strings.join(got, ", ", context.temp_allocator)
+		testing.expectf(t, slice.equal(got, []string{"up: Backspace", "inspector: Space"}), "keys that type text: [{}]", joined)
 	})
 }
 
@@ -37,8 +37,8 @@ test_command_ids :: proc(t: ^testing.T) {
 		table: [len(COMMANDS)]ui.Command
 		commands_make(table[:])
 		got := ui.command_ids_check(table[:])
-		joined, _ := strings.join(context.temp_allocator, got, ", ")
-		testing.expectf(t, len(got) == 0, "wrong ids: [%s]", fmt.value(joined))
+		joined, _ := strings.join(got, ", ", context.temp_allocator)
+		testing.expectf(t, len(got) == 0, "wrong ids: [{}]", joined)
 	})
 }
 
@@ -49,11 +49,11 @@ test_window_commands_marked :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 		for id in ([]string{"options", "shortcuts", "app_quit"}) {
 			c := command_find(id)
-			testing.expectf(t, c != nil && c.scope == .Window && c.in_text, "%s is the window's", fmt.value(id))
+			testing.expectf(t, c != nil && c.scope == .Window && c.in_text, "{} is the window's", id)
 		}
 		for c in COMMANDS {
 			if c.scope != .Window { continue }
-			for k in c.keys { testing.expectf(t, !ui.command_key_types_text(k), "%s: %s types text", fmt.value(c.id), fmt.value(ui.chord_text(k))) }
+			for k in c.keys { testing.expectf(t, !ui.command_key_types_text(k), "{}: {} types text", c.id, ui.chord_text(k)) }
 		}
 	})
 }
