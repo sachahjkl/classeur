@@ -4,11 +4,9 @@
 // and the dialogs. The user floats each one, opens it in a window of its own or docks it elsewhere; the toolkit keeps
 // that choice, a panel's width and whether it was open in <state>/FromentSoftware/Classeur/views.txt.
 
-#import "std:strings"
 host :: #import "trame:host"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
-platform :: #import "trame:platform"
 ui :: #import "trame:ui"
 
 SIDEBAR_VIEW   :: "sidebar"
@@ -27,20 +25,11 @@ SIDEBAR_MIN_EM   :: 11
 INSPECTOR_EM     :: 27
 INSPECTOR_MIN_EM :: 16
 
-// Where the views' memory is: beside the tests' session file for theirs; none (memory only) when headless or for a
-// window of a torn-off tab (two processes would write one file).
-@(private = "file")
-views_file :: proc(app: ^App) -> string {
-	if app.session_path != "" { return strings.concatenate([]string{app.session_path, ".views"}, context.temp_allocator) or_else "" }
-	if app.headless || app.standalone { return "" }
-	return strings.concatenate([]string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/views.txt"}, context.temp_allocator) or_else ""
-}
-
 // Once the window is made, before anything opens a view: the memory read, every view declared, the sidebar and the
 // inspector open again as they were.
 views_start :: proc(app: ^App) {
 	h := &app.main
-	ui.views_init(&app.views, {path = views_file(app)})
+	ui.views_init(&app.views, {path = app.files.views})
 	ui.set_views(&h.state, &app.views)
 	ui.views_set_windows(&app.views, host.view_windows(h.shared))
 	vs := &app.views

@@ -19,6 +19,7 @@ thread :: #import "std:threads"
 cli :: #import "trame:cli"
 config :: #import "trame:config"
 fsx :: #import "trame:fsx"
+instance :: #import "trame:instance"
 platform :: #import "trame:platform"
 png :: #import "trame:png"
 prefs_page :: #import "trame:prefs_page"
@@ -1590,7 +1591,28 @@ test_tree :: proc(t: ^testing.T) {
 		letter := fs.join("Documents", "letter.odt", context.temp_allocator)
 		testing.expectf(t, at + 2 < len(names) && names[at + 1] == budget && names[at + 2] == letter, "under it, in order: {}", names_str(names))
 		testing.expect_value(t, names[at + 3], "Photos")
+		// Derived tree topology (matching ui.tree_derive): depth, parent, subtree end, sibling counts
+		testing.expect_value(t, tab.folder.tree_depths.data[at], i32(0))
+		testing.expect_value(t, tab.folder.tree_parents.data[at], i32(-1))
+		testing.expect_value(t, tab.folder.tree_ends.data[at], i32(at + 3))
+		testing.expect_value(t, tab.folder.tree_kids.data[at], i32(2))
+		testing.expect_value(t, tab.folder.tree_depths.data[at + 1], i32(1))
+		testing.expect_value(t, tab.folder.tree_parents.data[at + 1], i32(at))
+		testing.expect_value(t, tab.folder.tree_places.data[at + 1], i32(1))
+		testing.expect_value(t, tab.folder.tree_places.data[at + 2], i32(2))
+		// Indent guides box and Tree / Tree_Item accessibility roles
+		session.frames(s, 2)
+		testing.expect(t, session.find(s, "tree_guides") != nil, "indent guides built for nested rows")
+		list_box := ui.box_from_key(tab.vl.key)
+		testing.expect(t, list_box != nil && list_box.a11y != nil && list_box.a11y.role == .Tree, "Tree a11y role")
+		doc_row := ui.box_from_key(ui.key_from_string(tab.vl.key, ui.vlist_row_name(at)))
+		testing.expect(t, doc_row != nil && doc_row.a11y != nil && doc_row.a11y.role == .Tree_Item && doc_row.a11y.level == 1, "branch Tree_Item a11y")
+		child_row := ui.box_from_key(ui.key_from_string(tab.vl.key, ui.vlist_row_name(at + 1)))
+		testing.expect(t, child_row != nil && child_row.a11y != nil && child_row.a11y.role == .Tree_Item && child_row.a11y.level == 2 && child_row.a11y.position == 1 && child_row.a11y.set_size == 2, "child Tree_Item a11y")
 		#if SHOTS { session.frames(s, 2); session.save_png(s, "tree.png") }
+		// Right on an already-open folder moves to its first child (WAI-ARIA tree pattern)
+		session.key(s, .Right)
+		testing.expect_value(t, folder_cursor_entry(&tab.folder).name, budget)
 		// Left on one of its files: the cursor to the folder; Left again: closed
 		testing.expect(t, folder_cursor_to_name(&tab.folder, letter))
 		session.key(s, .Left)
@@ -2399,19 +2421,20 @@ test_inspector_code :: proc(t: ^testing.T) {
 	})
 }
 
-// A second start's message: its launcher's token on a line of its own, then its folders.
+// A second start's message uses instance.Launch: length-prefixed token and folders (including newlines).
 @(test)
 test_app_message :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		token, folders := app_message_read(app_message_make("tok-1", []string{"/a", "/b c"}))
-		testing.expect_value(t, token, "tok-1")
-		testing.expect_value(t, len(folders), 2)
-		testing.expect_value(t, folders[1], "/b c")
-		token, folders = app_message_read(app_message_make("", []string{"/a"}))
-		testing.expect_value(t, token, "")
-		testing.expect_value(t, len(folders), 1)
-		_, folders = app_message_read(app_message_make("t", nil))
-		testing.expect_value(t, len(folders), 0)
+		msg := instance.launch_encode({token = "tok-1", args = []string{"/a", "/b c\nline2"}})
+		l, ok := instance.launch_decode(msg)
+		testing.expect(t, ok)
+		testing.expect_value(t, l.token, "tok-1")
+		testing.expect_value(t, len(l.args), 2)
+		testing.expect_value(t, l.args[1], "/b c\nline2")
+		l, ok = instance.launch_decode(instance.launch_encode({args = []string{"/a"}}))
+		testing.expect(t, ok && l.token == "" && len(l.args) == 1)
+		l, ok = instance.launch_decode(instance.launch_encode({token = "t"}))
+		testing.expect(t, ok && len(l.args) == 0)
 	})
 }
 

@@ -51,6 +51,13 @@ Folder :: struct {
 	// per row, whether it can be selected: false for a folded group's title row (its files are not shown, no gesture
 	// takes its first one); empty when no group is folded (every row can)
 	selectable:   collections.Array(bool),
+	// derived per shown row when `tree` is on and unfiltered (folder_tree_derive, matching ui.tree_derive)
+	tree_depths:  collections.Array(i32),
+	tree_parents: collections.Array(i32),         // each row's parent row (-1: top level)
+	tree_ends:    collections.Array(i32),         // the row after each row's subtree
+	tree_places:  collections.Array(i32),         // each row's place among its siblings (1-based)
+	tree_kids:    collections.Array(i32),         // each row's visible children
+	tree_roots:   i32,
 	// per entry, made with the listing (on the worker that read it: folder_prepare) so that a filter typed costs no
 	// allocation and no time zone per entry
 	entry_ids:    collections.Array(u64),         // the hash of its name
@@ -91,6 +98,11 @@ folder_destroy :: proc(f: ^Folder) {
 	collections.destroy(&f.shown)
 	collections.destroy(&f.ids)
 	collections.destroy(&f.selectable)
+	collections.destroy(&f.tree_depths)
+	collections.destroy(&f.tree_parents)
+	collections.destroy(&f.tree_ends)
+	collections.destroy(&f.tree_places)
+	collections.destroy(&f.tree_kids)
 	collections.destroy(&f.row_of)
 	collections.destroy(&f.entry_ids)
 	collections.destroy(&f.lowered)
@@ -182,6 +194,12 @@ folder_take :: proc(f, p: ^Folder) {
 	f.row_of, p.row_of = p.row_of, f.row_of
 	f.ids, p.ids = p.ids, f.ids
 	f.selectable, p.selectable = p.selectable, f.selectable
+	f.tree_depths, p.tree_depths = p.tree_depths, f.tree_depths
+	f.tree_parents, p.tree_parents = p.tree_parents, f.tree_parents
+	f.tree_ends, p.tree_ends = p.tree_ends, f.tree_ends
+	f.tree_places, p.tree_places = p.tree_places, f.tree_places
+	f.tree_kids, p.tree_kids = p.tree_kids, f.tree_kids
+	f.tree_roots = p.tree_roots
 	f.entry_ids, p.entry_ids = p.entry_ids, f.entry_ids
 	f.lowered, p.lowered = p.lowered, f.lowered
 	f.lower_arena, p.lower_arena = p.lower_arena, f.lower_arena
@@ -620,6 +638,7 @@ folder_refilter :: proc(f: ^Folder) {
 		f.row_of.data[i] = i32(row)
 		if entries[i].kind == .Directory { f.folders_shown += 1 } else { f.files_shown += 1 }
 	}
+	folder_tree_derive(f)
 	f.ids_version += 1
 	// (of all: the hidden ones only while they are shown, their absence is no filter)
 	f.folders, f.files = 0, 0
@@ -797,6 +816,48 @@ tree_depth :: proc(name: string) -> int {
 	n := 0
 	for i in 0 ..< len(name) { if fs.is_separator(name[i]) { n += 1 } }
 	return n
+}
+
+// Derives each shown row's depth, parent, subtree end, and sibling counts once per refilter (matching ui.tree_derive).
+@(private = "file")
+folder_tree_derive :: proc(f: ^Folder) {
+	if !f.tree || f.filter != "" || f.shown.count == 0 {
+		collections.clear(&f.tree_depths)
+		collections.clear(&f.tree_parents)
+		collections.clear(&f.tree_ends)
+		collections.clear(&f.tree_places)
+		collections.clear(&f.tree_kids)
+		f.tree_roots = 0
+		return
+	}
+	entries := fs.entries_slice(&f.listing)
+	n := f.shown.count
+	_ = collections.resize(&f.tree_depths, n)
+	_ = collections.resize(&f.tree_parents, n)
+	_ = collections.resize(&f.tree_ends, n)
+	_ = collections.resize(&f.tree_places, n)
+	_ = collections.resize(&f.tree_kids, n)
+	stack := collections.array_make(i32, 64, context.temp_allocator)
+	f.tree_roots = 0
+	for i, row in collections.to_slice(&f.shown) {
+		d := i32(tree_depth(entries[i].name))
+		f.tree_depths.data[row] = d
+		f.tree_kids.data[row] = 0
+		for stack.count > 0 && f.tree_depths.data[stack.data[stack.count - 1]] >= d {
+			f.tree_ends.data[(collections.pop(&stack) or_else {})] = i32(row)
+		}
+		p := stack.count > 0 ? stack.data[stack.count - 1] : -1
+		f.tree_parents.data[row] = p
+		if p >= 0 {
+			f.tree_kids.data[p] += 1
+			f.tree_places.data[row] = f.tree_kids.data[p]
+		} else {
+			f.tree_roots += 1
+			f.tree_places.data[row] = f.tree_roots
+		}
+		collections.append(&stack, i32(row))
+	}
+	for j in collections.to_slice(&stack) { f.tree_ends.data[j] = i32(n) }
 }
 
 // How the rows are grouped (File Pilot's Group By).

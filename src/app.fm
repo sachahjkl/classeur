@@ -165,6 +165,7 @@ App :: struct {
 	confirm:     Confirm,                             // delete for good? (dialogs.fm)
 	conflict:    Conflict_View,                       // a name taken: what to do (dialogs.fm)
 	about_open:  bool,                                // About Classeur modal (dialogs.fm, ui.about_modal)
+	files:       prefs_page.Program_Files,            // standard config and state file paths (prefs, themes, views, palette)
 	prefs:       config.Prefs,                        // the preferences (settings.fm)
 	settings:    Settings,                            // their values as the program reads them
 	standard:    prefs_page.Standard_Watch,           // the toolkit's standard settings applied as they change (settings.fm)
@@ -320,8 +321,8 @@ app_run :: proc(folders: []string, setup_asked := false, standalone := false, pr
 	owner: instance.Owner
 	if !standalone {
 		// (its launcher's activation token first: the first start's window comes up with it on Wayland)
-		message := app_message_make(platform.activation_token_from_env(context.temp_allocator), folders)
-		outcome, owner = instance.acquire({name = app_instance_name()}, transmute([]u8)message)
+		message := instance.launch_encode({token = platform.activation_token_from_env(context.temp_allocator), args = folders})
+		outcome, owner = instance.acquire({name = app_instance_name()}, message)
 		if outcome == .Forwarded { return .Done }
 	}
 	// Start loading the graphics driver on a worker thread while user dirs, logging, time zone and window setup run.
@@ -384,10 +385,6 @@ app_run :: proc(folders: []string, setup_asked := false, standalone := false, pr
 	return .Done
 }
 
-// What a second start hands the first: its launcher's activation token on a line of its own (marked by a byte no path
-// has), then its folders, one a line.
-APP_MESSAGE_TOKEN :: "\x01"
-
 // The single instance's name: the person's (a debug build has its own).
 @(private = "file")
 app_instance_name :: proc() -> string {
@@ -400,34 +397,10 @@ app_running :: proc() -> bool { return instance.running({name = app_instance_nam
 // Asks the classeur that runs to end as its Quit does (--quit: setup.Setup_Options.quit); true when it took the request.
 app_quit :: proc() -> bool { return instance.quit({name = app_instance_name()}) }
 
-app_message_make :: proc(token: string, folders: []string) -> string {
-	b := strings.builder_make(0, context.temp_allocator)
-	if token != "" {
-		strings.builder_write_string(&b, APP_MESSAGE_TOKEN)
-		strings.builder_write_string(&b, token)
-		strings.builder_write_byte(&b, '\n')
-	}
-	for f, i in folders {
-		if i > 0 { strings.builder_write_byte(&b, '\n') }
-		strings.builder_write_string(&b, f)
-	}
-	return strings.to_string(&b)
-}
-
-app_message_read :: proc(text: string) -> (token: string, folders: []string) {
-	list := collections.array_make(string, 0, context.temp_allocator)
-	rest := text
-	for line in strings.lines_iterator(&rest) {
-		if strings.has_prefix(line, APP_MESSAGE_TOKEN) { token = line[len(APP_MESSAGE_TOKEN):]; continue }
-		if line != "" { collections.append(&list, line) }
-	}
-	return token, collections.to_slice(&list)
-}
-
 @(private = "file")
 Message_Open :: struct {
 	hub:  ^App_Hub,
-	text: string,   // owned
+	data: []byte,   // owned: raw instance.Launch bytes
 }
 
 // A second start's folders, or the toolkit's messages (--status, --quit), on the instance's thread: what acts is handed
@@ -450,9 +423,11 @@ app_message :: proc(user: rawptr, message: []byte) {
 	if hub.windows.count == 0 { return }
 	heap := os.heap_allocator()
 	msg := (memory.new(Message_Open, heap) or_else nil)
-	msg^ = {hub = hub, text = (strings.clone(string(message), heap) or_else "")}
+	buf := (memory.make_slice(byte, len(message), heap) or_else nil)
+	copy(buf, message)
+	msg^ = {hub = hub, data = buf}
 	if !ui.post(&hub.windows.data[0].main.state, app_message_open, msg) {
-		memory.free(msg.text, heap)
+		memory.free(msg.data, heap)
 		memory.free(msg, heap)
 	}
 }
@@ -470,18 +445,19 @@ app_message_open :: proc(data: rawptr, word: u64) {
 	msg := (^Message_Open)(data)
 	heap := os.heap_allocator()
 	defer {
-		memory.free(msg.text, heap)
+		memory.free(msg.data, heap)
 		memory.free(msg, heap)
 	}
 	hub := msg.hub
 	if hub == nil || hub.windows.count == 0 { return }
+	launch, ok := instance.launch_decode(msg.data)
+	if !ok { return }
 	app := hub.windows.data[0]
 	for w in collections.to_slice(&hub.windows) { if w.main.win != nil && w.main.win.active { app = w; break } }
 	p := current_panel(app)
-	token, folders := app_message_read(msg.text)
-	folders_show(app, folders)
-	if len(folders) == 0 { tab_open(app, p, app.home, p.active + 1) }
-	platform.raise_window_token(app.main.win, token)
+	folders_show(app, launch.args)
+	if len(launch.args) == 0 { tab_open(app, p, app.home, p.active + 1) }
+	platform.raise_window_token(app.main.win, launch.token)
 	app_frames(app)
 }
 
@@ -572,6 +548,21 @@ app_open :: proc(o: Open_Options) -> ^App {
 		app.icons, app.mono = o.hub.icons, o.hub.mono
 	}
 	h.state.icon_font = app.icons   // (the menus' icons are the commands' Lucide ones; the widgets keep the toolkit's marks)
+	app.files = prefs_page.program_files(APP_FOLDER, memory = o.headless, allocator = heap)
+	if app.session_path != "" {
+		memory.free(app.files.prefs, heap)
+		memory.free(app.files.views, heap)
+		memory.free(app.files.palette_choices, heap)
+		app.files.prefs = strings.concatenate([]string{app.session_path, ".prefs"}, heap) or_else ""
+		app.files.views = strings.concatenate([]string{app.session_path, ".views"}, heap) or_else ""
+		app.files.palette_choices = strings.concatenate([]string{app.session_path, ".choices"}, heap) or_else ""
+	} else if app.standalone {
+		// (a torn-off window writes neither views nor palette choices over the main window's state files)
+		memory.free(app.files.views, heap)
+		memory.free(app.files.palette_choices, heap)
+		app.files.views = ""
+		app.files.palette_choices = ""
+	}
 	views_start(app)
 	dnd_start(app)
 	ui.table_layout_init(&app.columns, detail_columns(app))   // (before the preferences: they say its columns)
@@ -764,6 +755,7 @@ app_free :: proc(app: ^App) {
 	options_free(&app.options)
 	licence_close(app)
 	prefs_close(app)
+	prefs_page.program_files_destroy(&app.files)
 	ui.keymap_destroy(&app.keymap)   // (after prefs_close: the standard watch writes its changes until then)
 	memory.free(app.commands, heap)
 	memory.free(app.home, heap)

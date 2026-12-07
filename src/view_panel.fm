@@ -16,6 +16,7 @@ draw :: #import "trame:draw"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 timefmt :: #import "trame:timefmt"
+turn :: #import "trame:turn"
 ui :: #import "trame:ui"
 fs :: #import "fs"
 
@@ -27,7 +28,6 @@ FOOTER_EM  :: 2.3
 // The widths of the columns after the name, in ems.
 ROW_LEAD_EM     :: ui.SPACE_2   // between a row's edge and its icon
 ICON_CELL_EM    :: 1.9          // a row's icon, which is its box too
-TREE_CHEVRON_EM :: 1.6          // a tree's chevron (icon_action at 0.8 em)
 COL_MODIFIED_EM :: 9.5
 COL_TYPE_EM     :: 11           // (the system's names of the types: "Plain text document")
 COL_COUNT_EM    :: 5.6
@@ -458,7 +458,7 @@ list_move :: proc(t: ^Tab, by: int) {
 @(private = "file")
 header_lead_em :: proc(f: ^Folder) -> f32 {
 	lead: f32 = ROW_INSET_EM + ROW_LEAD_EM + ICON_CELL_EM + ui.ICON_GAP
-	if f.tree && f.filter == "" { lead += TREE_CHEVRON_EM }
+	if f.tree && f.filter == "" { lead += ui.TREE_CHEVRON_EM }
 	return lead
 }
 
@@ -480,7 +480,7 @@ header :: proc(app: ^App, t: ^Tab, em: f32) -> ui.Key {
 			h := (^Head)(user)
 			f := &h.t.folder
 			ui.space(ROW_INSET_EM + ROW_LEAD_EM)
-			if f.tree && f.filter == "" { ui.spacer(ui.px(em * TREE_CHEVRON_EM)) }
+			if f.tree && f.filter == "" { ui.spacer(ui.px(math.round(em * ui.TREE_CHEVRON_EM))) }
 			all := f.shown.count > 0 && f.selected.count == f.shown.count
 			if check_box(h.app, "check_all", all, f.selected.count > 0 && !all, em * ICON_CELL_EM) {
 				if f.selected.count > 0 { folder_select_none(f) } else { folder_select_all(f) }
@@ -728,6 +728,8 @@ folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32
 	t.vl.end_space = ui.dense(em * ROW_EM) * 0.5   // (a full list keeps an empty part: the rectangle, the folder's menu)
 	// (no labels: no type-ahead to read them; the ids' version: a frame that changed nothing does no pass over the rows)
 	// (a folded group's title row is not selectable: the list's own keys skip it as the folder's rules do)
+	tree_active := f.tree && f.filter == ""
+	if tree_active { ui.a11y({role = .Tree, multiselectable = true}) }
 	rows, ok := ui.vlist("###list", &t.vl, collections.to_slice(&f.ids), selectable = collections.to_slice(&f.selectable), ids_version = f.ids_version)
 	if !ok { return }
 	// (the layout is the panels' together; each tab keeps its own sideways scroll)
@@ -744,6 +746,7 @@ folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32
 	row_press: ui.Item_Band_Press
 	fold := ""   // a group's title clicked: folded once the rows are built
 	look := row_look(app, focused, em)
+	active_branch := folder_tree_active(t)
 	for row in rows.first ..< rows.last {
 		e := &f.listing.entries.data[f.shown.data[row]]
 		selected := collections.has(&f.selected, f.ids.data[row])
@@ -769,6 +772,21 @@ folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32
 		sel_up := row > 0 && collections.has(&f.selected, f.ids.data[row - 1])
 		sel_down := row + 1 < f.shown.count && collections.has(&f.selected, f.ids.data[row + 1])
 		if !folded { row_paint(sig.box, look, selected, row == f.sel && (!selected || f.selected.count > 1), row & 1 == 1, head_h, sel_up, sel_down) }
+		if tree_active && !folded && row < f.tree_depths.count {
+			expanded: Maybe(bool)
+			if e.kind == .Directory { expanded = tab_tree_is_open(t, e.name) }
+			p := int(f.tree_parents.data[row])
+			set_size := int(p >= 0 ? f.tree_kids.data[p] : f.tree_roots)
+			ui.a11y_set(sig.box, {
+				role = .Tree_Item,
+				name = fs.base(e.name),
+				level = int(f.tree_depths.data[row]) + 1,
+				position = int(f.tree_places.data[row]),
+				set_size = set_size,
+				expanded = expanded,
+				selected = selected,
+			})
+		}
 		empty := ui.item_band_row_press(row, sig, selected, t.vl.pressed_empty)
 		check := false
 		if ui.parent(sig.box) {
@@ -795,11 +813,11 @@ folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32
 					}
 					if !folded {
 						ui.next({width = ui.fill(), height = ui.fill()})
-						if ui.row(.Center, {}, "###cells") { check = entry_cells(app, t, e, row, selected, names_only, em) }
+						if ui.row(.Center, {}, "###cells") { check = entry_cells(app, t, e, row, selected, focused, active_branch, names_only, em) }
 					}
 				}
 			} else {
-				check = entry_cells(app, t, e, row, selected, names_only, em)
+				check = entry_cells(app, t, e, row, selected, focused, active_branch, names_only, em)
 			}
 		}
 		if row == t.vl.sel { t.cursor_rect = sig.box.rect }
@@ -955,23 +973,23 @@ CUT_TRANSPARENCY :: f32(0.5)
 
 // A row's cells (entry_row), in a box that dims them while the entry is cut.
 @(private = "file")
-entry_cells :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, row: int, selected: bool, names_only: bool, em: f32) -> (check: bool) {
-	if !entry_is_cut(app, t, e^) { return entry_row(app, t, e, row, selected, names_only, em) }
+entry_cells :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, row: int, selected, focused: bool, active_branch: int, names_only: bool, em: f32) -> (check: bool) {
+	if !entry_is_cut(app, t, e^) { return entry_row(app, t, e, row, selected, focused, active_branch, names_only, em) }
 	ui.next({width = ui.fill(), height = ui.pct(1), transparency = CUT_TRANSPARENCY})
-	if ui.row(.Center, {}, "###cut") { check = entry_row(app, t, e, row, selected, names_only, em) }
+	if ui.row(.Center, {}, "###cut") { check = entry_row(app, t, e, row, selected, focused, active_branch, names_only, em) }
 	return
 }
 
 // The cells of a row: its box, its icon, its name (or the field that renames it), its date, its type, its counts and its
 // size. `names_only`: the icon and the name. True: its box was clicked.
 @(private = "file")
-entry_row :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, row: int, selected: bool, names_only: bool, em: f32) -> (check: bool) {
+entry_row :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, row: int, selected, focused: bool, active_branch: int, names_only: bool, em: f32) -> (check: bool) {
 	l := &app.columns
 	// the name's cell: the row's edge, the tree's chevron, the icon (its box too), the name; the name's column wide
 	ui.next({width = names_only ? ui.fill() : ui.table_width(l, int(Detail.Name)), height = ui.pct(1)})
 	if ui.row(.Center, {}, "###name_cell") {
 		ui.space(ROW_INSET_EM + ROW_LEAD_EM)
-		tree_lead(app, t, e, em)
+		tree_lead(app, t, e, row, selected, focused, active_branch, em)
 		check = icon_check(app, t, e^, row, selected, em)
 		ui.space(ui.ICON_GAP)
 		entry_name(app, t, e, selected, em)
@@ -1503,19 +1521,97 @@ entry_tip :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, sig: ui.Signal) {
 	hover_tip(sig, name, facts, where_)
 }
 
-// The tree's lead of a row or a line, before its icon: a step in per level, a chevron that opens or closes a folder in
-// place. Nothing outside the tree, or while filtering.
-tree_lead :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, em: f32) {
-	if !t.folder.tree || t.folder.filter != "" { return }
-	ui.spacer(ui.px(em * 1.4 * f32(tree_depth(e.name))))
+// The branch whose indent guide is lit: the cursor's open branch when it has visible children, else its parent (-1: none).
+folder_tree_active :: proc(t: ^Tab) -> int {
+	f := &t.folder
+	if !f.tree || f.filter != "" || f.sel < 0 || f.sel >= f.tree_ends.count { return -1 }
+	c := f.sel
+	e := &f.listing.entries.data[f.shown.data[c]]
+	if e.kind == .Directory && tab_tree_is_open(t, e.name) && int(f.tree_ends.data[c]) > c + 1 { return c }
+	return int(f.tree_parents.data[c])
+}
+
+@(private = "file")
+Tree_Guides_Draw :: struct {
+	depth:                int,
+	lit_level:            int,
+	indent, chevron, line: f32,
+	guide, guide_lit:     ui.Color,
+}
+
+@(private = "file")
+tree_guides_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
+	d := (^Tree_Guides_Draw)(user)
+	r := b.rect
+	for level in 0 ..< d.depth {
+		x := math.round(r.min.x + f32(level) * d.indent + d.chevron * 0.5 - d.line * 0.5)
+		draw.rect(dc, {{x, r.min.y}, {x + d.line, r.max.y}}, level == d.lit_level ? d.guide_lit : d.guide)
+	}
+}
+
+@(private = "file")
+Tree_Chevron_Draw :: struct {
+	turn, arm, line: f32,
+	ink:             ui.Color,
+}
+
+@(private = "file")
+tree_chevron_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
+	d := (^Tree_Chevron_Draw)(user)
+	r := b.rect
+	c := ui.Vec2{(r.min.x + r.max.x) * 0.5, (r.min.y + r.max.y) * 0.5}
+	si, co := turn.sincos(d.turn * 0.25)
+	rotate :: proc(p: ui.Vec2, co, si: f32) -> ui.Vec2 { return {p.x * co - p.y * si, p.x * si + p.y * co} }
+	a := d.arm
+	p0, p1, p2 := rotate({-a * 0.5, -a}, co, si), rotate({a * 0.5, 0}, co, si), rotate({-a * 0.5, a}, co, si)
+	draw.line(dc, c + p0, c + p1, d.line * 1.4, d.ink)
+	draw.line(dc, c + p1, c + p2, d.line * 1.4, d.ink)
+}
+
+// The tree's lead of a row or a line, before its icon: ui.tree's geometry (ui.TREE_INDENT_EM, ui.TREE_CHEVRON_EM),
+// continuous hairline indent guides with active-branch highlight, and an animated quarter-turn chevron. Nothing outside
+// the tree, or while filtering.
+tree_lead :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, row: int, selected, focused: bool, active_branch: int, em: f32) {
+	f := &t.folder
+	if !f.tree || f.filter != "" { return }
+	depth := row >= 0 && row < f.tree_depths.count ? int(f.tree_depths.data[row]) : tree_depth(e.name)
+	indent := math.round(em * ui.TREE_INDENT_EM)
+	chev := math.round(em * ui.TREE_CHEVRON_EM)
+	line := max(1, math.round(ui.scale()))
+	if depth > 0 {
+		lit_level := -1
+		if active_branch >= 0 && active_branch < f.tree_ends.count && row > active_branch && row < int(f.tree_ends.data[active_branch]) {
+			lit_level = int(f.tree_depths.data[active_branch])
+		}
+		guide := ui.color("border")
+		guide.a *= 0.9
+		gd := ui.frame_new(Tree_Guides_Draw)
+		gd^ = {depth = depth, lit_level = lit_level, indent = indent, chevron = chev, line = line, guide = guide, guide_lit = ui.color("weak text")}
+		ui.next({width = ui.px(f32(depth) * indent), height = ui.pct(1)})
+		gb := ui.build_box({}, "###tree_guides")
+		ui.a11y_default(gb, {ignore = true})
+		gb.custom, gb.custom_user = tree_guides_draw, gd
+	}
 	if e.kind == .Directory {
 		open := tab_tree_is_open(t, e.name)
-		if ui.tags("weak") {
-			if icon_action(app, fmt.temp("tree_{}", e.name), open ? lucide.CHEVRON_DOWN : lucide.CHEVRON_RIGHT, open ? i18n.tr("Collapse here (Left)") : i18n.tr("Expand here (Right)"), em * 0.8) {
-				tab_tree_toggle(app, t, (strings.clone(e.name, context.temp_allocator) or_else ""))
-			}
+		ui.next({width = ui.px(chev), height = ui.pct(1), radius = math.round(em * 0.2)})
+		cb := ui.build_box({.Clickable, .Draw_Hot_Effects}, fmt.temp("###tree_{}", e.name))
+		ui.a11y_default(cb, {ignore = true})
+		row_id := row >= 0 && row < f.ids.count ? f.ids.data[row] : ui.key_from_string(t.vl.key, e.name)
+		cd := ui.frame_new(Tree_Chevron_Draw)
+		cd^ = {
+			turn = ui.anim(ui.key_from_u64(t.vl.key, row_id ~ 0x7ee_c4e7), open ? 1 : 0, 30),
+			arm  = em * 0.2,
+			line = line,
+			ink  = selected && focused ? ui.color("text") : ui.color("weak text"),
+		}
+		cb.custom, cb.custom_user = tree_chevron_draw, cd
+		sig := ui.signal(cb)
+		hover_tip(sig, open ? i18n.tr("Collapse here (Left)") : i18n.tr("Expand here (Right)"))
+		if sig.clicked {
+			tab_tree_toggle(app, t, (strings.clone(e.name, context.temp_allocator) or_else ""))
 		}
 	} else {
-		ui.spacer(ui.px(em * TREE_CHEVRON_EM))
+		ui.spacer(ui.px(chev))
 	}
 }

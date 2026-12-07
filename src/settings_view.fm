@@ -100,7 +100,7 @@ options_page :: proc(app: ^App) -> prefs_page.Page_Options {
 		user = app,
 		pages = OPTIONS_PAGES[:],
 		icon_font = app.icons, search_icon = lucide.SEARCH, reset_icon = lucide.ROTATE_CCW,
-		file = SHOTS_BUILD ? "" : prefs_path(app),
+		file = SHOTS_BUILD ? "" : app.files.prefs,
 		changed = proc(user: rawptr, _: string) { settings_apply((^App)(user)) },
 		// (a slider held: its value shown at once, written when it is let go; only what moves nothing: a text size
 		// shown live moved the slider under the pointer, it comes when let go)

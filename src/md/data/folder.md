@@ -21,6 +21,9 @@ its cursor. It has no interface.
   frame, not a count.
 - **A folded group's title row cannot be selected** (`selectable`, made with the rows, given in `folder_rows`). Its
   files are hidden; selecting its first file would let an action act on a file the person does not see.
+- **Tree topology is derived once per refilter** (`tree_depths`, `tree_parents`, `tree_ends`, `tree_places`,
+  `tree_kids`, `tree_roots`), matching `ui.tree_derive`. A frame reads them in O(1) for indent guides, active-branch
+  highlighting, WAI-ARIA `Right` / `Left` navigation, and `Tree_Item` accessibility without scanning names per frame.
 - **The rectangle feeds the same model.** Its base is the set of ids at the press; it sets the rows it touches and
   moves the cursor. When it ends, the anchor is dropped: a Shift range after it starts from the cursor, over what the
   rectangle selected.

@@ -394,14 +394,25 @@ list_keys :: proc(app: ^App) {
 		}
 	}
 	if ui.key_press(.Space, {.Ctrl}) { ui.item_selection_toggle(&f.selection, folder_rows(f), f.sel) }
-	// the tree: Right opens the folder at the cursor in place, Left closes it (or goes to the folder that holds it)
+	// the tree (WAI-ARIA pattern, matching ui.tree): Right opens a closed folder or moves to its first child; Left
+	// closes an open folder or moves to its parent
 	if f.tree && !grid {
 		if e := folder_cursor_entry(f); e != nil {
 			name := (strings.clone(e.name, context.temp_allocator) or_else "")
-			if ui.key_press(.Right) && e.kind == .Directory && !tab_tree_is_open(t, name) { tab_tree_toggle(app, t, name) }
+			if ui.key_press(.Right) && e.kind == .Directory {
+				if !tab_tree_is_open(t, name) {
+					tab_tree_toggle(app, t, name)
+				} else if f.sel + 1 < f.tree_parents.count && int(f.tree_parents.data[f.sel + 1]) == f.sel {
+					folder_pick(f, f.sel + 1)
+					ui.list_select(&t.vl, f.sel)
+				}
+			}
 			if ui.key_press(.Left) {
 				if e.kind == .Directory && tab_tree_is_open(t, name) {
 					tab_tree_toggle(app, t, name)
+				} else if f.sel >= 0 && f.sel < f.tree_parents.count && f.tree_parents.data[f.sel] >= 0 {
+					folder_pick(f, int(f.tree_parents.data[f.sel]))
+					ui.list_select(&t.vl, f.sel)
 				} else if parent := fs.parent(name); parent != "" {
 					folder_cursor_to_name(f, parent)
 					folder_pick(f, f.sel)

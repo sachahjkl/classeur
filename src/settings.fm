@@ -8,7 +8,6 @@
 #import "std:log"
 #import "std:memory"
 #import "std:os"
-#import "std:strings"
 config :: #import "trame:config"
 font :: #import "trame:font"
 i18n :: #import "trame:i18n"
@@ -71,52 +70,34 @@ Settings :: struct {
 	single_click:     bool,
 }
 
-prefs_file :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate([]string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/prefs"}, allocator) or_else ""
-}
-
-// Where the changes are written: the person's file; the tests', beside their session file (none: headless).
-prefs_path :: proc(app: ^App) -> string {
-	if app.session_path != "" { return strings.concatenate([]string{app.session_path, ".prefs"}, context.temp_allocator) or_else "" }
-	if app.headless { return "" }
-	return prefs_file()
-}
-
-// The registry with the user's file read in (headless: the defaults alone, the person's file untouched). (Read on this
-// thread: at the start, before the window is shown and the first frame.)
+// The registry with the user's file read in (headless: the defaults alone unless a test sets app.files.prefs). (Read on
+// this thread: at the start, before the window is shown and the first frame.)
 prefs_open :: proc(app: ^App, pref_args: []string = nil) {
-	app.prefs = config.prefs_make()
 	// (the toolkit's standard preferences first: their descriptions live in prefs_words, as long as the registry)
 	app.prefs_words = memory.growing_arena_make(os.page_allocator())
-	prefs_page.standard_register(&app.prefs, prefs_page.STANDARD_ALL + {.Rows}, standard_defaults(), memory.allocator(&app.prefs_words))
+	defs := [1][]config.Def{PREF_DEFS[:]}
+	_, pref_problems := prefs_page.prefs_open(&app.prefs, app.files, prefs_page.STANDARD_ALL + {.Rows}, standard_defaults(), defs[:], pref_args, memory.allocator(&app.prefs_words))
+	for p in collections.to_slice(&pref_problems) { log.warn(p) }
 	if r := config.ref_of(&app.prefs, prefs_page.SYSTEM_TITLE_PREF); r != config.NO_REF {
 		e := config.entry(&app.prefs, r)
 		// (offered where the system can draw a title bar: Windows, X11, a Wayland compositor with server-side ones;
 		// classeur changes its title bar at once: settings_apply)
 		e.def.hidden = !platform.system_title_available(app.main.win)
 	}
-	config.register(&app.prefs, PREF_DEFS[:])
-	prefs_page.changelog_register(&app.prefs)   // (the version last started: What's new after an update)
-	if !app.headless { _, _ = config.load_file(&app.prefs, prefs_file(), .User) }
-	// (the command line's over the file, for this run: its layer is not written back)
-	_, pref_problems := config.apply_args(&app.prefs, pref_args, context.temp_allocator)
-	for p in collections.to_slice(&pref_problems) { log.warn(p) }
 	if !app.headless {
 		// (general.language read, before any text is formatted for the window; the tests stay in English whatever the
 		// machine's language: they compare the texts)
 		prefs_page.language_start(&app.prefs, CATALOGUES[:])
 	}
 	// (the person's own themes, beside the preferences; none in the tests)
-	themes_path := ""
-	if !app.headless { themes_path = themes_file() }
-	prefs_page.themes_file_init(&app.themes_file, themes_path, ui.THEMES[:])
+	prefs_page.themes_file_init(&app.themes_file, app.files.themes, ui.THEMES[:])
 	emoji_apply(app)
 	settings_apply(app)
 	// (the toolkit's settings to the toolkit, now and at each change: the feel, the zoom, the density, the corners, the
 	// motion, the scrolling, the text's rendering, the font families, live; classeur's own monospace face is the
 	// monospace setting's Default; the person's keys and aliases, keys.custom and keys.aliases, into the keymap and back)
 	prefs_page.standard_watch(&app.standard, &app.prefs, &app.main.state, {renderer = &app.shared.r, fonts = &app.shared.fonts, partial_redraw = &app.main.partial_redraw, pacer = &app.main.pacer, faces = ui.Text_Faces{.Interface = 0, .Mono = app.mono, .Prose = 0}, keymap = &app.keymap})
-	if path := prefs_path(app); path != "" { config.user_writer_start(&app.prefs_writer, &app.prefs, path) }
+	if app.files.prefs != "" { config.user_writer_start(&app.prefs_writer, &app.prefs, app.files.prefs) }
 }
 
 prefs_close :: proc(app: ^App) {
@@ -124,11 +105,6 @@ prefs_close :: proc(app: ^App) {
 	prefs_page.themes_file_destroy(&app.themes_file)
 	config.prefs_destroy(&app.prefs)
 	memory.destroy(&app.prefs_words)
-}
-
-// The person's own themes ([Name] sections of colours): made from the toolkit's template at the settings' first click.
-themes_file :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate([]string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/themes.txt"}, allocator) or_else ""
 }
 
 // The emoji file the person named, read at the start. (The families are the toolkit's: standard_watch.)
@@ -144,7 +120,7 @@ prefs_tidy :: proc(app: ^App) {
 	// (the window's place, the toolkit's window.placement, kept as it moves: a crash or an update's restart finds it)
 	if !app.headless { prefs_page.placement_track(&app.placement, &app.prefs, app.main.win, ui.now_ms()) }
 	config.user_writer_save(&app.prefs_writer, &app.prefs)
-	if config.user_writer_failed(&app.prefs_writer) { say(app, i18n.tr("The settings cannot be written to {}"), prefs_path(app)) }
+	if config.user_writer_failed(&app.prefs_writer) { say(app, i18n.tr("The settings cannot be written to {}"), app.files.prefs) }
 }
 
 // The values where the program reads them, the program changed to follow them.

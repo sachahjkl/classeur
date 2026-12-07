@@ -52,6 +52,7 @@ grid_list :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 		t.focus_due = .None
 	}
 	look := row_look(app, focused, em)
+	active_branch := folder_tree_active(t)
 	pressed_item, pressed_empty, right_empty := false, false, false
 	for r in rows.first ..< rows.last {
 		ui.next({height = ui.px(item_h + (lines ? 0 : gap)), radius = 0, cross = .Center})
@@ -64,7 +65,7 @@ grid_list :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 			for c in 0 ..< cols {
 				at := r * cols + c
 				if at >= n { break }
-				open, pressed := item(app, t, at, look, lines, item_w, item_h, em)
+				open, pressed := item(app, t, at, look, active_branch, lines, item_w, item_h, em)
 				if pressed { pressed_item = true }
 				if open { opened = true; break }
 				ui.space(gap_step)
@@ -93,7 +94,7 @@ grid_ids_update :: proc(t: ^Tab, cols: int) {
 // One item: a line (the icon, the name) or a card (the thumbnail or the icon large, the name, the size). True: it
 // opened what it shows (the list is gone).
 @(private = "file")
-item :: proc(app: ^App, t: ^Tab, row: int, look: ^Row_Look, line: bool, width, height, em: f32) -> (opened, pressed: bool) {
+item :: proc(app: ^App, t: ^Tab, row: int, look: ^Row_Look, active_branch: int, line: bool, width, height, em: f32) -> (opened, pressed: bool) {
 	f := &t.folder
 	e := &f.listing.entries.data[f.shown.data[row]]
 	selected := collections.has(&f.selected, f.ids.data[row])
@@ -125,7 +126,7 @@ item :: proc(app: ^App, t: ^Tab, row: int, look: ^Row_Look, line: bool, width, h
 		defer if cut { ui.pop_parent() }
 		if line {
 			ui.space(ui.SPACE_2)
-			tree_lead(app, t, e, em)
+			tree_lead(app, t, e, row, selected, look.focused, active_branch, em)
 			entry_glyph(app, t.path, e^, em * 1.9)
 			ui.space(ui.ICON_GAP)
 			entry_name(app, t, e, selected, em)
@@ -246,6 +247,7 @@ columns_list :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 	first := clamp(int(off / col_w) - 1, 0, ncols)
 	last := clamp(int((off + size.x) / col_w) + 2, first, ncols)
 	look := row_look(app, focused, em)
+	active_branch := folder_tree_active(t)
 	pressed_item := false
 	if ui.parent(b) {
 		ui.spacer(ui.px(f32(first) * col_w))
@@ -255,7 +257,7 @@ columns_list :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 				for r in 0 ..< per {
 					at := c * per + r
 					if at >= n { break }
-					open, pressed := item(app, t, at, look, true, col_w - em * ROW_INSET_EM, row_h, em)
+					open, pressed := item(app, t, at, look, active_branch, true, col_w - em * ROW_INSET_EM, row_h, em)
 					if pressed { pressed_item = true }
 					if open { return }
 				}

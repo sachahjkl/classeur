@@ -14,7 +14,6 @@
 #import "std:collections"
 #import "std:strings"
 i18n :: #import "trame:i18n"
-platform :: #import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
 ui :: #import "trame:ui"
 
@@ -57,18 +56,10 @@ palette_free :: proc(p: ^Palette) {
 	p^ = {}
 }
 
-// Where the palette's choices are kept: <state>/FromentSoftware/Classeur/palette_choices.txt, beside the tests' session
-// file for theirs, none (in memory only) when headless or standalone.
-palette_choices_file :: proc(app: ^App) -> string {
-	if app.session_path != "" { return strings.concatenate([]string{app.session_path, ".choices"}, context.temp_allocator) or_else "" }
-	if app.headless || app.standalone { return "" }
-	return strings.concatenate([]string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/palette_choices.txt"}, context.temp_allocator) or_else ""
-}
-
 // (once the window's state is made: the usage memory is read on its chores)
 palette_start :: proc(app: ^App) {
 	p := &app.palette
-	ui.palette_memory_open(&p.pal, &app.main.state, palette_choices_file(app))
+	ui.palette_memory_open(&p.pal, &app.main.state, app.files.palette_choices)
 	for c, i in COMMANDS { if c.enabled != nil { collections.append(&p.gated, i) } }
 	assert(p.gated.count <= 64, "Palette.enabled holds a bit per gated command")
 	_ = collections.resize(&p.line_of, len(COMMANDS))

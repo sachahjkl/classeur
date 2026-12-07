@@ -101,6 +101,19 @@ This file keeps, per layer, the decisions that the code does not explain. The pl
     What's new), Website, Online release notes, Copy version, and Copy diagnostics (renderer adapter and theme from
     in-memory state, never blocking). Links open through `launch` so workers, elevation restrictions and headless tests
     stay unified.
+  - **The inline tree (`t.tree`, `Ctrl+Shift+E`)** stays on `folder_list` and `grid_list` rather than `ui.tree_row`,
+    because Details mode is a multi-column `ui.Table_Layout` with horizontal scroll sync, `Group_By` headers,
+    `Item_Band` rectangle selection, File Pilot pills, system icon textures with checkboxes, Tab-cycling rename, and
+    file-manager semantics (single-click selects, Enter navigates, Space opens the Inspector), and Columns mode lays out
+    several items per row. It shares `ui.tree`'s design (`src/md/features/tree-view.md`): `ui.TREE_INDENT_EM` and
+    `ui.TREE_CHEVRON_EM` geometry, derived topology (`tree_depths`, `tree_parents`, `tree_ends`, `tree_places`,
+    `tree_kids` computed on data change in `folder_refilter`), continuous hairline indent guides with active-branch
+    highlighting, an animated quarter-turn chevron (`trame:turn`), WAI-ARIA `Right` to first child and `Left` to parent,
+    and `Tree` / `Tree_Item` accessibility. The sidebar stays File Pilot's reorderable sections (Recents, Bookmarks,
+    Storage, Network, Places) rather than a `ui.file_tree`.
+  - **Standard files and second start.** `App.files` (`prefs_page.Program_Files`) holds the config and state file paths
+    once (`prefs_page.prefs_open` starts the registry); a second start encodes its activation token and folders with
+    `instance.launch_encode` / `instance.launch_decode`.
 - **Places that are not paths** (`src/locations.fm`): `trame:location` reads a file's URI and the network's shares
   (resolve, mount, share_root, shares). classeur keeps only `trash:///` (`fs.trash_path`), read before it asks the
   toolkit, and maps `ssh://` to `sftp://` (as gvfs does). A URI typed in the path field or GoTo skips local deep search
