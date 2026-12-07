@@ -4,7 +4,7 @@
 // names is natural ("file 2" before "file 10") and ignores the case.
 
 #import "std:memory"
-ascii :: #import "trame:ascii"
+ascii :: #import "std:text/ascii"
 
 Sort_Key :: enum u8 {
 	Name,
