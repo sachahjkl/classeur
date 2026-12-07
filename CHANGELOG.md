@@ -3,6 +3,15 @@
 All notable changes to classeur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.57.0] - 2026-12-07 06:11
+
+### Changed
+- **Formula v0.8.0 and Trame v0.383.0**: Updated the Formula toolchain to v0.8.0 and the Trame UI toolkit to v0.383.0.
+- **Formula and Trame runtime**: Classeur is now built in Formula on Trame (`ext/gui_toolkit`), keeping all browsing, tabs, panels, deep search, archives, batch rename, inspector, network discovery, desktop integration, and headless test features.
+
+### Fixed
+- **Atomic new file creation**: Creating a new file now claims a unique name in one atomic step instead of checking existence first, preventing races with other programs.
+
 ## [0.56.0] - 2026-12-02 23:10
 
 ### Changed
@@ -809,6 +818,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   window per person: a second `classeur <folder>` opens a tab in it.
 - Options (Ctrl+,): the theme, the font size, hidden files, extensions, folders first, single click, the measures.
 
+[0.57.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.57.0
 [0.56.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.56.0
 [0.55.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.55.0
 [0.54.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.54.0
