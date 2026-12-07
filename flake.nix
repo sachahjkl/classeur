@@ -11,7 +11,7 @@
     # The toolkit, at the submodule's commit: a flake fetched from GitHub is a tarball without submodules
     # (gui_toolkit docs/toolbox.md, "The flake's toolkit"). Also supplies prebuilt formula and trame-native from the cache.
     gui_toolkit = {
-      url = "github:sachahjkl/trame/a1e58d5360375aed27e1c9bb47add2b238206710";
+      url = "github:sachahjkl/trame/ecd19bf0d1c409ca0868aee923adf05f88191c73";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.2605";
