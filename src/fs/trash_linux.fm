@@ -6,62 +6,21 @@
 // (<top>/.Trash-<uid>). Beside it in info/ a <name>.trashinfo says where it was and when it went, so that the desktop's
 // trash can put it back. The file is renamed, never copied: a trash is always on the file's volume.
 
-fmt :: #import "std:format"
-#import "std:memory"
 #import "std:os"
 #import "std:strings"
 #import "std:sys/linux"
-time :: #import "std:temporal"
 fsx :: #import "trame:fsx"
 location :: #import "trame:location"
 platform :: #import "trame:platform"
-timefmt :: #import "trame:timefmt"
 
 // Moves `path` to the trash; `in_trash` is its path in the trash (files/<name>: what untrash puts back).
 trash_native :: proc(path: string, allocator: Allocator = context.allocator) -> (in_trash: string, e: Error) {
-	dev, ok := device_of(path)
-	if !ok { return "", .Not_Found }
-	dir := home_trash(context.temp_allocator)
-	_ = os.make_directory_all(parent(dir))   // (a new account may have no ~/.local/share yet)
-	if hdev, hok := device_of(parent(dir)); !hok || hdev != dev {
-		top := volume_top(path, dev)
-		dir = join(top, fmt.temp(".Trash-{}", u32(linux.getuid())), context.temp_allocator)
-	}
-	files := join(dir, "files", context.temp_allocator)
-	info := join(dir, "info", context.temp_allocator)
-	for d in ([]string{dir, files, info}) {
-		if err := linux.mkdir(cpath_t(d), {.IRUSR, .IWUSR, .IXUSR}); err != .NONE && err != .EEXIST { return "", .Denied }
-	}
-
-	// a name of its own in the trash, taken by making its .trashinfo (O_EXCL: two programs never take the same)
-	name := base(path)
-	info_file: i32 = -1
-	for n := 1; n < 10000; n += 1 {
-		candidate := n == 1 ? name : numbered_name(name, n, context.temp_allocator)
-		info_name := strings.concatenate([]string{candidate, ".trashinfo"}, context.temp_allocator) or_else ""
-		fd, err := linux.open(cpath_t(join(info, info_name, context.temp_allocator)), {.WRONLY, .CREAT, .EXCL, .CLOEXEC}, {.IRUSR, .IWUSR})
-		if err == .EEXIST { continue }
-		if err != .NONE { return "", .Denied }
-		info_file, name = fd, candidate
-		break
-	}
-	if info_file < 0 { return "", .Exists }
-	info_name := strings.concatenate([]string{name, ".trashinfo"}, context.temp_allocator) or_else ""
-	info_path := join(info, info_name, context.temp_allocator)
-	text := fmt.temp("[Trash Info]\nPath={}\nDeletionDate={}\n", url_path(path), local_date_time())
-	_, werr := linux.write(info_file, transmute([]u8)text)
-	_ = linux.close(info_file)
-	if werr != .NONE {
-		_ = linux.unlink(cpath_t(info_path))
-		return "", .No_Space
-	}
-	to := join(files, name, allocator)
-	if re := rename(path, to); re != .None {
-		_ = linux.unlink(cpath_t(info_path))
-		memory.free(to, allocator)
-		return "", re
-	}
-	return to, .None
+	if !exists_native(path) { return "", .Not_Found }
+	// Ensure nested XDG_DATA_HOME parents exist (platform.move_to_trash calls single-level mkdir on data dir).
+	_ = os.make_directory_all(parent(home_trash(context.temp_allocator)))
+	in_trash, ok := platform.move_to_trash(path, allocator)
+	if !ok { return "", .Denied }
+	return in_trash, .None
 }
 
 // Puts back what trash moved to `in_trash` (<trash>/files/<name>): to the path its .trashinfo names (or to `to`, a name
@@ -129,43 +88,4 @@ trash_path :: proc(rest: string, allocator: Allocator = context.allocator) -> st
 	r := strings.trim(rest, "/")
 	if r == "" { return trash_files_dir(allocator) }
 	return join(trash_files_dir(), r, allocator)
-}
-
-// The folder at the top of the volume that holds `path`: the last folder up the path still on device `dev`.
-@(private = "file")
-volume_top :: proc(path: string, dev: u64) -> string {
-	at := path
-	for {
-		up := parent(at)
-		if up == "" { return at }
-		d, ok := device_of(up)
-		if !ok || d != dev { return at }
-		at = up
-	}
-}
-
-// The path as the specification writes it: every byte but the unreserved ones and '/' as %XX.
-@(private = "file")
-url_path :: proc(path: string) -> string {
-	b := strings.builder_make(0, context.temp_allocator)
-	for i in 0 ..< len(path) {
-		c := path[i]
-		switch c {
-		case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '-', '_', '.', '~', '/':
-			_ = strings.builder_write_byte(&b, c)
-		case:
-			_, _ = strings.builder_write_string(&b, fmt.temp("%{:02X}", c))
-		}
-	}
-	return strings.to_string(&b)
-}
-
-// "2026-11-09T21:40:05", the local time.
-@(private = "file")
-local_date_time :: proc() -> string {
-	offset_minutes := timefmt.local_offset_minutes()
-	t := time.instant_add(time.instant_now(), time.Duration(offset_minutes) * time.Minute)
-	y, m, d := time.date(t)
-	h, min, s := time.clock(t)
-	return fmt.temp("{:04d}-{:02d}-{:02d}T{:02d}:{:02d}:{:02d}", y, int(m), d, h, min, s)
 }

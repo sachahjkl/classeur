@@ -228,6 +228,44 @@ test_recycle_bin :: proc(t: ^testing.T) {
 	testing.expect_value(t, string(data), "back")
 }
 
+// Linux: trash moves a file to $XDG_DATA_HOME/Trash via platform.move_to_trash, maps missing paths to .Not_Found,
+// keeps colliding names separate, and untrash puts the file back and removes its .trashinfo.
+@(test)
+test_trash_linux :: proc(t: ^testing.T) {
+	#if target.OS != .Linux { return }
+	dir := testkit.temp_folder(t)
+	data := join(dir, ".data", context.temp_allocator)
+	prev, had := os.lookup_env("XDG_DATA_HOME", os.heap_allocator())
+	defer {
+		if had { _ = os.set_env("XDG_DATA_HOME", prev) } else { _ = os.unset_env("XDG_DATA_HOME") }
+		memory.free(prev, os.heap_allocator())
+	}
+	_ = os.set_env("XDG_DATA_HOME", data)
+
+	_, missing_err := trash(join(dir, "nope.txt", context.temp_allocator), context.temp_allocator)
+	testing.expect_value(t, missing_err, Error.Not_Found)
+
+	file := join(dir, "note.txt", context.temp_allocator)
+	testing.expect(t, os.write_entire_file(file, transmute([]u8)string("first")) == .None)
+	in_trash, err := trash(file, context.temp_allocator)
+	testing.expect_value(t, err, Error.None)
+	testing.expect(t, !exists(file) && exists(in_trash), "moved to trash")
+	testing.expect(t, exists(trash_record(in_trash)), "record created")
+
+	// A second file with the same name gets its own slot in the trash.
+	testing.expect(t, os.write_entire_file(file, transmute([]u8)string("second")) == .None)
+	in_trash2, err2 := trash(file, context.temp_allocator)
+	testing.expect_value(t, err2, Error.None)
+	testing.expect(t, in_trash2 != in_trash && exists(in_trash2), "distinct slot in trash")
+
+	from, uerr := untrash(in_trash, context.temp_allocator)
+	testing.expect_value(t, uerr, Error.None)
+	testing.expect_value(t, from, file)
+	testing.expect(t, !exists(trash_record(in_trash)), "record removed on untrash")
+	got, _ := fsx.read_all(file, context.temp_allocator)
+	testing.expect_value(t, string(got), "first")
+}
+
 // trash:/// and a folder in it: the trash's files (the Recycle Bin itself on Windows).
 @(test)
 test_trash_path :: proc(t: ^testing.T) {

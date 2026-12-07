@@ -11,6 +11,7 @@ fmt :: #import "std:format"
 #import "std:sync"
 base :: #import "trame:base"
 desktop :: #import "trame:desktop"
+fsx :: #import "trame:fsx"
 i18n :: #import "trame:i18n"
 platform :: #import "trame:platform"
 tasks :: #import "trame:tasks"
@@ -634,17 +635,28 @@ make_ask_free :: proc(a: ^Make_Ask) {
 	memory.free(a, heap)
 }
 
-// On the edits' worker: the first free name of "New folder", "New folder 2"... (or "New file.txt"...), made.
+// On the edits' worker: the first free name of "New folder", "New folder 2"... (or "New file.txt", "New file (2).txt"...), made.
 @(private = "file")
 make_run :: proc(data: rawptr) {
 	a := (^Make_Ask)(data)
-	name := a.folder ? i18n.tr("New folder") : i18n.tr("New file.txt")
-	for n := 2; fs.exists(fs.join(a.dir, name, context.temp_allocator)); n += 1 {
-		name = a.folder ? fmt.temp(i18n.tr("New folder {}"), n) : fmt.temp(i18n.tr("New file {}.txt"), n)
+	if a.folder {
+		// Try each candidate directly (mkdir is atomic with EEXIST) to avoid a TOCTOU race.
+		name := i18n.tr("New folder")
+		for n := 2; n <= fsx.CREATE_UNIQUE_TRIES + 1; n += 1 {
+			a.err = fs.make_folder(fs.join(a.dir, name, context.temp_allocator))
+			if a.err != .Exists { break }
+			name = fmt.temp(i18n.tr("New folder {}"), n)
+		}
+		a.name = (strings.clone(name, os.heap_allocator()) or_else "")
+	} else {
+		f, path, ok := fsx.create_unique(a.dir, i18n.tr("New file.txt"), allocator = context.temp_allocator)
+		if ok {
+			_ = os.close(f)
+			a.name = (strings.clone(fs.base(path), os.heap_allocator()) or_else "")
+		} else {
+			a.err = fs.exists(a.dir) ? .Denied : .Not_Found
+		}
 	}
-	path := fs.join(a.dir, name, context.temp_allocator)
-	a.err = a.folder ? fs.make_folder(path) : fs.make_file(path)
-	a.name = (strings.clone(name, os.heap_allocator()) or_else "")
 	if !ui.post(&a.app.main.state, made_done, a) { make_ask_free(a) }
 }
 

@@ -125,6 +125,29 @@ test_new_folder_on_the_worker :: proc(t: ^testing.T) {
 	})
 }
 
+// New file creates "New file.txt", then "New file (2).txt" atomically via fsx.create_unique.
+@(test)
+test_new_file_unique_on_the_worker :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		files := FIXTURE
+		dir := make_fixture(t, files[:])
+		s, app := start(t, {dir})
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		session.key(s, .N, {.Ctrl, .Alt})
+		wait_read(s)
+		testing.expect(t, fs.exists(fs.join(dir, "New file.txt", context.temp_allocator)), "first file created")
+		testing.expect_value(t, app.rename.name, "New file.txt")
+		session.key(s, .Escape)
+		session.frames(s, 2)
+		session.key(s, .N, {.Ctrl, .Alt})
+		wait_read(s)
+		testing.expect(t, fs.exists(fs.join(dir, "New file (2).txt", context.temp_allocator)), "second file gets unique name")
+		testing.expect_value(t, app.rename.name, "New file (2).txt")
+	})
+}
+
 // The places read again: the sidebar keeps its list until the worker's comes.
 @(test)
 test_places_on_the_worker :: proc(t: ^testing.T) {

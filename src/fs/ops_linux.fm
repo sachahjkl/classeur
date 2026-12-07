@@ -141,14 +141,6 @@ exists_native :: proc(path: string) -> bool {
 	return linux.statx(linux.AT_FDCWD, cpath(path), {.SYMLINK_NOFOLLOW}, {.TYPE}, &sx) == .NONE
 }
 
-// The device of `path` itself (links not followed).
-@(private)
-device_of :: proc(path: string) -> (dev: u64, ok: bool) {
-	sx: linux.Statx
-	if linux.statx(linux.AT_FDCWD, cpath(path), {.SYMLINK_NOFOLLOW}, {.TYPE}, &sx) != .NONE { return }
-	return u64(sx.dev_major) << 32 | u64(sx.dev_minor), true
-}
-
 // Whether `a` and `b` are on one volume (a move between them is a rename).
 // (a link is followed: a bookmark that links to another volume is that volume)
 same_volume :: proc(a, b: string) -> bool {

@@ -28,14 +28,11 @@ fr {} ne peut pas être renommé : {}.
 en New folder
 fr Nouveau dossier
 
-en New file.txt
-fr Nouveau fichier.txt
-
 en New folder {}
 fr Nouveau dossier {}
 
-en New file {}.txt
-fr Nouveau fichier {}.txt
+en New file.txt
+fr Nouveau fichier.txt
 
 en The folder cannot be made here: {}.
 fr Impossible de créer le dossier ici : {}.
