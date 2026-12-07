@@ -1,7 +1,7 @@
 #module classeur
 
 // The running program: one window, its panels of tabs, the workers that read the file system. The interface is built
-// each frame from the App (view.fm); the workers change nothing of it themselves: their results come through ui.post.
+// each frame from the App; the workers change nothing of it themselves: their results come through ui.post.
 
 #import "base:intrinsics"
 #import "std:collections"
@@ -61,34 +61,34 @@ App :: struct {
 	theme_shown: ui.Theme_Shown,
 	pool:        tasks.Pool,        // the reads of folders, the places, the launches: it grows while a share hangs
 	measure_pool: tasks.Pool,
-	thumb_pool:  tasks.Pool,        // the thumbnails of the grid (thumbs.fm): the newest asked first, the cards on screen
+	thumb_pool:  tasks.Pool,        // the thumbnails of the grid: the newest asked first, the cards on screen
 	edit_pool:   tasks.Pool,        // the changes to files the interface asks for (a rename, a new folder, an undo): one
 	                                // worker, so that they are done in the order they were asked (edit_submit)
 	answers_due: int,               // the tasks of edit_submit and places_load whose answer has not come back
 	steps_due:   int,               // the changes on the edits' worker whose step of the undo is not there yet
 	places_asked: u64,              // the last read of the places asked (an older answer is dropped)
 	places_language: u32,           // i18n.version() the places' names were asked in (app_frame reads them again)
-	thumbs:      ui.Thumb_Cache,    // the grid's thumbnails (thumbs.fm), by path, size and date (ui.thumb_key)
-	icons_cache: collections.Map(string, Sys_Icon),   // the system's icons by key and size (icons.fm)
+	thumbs:      ui.Thumb_Cache,    // the grid's thumbnails, by path, size and date (ui.thumb_key)
+	icons_cache: collections.Map(string, Sys_Icon),   // the system's icons by key and size
 	icon_keys:   collections.Map(string, string),     // a file's name -> its icon's key (both owned)
-	type_names:  collections.Map(string, Type_Name),  // an extension -> the system's name of its type (type_names.fm; keys owned)
+	type_names:  collections.Map(string, Type_Name),  // an extension -> the system's name of its type (keys owned)
 	today:       time.Plain_Date,                     // the local date, read once a frame by date_text (Relative dates) ...
 	today_frame: u64,                                 // ... in this frame
 	vol_from, vol_to: string,                         // owned: the last pair asked whether on one volume (a drag), and the answer
 	vol_same:    bool,
-	vol_known:   bool,                                // vol_same is the worker's answer (else the guess is used: dnd.fm)
+	vol_known:   bool,                                // vol_same is the worker's answer (else the guess is used: drag and drop handling)
 	drag_first_folder: bool,                          // the first of the files dragged is a folder (the ghost's icon)
 	drag_checked: string,                             // owned: the folder the dragged files were last checked against (drop_takes) ...
 	drag_check_ok: bool,                              // ... whether it takes them
 	drag_check_valid: bool,                           // ... for this drag's files (a new drag checks again)
 	frame:       u64,                                 // the frames built (what an icon was last used in)
-	default_zoom: int,                                // the measures of folders (measure.fm)
+	default_zoom: int,                                // the measures of folders
 	measures:    collections.Map(string, Measure),    // by path (the keys owned)
-	measure_asks: collections.Map(u64, ^Measure_Ask), // by tab: what each asked on its folder (measure.fm)
+	measure_asks: collections.Map(u64, ^Measure_Ask), // by tab: what each asked on its folder
 	measures_serial: u64,                             // raised as each measure comes (what is worked out of them is made again)
 	recents:     collections.Array(string),           // owned: the folders visited, the last first (the sidebar)
 	bookmarks:   collections.Array(string),           // owned
-	undo:        collections.Array(Undo_Step),        // what was done to files, the last at the end (undo.fm)
+	undo:        collections.Array(Undo_Step),        // what was done to files, the last at the end
 	redo:        collections.Array(Undo_Step),        // what was undone, to do again (the last undone at the end)
 	side_open:   [Side_Section]bool,                  // the sections of the sidebar that are open
 	side_order:  [5]Side_Section,                     // the sections in the person's order (side.order)
@@ -111,7 +111,7 @@ App :: struct {
 	no_dialog:     bool,                              // this build: no dialog takes the keys (typing goes to the filter)
 	side_filter: ui.Line_Edit,
 	keys_at:     Keys_At,                             // what has the keyboard: the panel's list, the sidebar, the inspector (F6)
-	side_keys:   Side_Keys,                           // the sidebar's cursor while it has the keyboard (sidebar.fm)
+	side_keys:   Side_Keys,                           // the sidebar's cursor while it has the keyboard
 	volume_space: collections.Array(fs.Space),        // of each volume, read with the places
 	panel_rects: collections.Array(ui.Rect),          // each panel's box as last laid out (the tabs above are as wide)
 	tz:          int,                                 // the local UTC offset in minutes (timefmt.local_offset_minutes)
@@ -121,59 +121,59 @@ App :: struct {
 	next_tab_id: u64,
 	closed_tabs: collections.Array(string),           // owned: what Ctrl+Shift+T opens again, the last closed last
 	home:        string,                              // owned
-	places:      collections.Array(Place),            // the sidebar (places.fm)
+	places:      collections.Array(Place),            // the sidebar
 	volumes:     []fs.Volume,
 
 	default_sort: fs.Sort,
 	show_hidden:  bool,
-	views:        ui.Views,                           // the sidebar, the inspector and the dialogs, wherever the person puts them (views.fm)
+	views:        ui.Views,                           // the sidebar, the inspector and the dialogs, wherever the person puts them
 	content_rect: ui.Rect,                            // the box of the panels of tabs, inside the views' frame, as the last build laid it
 	                                                  // out (the top row's parts are worked out from it)
 
-	palette:     Palette,                             // the command palette (palette.fm)
-	goto:        Goto,                                // GoTo (goto.fm)
-	deep:        Deep_Search,                         // the deep search of GoTo and the path field (deep_find.fm)
-	batch:       Batch,                               // batch rename (batch.fm)
-	band:        Band,                                // the rectangle selection (band.fm)
-	layouts:     Layouts,                             // the layouts saved by name (layouts.fm)
+	palette:     Palette,                             // the command palette
+	goto:        Goto,                                // GoTo
+	deep:        Deep_Search,                         // the deep search of GoTo and the path field
+	batch:       Batch,                               // batch rename
+	band:        Band,                                // the rectangle selection
+	layouts:     Layouts,                             // the layouts saved by name
 	keymap:      ui.Keymap,                           // the person's keys and aliases (the toolkit's: keys.custom, keys.aliases)
 	// COMMANDS as the toolkit reads them (commands_make), by COMMANDS' index. A slice: an array of len(COMMANDS) would
 	// make App's type wait on COMMANDS, whose procedures take an ^App
 	commands:    []ui.Command,
-	jobs_view:   Jobs_View,                           // the jobs' window (jobs_view.fm)
-	tab_drag:    Tab_Drag,                            // a tab dragged (tab_drag.fm)
+	jobs_view:   Jobs_View,                           // the jobs' window
+	tab_drag:    Tab_Drag,                            // a tab dragged
 	columns:      ui.Table_Layout,                    // the details' columns: their order, the ones shown, their widths (view.columns)
 	column_defs:  [Detail]ui.Table_Column,            // DETAIL_COLUMNS: the table's columns
 	columns_menu_tab: u64,                            // the tab whose header's menu is open (its sort is the menu's)
 	zoom_slider_tab: u64,
 	tab_rects:      collections.Array(Tab_Rect),      // the tabs' boxes of this frame
 	tab_rects_last: collections.Array(Tab_Rect),      // and of the last one (what a released tab is tested against)
-	rename:      Rename,                              // the rename in place (actions.fm)
+	rename:      Rename,                              // the rename in place
 	cut:         collections.Map(string, bool),       // owned keys: the paths cut, drawn dimmed until the paste or another copy or cut (a
 	                                                  // set: each row shown asks it at each frame)
-	paste:       Paste_Asked,                         // the paste waiting for the clipboard's files (actions.fm)
+	paste:       Paste_Asked,                         // the paste waiting for the clipboard's files
 	status:      string,                              // owned: the last message said (say, announce), as the tests read it
 	room:        f32,                                 // the window's width at this build, logical pixels
 	window_px:   [2]f32,                              // the window's size at this build, frame pixels (a tab dragged out of it)
 	window_px_last: [2]f32,                           // and at the last one (what content_rect was laid out in)
-	text_keys:        collections.Array(ui.Key),      // the text fields built in this frame (view.fm: the keys of the list are not theirs)
+	text_keys:        collections.Array(ui.Key),      // the text fields built in this frame (the keys of the list are not theirs)
 	text_keys_before: collections.Array(ui.Key),      // and in the last one
-	menu:        Entry_Menu,                          // the entries' menu (menu.fm)
-	panel_menus: Panel_Menus,                         // the history and the panel's menu (menu.fm)
-	watch:       Folder_Watch,                        // the folders of the tabs, watched (watcher.fm)
-	jobs:        Jobs,                                // copies, moves, the trash (jobs.fm)
-	confirm:     Confirm,                             // delete for good? (dialogs.fm)
-	conflict:    Conflict_View,                       // a name taken: what to do (dialogs.fm)
-	about_open:  bool,                                // About Classeur modal (dialogs.fm, ui.about_modal)
+	menu:        Entry_Menu,                          // the entries' menu
+	panel_menus: Panel_Menus,                         // the history and the panel's menu
+	watch:       Folder_Watch,                        // the folders of the tabs, watched
+	jobs:        Jobs,                                // copies, moves, the trash
+	confirm:     Confirm,                             // delete for good?
+	conflict:    Conflict_View,                       // a name taken: what to do
+	about_open:  bool,                                // About Classeur modal (ui.about_modal)
 	files:       prefs_page.Program_Files,            // standard config and state file paths (prefs, themes, views, palette)
-	prefs:       config.Prefs,                        // the preferences (settings.fm)
+	prefs:       config.Prefs,                        // the preferences
 	settings:    Settings,                            // their values as the program reads them
-	standard:    prefs_page.Standard_Watch,           // the toolkit's standard settings applied as they change (settings.fm)
+	standard:    prefs_page.Standard_Watch,           // the toolkit's standard settings applied as they change
 	themes_file: prefs_page.Themes_File,              // the program's themes and the person's own (themes.txt): the themes shown
-	options:     Options,                             // the options' list (settings_view.fm)
-	licence:     prefs_page.Licence,                  // who supports classeur (licence.fm): the settings' Licence page
-	inspector:   Inspector,                           // the pane of Space (inspector.fm)
-	drop_zones:      collections.Array(Drop_Zone),    // where a drop goes, noted by this frame (dnd.fm)
+	options:     Options,                             // the options' list
+	licence:     prefs_page.Licence,                  // who supports classeur: the settings' Licence page
+	inspector:   Inspector,                           // the pane of Space
+	drop_zones:      collections.Array(Drop_Zone),    // where a drop goes, noted by this frame
 	drop_zones_last: collections.Array(Drop_Zone),    // and by the last one (what a drop is tested against)
 	drop_hover:  string,                              // owned: the folder a drop would go into now ("": none)
 	drag_paths:  collections.Array(string),           // owned: what the next drag_start carries
@@ -183,18 +183,18 @@ App :: struct {
 	spring_target: string,                            // owned: what the dragged files rest on ("": nothing to open), its timer set when it changed
 	spring_done:   bool,                              // ... and it was opened: not again till the target changes
 	drag_out:    bool,                                // ... or left it: the system's drag takes them after this frame (drag_run)
-	install:     prefs_page.Install,                  // the install: its offer, its dialog, the settings' page (integration.fm)
+	install:     prefs_page.Install,                  // the install: its offer, its dialog, the settings' page
 	changelog:   prefs_page.Changelog,                // What's new: CHANGELOG.md on a page of the settings, said once after an update
 	check_ms:    f32,                                 // how long a row's tick is drawn (CHECK_ANIM_MS; the Look debug panel tunes it)
 	restart:     bool,                                // Restart after an update: classeur starts again once this one has ended (host.restart_after_exit)
-	updates:        prefs_page.Updates,               // checks, downloads and puts in place a new classeur (updates.fm; its updater nil headless)
+	updates:        prefs_page.Updates,               // checks, downloads and puts in place a new classeur (its updater nil headless)
 	measures_sorted_at: f64,                          // when measures_resort last sorted (ui.now_ms)
 	headless:    bool,                                // the tests: no window of the system, no program started (open_system)
 	announcer:     ui.Announcer,                      // where a finished act is said (announce): general.messages
 	system_thumbs: bool,                              // the system's thumbnails are asked (desktop.thumbnail: its cache, its thumbnailers);
 	                                                  // off headless, so a test never reaches the person's cache (one turns it on with its own)
 	session_path: string,                             // owned: the tests' session file ("": the person's, none when headless)
-	standalone:  bool,                                // a window of a torn-off tab (tab_drag.fm): no session
+	standalone:  bool,                                // a window of a torn-off tab: no session
 	exe:         string,                              // owned: this program's file, read at the start (after an update puts a new one in
 	                                                  // its place, Linux reads the running one as "<path> (deleted)")
 	tab_out:     u64,                                 // a tab dragged out of the window: the drag of the system starts after this frame
@@ -206,11 +206,11 @@ App :: struct {
 	prefs_writer:   config.User_Writer,               // never waits for a disk, the latest text wins
 	placement:      prefs_page.Placement_Keeper,      // the window's place, the toolkit's window.placement
 	layouts_writer: store.Writer,
-	prefs_words:    memory.Growing_Arena,                 // the standard preferences' descriptions (the registry keeps them: settings.fm)
+	prefs_words:    memory.Growing_Arena,                 // the standard preferences' descriptions (the registry keeps them: the settings module)
 	crash_bar:      crash_bar.Bar,                    // the report of the last session, which did not end cleanly: a bar at the top
-	mounting:     collections.Array(string),          // owned: the shares being found or mounted on a worker (locations.fm)
+	mounting:     collections.Array(string),          // owned: the shares being found or mounted on a worker
 	shares:       []location.Share,                   // the shares of the network mounted now (the sidebar's Network section)
-	devices:      []fs.Network_Device,                // the devices of the network that share files, as last found (network.fm)
+	devices:      []fs.Network_Device,                // the devices of the network that share files, as last found
 	devices_asked: u64,                               // the last search asked (an older answer is dropped)
 	devices_searching: bool,                          // a search runs
 	devices_seen_open: bool,                          // the Network section was open at the last build (opened again: a new search)
@@ -219,7 +219,7 @@ App :: struct {
 	session_seen:    string,                          // owned: the session's text at its last change (session_autosave waits for it to settle)
 	session_changed_ms: f64,                          // when it changed
 	session_written: string,                          // owned: the session (but the window's place) as last written (session_autosave)
-	start_read:     Start_Read,                       // the start's read of the session and the layouts (session.fm's start_read_ask)
+	start_read:     Start_Read,                       // the start's read of the session and the layouts (the session module start read request)
 	start_panels:   string,                           // owned: the start's panels as text, while Reading (changed: the session is dropped)
 	start_folders:  collections.Array(string),        // owned: the command line's folders, while Reading (beside a restored session)
 	start_acted:    bool,                             // a key or a press came while Reading (the session's panels are dropped)
@@ -837,7 +837,7 @@ DENSITY_COMPACT :: 0.82
 // The selection's fill: the theme's (its accent, a tint), as in the toolkit's lists.
 selection_color :: proc(app: ^App) -> ui.Color { return ui.color("selection") }
 
-// The themes the window can show: the toolkit's (gui_toolkit docs/themes.md), the same as its other programs', then the
+// The themes the window can show: the toolkit's (trame docs/themes.md), the same as its other programs', then the
 // person's own (themes.txt).
 themes :: proc(app: ^App) -> []ui.Theme_Def { return collections.to_slice(&app.themes_file.all) }
 

@@ -1,6 +1,6 @@
 #module fs
 
-// The operations as the program calls them: an archive's folder (archive.fm) is read by them as a folder is, and refuses
+// The operations as the program calls them: an archive's folder is read by them as a folder is, and refuses
 // every write (`Read_Only`); anything else is the system's (the *_native procedures of fs_<os>.fm and ops_<os>.fm).
 
 // What a path is, its size and its time (links followed). ok is false when it cannot be read.

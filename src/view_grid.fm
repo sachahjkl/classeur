@@ -1,8 +1,8 @@
 #module classeur
 
-// The grid view, File Pilot's: cards in rows, each with its thumbnail (a picture's, a PDF's, a video's: made on the workers, thumbs.fm)
+// The grid view, File Pilot's: cards in rows, each with its thumbnail (a picture's, a PDF's, a video's: made on the workers)
 // or its icon large, its name and its size. The rows are a virtual list: only those in view are built. The keys move
-// the cursor card by card (view.fm's list_keys); a row of the list is a row of cards.
+// the cursor card by card (the view module list keys); a row of the list is a row of cards.
 
 #import "std:collections"
 fmt :: #import "std:format"

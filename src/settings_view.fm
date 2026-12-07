@@ -1,6 +1,6 @@
 #module classeur
 
-// The settings (Ctrl+,): the toolkit's settings page (trame:prefs_page) in a view (views.fm), a dialog over the window at
+// The settings (Ctrl+,): the toolkit's settings page (trame:prefs_page) in a view, a dialog over the window at
 // home that the person resizes by its edges and corner. Every preference of the registry that is not the program's own has its line there: its title,
 // what it does, its control; the search on the left finds them by their words. The themes are cards.
 
@@ -93,7 +93,7 @@ options_unpreview :: proc(app: ^App) {
 @(private = "file")
 SHOTS_BUILD :: #config(CLASSEUR_SHOTS, false)
 
-// The settings page's options: its build's, and the palette's list of the settings (palette.fm).
+// The settings page's options: its build's, and the palette's list of the settings.
 options_page :: proc(app: ^App) -> prefs_page.Page_Options {
 	return {
 		version = SHOTS_BUILD ? "" : APP_TITLE + " " + APP_VERSION,

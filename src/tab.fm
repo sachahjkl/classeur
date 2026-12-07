@@ -184,7 +184,7 @@ tab_display_path :: proc(t: ^Tab, allocator: Allocator = context.temp_allocator)
 	return t.path
 }
 
-// Goes to `path` (made clean): a path, or a place that stands for one (a file's URI, trash:///, smb://...: locations.fm;
+// Goes to `path` (made clean): a path, or a place that stands for one (a file's URI, trash:///, smb://...: locations;
 // a share not mounted yet: the tab goes there once it is). The place left goes to the history unless `history` is false.
 tab_go :: proc(app: ^App, t: ^Tab, path: string, history: bool = true) {
 	path := path

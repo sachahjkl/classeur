@@ -1,6 +1,6 @@
 #module classeurtool
 
-// shots: the pictures of the README, the program's own frames with no window of the system (src/app_test.fm,
+// shots: the pictures of the README, the program's own frames with no window of the system (the application test module,
 // test_shots: a home folder of made-up files, two panels, the palette).
 //
 //   classeurtool shots [--out folder]      (default: docs/screenshots)

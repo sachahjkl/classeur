@@ -1,6 +1,6 @@
 #module classeur
 
-// The program's own commands (program_actions.fm): each in the table with its words and keys, found in the palette by
+// The program's own commands: each in the table with its words and keys, found in the palette by
 // the words a person types, and doing what it says on a headless window.
 
 #import "std:os"

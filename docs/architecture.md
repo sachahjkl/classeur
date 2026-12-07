@@ -1,6 +1,6 @@
 # Architecture
 
-classeur is one process and one window. The interface is built again at every frame from the program's data (gui_toolkit
+classeur is one process and one window. The interface is built again at every frame from the program's data (trame
 is immediate-mode); the data changes only on the interface's thread. This page is the map of the code; the reasons behind
 it (the decisions, the refused alternatives, the subtle points) are in [src/md](../src/md/README.md).
 
@@ -20,7 +20,7 @@ it (the decisions, the refused alternatives, the subtle points) are in [src/md](
 | `src/palette_sources.fm` | The palette's own sources: `@` the tabs, `/` the folders (listed on the workers, answered in an arena of their own). |
 | `src/menu.fm` | The menu of a row or of the folder (right click, Menu key). |
 | `src/view.fm` | The window: the top row (the sidebar's head, each panel's tabs as wide as the panel under them, from the last frame's boxes; the window's buttons), then the views' frame (`ui.views_frame`) around the panels; the keys of the commands and of the selection. |
-| `src/views.fm` | The views (gui_toolkit's `ui.Views`, `app.views`): the sidebar and the inspector (home: docked at the left and the right of the frame), GoTo, the settings, the name-taken question, batch rename; the memory of where each is shown (`<state>/FromentSoftware/Classeur/views.txt`). |
+| `src/views.fm` | The views (trame's `ui.Views`, `app.views`): the sidebar and the inspector (home: docked at the left and the right of the frame), GoTo, the settings, the name-taken question, batch rename; the memory of where each is shown (`<state>/FromentSoftware/Classeur/views.txt`). |
 | `src/view_panel.fm` | A panel: toolbar (back, forward, up, history, lock, bookmark, the crumbs or the typed path, the panel's menu), the columns' header, the virtual list (a box per row, the measures of folders), the footer (the filter, the counts). |
 | `src/sidebar.fm` | The sidebar: its filter, its sections (Recents, Bookmarks, Storage, Network, Places). |
 | `src/icons.fm` | The entries' icons: drawn folders and pages, Lucide icons coloured by kind. |
@@ -29,7 +29,7 @@ it (the decisions, the refused alternatives, the subtle points) are in [src/md](
 | `src/goto.fm`, `src/deep_find.fm` | GoTo and the path field's rows (`goto_rows`): a path's entries, the places, and every entry below the current folder. The tree is walked on a worker into a `Deep_Index`, each text is matched on a worker, the best rows posted (`deep_rows`). |
 | `src/inspector.fm` | The inspector: a picture, a PDF's first page or a video's frame (the system's 1024-pixel thumbnail, said under it), a text, a folder's rows, the properties; read on the workers when the cursor stops. |
 | `src/places.fm` | The sidebar's places (the person's folders) and volumes, read on a worker. |
-| `src/integration.fm` | classeur on the desktop (gui_toolkit's `desktop` and `setup`): the identity, the install's boxes (`SETUP_CHOICES`: on the PATH; the default file manager, which on Windows also takes Win+E), each tied to its part so that it shows what the system has. The settings' menu and session switches are the toolkit's (`prefs_page.install_follow`, which applies them to the installed copy and keeps the install's own parts as it left them). |
+| `src/integration.fm` | classeur on the desktop (trame's `desktop` and `setup`): the identity, the install's boxes (`SETUP_CHOICES`: on the PATH; the default file manager, which on Windows also takes Win+E), each tied to its part so that it shows what the system has. The settings' menu and session switches are the toolkit's (`prefs_page.install_follow`, which applies them to the installed copy and keeps the install's own parts as it left them). |
 | `src/network.fm` | The devices of the network that share files, searched on a worker (`fs.network_devices`: one query of multicast DNS for the file services, and on Windows the network neighbourhood) when the Network section shows or opens, and by Find network devices. |
 | `src/format.fm` | Sizes, dates (local time zone), types and icons of entries. |
 | `src/app.fm` | The App, its window (`app_open`, `app_frame`, `app_close`: the tests drive the same procedures), the theme. |
@@ -37,7 +37,7 @@ it (the decisions, the refused alternatives, the subtle points) are in [src/md](
 ## Threads
 
 - The interface's thread owns every `App`, `Panel`, `Tab` and `Folder`.
-- The workers (`tasks.Pool`s of gui_toolkit's `trame:tasks`: `app.pool` grows while a read of a share hangs, the
+- The workers (`tasks.Pool`s of trame's `trame:tasks`: `app.pool` grows while a read of a share hangs, the
   thumbnails' runs the newest first, an urgent task before the rest) run tasks: a task gets what it needs as a copy (a path), makes its result in memory of its own, and
   posts it with `ui.post(&app.main.state, proc, data)`. The procedure runs at the start of the next build, on the
   interface's thread, and frees the task.
@@ -66,7 +66,7 @@ The order in which a build reads the keys, and who has the keyboard, are in
 ## Tests
 
 `src/app_test.fm` opens the real program with no window of the system (`app_open({headless = true})`) and drives it
-with gui_toolkit's `testkit/session`: keys and clicks go through the event path, the workers really read a folder made
+with trame's `testkit/session`: keys and clicks go through the event path, the workers really read a folder made
 for the test, and `wait_read` makes frames until every tab has its folder. `test_shots` makes the README's pictures
 (`classeurtool shots`).
 
@@ -78,7 +78,7 @@ The interface (`src/*.fm`) never says which system it runs on. What differs betw
   the volumes, watching, the places of the system, how names compare, what a typed path looks like), one file per
   system (`*_linux.fm`, `*_windows.fm`). The Recycle Bin of Windows is no folder: `fs.list` reads every drive's
   `$I` records into a listing whose entries carry their real paths (`Listing.trashed`; `entry_path` in the program);
-- gui_toolkit: the window, the input, the clipboard, drag and drop (`platform`), the icons of files, Open with, the
+- trame: the window, the input, the clipboard, drag and drop (`platform`), the icons of files, Open with, the
   terminal, the install (`desktop`, `setup`), one window per person (`instance`);
 - a constant of the program's own in `src/system_<os>.fm` (`SETUP_AT_START`).
 

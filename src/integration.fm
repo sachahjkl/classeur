@@ -1,6 +1,6 @@
 #module classeur
 
-// classeur on the user's desktop (gui_toolkit's desktop and setup, through prefs_page.Install): the copy installed in a
+// classeur on the user's desktop (trame's desktop and setup, through prefs_page.Install): the copy installed in a
 // folder of its own with a launcher in the application menu and its icons, classeur on the PATH, "Open folders with
 // classeur" in the menus that offer it, and on request classeur in place of the system's file manager (Windows: the
 // folders, the drives and Win+E). Everything in the user's profile. The settings' Installation page shows the install

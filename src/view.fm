@@ -1,8 +1,8 @@
 #module classeur
 
 // The window, File Pilot's: one row at the top (over the sidebar its head, over each panel its tabs, then the window's
-// buttons), the sidebar, the panels side by side (view_panel.fm). No status bar: each panel has its footer. The keys
-// of the commands are read before anything is built (commands.fm).
+// buttons), the sidebar, the panels side by side. No status bar: each panel has its footer. The keys
+// of the commands are read before anything is built.
 
 #import "base:intrinsics"
 #import "std:collections"

@@ -27,8 +27,8 @@ keyboard is a small state machine (`app.keys_at`: the sidebar, a panel's list, t
 ## The person's keys and aliases
 
 The person's keys (Ctrl+Enter on a command of the palette) and aliases (Alt+Enter) are the toolkit's `ui.Keymap`, the
-same in every program of the family: its intent is gui_toolkit's
-[src/md/features/keymap.md](../../../ext/gui_toolkit/src/md/features/keymap.md). Classeur had them first; the toolkit
+same in every program of the family: its intent is trame's
+[src/md/features/keymap.md](../../../ext/trame/src/md/features/keymap.md). Classeur had them first; the toolkit
 took its design, and classeur keeps none of it.
 
 - `COMMANDS` stays classeur's table: `run`, `enabled` and `in_text` are its own. `commands_make` derives `app.commands`

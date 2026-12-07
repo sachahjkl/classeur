@@ -52,7 +52,7 @@ Job :: struct {
 	mutex:       sync.Mutex,  // guards `current`, `errors` and the two files asked about
 	current:     string,      // owned: the name being done
 	errors:      collections.Array(string),      // owned: what failed, one line each
-	done:        collections.Array([2]string),   // owned: each source done and where it is now (undo.fm reads them)
+	done:        collections.Array([2]string),   // owned: each source done and where it is now (the undo module reads them)
 
 	// a name taken: the jobs' thread waits on `answered` until the interface sets `answer`
 	ask_name:   string,       // owned (by the jobs' thread while it waits)
@@ -63,7 +63,7 @@ Job :: struct {
 	answered:   sync.Sema,
 
 	ended_ms:   f64,          // the interface's clock when job_ended ran (0: not yet: the job is not freed before)
-	started_ms: f64,          // the interface's clock when the jobs' view first saw it (jobs_view.fm)
+	started_ms: f64,          // the interface's clock when the jobs' view first saw it
 
 	// the interface's: the speed, from bytes_done read every JOB_RATE_STEP_MS (job_rate_update)
 	rate:         f64,        // bytes per second, smoothed (0: not known)
@@ -241,7 +241,7 @@ job_current :: proc(job: ^Job, allocator: Allocator = context.temp_allocator) ->
 	return (strings.clone(job.current, allocator) or_else "")
 }
 
-// The ended jobs kept for the jobs' window (jobs_view.fm): the oldest go past this many.
+// The ended jobs kept for the jobs' window: the oldest go past this many.
 JOBS_KEPT :: 50
 
 // Forgets the oldest ended jobs past JOBS_KEPT (each frame). (The status bar shows a job only while it runs.)

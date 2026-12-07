@@ -34,7 +34,7 @@ This file keeps, per layer, the decisions that the code does not explain. The pl
   copy then the source removed. A folder onto a folder merges.
 - **A name taken** asks (`src/dialogs.fm`): replace, skip, keep both ("name 2.ext"), the same for the next ones; the job
   waits on a semaphore for the answer. Pasted into the folder it comes from, a copy keeps both without asking.
-- **The clipboard of files.** A cut is a move for every file manager: gui_toolkit's `files_cut` writes
+- **The clipboard of files.** A cut is a move for every file manager: trame's `files_cut` writes
   `x-special/gnome-copied-files`, `application/x-kde-cutselection` and Windows' `Preferred DropEffect`. A paste asks
   with `platform.clipboard_request` and starts its job when the files come: a program that holds the clipboard and does
   not answer never freezes the window.
@@ -64,7 +64,7 @@ This file keeps, per layer, the decisions that the code does not explain. The pl
   typing.
 - **Drag and drop** (`src/dnd.fm`): the places that take a drop are noted each frame. Tabs dragged and torn off at the
   window's edge (`src/tab_drag.fm`); the rectangle selection (`src/band.fm`).
-- **What the toolkit now holds.** gui_toolkit 0.329 took classeur's file view into its table (its
+- **What the toolkit now holds.** trame 0.329 took classeur's file view into its table (its
   `src/md/features/view-modes.md`). Classeur keeps its own model (tabs, groups, the tree, its look, its drag and drop),
   so its grid and its columns view stay its own, but it no longer keeps copies of what the toolkit has:
   - the rectangle is `ui.Item_Band`. `src/band.fm` adds only what the folder has and the toolkit's band does not
@@ -130,7 +130,7 @@ This file keeps, per layer, the decisions that the code does not explain. The pl
 
 ## The thumbnails
 
-- **The cache is the toolkit's** `ui.Thumb_Cache` (gui_toolkit's `src/md/features/thumbnails.md`): only the cards built
+- **The cache is the toolkit's** `ui.Thumb_Cache` (trame's `src/md/features/thumbnails.md`): only the cards built
   ask (`thumb_cache_get`), the asks leave newest first and `THUMB_THREADS` at a time, one whose card was not built for
   `ui.THUMB_STALE_FRAMES` builds is dropped before it is read, the least used go over the budget (`THUMBS_KEPT`; the
   bytes limit is that many full thumbnails, so the count decides), a texture is made at its first draw. The key is the
@@ -143,7 +143,7 @@ This file keeps, per layer, the decisions that the code does not explain. The pl
 - **Clear thumbnails** is `ui.thumb_cache_clear`: the cache frees the entries once no draw reads them, and the asks in
   flight land as any answer.
 - The inspector shows a PDF's first page and a frame of a video: the system's large thumbnail, said so under it
-  (gui_toolkit's `desktop.thumbnail`). Its pictures are decoded with `trame:image` in the inspector's own job, not by
+  (trame's `desktop.thumbnail`). Its pictures are decoded with `trame:image` in the inspector's own job, not by
   `file_thumbnail_make`: the pane says the picture's own size, which that call does not give.
 - A large picture's thumbnail (over 2 MB) is read from the system's cache first and kept there once decoded.
 

@@ -3,7 +3,7 @@
 
 // The Recycle Bin of Windows as a folder of classeur (trash:///). Each drive keeps the person's items in
 // <drive>\$Recycle.Bin\<their SID>: an item is a $R<id> file or folder, its $I<id> record says its original path, its
-// size and when it was deleted (recycle.fm). These are read directly, as any folder is, on a worker: no COM, which a
+// size and when it was deleted. These are read directly, as any folder is, on a worker: no COM, which a
 // worker would have to start and which hides the files behind the shell's objects. Putting back renames the $R item
 // to its original path and removes its record (untrash); emptying deletes both, as Explorer leaves the bin.
 

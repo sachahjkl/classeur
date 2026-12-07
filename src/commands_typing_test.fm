@@ -1,6 +1,6 @@
 #module classeur
 
-// The keys that type text (gui_toolkit's src/md/features/commands.md): a command marked `in_text` runs while a field has
+// The keys that type text (trame's src/md/features/commands.md): a command marked `in_text` runs while a field has
 // the keyboard, so none of its keys may type text; the others that do are listed on purpose.
 
 #import "std:collections"

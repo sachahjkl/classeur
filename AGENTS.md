@@ -1,6 +1,6 @@
 # classeur
 
-A file manager for Linux and Windows, in Formula, on Trame (`ext/gui_toolkit`, collection `trame`). Its model is File
+A file manager for Linux and Windows, in Formula, on Trame (`ext/trame`, collection `trame`). Its model is File
 Pilot (filepilot.tech): tabs in panels, a command palette, fast search, an inspector, keyboard first.
 
 Read first: [README.md](README.md), [src/md/README.md](src/md/README.md) (the intent),
@@ -11,7 +11,7 @@ Read first: [README.md](README.md), [src/md/README.md](src/md/README.md) (the in
 
 Every step is a command of `tools/classeurtool` (`help` lists them). Build `tools/classeurtool` once:
 
-    formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/classeurtool -o build/classeurtool.o && cc -no-pie build/classeurtool.o -lm -ldl -lpthread -o build/classeurtool && rm -f build/classeurtool.o
+    formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/classeurtool -o build/classeurtool.o && cc -no-pie build/classeurtool.o -lm -ldl -lpthread -o build/classeurtool && rm -f build/classeurtool.o
     ./build/classeurtool <command>
 
 - `build [release]` builds `build/classeur` (`build.sh` / `build.bat` are shortcuts).
@@ -35,7 +35,7 @@ Every step is a command of `tools/classeurtool` (`help` lists them). Build `tool
 - The tests never touch the person's files or desktop: they make their folders with `testkit.temp_folder`, and
   `open_system` starts nothing when the program is headless.
 - A preference is a `config.Def` in `src/settings.fm` with its line in `docs/configuration.md` (a test checks it).
-- What more than one program needs goes in Trame (`ext/gui_toolkit`), generic, with its docs, test and changelog fragment; classeur then
+- What more than one program needs goes in Trame (`ext/trame`), generic, with its docs, test and changelog fragment; classeur then
   points to the toolkit's new commit.
 - Automation is a command of `tools/classeurtool`, never a shell, batch, PowerShell, Python or Node script.
 - Comments and commit messages are in English. Comments say why.
@@ -55,7 +55,7 @@ Every step is a command of `tools/classeurtool` (`help` lists them). Build `tool
   `## Later`, each a list. Each entry starts with a bold summary, then one or two sentences on what it gives the user. No
   dates, no front matter.
 - When a work is done, remove its entry in the same commit as its changelog fragment.
-- Work that touches several programs goes in the roadmap of gui_toolkit.
+- Work that touches several programs goes in the roadmap of trame.
 - `classeurtool check` checks its format with the changelog's.
 
 ## Intent

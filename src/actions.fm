@@ -1,6 +1,6 @@
 #module classeur
 
-// What the commands do (commands.fm). Each works on the current tab: the active tab of the focused panel.
+// What the commands do. Each works on the current tab: the active tab of the focused panel.
 
 #import "base:intrinsics"
 #import "std:collections"
@@ -401,7 +401,7 @@ act_rename :: proc(app: ^App) {
 		say(app, i18n.tr("Rename from the item's own folder: the search lists items of several folders."))
 		return
 	}
-	// several items: batch rename (batch.fm)
+	// several items: batch rename
 	if t.folder.selected.count > 1 {
 		batch_open(app, t)
 		return
@@ -881,7 +881,7 @@ act_trash :: proc(app: ^App) {
 	job_add(app, .Trash, paths)
 }
 
-// Deleting for good asks first (dialogs.fm).
+// Deleting for good asks first.
 act_delete :: proc(app: ^App) {
 	t := current_tab(app)
 	if t == nil { return }
@@ -911,7 +911,7 @@ act_put_back :: proc(app: ^App) {
 	job_add(app, .Restore, paths)
 }
 
-// Every item of the trash deleted for good, after the question (dialogs.fm). Its items are the ones the tab read.
+// Every item of the trash deleted for good, after the question. Its items are the ones the tab read.
 act_empty_trash :: proc(app: ^App) {
 	t := current_tab(app)
 	if t == nil { return }

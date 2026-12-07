@@ -32,10 +32,10 @@ TYPES_MENU       :: "classeur_types_menu"
 RANKS_MENU       :: "classeur_ranks_menu"        // a column's filter: its dates or its sizes (rank_menu_open)
 LAYOUTS_MENU     :: "classeur_layouts_menu"
 SIDE_MENU        :: "classeur_side_menu"         // a heading's menu: Move up, Move down...
-SIDE_ROW_MENU    :: "classeur_side_row_menu"     // a row's menu: Open, Copy the path... (sidebar.fm)
-SIDE_DEVICE_MENU :: "classeur_side_device_menu"  // a device's menu: each of its services (sidebar.fm)
+SIDE_ROW_MENU    :: "classeur_side_row_menu"     // a row's menu: Open, Copy the path...
+SIDE_DEVICE_MENU :: "classeur_side_device_menu"  // a device's menu: each of its services
 COLUMNS_MENU     :: "classeur_columns_menu"
-ZOOM_SLIDER_MENU :: "classeur_zoom_slider"       // the zoom's slider over the footer (view_panel.fm)
+ZOOM_SLIDER_MENU :: "classeur_zoom_slider"       // the zoom's slider over the footer
 
 Entry_Menu :: struct {
 	tab:           u64,

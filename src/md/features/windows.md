@@ -10,7 +10,7 @@ One process owns every window that it opens, whether started normally, opened by
 - `App.shared` points to `hub.shared` (or to `App.shared_own` when a test opens one window without a hub).
 - Tearing off a tab (`tab_window`) detaches the `^Tab` from its panel and opens a new `^App` on `hub.shared`, moving the `^Tab` directly into the new window's panel. The new window keeps the tab's loaded listing, selection, scroll, history, filter, sort, and zoom without re-reading the disk.
 - `New window` (`Ctrl+N`) opens a new `^App` on `hub.shared` at the home folder.
-- `app_run` drives every open window in one loop (`host.hosts_wait` and `app_frame`). When the first window closes while another stays open, `host.host_close` hands the renderer to the remaining window (`gui_toolkit`'s `first-window.md`).
+- `app_run` drives every open window in one loop (`host.hosts_wait` and `app_frame`). When the first window closes while another stays open, `host.host_close` hands the renderer to the remaining window (`trame`'s `first-window.md`).
 - A tab dragged out of one window and dropped on another window of the same process carries `<pid>:<window_id>:<tab_id>:<path>` in `TAB_MIME`. When the source window's drag completes with `.Move`, it parks the detached `^Tab` in `hub.handoff`; the target window's `.Drop` claims that `^Tab` directly instead of reopening the path from disk. If the drop went to another process, the unconsumed handoff tab is destroyed at the end of the round.
 
 ### Refused alternatives

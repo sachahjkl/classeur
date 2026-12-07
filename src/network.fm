@@ -1,6 +1,6 @@
 #module classeur
 
-// The devices of the network that share files (fs/network.fm), found on a worker: when the sidebar's Network section
+// The devices of the network that share files, found on a worker: when the sidebar's Network section
 // shows or opens, and by the command Find network devices. The sidebar keeps the list it has until the new one comes;
 // an answer older than the last search asked is dropped.
 

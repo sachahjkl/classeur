@@ -1,6 +1,6 @@
 // What classeur's licence is to the toolkit's licence package (trame:licence, docs/licence.md): its name in the
 // licences, what their signatures cover, their file, the editions, and the public halves of its keys. The program
-// checks with it (src/licence.fm), classeurtool issues and checks with it (its licence command), and the shop's
+// checks with it, classeurtool issues and checks with it (its licence command), and the shop's
 // Worker is set from the same values.
 #module classeur_licence
 

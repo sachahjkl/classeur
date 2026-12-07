@@ -1,6 +1,6 @@
 #module classeur
 
-// The thumbnails of the grid. The cache is the toolkit's ui.Thumb_Cache (gui_toolkit's src/md/features/thumbnails.md):
+// The thumbnails of the grid. The cache is the toolkit's ui.Thumb_Cache (trame's src/md/features/thumbnails.md):
 // only the cards built ask, the asks leave newest first, THUMB_THREADS at a time, one whose card was not built lately is
 // dropped before it is read, the least used go over the budget, a texture is made at its first draw. A thumbnail is
 // kept by its file's path, size and date (ui.thumb_key): a file changed gets a new one.

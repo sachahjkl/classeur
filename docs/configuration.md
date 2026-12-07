@@ -17,17 +17,17 @@ rounding, the rows...), the text and fonts (`appearance.text.*`), the window (`w
 `window.toast_position`), the scrolling (`scrolling.*`), the input (`input.*`), the delays and menus (`timing.*`), the
 rendering (`rendering.*`), the updates (`update.auto`, `update.channel`, `update.base_url`), the messages
 (`general.messages`, `general.language`) and your keys and aliases of the commands (`keys.custom`, `keys.aliases`: set
-from the command palette, Ctrl+Enter and Alt+Enter on a command) are the settings that every program of gui_toolkit has.
-Its [docs/settings.md](https://github.com/sachahjkl/gui_toolkit/blob/main/docs/settings.md) lists each with its default.
+from the command palette, Ctrl+Enter and Alt+Enter on a command) are the settings that every program of trame has.
+Its [docs/settings.md](https://github.com/sachahjkl/trame/blob/main/docs/settings.md) lists each with its default.
 Classeur's defaults: the theme `Graphite`, the text size 14 px, its own title bar (`window.system_title` off), and the
 rows with a thin line under each and no stripes (`appearance.rows.rules` on, `appearance.rows.zebra` off).
 
-`appearance.theme` is `Graphite`, a theme of gui_toolkit by its name (Midnight, Nord, Dracula, Gruvbox, Tokyo Night,
+`appearance.theme` is `Graphite`, a theme of trame by its name (Midnight, Nord, Dracula, Gruvbox, Tokyo Night,
 Catppuccin, Rosé Pine, Kanagawa, One Dark, Solarized...), or one of your own: Settings > Appearance links to
 `$XDG_CONFIG_HOME/FromentSoftware/Classeur/themes.txt`, made with a commented guide at the first click and read again
 each time it is saved.
 
-`appearance.text.*` sets the fonts: gui_toolkit loads a family and swaps it in every window at once. Classeur reads
+`appearance.text.*` sets the fonts: trame loads a family and swaps it in every window at once. Classeur reads
 `appearance.text.emoji_font` at the start. `general.menu` and `general.autostart` are the install's (its dialog, the
 settings' Installation page, `classeur --install`): their switches show once this copy is the installed one.
 

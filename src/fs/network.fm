@@ -3,7 +3,7 @@
 // URI that opens it (trame:location reads them).
 //
 //   network_devices()        asks the network (blocks NETWORK_ASK_FOR: call it on a worker); Windows adds the
-//                            computers its network neighbourhood knows (network_windows.fm)
+// computers its network neighbourhood knows
 //   dns_parse(packet)        a DNS message's records (pure: the tests give it packets they build)
 //   devices_from_records     the devices the records describe
 //   device_add               one service of a host, added to a list where each host is once

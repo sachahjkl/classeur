@@ -1,6 +1,6 @@
 # The command palette
 
-classeur's palette is the toolkit's (`ui.Command_Palette`; its intent is gui_toolkit's `src/md/features/palette.md`):
+classeur's palette is the toolkit's (`ui.Command_Palette`; its intent is trame's `src/md/features/palette.md`):
 the same look, keys and prefixes as in the other programs. classeur gives it its data as **sources**
 (`src/palette.fm`, `src/palette_sources.fm`); the palette asks them, ranks their items on a chore and returns the
 choice as a source and an id.
@@ -65,8 +65,8 @@ of its own.
   recorder is open, as the window's commands do: it records any chord.
 - **The settings source is added once.** Its page options are read when it needs them (`options_page`, a procedure):
   the updater and the themes shown as they are then.
-- **Personal keys and aliases are the toolkit's** (`ui.Keymap`, gui_toolkit's
-  [src/md/features/keymap.md](../../../ext/gui_toolkit/src/md/features/keymap.md)): its recorder, Alt+Enter, an alias
+- **Personal keys and aliases are the toolkit's** (`ui.Keymap`, trame's
+  [src/md/features/keymap.md](../../../ext/trame/src/md/features/keymap.md)): its recorder, Alt+Enter, an alias
   typed whole put first. Classeur had them alone and the toolkit took them; [keyboard.md](keyboard.md) says what
   classeur keeps.
 

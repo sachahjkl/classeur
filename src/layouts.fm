@@ -2,7 +2,7 @@
 
 // Layouts (File Pilot's): the panels and their tabs saved by name, opened again in place of the ones shown. Ctrl+Alt+S
 // names the one shown; Ctrl+Alt+L lists them in a menu searched by typing (a submenu deletes one). Kept in
-// <config>/FromentSoftware/Classeur/layouts, a block per layout: a line `layout <name>`, then the session's panel lines (session.fm's
+// <config>/FromentSoftware/Classeur/layouts, a block per layout: a line `layout <name>`, then the session's panel lines (session module
 // panels_text). The tests keep theirs beside their session file.
 
 #import "std:collections"
@@ -43,7 +43,7 @@ layouts_file :: proc(app: ^App) -> string {
 	return strings.concatenate([]string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/layouts"}, context.temp_allocator) or_else ""
 }
 
-// The layouts of the file's text. Read at the start by the session's worker (session.fm's start_read_ask), never on
+// The layouts of the file's text. Read at the start by the session's worker (the session module start read request), never on
 // the interface's thread: the settings' folder may be on a share that does not answer.
 layouts_parse :: proc(text: string) -> (list: collections.Array(Layout)) {
 	list = collections.array_make(Layout, 0, os.heap_allocator())

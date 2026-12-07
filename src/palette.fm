@@ -2,9 +2,9 @@
 
 // The command palette (Ctrl+K, Ctrl+Shift+P): the toolkit's (ui.Command_Palette), the same in every program of the
 // family. classeur gives it its sources (src/md/features/palette.md): its commands (`>`, and in the plain search), the
-// settings (`:`), the tabs (`@`) and the folders (`/`, palette_sources.fm); the toolkit adds the views' moves. A few
+// settings (`:`), the tabs (`@`) and the folders (`/`); the toolkit adds the views' moves. A few
 // letters find a command ("nf": New folder); Enter runs it. Ctrl+Enter (a key of one's own) and Alt+Enter (an alias)
-// are the toolkit's, through the window's keymap (ui.Keymap, gui_toolkit's src/md/features/keymap.md). The palette
+// are the toolkit's, through the window's keymap (ui.Keymap, trame's src/md/features/keymap.md). The palette
 // ranks on a chore and remembers the choices (palette_choices.txt in the state folder).
 //
 // The tables given to the palette and to the sheet are made once: the labels are translated where they show, and the
@@ -20,11 +20,11 @@ ui :: #import "trame:ui"
 Palette :: struct {
 	pal:       ui.Command_Palette,           // the toolkit's: its field, its sources, its usage memory, its recorder
 	settings:  prefs_page.Palette_Settings,  // the settings source
-	tabs:      ui.Palette_Source,            // `@` (palette_sources.fm)
+	tabs:      ui.Palette_Source,            // `@`
 	folders:   ui.Palette_Source,            // `/` (absolute paths, recents, bookmarks, places)
 	files:     ui.Palette_Files,             // `/` (trame:filesearch under the current folder)
 	tabs_sig:  u64,                          // what the tabs source's items were made from (tabs_poll)
-	folders_cache: Folders_Cache,            // the last folder the folders source listed (palette_sources.fm)
+	folders_cache: Folders_Cache,            // the last folder the folders source listed
 	sheet:     ui.Shortcuts_Sheet,           // the sheet of the keys (F1)
 
 	// the sheet's table: app.commands by group (Tab 1 to Last tab included)

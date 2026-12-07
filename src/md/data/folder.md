@@ -6,7 +6,7 @@ its cursor. It has no interface.
 ## Decisions
 
 - **One listing, one arena.** `fs.list` gives one array of `Entry` with the names in one arena.
-- **The selection is the toolkit's `Item_Selection`**, the one every list of the programs has (gui_toolkit's
+- **The selection is the toolkit's `Item_Selection`**, the one every list of the programs has (trame's
   `src/md/features/selection.md`): click, Ctrl, Shift and Ctrl+Shift, the keys, the anchor and its base. Its `sel` is
   the cursor. The folder keeps no rules of its own: `folder_pick` passes a press and its modifiers to the model, the
   list's keys pass the row a key goes to (`item_selection_move`), the grid's by cards, the columns view's by lines.

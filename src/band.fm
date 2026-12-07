@@ -1,6 +1,6 @@
 #module classeur
 
-// The rectangle selection (a rubber band) is the toolkit's ui.Item_Band (gui_toolkit's src/md/features/view-modes.md):
+// The rectangle selection (a rubber band) is the toolkit's ui.Item_Band (trame's src/md/features/view-modes.md):
 // a press on the empty part of a list, then a drag, selects every row the rectangle touches; with Ctrl the rows are
 // added to the selection there was; Ctrl and a press on a row start it from there. A folded group's title row is not
 // selectable (folder_rows): the band leaves it. Classeur adds what its folder has and the toolkit's band does not know:

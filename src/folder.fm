@@ -2,7 +2,7 @@
 
 // A folder as a panel shows it: the listing read by the loader, its order (the sort), the rows shown (the filter, the
 // hidden files) and the selection. No interface here: the view reads `shown` and changes the selection through these
-// procedures (tests: folder_test.fm).
+// procedures (tests: folder test module).
 //
 // Rows are indices into `listing.entries`. The selection is the toolkit's Item_Selection over the rows shown, by the
 // rows' ids (the hash of each name): it survives a new sort, a filter and a new listing of the same names. Its `sel` is

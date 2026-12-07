@@ -6,7 +6,7 @@
 //   - A path (it starts with / or ~, or a drive on Windows): the entries in the folder it names so far, found by the
 //     letters after its last separator (fuzzy); Tab completes the path to the row chosen.
 //   - Words, or a path from the current folder: the recent folders, the bookmarks and the places found by their path,
-//     then every entry below the current folder, at any depth (deep_find.fm).
+// then every entry below the current folder, at any depth.
 // Enter goes to the row chosen; a file's path goes to its folder with the file at the cursor. The folder a path names
 // is read on a worker; its entries are kept until the path names another.
 
@@ -170,7 +170,7 @@ goto_read_done :: proc(data: rawptr, word: u64) {
 	app_frames(app)
 }
 
-// The rows of GoTo and of the path field for `text` below the folder `root` (view_panel.fm): the path typed's
+// The rows of GoTo and of the path field for `text` below the folder `root`: the path typed's
 // entries, or the places its letters find, then the deep search's rows. A frame goes through the places (a few dozen)
 // and the rows of the last answers, never through a folder's entries.
 goto_rows :: proc(app: ^App, root, text: string) -> (out: Goto_Rows) {
@@ -287,7 +287,7 @@ goto_root :: proc(app: ^App) -> string {
 }
 
 // Goes to `path` in the current tab (a file's path, or one that is gone: the read, on a worker, goes to the folder that
-// holds it, tab.fm's load_done).
+// holds it, the tab module load done).
 goto_path :: proc(app: ^App, path: string) -> bool {
 	t := current_tab(app)
 	if t == nil { return false }

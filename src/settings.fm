@@ -1,7 +1,7 @@
 #module classeur
 
 // The preferences: one registry (trame:config), its user file at <config>/FromentSoftware/Classeur/prefs, read at the start and written at
-// each change made in the options (settings_view.fm). `settings_apply` copies classeur's values where the program reads
+// each change made in the options. `settings_apply` copies classeur's values where the program reads
 // them; the toolkit's standard ones go to the toolkit by themselves (prefs_page.standard_watch).
 
 #import "std:collections"
@@ -19,7 +19,7 @@ ui :: #import "trame:ui"
 @(private = "file") DATE_FORMAT_LABELS := [3]string{i18n.later("ISO"), i18n.later("Relative"), i18n.later("Day month year")}
 
 // classeur's own preferences. The look, the text, the scrolling, the hand's feel, the updates and the desktop are the
-// toolkit's standard ones (prefs_page.standard_register, docs/settings.md of gui_toolkit): one name per concept. The
+// toolkit's standard ones (prefs_page.standard_register, docs/settings.md of trame): one name per concept. The
 // titles and descriptions shown are marked by i18n.later for the catalogue (a hidden one is never shown); a title is
 // the one its name gave, written out: one made from the name is in no catalogue.
 PREF_DEFS := [10]config.Def{
@@ -35,7 +35,7 @@ PREF_DEFS := [10]config.Def{
 	{name = "open.single_click", title = i18n.later("Single click"), tags = {"click", "double click"}, description = i18n.later("Opens an item with one click instead of two."), kind = .Bool, default = {b = false}},
 }
 
-// classeur's texts in other languages (docs/i18n.md of gui_toolkit), embedded: `classeurtool i18n fr` writes them.
+// classeur's texts in other languages (docs/i18n.md of trame), embedded: `classeurtool i18n fr` writes them.
 CATALOGUES := [1]i18n.Catalog{{"fr", #load("../i18n/fr.txt", string)}}
 
 // classeur's identity in the standard settings: its theme and its name. The rest is the toolkit's, as in its other

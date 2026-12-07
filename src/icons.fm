@@ -1,6 +1,6 @@
 #module classeur
 
-// The icons of files and folders are the system's (gui_toolkit's desktop.file_icon): the person's icon theme on Linux,
+// The icons of files and folders are the system's (trame's desktop.file_icon): the person's icon theme on Linux,
 // the shell's on Windows, as their file manager shows them. A picture is made once per key and size, on a worker (an
 // SVG of the theme is rendered then), and kept as a texture; the rows ask for it each frame. A key: a file's extension
 // (its type decides its icon), a person's folder or a volume its path (they have icons of their own), any other folder

@@ -1,6 +1,6 @@
 #module classeur
 
-// The inspector, File Pilot's (Space): a view (views.fm), docked at the right of the window at home, that shows what
+// The inspector, File Pilot's (Space): a view, docked at the right of the window at home, that shows what
 // the cursor of the panel with the keyboard is on. A picture
 // large, a PDF's first page or a frame of a video (the system's large thumbnail), a text file's beginning in the
 // monospaced font, a folder's content, any other file what it is. What it shows is read on the workers when the cursor

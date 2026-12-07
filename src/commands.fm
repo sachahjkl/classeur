@@ -1,8 +1,8 @@
 #module classeur
 
 // Every action of the program is a command of this table: its name, its icon, its keys. The keyboard runs them
-// (commands_keys), the command palette lists and runs them (palette.fm), the menus show their keys. A new action is a
-// line here and a procedure in actions.fm.
+// (commands_keys), the command palette lists and runs them, the menus show their keys. A new action is a
+// line here and a procedure in the action module.
 
 config :: #import "trame:config"
 i18n :: #import "trame:i18n"
@@ -33,7 +33,7 @@ Command :: struct {
 	run_with:  proc(app: ^App, values: []string),
 }
 
-// The arguments of the commands that take some (palette.fm's `layout_choices` gives the layouts' names). (Not rodata:
+// The arguments of the commands that take some (the palette module layout choices gives the layouts' names). (Not rodata:
 // i18n.later marks the words for the catalogue.)
 LAYOUT_SAVE_ARGUMENTS := [1]config.Def{
 	{name = "name", title = i18n.later("Name"), description = i18n.later("The layout's name. Empty: the next free one."), kind = .String, default = {s = ""}},
@@ -145,7 +145,7 @@ COMMANDS := [121]Command{
 	{id = "tab_8", title = i18n.later("Tab 8"), icon = lucide.HASH, keys = {{.N8, {.Alt}}}, in_text = true, run = proc(app: ^App) { tab_pick(app, 7) }},
 	{id = "tab_last", title = i18n.later("Last tab"), icon = lucide.HASH, keys = {{.N9, {.Alt}}}, in_text = true, run = proc(app: ^App) { tab_pick(app, -1) }},
 
-	// The program itself (program_actions.fm): the palette's Program group
+	// The program itself: the palette's Program group
 	{id = "app_quit", title = i18n.later("Quit"), icon = lucide.POWER, tags = {"exit", "close", "leave"}, keys = {{.Q, {.Ctrl}}}, in_text = true, scope = .Window, run = act_app_quit},
 	{id = "app_restart", title = i18n.later("Restart Classeur"), icon = lucide.ZAP, tags = {"relaunch", "reload", "reboot", "start again"}, keys = {{.Q, {.Ctrl, .Shift}}}, in_text = true, run = act_app_restart, enabled = can_restart},
 	{id = "app_new_window", title = i18n.later("New window"), icon = lucide.APP_WINDOW, tags = {"another window", "open"}, keys = {{.N, {.Ctrl}}}, in_text = true, run = act_app_new_window},

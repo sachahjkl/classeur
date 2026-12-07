@@ -1,4 +1,4 @@
-# classeur's texts in French (docs/i18n.md of gui_toolkit). Written by `classeurtool i18n fr`; a translation left empty is the English.
+# classeur's texts in French (docs/i18n.md of trame). Written by `classeurtool i18n fr`; a translation left empty is the English.
 language fr
 
 en {} cannot be taken out of its archive.

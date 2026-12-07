@@ -1,6 +1,6 @@
 #module classeur
 
-// classeur as a person meets it, with no window of the system (gui_toolkit's testkit/session): a folder made for the
+// classeur as a person meets it, with no window of the system (trame's testkit/session): a folder made for the
 // test, read, sorted, filtered, entered and left; a folder made and renamed; the palette; tabs and panels.
 
 #import "base:intrinsics"

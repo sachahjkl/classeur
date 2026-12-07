@@ -94,8 +94,8 @@ classeur_build :: proc(release: bool = false, debug: bool = false) -> bool {
 	if mode == .Debug { collections.append(&defs, "DEBUG=true") }
 	if mode == .Release {
 		for d in collections.to_slice(&defs) {
-			if strings.contains(d, "GT_ELEVATED_UNRESTRICTED") {
-				_ = os.write_standard_error("build: a release never carries GT_ELEVATED_UNRESTRICTED\n")
+			if strings.contains(d, "TRAME_ELEVATED_UNRESTRICTED") {
+				_ = os.write_standard_error("build: a release never carries TRAME_ELEVATED_UNRESTRICTED\n")
 				return false
 			}
 		}
@@ -217,7 +217,7 @@ catalogues_check :: proc(c: toolbox.I18n_Catalogues) -> bool {
 
 // The system and the interface apart: the interface (src/*.fm) asks src/fs and the toolkit (platform, desktop) what
 // differs between the systems, and says nothing of them itself. A difference of the program's own is a constant in a
-// file of the system's name (system_windows.fm, system_other.fm), never a `#if target.OS` in the interface.
+// file of the system's name, never a `#if target.OS` in the interface.
 check_systems :: proc(_: toolbox.Project) -> bool {
 	files, ok_files := source_files("src")
 	if !ok_files { return false }
@@ -336,8 +336,8 @@ classeur_check :: proc() -> bool {
 		if cl.run({"check"}) != .Done { return false }
 	}
 	// 2. Scopes (against Trame's src)
-	gt_src := fmt.temp("{}/src", toolbox.toolkit_dir(p))
-	if !toolbox.check_scopes("src", gt_src) { return false }
+	trame_src := fmt.temp("{}/src", toolbox.toolkit_dir(p))
+	if !toolbox.check_scopes("src", trame_src) { return false }
 	// 3. System separation check
 	if !check_systems(p) { return false }
 	// 4. Translations

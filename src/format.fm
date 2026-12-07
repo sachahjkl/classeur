@@ -81,7 +81,7 @@ wall_ms :: proc(dt: time.Plain_Date_Time) -> (ms: f64, ok: bool) {
 	return f64(i64(inst)) / 1e6, true
 }
 
-// What an entry is: the system's name of its type when it is known (type_names.fm), else its extension's.
+// What an entry is: the system's name of its type when it is known, else its extension's.
 type_text :: proc(app: ^App, e: fs.Entry, allocator: Allocator = context.temp_allocator) -> string {
 	switch e.kind {
 	case .Directory:   return .Link in e.flags ? i18n.tr("Folder link") : i18n.tr("Folder")

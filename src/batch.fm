@@ -238,7 +238,7 @@ Batch_Ask :: struct {
 	done:  bool,                           // the answer: every name given
 }
 
-// The renames, all or nothing (undo.fm's renames_swap: through free names, never over a name), by the edits' worker;
+// The renames, all or nothing (the undo module renames swap: through free names, never over a name), by the edits' worker;
 // one step of the undo.
 @(private = "file")
 batch_apply :: proc(app: ^App, news: []string) {

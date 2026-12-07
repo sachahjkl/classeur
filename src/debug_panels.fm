@@ -1,6 +1,6 @@
 #module classeur
 
-// classeur's state and acts in the toolkit's debug window (gui_toolkit docs/debug.md; Ctrl+Alt+Shift+D in a debug build,
+// classeur's state and acts in the toolkit's debug window (trame docs/debug.md; Ctrl+Alt+Shift+D in a debug build,
 // in the tools through the devtools): one panel per part of the program that keeps state, each with what it holds and
 // acts that do the program's own work (a read, a cache dropped, a check), never a second path. The panels read only
 // what the interface's thread owns; the jobs' counters are read as the jobs' view reads them (atomics). A release build

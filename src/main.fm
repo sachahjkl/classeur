@@ -1,4 +1,4 @@
-// classeur: a file manager for Linux and Windows, on gui_toolkit. Tabs in panels, a list that reads a folder of a
+// classeur: a file manager for Linux and Windows, on trame. Tabs in panels, a list that reads a folder of a
 // hundred thousand files without a wait, the keyboard for everything (a command palette), a preview.
 #module classeur
 

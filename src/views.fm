@@ -1,6 +1,6 @@
 #module classeur
 
-// The views (gui_toolkit's views): the sidebar and the inspector, panels docked at the left and the right of the window,
+// The views (trame's views): the sidebar and the inspector, panels docked at the left and the right of the window,
 // and the dialogs. The user floats each one, opens it in a window of its own or docks it elsewhere; the toolkit keeps
 // that choice, a panel's width and whether it was open in <state>/FromentSoftware/Classeur/views.txt.
 

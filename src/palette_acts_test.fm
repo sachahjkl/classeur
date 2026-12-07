@@ -1,6 +1,6 @@
 #module classeur
 
-// The everything palette in classeur (gui_toolkit's src/md/features/everything-palette.md, sections 4 and 5): Shift+Enter
+// The everything palette in classeur (trame's src/md/features/everything-palette.md, sections 4 and 5): Shift+Enter
 // on a command goes to the button that runs it; a command that asks one value asks it in the palette's form.
 
 #import "std:collections"

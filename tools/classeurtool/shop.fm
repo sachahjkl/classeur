@@ -1,7 +1,7 @@
 #module classeurtool
 
 // The shop: classeur's licence, sold through Paddle by the toolkit's licence Worker. Its six pages (pricing, thanks, terms,
-// refunds, privacy, imprint) are the toolkit's templates, filled at each `site build` (Meta.shop, site.fm).
+// refunds, privacy, imprint) are the toolkit's templates, filled at each `site build` (Meta.shop).
 
 tk_site :: #import "trame:site"
 classeur_licence :: #import "../../src/licence"

@@ -295,7 +295,7 @@ trash_record :: proc(in_trash: string, allocator: Allocator = context.temp_alloc
 	return join(parent(in_trash), joined, allocator)
 }
 
-// What a $I record of the Recycle Bin says (recycle.fm): the item's path before, and when it was trashed (ns since
+// What a $I record of the Recycle Bin says: the item's path before, and when it was trashed (ns since
 // 1970). Temp memory.
 @(private)
 recycle_record :: proc(record: string) -> (from: string, at: i64, ok: bool) {

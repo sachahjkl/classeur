@@ -2,7 +2,7 @@
 #module fs
 
 // The places of the system beside the person's folders: on Windows the drives are the volumes of the sidebar already
-// (volumes_windows.fm); the Recycle Bin of every drive (trash_windows.fm).
+//; the Recycle Bin of every drive.
 
 #import "std:memory"
 i18n :: #import "trame:i18n"

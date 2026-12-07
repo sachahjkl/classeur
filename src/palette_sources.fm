@@ -1,7 +1,7 @@
 #module classeur
 
 // classeur's own sources of the command palette (src/md/features/palette.md): `@` the tabs, under their panel's name;
-// `/` the folders, read on the workers. The commands, the settings and the views' moves are in palette.fm.
+// `/` the folders, read on the workers. The commands, the settings and the views' moves are in the palette module.
 
 #import "std:collections"
 fmt :: #import "std:format"

@@ -45,7 +45,7 @@ is_person_mount :: proc(at: string) -> bool {
 }
 
 // mountinfo writes a space as \040, a tab as \011, a backslash as \134.
-// (locations_linux.fm reads mountinfo too)
+// (the locations linux module reads mountinfo too)
 unescape_octal :: proc(s: string, allocator: Allocator = context.allocator) -> string {
 	if strings.index_byte(s, '\\') < 0 { return s }
 	b := strings.builder_make(0, allocator)

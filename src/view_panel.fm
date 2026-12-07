@@ -2,7 +2,7 @@
 
 // A panel, File Pilot's: its toolbar (back, forward, up, the history; the lock and the bookmark; the path; the panel's
 // menu), the columns' header, the list of the folder (only the rows in view are built: a folder of any size costs the
-// same per frame), and its footer (the filter, the counts). Its tabs are in the row at the top of the window (view.fm).
+// same per frame), and its footer (the filter, the counts). Its tabs are in the row at the top of the window.
 
 #import "base:intrinsics"
 #import "std:collections"
