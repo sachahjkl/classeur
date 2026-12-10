@@ -11,7 +11,7 @@
     # The toolkit, at the submodule's commit: a flake fetched from GitHub is a tarball without submodules
     # (trame docs/toolbox.md, "The flake's toolkit"). Also supplies prebuilt formula and trame-native from the cache.
     trame = {
-      url = "github:sachahjkl/trame/0f08893c2909a7f990199b8380d8d4c25491fd11";
+      url = "github:sachahjkl/trame/6b4ed42a0853ac9a3a59ca606f21f89c02851063";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.2611";
@@ -44,7 +44,6 @@
       fontconfig
       freetype
       dbus
-      curl # (trame:http opens libcurl at run time)
       librsvg # the SVG icons of the icon theme (trame:desktop's file_icon)
       cairo
       glib

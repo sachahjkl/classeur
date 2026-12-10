@@ -60,7 +60,7 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: ./.github/actions/setup-formula-linux
+      - uses: ./ext/trame/.github/actions/setup-formula-linux
 
       # trame build_native auto-fetches prebuilt trame-native-linux-x64.tar.gz (glibc 2.36, fat LTO) from Trame releases.
       - name: Build and package

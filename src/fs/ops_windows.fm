@@ -107,7 +107,7 @@ link_target :: proc(path: string) -> (string, bool) {
 	if h == win.INVALID_HANDLE_VALUE { return "", false }
 	defer _ = win.CloseHandle(h)
 	buf: [win.MAX_PATH * 4]u16
-	n := GetFinalPathNameByHandleW(h, &buf[0], len(buf), 0)
+	n := GetFinalPathNameByHandleW(h, win.LPWSTR(&buf[0]), len(buf), 0)
 	if n == 0 || int(n) >= len(buf) { return "", false }
 	s, _ := win.wstring_to_utf8(win.wstring(&buf[0]), int(n), context.temp_allocator)
 	return strings.trim_prefix(s, "\\\\?\\"), true
@@ -252,7 +252,7 @@ trash_native :: proc(path: string, allocator: Allocator = context.allocator) -> 
 	if !win.SUCCEEDED(win.SHCreateItemFromParsingName(wide(path), nil, win.IID_IShellItem, (^rawptr)(&item))) { return "", .Not_Found }
 	defer _ = item.vtbl.Release(item)
 	sink := Trash_Sink{sink = {Vtbl = &trash_sink_vtbl}}
-	defer if sink.created != nil { win.CoTaskMemFree(sink.created) }
+	defer if sink.created != nil { win.CoTaskMemFree(rawptr(sink.created)) }
 	if !win.SUCCEEDED(op.Vtbl.SetOperationFlags(op, TRASH_FLAGS)) || !win.SUCCEEDED(op.Vtbl.DeleteItem(op, item, &sink.sink)) { return "", .Other }
 	hr := op.Vtbl.PerformOperations(op)
 	aborted: win.BOOL
