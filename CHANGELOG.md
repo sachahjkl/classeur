@@ -3,6 +3,11 @@
 All notable changes to classeur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.58.0] - 2026-12-10 18:10
+
+### Changed
+- **Tree view matches Trame's explorer**: inline folders now use compact indentation, continuous indent guides with active-branch highlighting, animated chevrons, Right-arrow navigation into the first child, and tree accessibility roles.
+
 ## [0.57.0] - 2026-12-07 06:11
 
 ### Changed
@@ -818,6 +823,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   window per person: a second `classeur <folder>` opens a tab in it.
 - Options (Ctrl+,): the theme, the font size, hidden files, extensions, folders first, single click, the measures.
 
+[0.58.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.58.0
 [0.57.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.57.0
 [0.56.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.56.0
 [0.55.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.55.0
