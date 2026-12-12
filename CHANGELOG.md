@@ -3,6 +3,17 @@
 All notable changes to classeur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.60.0] - 2026-12-12 15:32
+
+### Added
+- **Show a download in Classeur.** The FileManager1 service opens the
+containing folder and selects the file. Use `classeur --select` from
+the command line. Open Terminal Here sends Ardoise the exact folder.
+
+### Fixed
+- **Keep the second space when opening the preview.** The shortcut now consumes only the first space in a frame.
+- **Focus the terminal on Wayland.** F4 and Shift+F4 now pass the keyboard focus request to Ardoise so it can restore its window and focus the new tab.
+
 ## [0.59.3] - 2026-12-12 12:58
 
 ### Fixed
@@ -848,6 +859,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   window per person: a second `classeur <folder>` opens a tab in it.
 - Options (Ctrl+,): the theme, the font size, hidden files, extensions, folders first, single click, the measures.
 
+[0.60.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.60.0
 [0.59.3]: https://github.com/sachahjkl/classeur/releases/tag/v0.59.3
 [0.59.2]: https://github.com/sachahjkl/classeur/releases/tag/v0.59.2
 [0.59.1]: https://github.com/sachahjkl/classeur/releases/tag/v0.59.1
