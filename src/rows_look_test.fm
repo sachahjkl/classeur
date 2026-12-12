@@ -88,9 +88,9 @@ test_cut_and_pasted :: proc(t: ^testing.T) {
 		testing.expect(t, row_is_cut(app, fs.join(dir, "a.txt", context.temp_allocator)), "a.txt cut")
 		testing.expect(t, row_is_cut(app, fs.join(dir, "b.txt", context.temp_allocator)), "b.txt cut")
 		testing.expect(t, !row_is_cut(app, fs.join(dir, "c.txt", context.temp_allocator)), "c.txt not cut")
-		dimmed := session.find(s, "cut")
+		dimmed := session.find(s, "cut", within = session.get(s, "list"))
 		testing.expect(t, dimmed != nil && dimmed.transparency == CUT_TRANSPARENCY, "a cut row's cells are dimmed")
-		testing.expect(t, session.find(s, "cut", 2) == nil, "two rows dimmed, not three")
+		testing.expect(t, session.find(s, "cut", 2, within = session.get(s, "list")) == nil, "two rows dimmed, not three")
 
 		// pasted in Dest: moved there, selected there, the cursor on the first; nothing is cut any more
 		testing.expect(t, folder_cursor_to_name(f, "Dest"))
@@ -107,7 +107,68 @@ test_cut_and_pasted :: proc(t: ^testing.T) {
 		testing.expect(t, folder_entry_selected(f, folder_find_name(f, "b.txt")), "b.txt selected")
 		testing.expect_value(t, folder_cursor_entry(f).name, "a.txt")
 		session.frames(s, 2)
-		testing.expect(t, session.find(s, "cut") == nil, "no row dimmed once pasted")
+		testing.expect(t, session.find(s, "cut", within = session.get(s, "list")) == nil, "no row dimmed once pasted")
+	})
+}
+
+@(test)
+test_selection_actions :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {"a.txt", "b.txt", "c.txt"})
+		s, app := start(t, {dir}, size = {1600, 700}, home = dir)
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		tab := current_tab(app)
+		f := &tab.folder
+		height := session.get(s, "list").size.y
+		testing.expect(t, session.find(s, "selection_actions") == nil)
+		session.key(s, .A, {.Ctrl})
+		session.frames(s, 3)
+		testing.expect_value(t, session.get(s, "list").size.y, height)
+		footer := session.get(s, "footer")
+		bar := session.get(s, "selection_actions")
+		for id in ([]string{"copy", "cut", "rename", "select_none"}) {
+			b := session.get(s, id, within = bar)
+			label := session.get(s, "t", within = b)
+			testing.expectf(t, ui.contrast(label.text_color, footer.bg) >= 4.5, "{} reads against the footer", id)
+		}
+		#if SHOTS { session.save_png(s, "wide.png") }
+
+		// A replacement selection of the same size must not receive the old press.
+		folder_pick(f, 2, {.Ctrl})
+		session.frames(s, 2)
+		at := session.center(session.get(s, "select_none"))
+		session.press(s, at)
+		folder_pick(f, 0, {.Ctrl})
+		folder_pick(f, 2, {.Ctrl})
+		session.release(s, at)
+		testing.expect_value(t, f.selected.count, 2)
+		session.click(s, "select_none")
+		testing.expect_value(t, f.selected.count, 0)
+		session.key(s, .A, {.Ctrl})
+		session.key(s, .F, {.Ctrl})
+		session.key(s, .X, {.Ctrl})
+		testing.expect_value(t, app.cut.count, 0)
+		session.key(s, .Escape)
+		session.resize(s, {560, 600})
+		f.flat = true
+		session.frames(s, 4)
+		more := session.get(s, "toolbar_more", within = session.get(s, "selection_actions"))
+		testing.expect(t, more.size.x > 0 && more.rect.min.x >= session.get(s, "filterbox").rect.max.x && more.rect.max.x <= session.get(s, "stats").rect.min.x, "the menu fits before the counts")
+		session.click_at(s, session.center(more))
+		session.frames(s, 2)
+		row := session.get(s, "mi_2_rename")
+		testing.expect(t, .Disabled in row.flags && row.a11y != nil && row.a11y.description == rename_reason(app) && row.a11y.description != "")
+		testing.expect(t, !ui.command_run(&app.palette.actions, "rename"), "the command set refuses a stale rename")
+		f.flat = false
+		#if SHOTS { session.save_png(s, "narrow.png") }
+		session.key(s, .End)
+		session.key(s, .Return)
+		testing.expect_value(t, f.selected.count, 0)
+		session.key(s, .A, {.Ctrl})
+		session.key(s, .F2)
+		testing.expect(t, ui.view_is_open(&app.views, BATCH_VIEW), "the folded shortcut still opens batch rename")
 	})
 }
 

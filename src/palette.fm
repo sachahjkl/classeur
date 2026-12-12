@@ -33,6 +33,8 @@ Palette :: struct {
 	table:       collections.Array(ui.Command),
 	order:       collections.Array(int),   // table index -> COMMANDS index
 	actions:     ui.Command_Set(App),
+	selection_target: Selection_Target,
+	rename_reason: string,
 	made:        bool,
 	enabled:     u64,
 	gated:       collections.Array(int),   // the commands that have an `enabled` (read each frame: few)
@@ -72,6 +74,7 @@ palette_start :: proc(app: ^App) {
 		app = app,
 		state = proc(app: ^App, i: int) -> ui.Command_State {
 			c := &COMMANDS[app.palette.order.data[i]]
+			if c.id == "rename" { return {reason = rename_reason(app)} }
 			return {disabled = c.enabled != nil && !c.enabled(app)}
 		},
 		run = proc(app: ^App, i: int) { COMMANDS[app.palette.order.data[i]].run(app) },
@@ -134,8 +137,9 @@ palette_disabled_keep :: proc(app: ^App) {
 	p := &app.palette
 	enabled: u64
 	for c, bit in collections.to_slice(&p.gated) { if COMMANDS[c].enabled(app) { enabled |= 1 << u64(bit) } }
-	if p.made && enabled == p.enabled { return }
-	p.made, p.enabled = true, enabled
+	reason := rename_reason(app)
+	if p.made && enabled == p.enabled && reason == p.rename_reason { return }
+	p.made, p.enabled, p.rename_reason = true, enabled, reason
 	p.actions.version += 1
 }
 

@@ -24,7 +24,7 @@ test_controls_follow_the_rounding :: proc(t: ^testing.T) {
 		// at the default rounding: the corners of the rows' pill, CONTROL_RADIUS_EM (the toolkit's own scaling squared them)
 		// (the first crumb shown: a long path, as Windows' temporary folder, leaves out the first ones)
 		first_crumb :: proc(s: ^session.Session) -> ^ui.Box {
-			for i in 0 ..< 64 { if b := session.find(s, fmt.temp("crumb{}", i)); b != nil { return b } }
+			for i in 0 ..< 64 { if b := session.find(s, fmt.temp("pb_part_{}", i)); b != nil { return b } }
 			return nil
 		}
 		crumb := first_crumb(s)

@@ -11,6 +11,12 @@ The palette and keyboard share a command set. Resolve a delayed choice by ID and
 before applying it. Numbered tab shortcuts stay local because the tabs source already lists those tabs.
 Only a palette choice returns focus to the list. A shortcut can run while a text field owns focus.
 
+The focused panel lends the empty space in its footer to actions on multiple items. A running job takes precedence.
+The toolbar folds actions into a menu before it takes space from the list. The page still owns shortcuts so that
+typing in the filter cannot cut files. A press or an open menu belongs to one tab, listing and selection revision.
+Reject a delayed choice if any of them changed, even when the new selection has the same size. The command set
+checks availability again at dispatch and supplies the same rename restriction to the palette and the footer.
+
 | Prefix | Source | Items | Choosing |
 |---|---|---|---|
 | `>`, plain | the commands (`ui.palette_commands`) | `COMMANDS` by group, the keys in effect, the aliases as tags (the toolkit's keymap) | runs it; a command with arguments asks them in its form first; Ctrl+Enter records a key of one's own, Alt+Enter makes the letters typed its alias (both the toolkit's) |

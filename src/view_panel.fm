@@ -259,51 +259,38 @@ crumbs :: proc(app: ^App, t: ^Tab, em: f32) {
 	if ui.row(.Center, {.Clickable, .Clip}, "###crumbs") {
 		frame := ui.parent_box()
 		parts := home_crumbs(app, t)
-		// (a long path shows its end: the first crumbs go when the room is short)
-		room := frame.size.x - em * 2
-		first := 0
-		widths := (memory.make_slice(f32, len(parts), context.temp_allocator) or_else nil)
-		total: f32
+		items := memory.make_slice(ui.Breadcrumb_Item, len(parts), context.temp_allocator) or_else nil
 		for c, i in parts {
-			// (a crumb's button as the toolkit lays it out, and its chevron. Its text and 2 em ran short of the padding by
-			// half an em a crumb: on a deep path (Windows' temporary folders) the crumbs covered the empty part. Not the
-			// last layout's width: a crumb cut there measures short, and the next build would not cut it)
-			widths[i] = ui.button_width(ui.text_shown(c.name)) + em * 1.1
-			total += widths[i]
+			items[i] = {id = c.path, label = ui.text_shown(c.name), omit_separator = strings.has_suffix(c.name, "/")}
 		}
-		for first < len(parts) - 1 && total > room && room > 0 {
-			total -= widths[first]
-			first += 1
-		}
-		if first > 0 {
-			if ui.tags("weak") { glyph(app, lucide.ELLIPSIS, em * 1.3) }
-		}
-		for c, i in parts[first:] {
-			at := first + i
-			if i > 0 || first > 0 {
-				if ui.tags("weak") { glyph(app, lucide.CHEVRON_RIGHT, em * 1.1) }
+		ui.next({width = ui.fill(), height = ui.pct(1)})
+		ev := ui.breadcrumb("###folders", items)
+		ui.spacer(ui.px(em * 2))
+
+		// Hidden ancestors keep their positions. Only visible buttons accept drops.
+		look := control_look(em)
+		for b := ev.box.first; b != nil; b = b.next {
+			if .Clickable in b.flags {
+				b.radius = look.radius.? or_else 0
+				b.flags += {.Fixed_Radius}
 			}
-			last := at == len(parts) - 1
-			// (a name alone wider than the row: cut with "…", so that the empty part stays to click; a button's words are
-			// never cut, they wrap, and a name has no space to wrap at)
-			name := ui.text_shown(c.name)
-			if total > room && room > 0 && at == first {
-				name = ui.elide(ui.top_style().font, em, name, max(room - (first > 0 ? em * 2.4 : 0) - em * 2, em * 2))
+			if b.a11y == nil || b.a11y.position == 0 { continue }
+			at := b.a11y.position - 1
+			path := parts[at].path
+			drop_zone(app, b.rect, path)
+			if app.drop_hover == path { drop_mark(b) }
+			if ui.current_state().hot_key == b.key {
+				hover_tip({box = b, hovering = true}, home_path(app, path), at == len(parts) - 1 ? "" : i18n.tr("A middle click opens it in a new tab"))
 			}
-			ui.next({width = ui.text_size(em * 0.35), height = ui.px(ui.dense(em * 1.7))})
-			ui.next_merge(control_look(em))
-			sig: ui.Signal
-			if !last { ui.push_tags("weak") }
-			sig = ui.button(fmt.temp("crumb{}", at), name, o = {face = .Ghost})
-			if !last { ui.pop_tags() }
-			// (files dropped on a crumb go into its folder, as on a row)
-			drop_zone(app, sig.box.rect, c.path)
-			if app.drop_hover == c.path { drop_mark(sig.box) }
-			if sig.clicked && !last { tab_go(app, t, c.path) }
-			hover_tip(sig, home_path(app, c.path), last ? "" : i18n.tr("A middle click opens it in a new tab"))
-			if sig.middle_clicked { tab_open(app, current_panel(app), c.path, current_panel(app).active + 1) }
 		}
-		ui.spacer(ui.fill())
+		if ev.id != "" {
+			if ev.elsewhere {
+				p := current_panel(app)
+				tab_open(app, p, ev.id, p.active + 1)
+			} else if ev.id != parts[len(parts) - 1].path {
+				tab_go(app, t, ev.id)
+			}
+		}
 		// (its empty part types the path in place, its rows dropping down under it: no dialog over the panel)
 		if current_tab(app) == t { ui.act_command(frame, "goto") }
 		if ui.signal(frame).clicked { address_open(app, t) }
@@ -1151,6 +1138,25 @@ match_text :: proc(text: string, ranges: []ui.Fuzzy_Range, offset: int, selected
 ////////////////////////////////
 // The footer
 
+Selection_Target :: struct { tab, serial, version: u64 }
+
+@(private = "file")
+selection_actions :: proc(app: ^App, t: ^Tab, em: f32) {
+	items := [4]ui.Command_Bar_Item{{"copy", 4}, {"cut", 2}, {"rename", 3}, {"select_none", 1}}
+	target := Selection_Target{t.id, t.serial, t.folder.version}
+	p := &app.palette
+	// A pointer release or menu choice still refers to the selection that was on screen at the press.
+	menu := ui.toolbar_menu_open("selection_actions")
+	if menu && target != p.selection_target { ui.menu_close() }
+	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * FOOTER_EM))})
+	// commands_keys owns the shortcuts, including the filter's text-editing exceptions.
+	ev := ui.command_bar(&p.actions, "selection_actions", items[:], active = false)
+	if ev.id != "" && current_tab(app) == t && t.folder.selected.count > 1 && target == p.selection_target {
+		_ = ui.command_run(&p.actions, ev.id)
+	}
+	if !menu && ui.active_key() == 0 { p.selection_target = target }
+}
+
 // The footer: one strip under the list, its cells flush with its edges, a single line between two cells: the filter at
 // the left (a well, darker), the job at work, the counts and the zoom at the right.
 @(private = "file")
@@ -1158,11 +1164,20 @@ footer :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 	f := &t.folder
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * FOOTER_EM)), bg = draw.hex(surfaces(app).side)})
 	if ui.row(.Center, {.Draw_Background, .Draw_Side_Top}, "###footer") {
-		filter_field(app, t, focused, em)
+		_, running := jobs_progress(app)
+		available := focused && !running
+		room := ui.parent_box().size.x
+		compact := available && f.selected.count > 1 && room < em * 48
+		filter_width := compact ? clamp(room - em * 18, em * 9, em * FILTER_EM) : em * FILTER_EM
+		filter_field(app, t, focused, em, filter_width)
 		cell_rule()
+		actions := available && f.selected.count > 1
+		if focused && !actions && ui.toolbar_menu_open("selection_actions") { ui.menu_close() }
 		// the cursor's item (its name, type and size) or what is selected; the job at work in its place
-		if _, running := jobs_progress(app); focused && running {
+		if focused && running {
 			ui.spacer(ui.fill())
+		} else if actions {
+			selection_actions(app, t, em)
 		} else if ui.tags("weak") {
 			// (content: the cursor's name, type and size)
 			ui.next({width = ui.fill(), height = ui.pct(1), font_size = em * 0.92, text_pad = em * ui.SPACE_2, flags = {.Selectable}})
@@ -1197,11 +1212,13 @@ footer :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 					sel_text := bytes > 0 ? fmt.temp("{} · {}", f.selected.count, timefmt.size(bytes)) : fmt.temp("{}", f.selected.count)
 					stat(app, "sel", lucide.LAYERS_2, sel_text, i18n.tr("Selected, and the size of their files"), em)
 				}
-				stat(app, "fol", lucide.FOLDER, shown_count_text(folders_shown, folders), folders_shown < folders ? i18n.tr("Folders shown, of all: a filter leaves some out") : i18n.tr("Folders"), em, lit = folders_shown < folders)
-				stat(app, "fil", lucide.FILE, shown_count_text(files_shown, files), files_shown < files ? i18n.tr("Files shown, of all: a filter leaves some out") : i18n.tr("Files"), em, lit = files_shown < files)
-				if t.has_space && t.space.total > 0 {
-					used := 100 - int(100 * f64(t.space.free) / f64(t.space.total))
-					stat(app, "disk", lucide.HARD_DRIVE, i18n.percent(f64(used) / 100), fmt.temp(i18n.tr("{} free of {}"), timefmt.size(t.space.free), timefmt.size(t.space.total)), em)
+				if !compact {
+					stat(app, "fol", lucide.FOLDER, shown_count_text(folders_shown, folders), folders_shown < folders ? i18n.tr("Folders shown, of all: a filter leaves some out") : i18n.tr("Folders"), em, lit = folders_shown < folders)
+					stat(app, "fil", lucide.FILE, shown_count_text(files_shown, files), files_shown < files ? i18n.tr("Files shown, of all: a filter leaves some out") : i18n.tr("Files"), em, lit = files_shown < files)
+					if t.has_space && t.space.total > 0 {
+						used := 100 - int(100 * f64(t.space.free) / f64(t.space.total))
+						stat(app, "disk", lucide.HARD_DRIVE, i18n.percent(f64(used) / 100), fmt.temp(i18n.tr("{} free of {}"), timefmt.size(t.space.free), timefmt.size(t.space.total)), em)
+					}
 				}
 				ui.space(ui.SPACE_2)
 				zoom_pill(app, t, em)
@@ -1395,10 +1412,10 @@ stat :: proc(app: ^App, id, icon, text, tip: string, em: f32, lit: bool = false)
 }
 
 @(private = "file")
-filter_field :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
+filter_field :: proc(app: ^App, t: ^Tab, focused: bool, em, width: f32) {
 	// (a well, the whole height of the footer: darker than it; a line of the accent along its top while it searches
 	// every folder below)
-	ui.next({width = ui.px(em * FILTER_EM), height = ui.pct(1), bg = draw.hex(surfaces(app).top)})
+	ui.next({width = ui.px(width), height = ui.pct(1), bg = draw.hex(surfaces(app).top)})
 	if ui.row(.Center, {.Draw_Background}, "###filterbox") {
 		if t.flat { tab_flat_line(ui.parent_box()) }
 		ui.space(ui.SPACE_2)

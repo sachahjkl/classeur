@@ -121,6 +121,48 @@ test_crumbs_keep_their_empty_part :: proc(t: ^testing.T) {
 	})
 }
 
+@(test)
+test_crumbs_visible_parent :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		files := DEEP_FIXTURE
+		dir := make_fixture(t, files[:])
+		child := fs.join(dir, "packages/web", context.temp_allocator)
+		s, app := start(t, {child}, home = dir)
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		session.click(s, "pb_part_1", .Middle)
+		wait_read(s)
+		p := current_panel(app)
+		testing.expect_value(t, p.tabs.count, 2)
+		testing.expect_value(t, p.tabs.data[0].path, child)
+		testing.expect_value(t, current_tab(app).path, fs.join(dir, "packages", context.temp_allocator))
+		session.click(s, "pb_part_0")
+		wait_read(s)
+		testing.expect_value(t, current_tab(app).path, dir)
+		testing.expect_value(t, p.tabs.count, 2)
+	})
+}
+
+@(test)
+test_crumbs_hidden_parent :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		name :: "a_folder_that_fills_the_entire_path_bar_and_forces_its_parent_into_the_menu_even_at_the_default_font_size"
+		files := [1]string{name + "/"}
+		dir := make_fixture(t, files[:])
+		s, app := start(t, {fs.join(dir, name, context.temp_allocator)}, size = {900, 600})
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		session.click(s, "pb_more")
+		session.key(s, .Home)
+		session.key(s, .Return)
+		wait_read(s)
+		testing.expect_value(t, current_tab(app).path, dir)
+		testing.expect(t, !current_tab(app).address_open, "the menu did not open the path field")
+	})
+}
+
 // A click on the empty part of the crumbs: the path field, its rows under it; no dialog. Letters find what is below.
 @(test)
 test_crumbs_click_types_the_path :: proc(t: ^testing.T) {
