@@ -11,7 +11,7 @@
     # The toolkit, at the submodule's commit: a flake fetched from GitHub is a tarball without submodules
     # (trame docs/toolbox.md, "The flake's toolkit"). Also supplies prebuilt formula and trame-native from the cache.
     trame = {
-      url = "github:sachahjkl/trame/aac20473146f9768d0e71fe6bea434de27dff292";
+      url = "github:sachahjkl/trame/eabf98cdcf2fe934207477c1fc266f657babe780";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.2611";
@@ -64,12 +64,7 @@
         fileset = lib.fileset.difference ./. (lib.fileset.unions [(lib.fileset.maybeMissing ./build) (lib.fileset.maybeMissing ./ext/trame)]);
       };
       # (the toolkit from its input; trame build_native reuses TRAME_NATIVE_PREBUILT without invoking Cargo)
-      postUnpack = ''
-        mkdir -p $sourceRoot/ext
-        cp -r ${trame} $sourceRoot/ext/trame
-        chmod -R u+w $sourceRoot/ext/trame
-      '';
-
+      TRAME = trame;
       TRAME_NATIVE_PREBUILT = trameNative;
       nativeBuildInputs = [formula pkgs.clang pkgs.lld pkgs.autoPatchelfHook pkgs.copyDesktopItems];
       buildInputs = [pkgs.fontconfig pkgs.freetype pkgs.stdenv.cc.cc.lib];
@@ -81,8 +76,8 @@
         runHook preBuild
         mkdir -p build
         formula build --emit obj \
-          --collection trame=ext/trame/src \
-          --collection vendor=ext/trame/vendor \
+          --collection trame=$TRAME/src \
+          --collection vendor=$TRAME/vendor \
           tools/classeurtool -o build/classeurtool.o
         cc -no-pie build/classeurtool.o -lm -ldl -lpthread -o build/classeurtool
         rm -f build/classeurtool.o
@@ -113,7 +108,7 @@
           install -Dm644 assets/logo_$size.png "$out/share/icons/hicolor/''${size}x''${size}/apps/classeur.png"
         done
         install -Dm644 -t $out/share/doc/classeur LICENSE README.md CHANGELOG.md
-        install -Dm644 ext/trame/src/lucide/LICENSE.txt $out/share/doc/classeur/LUCIDE-LICENSE.txt
+        install -Dm644 $TRAME/src/lucide/LICENSE.txt $out/share/doc/classeur/LUCIDE-LICENSE.txt
         runHook postInstall
       '';
 

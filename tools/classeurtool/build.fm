@@ -26,7 +26,6 @@ lucide_subset_abs :: proc() -> string {
 @(private)
 classeur_prepare :: proc(p: toolbox.Project, release: bool = false) -> bool {
 	if !toolbox.build_native(p, release) { return false }
-	if !prepare_warp(p) { return false }
 	_ = os.make_directory_all(toolbox.BUILD_DIR)
 	return true
 }
@@ -80,7 +79,7 @@ check_cmd :: proc(_: []string) -> cli.Exit {
 }
 
 classeur_build :: proc(release: bool = false, debug: bool = false) -> bool {
-	return toolbox.program_build({project = project(), prepare = prepare_warp}, release, debug)
+	return toolbox.program_build({project = project()}, release, debug)
 }
 
 @(private)

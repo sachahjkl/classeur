@@ -51,7 +51,7 @@ project :: proc() -> toolbox.Project {
 	RELEASE_FILES := [5][2]string{
 		{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
 		{"ext/trame/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
-		{"ext/trame/build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"},
+		{"build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"},
 	}
 } else {
 	RELEASE_FILES := [4][2]string{

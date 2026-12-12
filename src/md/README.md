@@ -9,6 +9,9 @@ alternatives, the subtle points. The map of the code (packages, files, threads, 
 
 ## Overview
 
+The Nix build reads Trame directly from the store. Classeur owns its native outputs, including
+the Windows runtime beside the tests. A writable copy can hide accidental writes to the dependency.
+
 - One process per person (`trame:instance`), holding one or more windows on a shared `host.Shared` (`App_Hub`: one graphics
   device, one font atlas, one theme; see [features/windows.md](features/windows.md)). The interface is built again at
   every frame from each window's data; the data changes only on the interface's thread.

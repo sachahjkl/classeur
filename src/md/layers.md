@@ -150,8 +150,12 @@ This file keeps, per layer, the decisions that the code does not explain. The pl
 - **Clear thumbnails** is `ui.thumb_cache_clear`: the cache frees the entries once no draw reads them, and the asks in
   flight land as any answer.
 - The inspector shows a PDF's first page and a frame of a video: the system's large thumbnail, said so under it
-  (trame's `desktop.thumbnail`). Its pictures are decoded with `trame:image` in the inspector's own job, not by
-  `file_thumbnail_make`: the pane says the picture's own size, which that call does not give.
+  (Trame's `desktop.thumbnail`). The inspector subscribes to a local read by path, file revision, sort order
+  and preview policy. An explicit refresh also replaces the request when size and timestamp match.
+  A new revision at the same path replaces the request. Leaving the single selection
+  or closing the inspector cancels its subscription. The worker never holds the application.
+  The inspector retains the immutable result, not a copy of every folder row. Each subscriber uploads
+  its own texture. The last delivery releases the temporary pixels.
 - A large picture's thumbnail (over 2 MB) is read from the system's cache first and kept there once decoded.
 
 ## Known gaps

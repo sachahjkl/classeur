@@ -234,7 +234,12 @@ act_up :: proc(app: ^App) { if t := current_tab(app); t != nil { tab_up(app, t) 
 act_back :: proc(app: ^App) { if t := current_tab(app); t != nil { tab_back(app, t) } }
 act_forward :: proc(app: ^App) { if t := current_tab(app); t != nil { tab_forward(app, t) } }
 act_home :: proc(app: ^App) { if t := current_tab(app); t != nil { tab_go(app, t, app.home) } }
-act_refresh :: proc(app: ^App) { if t := current_tab(app); t != nil { tab_load(app, t) } }
+act_refresh :: proc(app: ^App) {
+	if t := current_tab(app); t != nil {
+		app.inspector.refresh += 1
+		tab_load(app, t)
+	}
+}
 
 act_goto :: proc(app: ^App) { if t := current_tab(app); t != nil { address_open(app, t) } }
 

@@ -472,6 +472,22 @@ test_inspector :: proc(t: ^testing.T) {
 		session.wait_until(s, inspected, "the inspector")
 		testing.expect_value(t, app.inspector.kind, Inspect_Kind.Text)
 		testing.expect_value(t, app.inspector.text, "the file notes.txt\n")
+		// A refresh can change the revision without moving the cursor.
+		changed := "new contents\n"
+		testing.expect(t, os.write_entire_file(fs.join(dir, "notes.txt", context.temp_allocator), transmute([]u8)changed) == .None)
+		tab_load(app, tab)
+		wait_read(s)
+		session.wait_until(s, proc(s: ^session.Session) -> bool {
+			return (^App)(s.user).inspector.text == "new contents\n"
+		}, "new revision of the same file")
+		// Before the listing changes, the inspector still sees the previous size and timestamp.
+		changed = "old contents\n"
+		testing.expect(t, os.write_entire_file(fs.join(dir, "notes.txt", context.temp_allocator), transmute([]u8)changed) == .None)
+		act_refresh(app)
+		wait_read(s)
+		session.wait_until(s, proc(s: ^session.Session) -> bool {
+			return (^App)(s.user).inspector.text == "old contents\n"
+		}, "explicit preview refresh")
 		// a folder: its content
 		point_at(t, tab, "Documents")
 		session.frames(s, 1)
@@ -497,6 +513,8 @@ test_inspector :: proc(t: ^testing.T) {
 		testing.expect(t, tab.folder.sel != cursor || tab.folder.shown.count < 2, "Down moves the list's cursor")
 		session.key(s, .Space)
 		testing.expect(t, !inspector_shown(app))
+		session.frames(s, 1)
+		testing.expect(t, app.inspector.result == nil && app.inspector.path == "")
 	})
 }
 
@@ -3064,7 +3082,9 @@ test_palette_settings :: proc(t: ^testing.T) {
 		session.frames(s, 3)
 		testing.expect(t, !ui.palette_is_open(&app.palette.pal) && ui.view_is_open(&app.views, OPTIONS_VIEW), "the settings open")
 		testing.expect(t, session.find(s, "set_appearance.rounding") != nil, "on the rounding")
-		testing.expect(t, session.find_text(s, fmt.temp("Classeur {}", APP_VERSION)) != nil, "the version at their foot")
+		// Documentation captures omit the release number and the local settings path.
+		version_visible := session.find_text(s, fmt.temp("Classeur {}", APP_VERSION)) != nil
+		testing.expect_value(t, version_visible, !SHOTS)
 		#if SHOTS { session.save_png(s, "palette_settings.png") }
 	})
 }
