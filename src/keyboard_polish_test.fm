@@ -12,6 +12,24 @@ session :: #import "trame:testkit/session"
 fs :: #import "fs"
 
 @(test)
+test_sidebar_panel_menu :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		files := FIXTURE
+		s, _ := start(t, {make_fixture(t, files[:])})
+		band := session.get(s, "side_filter")
+		zone := session.get(s, "view_zone_Left")
+		testing.expect(t, band.rect.min.y <= zone.rect.min.y + 1, "the filter starts at the top")
+		testing.expect(t, session.find(s, "view_head") == nil, "no permanent header")
+		y := band.rect.min.y + band.size.y * 0.2
+		session.click_at(s, {band.rect.min.x + band.size.y * 0.5, y}, .Right)
+		session.wait_text(s, "Dock right")
+		session.key(s, .Escape)
+		session.click_at(s, {session.center(band).x, y}, .Right)
+		testing.expect(t, session.find_text(s, "Dock right") == nil, "the filter owns its context menu")
+	})
+}
+
+@(test)
 test_keys_stops :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 		files := FIXTURE

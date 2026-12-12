@@ -4,6 +4,9 @@ One process owns every window that it opens, whether started normally, opened by
 
 ## Decisions
 
+The sidebar and inspector use Trame's default menu for a single docked view. The sidebar filter starts at the top.
+Its magnifier and left margin leave room for the panel menu. The text field keeps its own context menu.
+
 During a local tab drag, keep tab widths and positions fixed. Moving a tab changes its hit area under a stationary pointer.
 A narrow marker shows the insertion point. The title follows the pointer below the strip so it cannot hide the marker.
 
