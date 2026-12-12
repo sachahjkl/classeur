@@ -20,7 +20,6 @@ lucide :: #import "trame:lucide"
 platform :: #import "trame:platform"
 render :: #import "trame:render"
 syntax :: #import "trame:syntax"
-#import "trame:tasks"
 timefmt :: #import "trame:timefmt"
 ui :: #import "trame:ui"
 fs :: #import "fs"
@@ -34,8 +33,7 @@ Inspect_Kind :: enum u8 { None, Picture, Text, Folder, Other }
 Inspector :: struct {
 	path:     string,          // owned: what is shown (or asked)
 	read:     ui.Task_Slot,
-	json:     ui.Inspector,
-	ordering: bool,
+	json:     ui.JSON_Inspector,
 	refresh:  u64,
 	revision: Inspect_Revision,
 	result:   ^Inspect_Job,    // owns the text, listing and properties while shown
@@ -85,7 +83,7 @@ Inspect_Revision :: struct {
 
 Inspect_Job :: struct {
 	refs:    int,
-	document: JSON_Document,
+	document: ^ui.JSON_Document,
 	path:    string,           // owned
 	kind:    Inspect_Kind,
 	text:    string,
@@ -114,8 +112,7 @@ inspector_free :: proc(app: ^App) {
 inspector_clear :: proc(app: ^App) {
 	insp := &app.inspector
 	ui.task_cancel(&insp.read)
-	ui.inspector_destroy(&insp.json)
-	insp.ordering = false
+	ui.json_inspector_destroy(&insp.json)
 	memory.free(insp.path, context.allocator)
 	insp.path = ""
 	if insp.result != nil { inspect_free(insp.result); insp.result = nil }
@@ -270,7 +267,8 @@ inspect_run :: proc(data: rawptr, read: ^ui.Shared_Read) {
 		if strings.index_byte(text, 0) >= 0 || (n > 0 && len(text) == 0) { job.kind = .Other; return }
 		job.text = (strings.clone(text, context.allocator) or_else "")
 		if is_json && eof && !job.cut && len(job.text) == n {
-			if json_preview(&job.document, job.text, read) { return }
+			job.document = ui.json_parse_owned(job.text, read)
+			if job.document != nil { job.text = ""; return }
 		}
 		// (its language by its name, else by what it holds: a script with no extension)
 		l, ok := syntax.language_of_file(job.path)
@@ -293,15 +291,7 @@ inspect_release :: proc(data: rawptr) {
 
 inspect_free :: proc(job: ^Inspect_Job) {
 	if intrinsics.atomic_sub(&job.refs, 1) != 1 { return }
-	// Releasing the model visits every loaded label.
-	if job.document.tape.nodes.count != 0 && tasks.add(ui.chores(), inspect_destroy, job) { return }
-	inspect_destroy(job)
-}
-
-@(private = "file")
-inspect_destroy :: proc(data: rawptr) {
-	job := (^Inspect_Job)(data)
-	json_destroy(&job.document)
+	ui.json_release(job.document)
 	memory.free(job.path, context.allocator)
 	memory.free(job.text, context.allocator)
 	collections.destroy(&job.spans)
@@ -329,9 +319,10 @@ inspect_done :: proc(user, data: rawptr) {
 	case .Text:
 		insp.text, insp.spans = job.text, job.spans
 		insp.language, insp.cut = job.language, job.cut
-		if job.document.order.rows.count > 0 {
-			ui.tree_set_open(&insp.json.tree, 1, job.document.model.source.root.branch)
-			ui.tree_reveal(&insp.json.tree, 1)
+		if job.document != nil {
+			insp.text = job.document.text
+			ui.json_attach(&insp.json, job.document)
+			job.document = nil
 		}
 	case .Folder:
 		insp.listing, insp.visible = job.listing, job.visible
@@ -352,7 +343,7 @@ inspector_build :: proc(app: ^App, t: ^Tab, em: f32) {
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 	// (no line of its own: the views' handle is the line between it and the panels)
 	box := ui.build_box({.Clip}, "###inspector")
-	structured := insp.result != nil && insp.result.document.order.rows.count > 0
+	structured := insp.json.document != nil
 	if !structured || insp.json.tree.key == 0 { insp.box = box.key }
 	if app.keys_at == .Inspector { inspector_keys_mark(box) }
 	// The JSON tree owns its arrow keys. Other previews scroll without moving focus.

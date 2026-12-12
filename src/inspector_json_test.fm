@@ -11,7 +11,7 @@
 @(private = "file")
 json_ready :: proc(s: ^session.Session) -> bool {
 	insp := &(^App)(s.user).inspector
-	return insp.ready && !insp.ordering && insp.json.changes.count == 0
+	return insp.ready && !insp.json.ordering && insp.json.changes.count == 0
 }
 
 @(test)
@@ -93,7 +93,7 @@ test_inspector_json_cancel :: proc(t: ^testing.T) {
 		ui.tree_set_open(tree, 2, true)
 		session.frames(s, 1)
 		// Cancel before the next frame can deliver the worker's answer.
-		testing.expect(t, app.inspector.ordering)
+		testing.expect(t, app.inspector.json.ordering)
 		inspector_free(app)
 		point_at(t, tab, "next.txt")
 		session.wait_until(s, json_ready, "replacement preview")

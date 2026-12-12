@@ -7,7 +7,9 @@ it (the decisions, the refused alternatives, the subtle points) are in [src/md](
 ## Packages and files
 
 The inspector (`src/inspector.fm`, `src/inspector_json.fm`) reads at most 64 KiB plus one byte.
-The worker parses complete JSON files and prepares the indexed tree. Branch changes queue behind the active update.
+The file worker transfers complete JSON text to Trame with `ui.json_parse_owned`.
+The inspector attaches the document with `ui.json_attach`. Trame queues branch changes behind the active update.
+Changing the selection cancels both the file read and the JSON inspector.
 The frame reads visible rows and follows parent indices for the selected path.
 
 | Where | What |
