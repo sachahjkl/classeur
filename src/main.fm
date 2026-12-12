@@ -26,6 +26,8 @@ USAGE :: `classeur: a file manager
   classeur [folder...]        a window on these folders (one tab each), or on your home folder; a running classeur
                               opens them in tabs
   classeur --window <folder>  a window of its own (a tab torn off), with no session
+  classeur --select <path...>  select items in their parent folders
+  classeur --properties <path>  select the item and open its inspector
   classeur --setup            the window, the install's dialog open: install classeur for you, repair or upgrade the
                               install, or uninstall it (also in the settings: Installation)
   classeur --install          install this copy for you: the program, its launcher in the applications menu, its
@@ -42,6 +44,7 @@ main :: proc() {
 }
 
 run :: proc(given: []string) -> cli.Exit {
+	if len(given) == 1 && given[0] == "--file-manager-service" { return file_manager_service() }
 	// (--install, --uninstall and --status: no window; --setup: the window, the install's dialog open)
 	cmd, rest := setup.command_of(given)
 	if setup.command_alone(cmd) { return setup.command_run(cmd, setup_options(), process.console_write) }
@@ -64,6 +67,10 @@ run :: proc(given: []string) -> cli.Exit {
 			continue
 		}
 		switch a {
+		case "--select", "--properties":
+			if folders.count != 0 || i + 1 == len(args) { return .Usage }
+			collections.append(&folders, a)
+			continue
 		case "--window":
 			standalone = true
 			continue

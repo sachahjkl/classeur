@@ -14,6 +14,7 @@ desktop :: #import "trame:desktop"
 fsx :: #import "trame:fsx"
 i18n :: #import "trame:i18n"
 platform :: #import "trame:platform"
+setup :: #import "trame:setup"
 tasks :: #import "trame:tasks"
 ui :: #import "trame:ui"
 fs :: #import "fs"
@@ -176,7 +177,14 @@ launch_run :: proc(data: rawptr) {
 				ok = platform.open_path(l.path)
 			}
 		case .Open_With: ok = desktop.open_with(l.path, l.id)
-		case .Terminal:  ok = desktop.open_terminal(l.path)
+		case .Terminal:
+			// A persistent Rex server cannot inherit the file manager's working directory.
+			term, _ := os.lookup_env("TERMINAL", context.temp_allocator)
+			if term == "ardoise" {
+				ok = setup.launch(term, []string{"--working-directory", l.path})
+			} else {
+				ok = desktop.open_terminal(l.path)
+			}
 		}
 	}
 	intrinsics.atomic_store(&l.app.launched_on, sync.current_thread_id())

@@ -1,0 +1,6 @@
+#+build !linux
+#module classeur
+
+cli :: #import "trame:cli"
+
+file_manager_service :: proc() -> cli.Exit { return .Usage }

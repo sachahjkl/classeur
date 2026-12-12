@@ -607,6 +607,8 @@ app_open :: proc(o: Open_Options) -> ^App {
 		tab_adopt(app, first, o.tab)
 	} else if len(o.folders) == 0 {
 		tab_open(app, first, app.home)
+	} else if selecting_items(o.folders) {
+		folders_show(app, o.folders)
 	} else {
 		for f in o.folders { tab_open(app, first, f) }
 		first.active = 0
@@ -618,11 +620,43 @@ app_open :: proc(o: Open_Options) -> ^App {
 	return app
 }
 
+selecting_items :: proc(args: []string) -> bool {
+	return len(args) > 1 && (args[0] == "--select" || args[0] == "--properties")
+}
+
 // Folders asked for (the command line, a second start): each one's tab in the panel with the keyboard shown, a new one
 // after the shown tab when the panel has none on it.
 folders_show :: proc(app: ^App, folders: []string) {
 	p := current_panel(app)
 	if p == nil { return }
+	if selecting_items(folders) {
+		// A browser can finish a download before the folder watcher reports it.
+		parents := collections.map_make(string, ^Tab, 4, context.temp_allocator)
+		for item in folders[1:] {
+			parent := fs.parent(item)
+			t, found := collections.get(&parents, parent)
+			if !found {
+				for candidate, i in collections.to_slice(&p.tabs) {
+					if candidate.path == parent && !candidate.filter_open && !candidate.flat {
+						p.active = i
+						t = candidate
+						tab_load(app, t)
+						break
+					}
+				}
+				if t == nil {
+					tab_open(app, p, parent, p.active + 1)
+					t = current_tab(app)
+				}
+				tab_select_forget(t)
+				t.focus_due = .List
+				collections.set(&parents, parent, t)
+			}
+			collections.append(&t.select_names, strings.clone(fs.base(item), context.allocator) or_else "")
+		}
+		if folders[0] == "--properties" { act_properties(app) }
+		return
+	}
 	next: for f in folders {
 		want := fs.clean(f, context.temp_allocator)
 		for t, i in collections.to_slice(&p.tabs) {

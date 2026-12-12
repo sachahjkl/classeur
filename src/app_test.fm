@@ -2424,6 +2424,24 @@ test_inspector_code :: proc(t: ^testing.T) {
 	})
 }
 
+@(test)
+test_download_selection :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, []string{"a.txt", "two words.txt"})
+		path := fs.join(dir, "two words.txt", context.temp_allocator)
+		s, app := start(t, []string{"--select", path})
+		tab := current_tab(app)
+		testing.expect_value(t, folder_cursor_entry(&tab.folder).name, "two words.txt")
+		next := fs.join(dir, "new.txt", context.temp_allocator)
+		_ = os.write_entire_file(next, transmute([]u8)string("done"))
+		app_message(app.hub, instance.launch_encode({args = []string{"--select", next}}))
+		session.frames(s, 1)
+		wait_read(s)
+		testing.expect(t, tab == current_tab(app))
+		testing.expect_value(t, folder_cursor_entry(&tab.folder).name, "new.txt")
+	})
+}
+
 // A second start's message uses instance.Launch: length-prefixed token and folders (including newlines).
 @(test)
 test_app_message :: proc(t: ^testing.T) {

@@ -1,5 +1,9 @@
 # The session at the start
 
+The desktop's ShowItems request names files, not folders. Carry the selection through the same instance
+message and session restore as a normal launch. Apply it when the parent folder finishes loading. The
+FileManager1 service has no window and waits on the session bus independently of the file manager.
+
 The session (`session.fm`: the panels and their tabs, the bookmarks, the recent folders) and the layouts
 (`layouts.fm`) are two small files of the settings' folder. They come back at the start.
 
