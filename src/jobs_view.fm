@@ -30,37 +30,35 @@ act_jobs :: proc(app: ^App) { app.jobs_view.open = !app.jobs_view.open }
 jobs_view_follow :: proc(app: ^App) {
 	v := &app.jobs_view
 	now := ui.now_ms()
-	for job in collections.to_slice(&app.jobs.list) { if job.ended_ms == 0 { job_rate_update(app, job, now) } }
-	for job in collections.to_slice(&app.jobs.list) {
-		if job.ended_ms != 0 || job.id <= v.shown_for { continue }
-		if job.started_ms == 0 { job.started_ms = now }
-		if now - job.started_ms >= JOBS_VIEW_AFTER_MS {
-			v.shown_for = job.id
-			v.open = true
-		} else {
-			ui.wake_within(&app.main.state, int(JOBS_VIEW_AFTER_MS - (now - job.started_ms)) + 1)
-		}
+	job := job_front(app)
+	if job == nil { return }
+	job_progress(job)
+	job_rate_update(app, job, now)
+	if job.id <= v.shown_for { return }
+	if job.started_ms == 0 { job.started_ms = now }
+	if now - job.started_ms >= JOBS_VIEW_AFTER_MS {
+		v.shown_for = job.id
+		v.open = true
+	} else {
+		ui.wake_within(&app.main.state, int(JOBS_VIEW_AFTER_MS - (now - job.started_ms)) + 1)
 	}
 }
 
-// The progress of the jobs that run (0..1), and whether one runs.
 jobs_progress :: proc(app: ^App) -> (t: f32, running: bool) {
-	total, done: i64
-	for job in collections.to_slice(&app.jobs.list) {
-		if job.ended_ms != 0 { continue }
-		running = true
-		total += intrinsics.atomic_load(&job.bytes_total)
-		done += intrinsics.atomic_load(&job.bytes_done)
-	}
-	if total > 0 { t = clamp(f32(f64(done) / f64(total)), 0, 1) }
-	return
+	active := &app.jobs.operations.active
+	if active.count == 0 { return 0, false }
+	p := active.data[0].progress
+	if size, known := p.total.?; known && size > 0 { t = f32(f64(p.completed) / f64(size)) }
+	return t, true
 }
 
 // The same job again.
 job_retry :: proc(app: ^App, job: ^Job) {
-	retry := job_add(app, job.kind, job.sources, job.dest, targets = job.targets)
+	retry := job_add(app, job.kind, job.sources, job.dest, targets = job.targets, previous = job)
+	if retry == nil { return }
 	retry.undoing, retry.redoing = job.undoing, job.redoing
 	say(app, i18n.tr("{} again."), i18n.tr(JOB_VERB[job.kind]))
+	jobs_tidy(app)
 }
 
 // What a job is about: its first item, and how many more.
@@ -158,7 +156,7 @@ jobs_view_build :: proc(app: ^App, em: f32) {
 						if st == .Failed || st == .Cancelled {
 							ui.space(ui.CONTROL_GAP)
 							ui.next({width = ui.text_size(em * 1.2), height = ui.px(ui.dense(em * 1.9))})
-							if ui.button("retry", i18n.tr("Retry"), o = {intent = .Primary}).clicked { job_retry(app, job) }
+							if ui.button("retry", i18n.tr("Retry"), o = {intent = .Primary}).clicked { app.jobs.retry = job }
 						}
 						ui.space(ui.SPACE_4)
 					}

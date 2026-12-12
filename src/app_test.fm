@@ -4,6 +4,7 @@
 // test, read, sorted, filtered, entered and left; a folder made and renamed; the palette; tabs and panels.
 
 #import "base:intrinsics"
+#import "trame:tasks"
 #import "base:target"
 #import "std:collections"
 fmt :: #import "std:format"
@@ -1737,6 +1738,36 @@ test_columns_view :: proc(t: ^testing.T) {
 	})
 }
 
+@(test)
+cancel_the_queued_copy_while_the_first_waits_for_a_name :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		files := FIXTURE
+		dir := make_fixture(t, files[:])
+		s, app := start(t, []string{dir})
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		dest := fs.join(dir, "Documents", context.temp_allocator)
+		notes := fs.join(dir, "notes.txt", context.temp_allocator)
+		job_add(app, .Copy, []string{notes}, dest)
+		wait_jobs(s)
+		first := job_add(app, .Copy, []string{notes}, dest)
+		session.wait_until(s, proc(s: ^session.Session) -> bool { return job_asking((^App)(s.user)) != nil }, "conflict")
+		second := job_add(app, .Copy, []string{notes}, dest)
+		ops := &app.jobs.operations
+		job_cancel(second)
+		job_cancel(second)
+		testing.expect(t, job_front(app) == first && job_asking(app) == first)
+		testing.expect_value(t, tasks.operation_find(ops, second.attempt.id).phase, tasks.Operation_Phase.Cancelling)
+		session.wait_box(s, "skip")
+		session.click(s, "skip")
+		wait_jobs(s)
+		testing.expect_value(t, tasks.operation_find(ops, second.attempt.id).phase, tasks.Operation_Phase.Cancelled)
+		testing.expect(t, job_front(app) == nil)
+		testing.expect_value(t, ops.recent.count, 3)
+	})
+}
+
 // The jobs' window: a copy that failed, its error shown; Retry once the file is there copies it.
 @(test)
 test_jobs_view :: proc(t: ^testing.T) {
@@ -1757,10 +1788,15 @@ test_jobs_view :: proc(t: ^testing.T) {
 		testing.expect(t, session.find_text(s, "1 failed") != nil, "it says so")
 		#if SHOTS { session.save_png(s, "jobs.png") }
 		_ = os.write_entire_file(missing, transmute([]u8)string("now"))
+		first := app.jobs.list.data[0].attempt
 		session.click(s, "retry")
 		wait_jobs(s)
 		testing.expect(t, fs.exists(fs.join(dir, "Documents/later.txt", context.temp_allocator)), "retried: copied")
-		testing.expect_value(t, app.jobs.list.count, 2)
+		testing.expect_value(t, app.jobs.list.count, 1)
+		current := app.jobs.list.data[0].attempt
+		testing.expect(t, current.id == first.id && current.serial != first.serial)
+		testing.expect(t, !tasks.operation_finish(&app.jobs.operations, first, .Failed))
+		testing.expect_value(t, tasks.operation_find(&app.jobs.operations, first.id).phase, tasks.Operation_Phase.Succeeded)
 	})
 }
 

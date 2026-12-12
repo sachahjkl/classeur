@@ -104,7 +104,10 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	options_follow(app)
 	inspector_follow(app)
 	dialogs_build(app)
-	jobs_tidy(app)
+	if job := app.jobs.retry; job != nil {
+		app.jobs.retry = nil
+		job_retry(app, job)
+	}
 	watcher_update(app)
 	measure_update(app)
 	thumbs_frame(app)
@@ -474,9 +477,9 @@ home_path :: proc(app: ^App, path: string) -> string {
 
 // The job that runs: what it does, how far, a cancel (in the footer of the panel that has the keyboard).
 job_status :: proc(app: ^App, em: f32) {
-	for job in collections.to_slice(&app.jobs.list) {
+	if job := job_front(app); job != nil {
 		st := intrinsics.atomic_load(&job.state)
-		if st != .Counting && st != .Running && st != .Asking { continue }
+		if st != .Counting && st != .Running && st != .Asking { return }
 		total, done := intrinsics.atomic_load(&job.bytes_total), intrinsics.atomic_load(&job.bytes_done)
 		files, files_done := intrinsics.atomic_load(&job.files_total), intrinsics.atomic_load(&job.files_done)
 		t := total > 0 ? f32(f64(done) / f64(total)) : files > 0 ? f32(files_done) / f32(files) : 0

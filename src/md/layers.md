@@ -32,6 +32,13 @@ This file keeps, per layer, the decisions that the code does not explain. The pl
 - **Jobs.** Copy, move, trash, delete run one at a time on a thread of their own (`src/jobs.fm`); progress is in
   atomics. A copy counts first, then copies. A cancelled copy leaves nothing. A move is a rename on its volume, else a
   copy then the source removed. A folder onto a folder merges.
+  The application owns the operation. Its attempt serial identifies one worker and one conflict dialog.
+  A retry keeps the operation ID and replaces the previous row after the panel finishes building.
+  Never skip a destination just because the previous attempt created it. Check conflicts again.
+  Keep progress and cancellation available while the panel is closed. Retire completed rows on completion,
+  rather than scanning history on every frame.
+  The worker runs in queue order and posts completions in that order. The active jobs form the tail of
+  the list. Only its first job can ask a question or make progress. Read that job directly.
 - **A name taken** asks (`src/dialogs.fm`): replace, skip, keep both ("name 2.ext"), the same for the next ones; the job
   waits on a semaphore for the answer. Pasted into the folder it comes from, a copy keeps both without asking.
 - **The clipboard of files.** A cut is a move for every file manager: trame's `files_cut` writes

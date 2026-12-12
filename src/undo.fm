@@ -104,8 +104,7 @@ undo_free :: proc(app: ^App) {
 // A job copies, moves or trashes: its step comes when it ends, so an undo now would undo the step before it.
 @(private = "file")
 job_running :: proc(app: ^App) -> bool {
-	for job in collections.to_slice(&app.jobs.list) { if job.ended_ms == 0 { return true } }
-	return false
+	return app.jobs.operations.active.count > 0
 }
 
 act_undo :: proc(app: ^App) {

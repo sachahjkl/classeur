@@ -7,6 +7,7 @@
 // interface when it has ended and is no longer shown.
 
 #import "base:intrinsics"
+#import "trame:tasks"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:math"
@@ -32,6 +33,7 @@ JOB_VERB := [Job_Kind]string{.Copy = i18n.later("Copying"), .Move = i18n.later("
 
 
 Job :: struct {
+	attempt: tasks.Attempt,
 	id:      u64,
 	kind:    Job_Kind,
 	sources: []string,     // owned, absolute
@@ -74,6 +76,8 @@ Job :: struct {
 }
 
 Jobs :: struct {
+	operations: tasks.Operations,
+	retry: ^Job,
 	mutex:   sync.Mutex,
 	cond:    sync.Cond,
 	queue:   collections.Array(^Job),   // waiting for the thread
@@ -84,6 +88,7 @@ Jobs :: struct {
 }
 
 jobs_start :: proc(app: ^App) {
+	app.jobs.operations.history_limit = JOBS_KEPT
 	app.jobs.thread = thread.create_and_start_with_data(app, jobs_work)
 }
 
@@ -109,15 +114,26 @@ jobs_stop :: proc(app: ^App) {
 	for job in collections.to_slice(&j.list) { job_free(job) }
 	collections.destroy(&j.list)
 	collections.destroy(&j.queue)
+	tasks.operations_destroy(&j.operations)
 	j^ = {}
 }
 
 // A new job, queued. `sources` are cloned.
-job_add :: proc(app: ^App, kind: Job_Kind, sources: []string, dest: string = "", policy: Conflict = Conflict.Ask, targets: []string = nil, undoing: bool = false) -> ^Job {
+job_add :: proc(app: ^App, kind: Job_Kind, sources: []string, dest: string = "", policy: Conflict = Conflict.Ask, targets: []string = nil, undoing: bool = false, previous: ^Job = nil) -> ^Job {
 	j := &app.jobs
+	attempt: tasks.Attempt
+	ok: bool
+	if previous == nil {
+		j.next_id += 1
+		kinds := [Job_Kind]string{.Copy = "file.copy", .Move = "file.move", .Trash = "file.trash", .Delete = "file.delete", .Restore = "file.restore"}
+		attempt, ok = tasks.operation_begin(&j.operations, j.next_id, {kind = kinds[kind], unit = "bytes", cancel_id = "job.cancel", retry_id = "job.retry"})
+	} else {
+		attempt, ok = tasks.operation_retry(&j.operations, previous.attempt)
+	}
+	if !ok { return nil }
 	job := (memory.new(Job, context.allocator) or_else nil)
-	j.next_id += 1
-	job.id, job.kind, job.policy, job.app = j.next_id, kind, policy, app
+	job.attempt = attempt
+	job.id, job.kind, job.policy, job.app = attempt.serial, kind, policy, app
 	job.sources = (memory.make_slice(string, len(sources), context.allocator) or_else nil)
 	for s, i in sources { job.sources[i] = (strings.clone(s, context.allocator) or_else "") }
 	job.dest = (strings.clone(dest, context.allocator) or_else "")
@@ -154,6 +170,7 @@ job_free :: proc(job: ^Job) {
 }
 
 job_cancel :: proc(job: ^Job) {
+	if !tasks.operation_cancel(&job.app.jobs.operations, job.attempt) { return }
 	intrinsics.atomic_store(&job.cancel, true)
 	if intrinsics.atomic_load(&job.state) == .Asking {
 		job.answer = .Skip
@@ -161,9 +178,16 @@ job_cancel :: proc(job: ^Job) {
 	}
 }
 
+// The worker and its posted replies both preserve queue order.
+job_front :: proc(app: ^App) -> ^Job {
+	j := &app.jobs
+	if j.operations.active.count == 0 { return nil }
+	return j.list.data[j.list.count - j.operations.active.count]
+}
+
 // The job whose question the interface shows: the first that asks.
 job_asking :: proc(app: ^App) -> ^Job {
-	for job in collections.to_slice(&app.jobs.list) { if intrinsics.atomic_load(&job.state) == .Asking { return job } }
+	if job := job_front(app); job != nil && intrinsics.atomic_load(&job.state) == .Asking { return job }
 	return nil
 }
 
@@ -244,20 +268,34 @@ job_current :: proc(job: ^Job, allocator: Allocator = context.temp_allocator) ->
 // The ended jobs kept for the jobs' window: the oldest go past this many.
 JOBS_KEPT :: 50
 
-// Forgets the oldest ended jobs past JOBS_KEPT (each frame). (The status bar shows a job only while it runs.)
+// Release the application's worker data only after the registry retires the attempt.
 jobs_tidy :: proc(app: ^App) {
 	j := &app.jobs
-	ended := 0
-	for job in collections.to_slice(&j.list) { if job.ended_ms > 0 { ended += 1 } }
-	for i := 0; i < j.list.count && ended > JOBS_KEPT; {
+	for i := 0; i < j.list.count; {
 		job := j.list.data[i]
-		if job.ended_ms > 0 {
-			collections.ordered_remove(&j.list, i)
-			job_free(job)
-			ended -= 1
-			continue
+		if job.ended_ms != 0 {
+			op := tasks.operation_find(&j.operations, job.attempt.id)
+			if op == nil || op.attempt != job.attempt {
+				collections.ordered_remove(&j.list, i)
+				job_free(job)
+				continue
+			}
 		}
 		i += 1
+	}
+}
+
+job_progress :: proc(job: ^Job) {
+	state := intrinsics.atomic_load(&job.state)
+	if state == .Waiting { return }
+	ops := &job.app.jobs.operations
+	op := tasks.operation_find(ops, job.attempt.id)
+	if op == nil || op.attempt != job.attempt { return }
+	done, total := intrinsics.atomic_load(&job.bytes_done), intrinsics.atomic_load(&job.bytes_total)
+	p := tasks.Progress{completed = u64(max(0, done))}
+	if state != .Counting && total >= 0 && done <= total { p.total = u64(total) }
+	if op.phase == .Queued || op.progress.completed != p.completed || op.progress.total != p.total {
+		_ = tasks.operation_progress(ops, job.attempt, p)
 	}
 }
 
@@ -592,8 +630,13 @@ job_ended :: proc(data: rawptr, word: u64) {
 	case .Cancelled: said = fmt.temp(i18n.tr("{}: cancelled."), i18n.tr(JOB_VERB[job.kind]))
 	case .Waiting, .Counting, .Running, .Asking:
 	}
-	if said != "" { announce(app, st == .Done ? .Good : st == .Failed ? .Bad : .Info, "{}", said) }
+	job_progress(job)
+	outcome := st == .Done ? tasks.Operation_Phase.Succeeded : st == .Failed ? tasks.Operation_Phase.Failed : tasks.Operation_Phase.Cancelled
+	if tasks.operation_finish(&app.jobs.operations, job.attempt, outcome, said) && said != "" {
+		announce(app, st == .Done ? .Good : st == .Failed ? .Bad : .Info, "{}", said)
+	}
 	job.ended_ms = ui.now_ms()
+	jobs_tidy(app)
 	app_frames(app)
 }
 
