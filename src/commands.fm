@@ -207,9 +207,7 @@ commands_keys :: proc(app: ^App, typing, elsewhere: bool) {
 		if tab_pick_command(c.id) {
 			if ui.command_pressed(app.commands[i]) { c.run(app) }
 		} else {
-			// A physical Space also sends text. The empty filter must not toggle the inspector a second time.
-			space := c.id == INSPECTOR_VIEW && ui.key_pressed_peek(.Space)
-			if ui.command_key(&app.palette.actions, c.id) && space { _ = ui.typed_take(' ') }
+			_ = ui.command_key(&app.palette.actions, c.id)
 		}
 	}
 }

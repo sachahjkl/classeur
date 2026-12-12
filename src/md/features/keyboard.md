@@ -48,8 +48,8 @@ took its design, and classeur keeps none of it.
 - F6 and Ctrl+Shift+F6 move the keyboard round its stops: the sidebar, each panel's list, the inspector. While the
   sidebar or the inspector has it, the list's keys do not run. Escape returns focus to the list.
   The inspector keeps its toggle shortcut so one press closes it after scrolling.
-  A physical Space can deliver both a key press and a space character. When the inspector takes the shortcut,
-  consume the matching character before it can focus the filter and toggle the inspector again.
+  A physical Space can deliver both a key press and a space character. Trame consumes one matching character
+  when the inspector shortcut wins. A second character in the same frame belongs to the filter.
   An empty filter handles Space itself. A nonempty filter keeps spaces between words.
 - These keys are read inside the views' frame, after the views docked or floating: a view with the focus reads its keys
   first. The toolkit's F6 comes last and only when nothing took it, so F6 and Shift+F6 stay classeur's.
