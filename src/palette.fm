@@ -32,11 +32,9 @@ Palette :: struct {
 	// the commands source's table: the sheet's but Tab 1 to Last tab (the tabs source lists the tabs themselves)
 	table:       collections.Array(ui.Command),
 	order:       collections.Array(int),   // table index -> COMMANDS index
-	line_of:     collections.Array(int),   // COMMANDS index -> table index (-1: not in the table)
-	disabled:    collections.Array(bool),
-	made:        bool,           // `disabled` was made once
-	enabled:     u64,            // a bit per gated command that can act, as `disabled` says it
-	version:     u64,            // the commands source's: bumped when `disabled` changes
+	actions:     ui.Command_Set(App),
+	made:        bool,
+	enabled:     u64,
 	gated:       collections.Array(int),   // the commands that have an `enabled` (read each frame: few)
 	layout_names: collections.Array(string),   // Open layout's choices while its form is open (layout_choices; the strings not owned)
 }
@@ -49,8 +47,7 @@ palette_free :: proc(p: ^Palette) {
 	collections.destroy(&p.sheet_table)
 	collections.destroy(&p.table)
 	collections.destroy(&p.order)
-	collections.destroy(&p.line_of)
-	collections.destroy(&p.disabled)
+	ui.command_set_destroy(&p.actions)
 	collections.destroy(&p.gated)
 	collections.destroy(&p.layout_names)
 	p^ = {}
@@ -62,18 +59,29 @@ palette_start :: proc(app: ^App) {
 	ui.palette_memory_open(&p.pal, &app.main.state, app.files.palette_choices)
 	for c, i in COMMANDS { if c.enabled != nil { collections.append(&p.gated, i) } }
 	assert(p.gated.count <= 64, "Palette.enabled holds a bit per gated command")
-	_ = collections.resize(&p.line_of, len(COMMANDS))
-	for &l in collections.to_slice(&p.line_of) { l = -1 }
 	for g in 0 ..< len(COMMAND_GROUPS) {
 		for c, i in COMMANDS {
 			if command_group(c.id) != g { continue }
 			collections.append(&p.sheet_table, app.commands[i])
 			if tab_pick_command(c.id) { continue }
-			p.line_of.data[i] = p.table.count
 			collections.append(&p.table, app.commands[i])
 			collections.append(&p.order, i)
 		}
 	}
+	p.actions = {
+		app = app,
+		state = proc(app: ^App, i: int) -> ui.Command_State {
+			c := &COMMANDS[app.palette.order.data[i]]
+			return {disabled = c.enabled != nil && !c.enabled(app)}
+		},
+		run = proc(app: ^App, i: int) { COMMANDS[app.palette.order.data[i]].run(app) },
+		submit = proc(app: ^App, i: int, values: []string) {
+			if take := COMMANDS[app.palette.order.data[i]].run_with; take != nil { take(app, values) }
+		},
+		choices = palette_choices,
+	}
+	errors := ui.command_set_table(&p.actions, collections.to_slice(&p.table))
+	assert(len(errors) == 0)
 	// (the settings' page options read when the source needs them: the updater, the themes shown, as they are then)
 	prefs_page.palette_settings_add(&p.pal, &p.settings, &app.prefs, &app.options.page, proc(user: rawptr) -> prefs_page.Page_Options {
 		return options_page((^App)(user))
@@ -128,12 +136,7 @@ palette_disabled_keep :: proc(app: ^App) {
 	for c, bit in collections.to_slice(&p.gated) { if COMMANDS[c].enabled(app) { enabled |= 1 << u64(bit) } }
 	if p.made && enabled == p.enabled { return }
 	p.made, p.enabled = true, enabled
-	_ = collections.resize(&p.disabled, p.order.count)
-	for ci, i in collections.to_slice(&p.order) {
-		c := &COMMANDS[ci]
-		p.disabled.data[i] = c.enabled != nil && !c.enabled(app)
-	}
-	p.version += 1
+	p.actions.version += 1
 }
 
 // The sheet of the keys (F1): every command that has keys in effect under its group, the person's own in the accent's
@@ -152,7 +155,7 @@ palette_choose :: proc(app: ^App) {
 		if t := current_tab(app); t != nil && !t.in_archive && !shows_trash(t) { deep_ensure_index(app, t.path) }
 	}
 	palette_disabled_keep(app)
-	ui.palette_commands(&p.pal, collections.to_slice(&p.table), collections.to_slice(&p.disabled), {version = p.version, choices = palette_choices, user = app})
+	ui.command_palette(&p.actions, &p.pal)
 	// (the toolkit's sources act in palette_chosen: a setting, a view's move, a key or an alias of one's own, go to)
 	if c, ok := ui.palette_chosen(&p.pal); ok { palette_run(app, c) }
 }
@@ -166,8 +169,7 @@ palette_keys_read :: proc(app: ^App) {
 // The values a command's argument takes, when the program has the list (ui.Palette_Commands_Options.choices): `index`
 // is the commands source's table's.
 @(private = "file")
-palette_choices :: proc(user: rawptr, index: int, argument: string) -> (labels, values: []string) {
-	app := (^App)(user)
+palette_choices :: proc(app: ^App, index: int, argument: string) -> (labels, values: []string) {
 	p := &app.palette
 	if index < 0 || index >= p.order.count { return nil, nil }
 	if COMMANDS[p.order.data[index]].id == "layout_open" && argument == "layout" {
@@ -182,14 +184,8 @@ palette_choices :: proc(user: rawptr, index: int, argument: string) -> (labels, 
 palette_run :: proc(app: ^App, c: ui.Palette_Choice) {
 	p := &app.palette
 	if _, is := ui.palette_chosen_command(&p.pal, c); is {
-		cmd := command_find(c.id)
-		if cmd == nil { return }
-		if t := current_tab(app); t != nil { t.focus_due = .List }
-		// (a command with arguments chosen with their values: its form asked them, no dialog of its own)
-		if cmd.run_with != nil && len(c.arguments) == len(cmd.arguments) {
-			cmd.run_with(app, c.arguments)
-		} else {
-			cmd.run(app)
+		if ui.command_choice(&p.actions, &p.pal, c) {
+			if t := current_tab(app); t != nil { t.focus_due = .List }
 		}
 		return
 	}

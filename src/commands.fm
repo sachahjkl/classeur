@@ -189,9 +189,9 @@ commands_make :: proc(out: []ui.Command) {
 // has the keyboard, over a dialog too (the settings are one). The toolkit takes their keys from wherever the focus is,
 // the person's keys first (ui.command_pressed reads the window's keymap).
 window_keys :: proc(app: ^App) {
-	for &c, i in COMMANDS {
+	for &c in COMMANDS {
 		if c.scope != .Window { continue }
-		if ui.command_pressed(app.commands[i], c.enabled != nil && !c.enabled(app)) { c.run(app) }
+		_ = ui.command_key(&app.palette.actions, c.id)
 	}
 }
 
@@ -204,7 +204,11 @@ commands_keys :: proc(app: ^App, typing, elsewhere: bool) {
 			if typing { continue }
 			if elsewhere && !(app.keys_at == .Inspector && c.id == INSPECTOR_VIEW) { continue }
 		}
-		if ui.command_pressed(app.commands[i], c.enabled != nil && !c.enabled(app)) { c.run(app) }
+		if tab_pick_command(c.id) {
+			if ui.command_pressed(app.commands[i]) { c.run(app) }
+		} else {
+			_ = ui.command_key(&app.palette.actions, c.id)
+		}
 	}
 }
 

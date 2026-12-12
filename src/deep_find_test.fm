@@ -182,6 +182,13 @@ test_filesearch_typo_and_palette :: proc(t: ^testing.T) {
 		src, id, ok := ui.palette_row(&app.palette.pal, 0)
 		testing.expect(t, ok && src == &app.palette.files.source && id == schema, "schema.odin first in palette '/'")
 		session.key(s, .Return)
+		// The palette can still be applying the choice when no folder read is pending.
+		session.wait_until(s, proc(s: ^session.Session) -> bool {
+			tab := current_tab((^App)(s.user))
+			if tab == nil || tab.loading { return false }
+			e := folder_cursor_entry(&tab.folder)
+			return e != nil && e.name == "schema.odin"
+		}, "the palette opens the selected file's folder and places its cursor")
 		wait_read(s)
 		testing.expect_value(t, current_tab(app).path, fs.join(dir, "models", context.temp_allocator))
 		e := folder_cursor_entry(&current_tab(app).folder)

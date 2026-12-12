@@ -88,10 +88,16 @@ entry_menu_open :: proc(app: ^App, t: ^Tab, pos: ui.Vec2, from_keyboard: bool = 
 // An item that runs a command, with its first key. `title`: what the item says in place of the command's title (what
 // it acts on: "Rename 3 items…").
 menu_command :: proc(app: ^App, id: string, enabled: bool = true, checked: bool = false, title: string = "") {
-	c := command_find(id)
-	if c == nil { return }
+	actions := &app.palette.actions
+	i := collections.get(&actions.index, id) or { return }
+	c := &COMMANDS[app.palette.order.data[i]]
+	state := actions.state(app, i)
+	if state.hidden { return }
 	text := title != "" ? fmt.temp("{}###{}", title, c.id) : i18n.tr(c.title)
-	if ui.menu_item(text, command_keys(app, c), checked = checked, icon = c.icon, disabled = !enabled).clicked { c.run(app) }
+	disabled := !enabled || state.disabled || state.reason != ""
+	if ui.menu_item(text, command_keys(app, c), checked = checked || state.checked, icon = c.icon, disabled = disabled).clicked {
+		_ = ui.command_run(actions, id)
+	}
 }
 
 entry_menu_build :: proc(app: ^App, em: f32) {

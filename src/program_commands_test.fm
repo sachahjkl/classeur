@@ -3,6 +3,7 @@
 // The program's own commands: each in the table with its words and keys, found in the palette by
 // the words a person types, and doing what it says on a headless window.
 
+#import "std:collections"
 #import "std:os"
 #import "std:strings"
 #import "std:testing"
@@ -57,8 +58,9 @@ test_palette_finds_program_commands :: proc(t: ^testing.T) {
 		// (headless, no updater: Install the update would do nothing, it is listed greyed, last)
 		ui.line_edit_set(&app.palette.pal.field, "install the update")
 		palette_ranked(s)
-		line := app.palette.line_of.data[command_index(command_find("app_update_install"))]
-		testing.expect(t, line >= 0 && app.palette.disabled.data[line], "no update to install: greyed")
+		line, found := collections.get(&app.palette.actions.index, "app_update_install")
+		testing.expect(t, found && app.palette.pal.commands.disabled.data[line], "no update to install: greyed")
+		testing.expect(t, !ui.command_run(&app.palette.actions, "app_update_install"), "a stale choice cannot install a missing update")
 		session.key(s, .Escape)
 	})
 }

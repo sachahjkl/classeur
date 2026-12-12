@@ -7,6 +7,10 @@ choice as a source and an id.
 
 ## The sources
 
+The palette and keyboard share a command set. Resolve a delayed choice by ID and recheck availability
+before applying it. Numbered tab shortcuts stay local because the tabs source already lists those tabs.
+Only a palette choice returns focus to the list. A shortcut can run while a text field owns focus.
+
 | Prefix | Source | Items | Choosing |
 |---|---|---|---|
 | `>`, plain | the commands (`ui.palette_commands`) | `COMMANDS` by group, the keys in effect, the aliases as tags (the toolkit's keymap) | runs it; a command with arguments asks them in its form first; Ctrl+Enter records a key of one's own, Alt+Enter makes the letters typed its alias (both the toolkit's) |

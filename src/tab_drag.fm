@@ -402,7 +402,7 @@ tab_out_run :: proc(app: ^App) {
 	data: platform.Drag_Data
 	collections.append(&data.custom, platform.Drag_Entry{TAB_MIME, tab_mime_data(os.pid(), app.window_id, id, path)})
 	// (no text in it: a program that takes a text with Move would close the tab and open no window)
-	defer { collections.destroy(&data.custom) }
+	defer collections.destroy(&data.custom)
 	// (its picture under the pointer, where it was held)
 	image: Maybe(platform.Drag_Image)
 	if platform.drag_image_valid(app.tab_image) {
