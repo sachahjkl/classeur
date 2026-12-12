@@ -64,6 +64,30 @@ test_hidden_empty_state :: proc(t: ^testing.T) {
 	})
 }
 
+// A desktop keyboard sends the shortcut and its printable character in the same frame.
+@(test)
+test_space_after_file_click :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, []string{"notes.txt"})
+		s, app := start(t, []string{dir})
+		session.wait_text(s, "notes.txt")
+		session.click_at(s, session.center(session.find_text(s, "notes.txt")))
+		space :: proc(s: ^session.Session) {
+			session.event(s, {kind = .Key_Press, key = .Space})
+			session.event(s, {kind = .Text, text = ' '})
+			session.event(s, {kind = .Key_Release, key = .Space})
+			session.frames(s, 2)
+		}
+		space(s)
+		testing.expect(t, session.find(s, "inspector") != nil, "one press shows the preview")
+		if !inspector_shown(app) { return }
+		session.wait_box(s, "insp_text")
+		testing.expect(t, !current_tab(app).filter_open, "Space does not start filtering")
+		space(s)
+		testing.expect(t, session.find(s, "inspector") == nil, "one more press closes the preview")
+	})
+}
+
 // Space in the empty filter opens the inspector, as in the list, and types nothing; in a filter with letters it is a space.
 @(test)
 test_space_in_empty_filter :: proc(t: ^testing.T) {
