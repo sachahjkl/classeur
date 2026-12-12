@@ -24,6 +24,14 @@ A narrow marker shows the insertion point. The title follows the pointer below t
 - **Spawning a new OS process (`classeur --window <path>`) on tab tear-off or `Ctrl+N`**: each process paid full dynamic linking, Vulkan/D3D device creation, shader compilation, font loading, preference loading, worker startup, and a fresh folder read (~250–350 ms), and discarded the tab's listing, selection, scroll, and history. `--window` stays on the CLI for external launches only.
 - **Pre-warming a hidden window per tab**: keeps idle swap chains and UI states per tab, and on Wayland (`can_hide_windows() == false`) an unmapped window cannot hold a configured toplevel or swap chain until shown anyway. Sharing `host.Shared` already opens a second window in a few milliseconds (surface creation plus one compositor configure).
 
+### Terminal activation
+
+F4 and Shift+F4 start a terminal on a worker. On Wayland, the focused Classeur window owns the input serial.
+Ask Trame for a fresh activation token there before scheduling the launch. Ardoise can then forward the token
+to its existing window with the folder. A background window cannot reliably request focus on its own.
+Keep the token local to one launch so concurrent requests cannot inherit each other's focus.
+An unavailable token must not prevent opening the folder.
+
 ### Faster cold start
 
 - `app_run` calls `render.preload_device()` as soon as the single-instance check confirms that this process will open a window (or when started with `--window`). The graphics driver loads on a background thread while `user_dirs_move`, `host.program_start`, time-zone loading, and Wayland/Win32 window setup run in parallel.

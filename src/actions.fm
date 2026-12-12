@@ -145,6 +145,7 @@ Launch :: struct {
 	path:     string,   // owned: the file, or the terminal's folder
 	id:       string,   // owned: Open with's application
 	name:     string,   // owned: its name, said when it cannot start
+	token:    string,   // owned: the compositor lends the token only for the callback
 	headless: bool,     // nothing starts (the tests)
 }
 
@@ -161,7 +162,16 @@ launch :: proc(app: ^App, kind: Launch_Kind, path: string, id := "", name := "")
 	}
 	l := (memory.new(Launch, heap) or_else nil)
 	l^ = {app = app, kind = kind, path = (strings.clone(path, heap) or_else ""), id = (strings.clone(id, heap) or_else ""), name = (strings.clone(name, heap) or_else ""), headless = app.headless}
-	tasks.add(&app.pool, launch_run, l)
+	if kind == .Terminal && !app.headless && platform.request_activation_token(app.main.win, launch_ready, l) { return }
+	launch_ready(l, "")
+}
+
+@(private = "file")
+launch_ready :: proc(data: rawptr, token: string) {
+	l := (^Launch)(data)
+	l.token = strings.clone(token, os.heap_allocator()) or_else ""
+	// Closing the window can complete the request after the pool stops.
+	if !tasks.add(&l.app.pool, launch_run, l) { launch_free(l) }
 }
 
 @(private = "file")
@@ -181,7 +191,7 @@ launch_run :: proc(data: rawptr) {
 			// A persistent Rex server cannot inherit the file manager's working directory.
 			term, _ := os.lookup_env("TERMINAL", context.temp_allocator)
 			if term == "ardoise" {
-				ok = setup.launch(term, []string{"--working-directory", l.path})
+				ok = setup.launch(term, []string{"--working-directory", l.path}, activation_token = l.token)
 			} else {
 				ok = desktop.open_terminal(l.path)
 			}
@@ -216,6 +226,7 @@ launch_free :: proc(l: ^Launch) {
 	memory.free(l.path, heap)
 	memory.free(l.id, heap)
 	memory.free(l.name, heap)
+	memory.free(l.token, heap)
 	memory.free(l, heap)
 }
 

@@ -1000,14 +1000,16 @@ test_more_actions :: proc(t: ^testing.T) {
 		testing.expect_value(t, app.redo.count, 0)
 
 		// a terminal here (headless: noted, not started)
+		before := app.opened.count
 		session.key(s, .F4)
 		opened := collections.to_slice(&app.opened)
-		testing.expect(t, len(opened) > 0 && strings.has_prefix(opened[len(opened) - 1], "terminal:"))
+		testing.expect(t, len(opened) == before + 1 && opened[before] == fmt.temp("terminal:{}", dir), "F4 opens the current folder once")
 		// a terminal in the folder under the cursor (the first row: Documents)
 		session.key(s, .Home)
 		session.key(s, .F4, {.Shift})
 		opened = collections.to_slice(&app.opened)
-		testing.expect(t, len(opened) > 0 && strings.has_suffix(opened[len(opened) - 1], "Documents"), "a terminal in Documents")
+		target := fs.join(dir, "Documents", context.temp_allocator)
+		testing.expect(t, len(opened) == before + 2 && opened[before + 1] == fmt.temp("terminal:{}", target), "Shift+F4 opens the selected folder once")
 
 		// tabs: three, the others closed
 		ctx := context
