@@ -336,25 +336,28 @@ app_run :: proc(folders: []string, setup_asked := false, standalone := false, pr
 	ctx := context
 	ctx.logger = program.logger
 	context = ctx
-	defer {
-		ctx_end := context
-		ctx_end.logger = {}
-		context = ctx_end
-		program_logger = {}
-		host.program_end(&program)
-	}
 	if moved_why != "" { log.warnf("classeur: the settings' folder stays under its old name: {}", moved_why) }
+	result := run_windows(&program, &owner, outcome, {folders = folders, standalone = standalone, pref_args = pref_args}, setup_asked)
+	ctx.logger = {}
+	context = ctx
+	program_logger = {}
+	host.program_end(&program)
+	return result
+}
+
+@(private = "file")
+run_windows :: proc(program: ^host.Program_Start, owner: ^instance.Owner, outcome: instance.Outcome, options: Open_Options, setup_asked: bool) -> cli.Exit {
 	hub: App_Hub
 	defer hub_destroy(&hub)
-	app := hub_open_window(&hub, {folders = folders, standalone = standalone, pref_args = pref_args}, show = false)
+	app := hub_open_window(&hub, options, show = false)
 	if app == nil {
 		render.release_preloaded_device()
-		if outcome == .First { instance.owner_stop(&owner) }
+		if outcome == .First { instance.owner_stop(owner) }
 		return .Failed
 	}
 	crash_bar.init(&app.crash_bar, program.last_crash)
 	server: ^instance.Server
-	if outcome == .First { server = instance.serve_start(owner, app_message, &hub) }
+	if outcome == .First { server = instance.serve_start(owner^, app_message, &hub) }
 	platform.show_window(app.main.win)
 	// (the install read on a task; offered at the start on Windows. The tests read nothing of the person's)
 	if !app.headless { prefs_page.install_offer(&app.install, &app.main.state, offer = SETUP_AT_START && !setup_asked) }
@@ -362,7 +365,7 @@ app_run :: proc(folders: []string, setup_asked := false, standalone := false, pr
 	app.changelog.english = CHANGELOG
 	if !app.headless { prefs_page.changelog_after_update(&app.changelog, &app.prefs, APP_VERSION, &app.announcer, proc(user: rawptr) { options_show((^App)(user), prefs_page.CHANGELOG_PAGE) }, app) }
 	if setup_asked && !app.headless { prefs_page.install_open(&app.install) }
-	if !standalone { updates_start(app) }   // (one updater: the main window's; secondary windows leave the file alone)
+	if !options.standalone { updates_start(app) }   // (one updater: the main window's; secondary windows leave the file alone)
 	for hub.windows.count > 0 {
 		hosts := collections.array_make(^host.Host, hub.windows.count, context.temp_allocator)
 		for w in collections.to_slice(&hub.windows) { collections.append(&hosts, &w.main) }
@@ -379,9 +382,9 @@ app_run :: proc(folders: []string, setup_asked := false, standalone := false, pr
 		}
 	}
 	if server != nil { instance.serve_stop(server) }
-	if !standalone { fs.archive_take_out_clear() }   // (what was opened out of archives: the main window's to remove)
+	if !options.standalone { fs.archive_take_out_clear() }   // (what was opened out of archives: the main window's to remove)
 	// (Restart after an update: program_end starts it, once this one let go of the instance and ended its session)
-	if hub.restart { host.restart_after_exit(&program) }
+	if hub.restart { host.restart_after_exit(program) }
 	return .Done
 }
 

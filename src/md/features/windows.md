@@ -30,6 +30,10 @@ A narrow marker shows the insertion point. The title follows the pointer below t
 
 ### Instant close
 
+The process owns the session, not a window. End it explicitly after the window loop returns, including a failed first open.
+Formula 0.16 omitted the deferred block on the normal return after an earlier error return.
+A clean exit then left a live session marker. The next launch reported a crash despite exit status zero.
+
 - When a window closes, `app_run` records its placement while the window still exists, then calls `host.host_hide` immediately. On Wayland and Windows the window leaves the screen before any worker stops or any file flushes.
 - When the last window closes, `instance.serve_stop` runs before `updates_stop` and `app_close`, so an immediate relaunch does not forward into a closing process.
 - `fs.network_devices` takes an atomic `cancel: ^bool` and polls its UDP sockets with a short timeout (20 ms) instead of blocking for 1500 ms uninterruptibly. `app_close` sets `app.network_cancel` so closing right after startup never waits for `QUIT_WAIT_MS` (500 ms).
