@@ -9,6 +9,7 @@ fmt :: #import "std:format"
 #import "std:strings"
 #import "std:testing"
 session :: #import "trame:testkit/session"
+ui :: #import "trame:ui"
 unwatched :: #import "trame:testkit/unwatched"
 fs :: #import "fs"
 
@@ -97,6 +98,30 @@ test_folder_selection_gestures :: proc(t: ^testing.T) {
 		testing.expect_value(t, f.selected.count, 6)
 		folder_select_none(&f)
 		testing.expect_value(t, f.selected.count, 0)
+	})
+}
+
+@(test)
+test_arrows_enter_file_list :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {"a.txt", "b.txt", "c.txt"})
+		s, app := start(t, {dir})
+		tab := current_tab(app)
+		f := &tab.folder
+		ui.set_focus(0)
+		session.key(s, .Down)
+		testing.expect_value(t, selected_names(f), `["a.txt"]`)
+		testing.expect(t, ui.focus_key() == tab.vl.key, "Down focuses the file list")
+		session.key(s, .Up)
+		testing.expect_value(t, selected_names(f), `["c.txt"]`)
+		session.key(s, .Down)
+		testing.expect_value(t, selected_names(f), `["a.txt"]`)
+		folder_select_none(f)
+		ui.set_focus(0)
+		session.key(s, .Up)
+		testing.expect_value(t, selected_names(f), `["c.txt"]`)
+		session.key(s, .Up)
+		testing.expect_value(t, selected_names(f), `["b.txt"]`)
 	})
 }
 

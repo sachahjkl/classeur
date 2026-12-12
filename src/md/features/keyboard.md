@@ -20,7 +20,9 @@ keyboard is a small state machine (`app.keys_at`: the sidebar, a panel's list, t
    added) and Ctrl (the cursor alone), Ctrl+Space, Escape (several rows: the cursor's alone, `item_selection_escape`), Menu. Each key gives the row it goes
    to, and the toolkit's `item_selection_move` gives the modifiers their meaning. Ctrl+Page Up and Ctrl+Page Down stay
    the tabs'. The grid and the columns view take their plain moves here too: they move by cards and by lines.
-3. Then the virtual list of the focused panel takes the plain moves (Up, Down, Page Up, Page Down, Home, End). It takes
+   Plain Down and Up give the active panel keyboard focus. Without a selection they start at the first and last
+   visible entries respectively. At either end they wrap. Modified arrows keep their range and cursor rules.
+3. Then the virtual list of the focused panel takes Page Up, Page Down, Home and End. It takes
    no letter (`no_typeahead`): the letters typed go to the panel's filter (`type_to_field`). A move of the list selects
    the cursor's row alone (`folder_pick`). The list has the keyboard from the start (`app_open`).
 

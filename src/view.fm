@@ -385,15 +385,23 @@ list_keys :: proc(app: ^App) {
 	page := max(t.vl.page_rows - 1, 1)
 	keys := [8]platform.Key{.Down, .Up, .Right, .Left, .Page_Down, .Page_Up, .Home, .End}
 	// what the move does to the selection is the toolkit's (item_selection_move): alone, the row alone; Shift, the range;
-	// Ctrl+Shift, the range added; Ctrl, the cursor alone. The details' list makes its own moves alone (t.vl.changed).
+	// Ctrl+Shift, the range added; Ctrl, the cursor alone.
 	for mods in ([4]platform.Modifiers{{}, {.Shift}, {.Ctrl}, {.Ctrl, .Shift}}) {
-		if mods == {} && !grid { continue }
 		for key in keys {
+			vertical := mods == {} && (key == .Down || key == .Up)
+			if mods == {} && !grid && !vertical { continue }
 			// (Ctrl+Page Up and Page Down go to the tabs)
 			if .Ctrl in mods && (key == .Page_Up || key == .Page_Down) { continue }
 			// (a key that is no move here, Left and Right in the details, stays for the tree below)
 			to, ok := ui.item_move_target(key, f.sel, n, per, flow, page)
 			if !ok || !ui.key_press(key, mods) { continue }
+			if vertical {
+				// A folder can remember a cursor even when no file is selected.
+				if f.selected.count == 0 || f.sel < 0 || to == f.sel {
+					to = key == .Down ? 0 : n - 1
+				}
+				t.focus_due = .List
+			}
 			ui.item_selection_move(&f.selection, folder_rows(f), to, mods)
 			ui.list_select(&t.vl, grid ? f.sel / per : f.sel)
 		}
