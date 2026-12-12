@@ -46,8 +46,8 @@ took its design, and classeur keeps none of it.
 - A press in a panel gives it the keyboard. Unless the press is on a text field, the list gets the focus back at the
   next build (`Tab.focus_due`).
 - F6 and Ctrl+Shift+F6 move the keyboard round its stops: the sidebar, each panel's list, the inspector. While the
-  sidebar or the inspector has it, the list's keys do not run and only the `in_text` commands do; Escape gives it back to
-  the list.
+  sidebar or the inspector has it, the list's keys do not run. Escape returns focus to the list.
+  The inspector keeps its toggle shortcut so one press closes it after scrolling. Text fields keep Space for typing.
 - These keys are read inside the views' frame, after the views docked or floating: a view with the focus reads its keys
   first. The toolkit's F6 comes last and only when nothing took it, so F6 and Shift+F6 stay classeur's.
 - A view shown as a dialog holds the keys of the page's commands (`ui.views_hold_keys`: `app.no_dialog` false), not the

@@ -197,10 +197,13 @@ window_keys :: proc(app: ^App) {
 
 // The keys of the page's commands, before the interface sees them (window_keys read the window's). `typing`: a text
 // field has the keyboard, and only the commands marked `in_text` run.
-commands_keys :: proc(app: ^App, typing: bool) {
+commands_keys :: proc(app: ^App, typing, elsewhere: bool) {
 	for &c, i in COMMANDS {
 		if c.scope == .Window { continue }
-		if typing && !c.in_text { continue }
+		if !c.in_text {
+			if typing { continue }
+			if elsewhere && !(app.keys_at == .Inspector && c.id == INSPECTOR_VIEW) { continue }
+		}
 		if ui.command_pressed(app.commands[i], c.enabled != nil && !c.enabled(app)) { c.run(app) }
 	}
 }

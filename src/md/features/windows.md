@@ -4,6 +4,9 @@ One process owns every window that it opens, whether started normally, opened by
 
 ## Decisions
 
+During a local tab drag, keep tab widths and positions fixed. Moving a tab changes its hit area under a stationary pointer.
+A narrow marker shows the insertion point. The title follows the pointer below the strip so it cannot hide the marker.
+
 ### In-process multi-window (`App_Hub`)
 
 - `App_Hub` holds the process's `host.Shared`, its loaded icon and monospace font IDs, and the list of open `^App` windows.

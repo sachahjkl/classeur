@@ -81,9 +81,9 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 			if app.no_dialog {
 				gesture_escape(app)
 				// (the sidebar, the inspector or another view has the keyboard: its moves are its own, the commands
-				// that act on the list's rows (Enter, Delete, Space...) wait; those that work while typing still run)
+				// that act on the list's rows (Enter, Delete...) wait; those that work while typing still run)
 				elsewhere := app.keys_at != .List || focus_in_view(app)
-				commands_keys(app, typing || elsewhere)
+				commands_keys(app, typing, elsewhere)
 				if !typing && !elsewhere { list_keys(app) }
 			}
 			ui.next({width = ui.fill(), height = ui.fill()})
@@ -250,9 +250,8 @@ tab_region :: proc(app: ^App, p: ^Panel, index: int, width: ui.Size, room: f32, 
 		if pb := ui.prev_box(id); pb != nil && pb.size.x > 0 { avail = pb.size.x - em * (TAB_ROW_END_EM + TAB_STRIP_LEAD_EM) }
 		ui.next({width = width, height = ui.pct(1)})
 		if ui.row(.Center, {.Clip}, id) {
-			// (where a dragged tab lands in this row: a ghost of it there, the tabs after it moved along; the row's room
-			// shared with it, or it would run past the row's end, cut)
-			ghost_at := tab_ghost_slot(app, index)
+			slot := tab_ghost_slot(app, index)
+			ghost_at := app.tab_drag.active ? -1 : slot
 			n := p.tabs.count + (ghost_at >= 0 ? 1 : 0)
 			// (too many even at their least width: the list's button takes its room from theirs)
 			over := room > 0 && n > 0 && avail < f32(n) * em * TAB_MIN_EM
@@ -300,6 +299,9 @@ tab_region :: proc(app: ^App, p: ^Panel, index: int, width: ui.Size, room: f32, 
 							}
 							ui.space(ui.SPACE_2)
 						}
+					}
+					if app.tab_drag.active && (slot == i || slot == p.tabs.count && i == slot - 1) {
+						if ui.parent(tab) { tab_insert_mark(tab_w, slot != i) }
 					}
 					if sig.pressed { p.active = i; app.focus = index }
 					if !app.tab_drag.active { hover_tip(sig, home_path(app, t.path), t.locked ? i18n.tr("Locked: folders open in a new tab") : "") }

@@ -123,7 +123,10 @@ props_free :: proc(p: ^fs.Properties) {
 	p^ = {}
 }
 
-act_inspector :: proc(app: ^App) { view_toggle(app, INSPECTOR_VIEW) }
+act_inspector :: proc(app: ^App) {
+	if app.keys_at == .Inspector { keys_to(app, .List) }
+	view_toggle(app, INSPECTOR_VIEW)
+}
 
 // The properties of the item at the cursor: the inspector, opened if it is not (never closed: a second Properties keeps
 // it), shows them.

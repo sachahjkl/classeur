@@ -76,15 +76,18 @@ tab_ghost_slot :: proc(app: ^App, index: int) -> int {
 	return d.land_at
 }
 
-// The dragged tab's ghost in a row: its icon and its title, faint, a line around it.
+// Keep the hit areas fixed while the pointer crosses tab midpoints.
+tab_insert_mark :: proc(width: f32, trailing: bool) {
+	w := max(2, math.round(ui.scale() * 3))
+	ui.next({width = ui.px(w), height = ui.pct(0.8), bg = ui.color("accent"), radius = 2})
+	mark := ui.build_box({.Floating_X, .Floating_Y, .Draw_Background}, "###tab_land")
+	mark.fixed_pos = {trailing ? width - w : 0, ui.parent_box().size.y * 0.1}
+}
+
+// A tab from another window has no local drag image.
 tab_ghost :: proc(app: ^App, width, em: f32) {
-	// (this window's tab, or another window's: its folder when the system gave it already, else a tab with no name)
-	path, title := app.tab_coming_path, app.tab_coming_path != "" ? fs.base(app.tab_coming_path) : i18n.tr("Tab")
-	if app.tab_drag.active {
-		t := find_tab(app, app.tab_drag.tab)
-		if t == nil { return }
-		path, title = t.path, ui.text_shown(tab_title(app, t))
-	}
+	path := app.tab_coming_path
+	title := path != "" ? fs.base(path) : i18n.tr("Tab")
 	// (the toolkit's Folder tab shape, in the top bar's ground with an accent outline where the tab will land)
 	if ui.tabs_over(.Folder, {ground = draw.hex(surfaces(app).top), edge = ui.color("accent")}) {
 		ui.next({width = ui.px(width), height = ui.pct(1)})
@@ -353,14 +356,18 @@ tab_drag_overlay :: proc(app: ^App, em: f32) {
 			}
 		}
 	}
-	// the ghost: the tab under the pointer, and what its edge does
-	// (a place in a row: its ghost there is the tab, nothing follows the pointer over it)
-	if d.land_at >= 0 && d.land_split == .None { return }
-	// (in the window, its words under it too)
-	hint_w := max(d.size.x, em * 17)
 	at := m - d.grab
-	at.x = clamp(at.x, 0, max(app.window_px.x - hint_w, 0))
-	at.y = clamp(at.y, 0, max(app.window_px.y - d.size.y - em * 2.3, 0))
+	in_row := false
+	for tr in collections.to_slice(&app.tab_rects_last) {
+		if m.y >= tr.rect.min.y && m.y < tr.rect.max.y {
+			at.y = tr.rect.max.y + em * 0.25
+			in_row = true
+			break
+		}
+	}
+	hint_w := max(d.size.x, em * 17)
+	at.x = clamp(at.x, 0, max(app.window_px.x - d.size.x, 0))
+	at.y = clamp(at.y, 0, max(app.window_px.y - d.size.y, 0))
 	// (one line around it, the tabs' own: the accent marks where it lands, not the tab)
 	ghost := place({at, at + d.size}, draw.hex(surfaces(app).list) * {1, 1, 1, 0.94}, draw.hex(surfaces(app).edge), "###tab_ghost", tab_radius(em) / max(ui.rounding(ui.current_state()), 0.01))
 	if ui.parent(ghost) {
@@ -370,6 +377,8 @@ tab_drag_overlay :: proc(app: ^App, em: f32) {
 		ui.next({width = ui.fill(), height = ui.pct(1)})
 		ui.label(fmt.temp("{}###title", ui.text_shown(tab_title(app, t))))
 	}
+	if in_row || d.land_split != .None || d.land_at >= 0 { return }
+	at.x = min(at.x, max(app.window_px.x - hint_w, 0))
 	hint := ui.Rect{{at.x, at.y + d.size.y + em * 0.3}, {at.x + hint_w, at.y + d.size.y + em * 2}}
 	if ui.tags("weak") {
 		b := place(hint, {}, {}, "###tab_ghost_hint")

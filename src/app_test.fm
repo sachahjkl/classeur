@@ -2168,7 +2168,10 @@ test_tab_drag_feedback :: proc(t: ^testing.T) {
 			testing.expectf(t, session.find(s, "tab_land") != nil, "its ghost where it lands in the row: active {} land {}/{} out {} tabs {} panels {}",
 				d.active, d.land_panel, d.land_at, app.tab_out, app.tab_rects_last.count, app.panel_rects.count)
 		}
-		testing.expect(t, session.find(s, "tab_ghost") == nil, "nothing else over it")
+		testing.expect(t, session.find(s, "tab_ghost") != nil, "the title follows the pointer")
+		if mark := session.find(s, "tab_land"); mark != nil {
+			testing.expect(t, mark.size.x < app.tab_drag.size.x / 4, "the marker does not take a tab slot")
+		}
 		#if SHOTS { session.save_png(s, "tab_land.png") }
 		// the right quarter of the panel: a new panel at the right
 		pr := collections.to_slice(&app.panel_rects)[0]

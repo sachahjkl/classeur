@@ -154,5 +154,10 @@ test_keys_inspector_scroll :: proc(t: ^testing.T) {
 		session.key(s, .Home)
 		session.advance(s, 500)
 		testing.expectf(t, session.get(s, "insp_text").view_off.y < 1, "at the top: {}", session.get(s, "insp_text").view_off.y)
+		session.key(s, .Space)
+		testing.expect(t, !inspector_shown(app), "Space closes the focused inspector")
+		testing.expect_value(t, app.keys_at, Keys_At.List)
+		session.key(s, .Space)
+		testing.expect(t, inspector_shown(app), "Space reopens the inspector")
 	})
 }
