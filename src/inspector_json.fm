@@ -1,0 +1,177 @@
+#module classeur
+
+#import "base:intrinsics"
+#import "std:collections"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:memory"
+utf8 :: #import "std:text/utf8"
+#import "trame:i18n"
+#import "trame:ui"
+
+JSON_Document :: struct {
+	tape: json.Tape,
+	model: ui.Inspector_Model,
+	order: ui.Inspector_Order,
+	read: ^ui.Shared_Read,
+}
+
+json_destroy :: proc(doc: ^JSON_Document) {
+	ui.inspector_order_destroy(&doc.order)
+	ui.inspector_model_destroy(&doc.model)
+	json.tape_destroy(&doc.tape)
+}
+
+json_preview :: proc(doc: ^JSON_Document, text: string, read: ^ui.Shared_Read) -> bool {
+	tape, err := json.tape_parse(text)
+	if err.kind != .None { return false }
+	doc.tape = tape
+	if ui.read_cancelled(read) { return true }
+	root := json_field(doc, json.tape_root(&doc.tape), "JSON")
+	doc.model.source = {root = root, children = json_children, data = doc}
+	doc.read = read
+	doc.order = ui.inspector_order(&doc.model, {{id = 1, open = root.branch}})
+	// The model copied the root label from the worker's temporary allocator.
+	doc.model.source.root.label = doc.order.rows.data[0].label
+	doc.read = nil
+	return true
+}
+
+// A single string can fill the entire file. Bound both shaping and tooltip work per row.
+@(private = "file")
+json_label :: proc(source: string) -> string {
+	text := source
+	if len(text) > 256 {
+		text = text[:256]
+		text = text[:utf8.validate_prefix(text)]
+		text = fmt.temp("{}…", text)
+	}
+	return text
+}
+
+@(private = "file")
+json_field :: proc(doc: ^JSON_Document, index: json.Value_Index, name: string) -> ui.Inspector_Field {
+	node := doc.tape.nodes.data[int(index)]
+	value := node.text
+	switch node.kind {
+	case .Object: value = node.count == 0 ? "{}" : fmt.temp("{} · {}", "{}", node.count)
+	case .Array:  value = node.count == 0 ? "[]" : fmt.temp("[] · {}", node.count)
+	case .String: value, _ = json.quote(json_label(value), context.temp_allocator)
+	case .Bool:   value = node.bool_value ? "true" : "false"
+	case .Null:   value = "null"
+	case .Number, .Invalid:
+	}
+	return {object = u64(index), label = fmt.temp("{}: {}", name, json_label(value)), branch = node.count > 0}
+}
+
+@(private = "file")
+json_children :: proc(data: rawptr, object: u64) -> []ui.Inspector_Field {
+	doc := (^JSON_Document)(data)
+	parent := doc.tape.nodes.data[int(object)]
+	fields := memory.make_slice(ui.Inspector_Field, parent.count, context.temp_allocator) or_else nil
+	// A tape value points past its entire subtree. Closed descendants need no labels.
+	at := int(object) + 1
+	for &field, i in fields {
+		if ui.read_cancelled(doc.read) { return nil }
+		name := ""
+		if parent.kind == .Object {
+			name, _ = json.quote(json_label(doc.tape.nodes.data[at].text), context.temp_allocator)
+			at += 1
+		} else { name = fmt.temp("[{}]", i) }
+		field = json_field(doc, json.Value_Index(at), name)
+		at = int(doc.tape.nodes.data[at].next_index)
+	}
+	return fields
+}
+
+@(private = "file")
+JSON_Update :: struct {
+	job: ^Inspect_Job,
+	changes: collections.Array(ui.Tree_Expansion),
+	order: ui.Inspector_Order,
+}
+
+@(private = "file")
+json_run :: proc(data: rawptr, read: ^ui.Shared_Read) {
+	update := (^JSON_Update)(data)
+	doc := &update.job.document
+	doc.read = read
+	update.order = ui.inspector_order(&doc.model, collections.to_slice(&update.changes))
+	doc.read = nil
+}
+
+@(private = "file")
+json_done :: proc(user, data: rawptr) {
+	app := (^App)(user)
+	update := (^JSON_Update)(data)
+	doc := &update.job.document
+	doc.order, update.order = update.order, doc.order
+	app.inspector.ordering = false
+	app_frames(app)
+}
+
+@(private = "file")
+json_release :: proc(data: rawptr) {
+	update := (^JSON_Update)(data)
+	ui.inspector_order_destroy(&update.order)
+	collections.destroy(&update.changes)
+	inspect_free(update.job)
+	memory.free(update, context.allocator)
+}
+
+@(private = "file")
+json_path :: proc(view: ^ui.Inspector, doc: ^JSON_Document) -> bool {
+	order := &doc.order.tree
+	i := collections.get(&order.positions, view.tree.cursor_id) or_else -1
+	if i <= 0 { return false }
+	items: [json.MAXIMUM_DEPTH + 1]ui.Breadcrumb_Item
+	ids: [json.MAXIMUM_DEPTH + 1]u64
+	start := len(items)
+	for i >= 0 {
+		start -= 1
+		p := int(order.parents.data[i])
+		label := "JSON"
+		if p >= 0 {
+			if doc.tape.nodes.data[int(doc.order.objects.data[p])].kind == .Object {
+				label = json_label(doc.tape.nodes.data[int(doc.order.objects.data[i]) - 1].text)
+				if label == "" { label = `""` }
+			} else { label = fmt.temp("[{}]", order.places.data[i] - 1) }
+		}
+		ids[start] = order.rows[i].id
+		items[start] = {id = fmt.temp("{}", ids[start]), label = label}
+		i = p
+	}
+	ev := ui.breadcrumb("###json_path", items[start:], i18n.tr("JSON path"))
+	if ev.id != "" {
+		for item, j in items[start:] {
+			if item.id == ev.id {
+				ui.tree_reveal(&view.tree, ids[start + j])
+				ui.set_focus(view.tree.key)
+				return true
+			}
+		}
+	}
+	return false
+}
+
+json_build :: proc(app: ^App) {
+	insp := &app.inspector
+	view := &insp.json
+	doc := &insp.result.document
+	from_path := json_path(view, doc)
+	ui.next({width = ui.fill(), height = ui.fill()})
+	_ = ui.inspector("###json_tree", view, &doc.order)
+	insp.box = view.tree.key
+	if app.no_dialog && insp.box != 0 {
+		if from_path || (ui.focus_key() == insp.box && ui.mouse_pressed()) { app.keys_at = .Inspector }
+		else if app.keys_at == .Inspector && !ui.mouse_pressed() { ui.set_focus(insp.box) }
+	}
+	// The model has one writer. While it works, the tree collects the next batch.
+	if insp.ordering || view.changes.count == 0 { return }
+	update := memory.new(JSON_Update) or_else nil
+	_ = intrinsics.atomic_add(&insp.result.refs, 1)
+	update^ = {job = insp.result, changes = view.changes}
+	view.changes = {}
+	insp.ordering = true
+	ui.task_shared(&app.main.state, &insp.read, "classeur.inspect.json", json_run, update, json_release, json_done, app, urgent = true)
+}

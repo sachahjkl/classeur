@@ -41,6 +41,12 @@ the Windows runtime beside the tests. A writable copy can hide accidental writes
 
 ## Subtleties
 
+- The inspector treats a JSON prefix as text even if it parses. Only EOF within 64 KiB proves that the tree represents
+  the whole file. The worker keeps a flat JSON tape over the preview bytes to preserve key order and number spelling.
+  One worker at a time applies branch changes to the model. The window keeps the previous indexed order until the
+  replacement arrives. The read slot cancels both stages when the selection changes. The worker retains the document
+  until it releases its answer, because the tape borrows the text and the rows borrow the model's labels.
+
 - The interface's thread never waits: not a `stat`, not a mount table, not a clipboard of files. A share that hangs
   must never freeze the window. The preferences are still read there, before the first frame; the session and the
   layouts are read on a worker ([features/session.md](features/session.md)).

@@ -50,7 +50,9 @@ Its site: [classeur.froment.software](https://classeur.froment.software/).
   places; each row has its menu, and the keyboard reaches it (F6).
 - **The trash** opens as a folder: put back what it holds, or empty it.
 - **The inspector** (Space): the picture with its own size, the text in its language's colours, the folder's rows to
-  open, a summary of several items.
+  open, a summary of several items. For complete `.json` files up to 64 KiB, press F6 to focus the tree.
+  Use Up and Down to move, Right to expand and Left to collapse. Click an ancestor in the path to return to it.
+  Press Escape to return to the file list. Invalid or incomplete JSON stays in the text preview.
 - **Panes and dialogs where you want them**: the sidebar, the inspector and each dialog (GoTo, batch rename, the
   settings, the palette, a question) can float inside the window, open in a window of their own, or dock to the left,
   the right or the bottom. To move or close a docked pane, right-click an unused spot along its top edge.

@@ -1,0 +1,132 @@
+#module classeur
+
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+#import "trame:ui"
+#import "trame:testkit/session"
+#import "trame:testkit/unwatched"
+#import "fs"
+
+@(private = "file")
+json_ready :: proc(s: ^session.Session) -> bool {
+	insp := &(^App)(s.user).inspector
+	return insp.ready && !insp.ordering && insp.json.changes.count == 0
+}
+
+@(test)
+test_inspector_json :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {"notes.txt"})
+		text := `{"projects":[{"name":"Classeur","active":true}],"version":9007199254740993,"tags":[]}`
+		_ = os.write_entire_file(fs.join(dir, "catalog.JSON", context.temp_allocator), transmute([]u8)text)
+		s, app := start(t, {dir}, size = {1100, 670}, home = dir)
+		tab := current_tab(app)
+		point_at(t, tab, "catalog.JSON")
+		session.key(s, .Space)
+		session.wait_until(s, json_ready, "JSON preview")
+		session.frames(s, 2)
+		tree := &app.inspector.json.tree
+		if !testing.expect_value(t, len(tree.rows), 4) { return }
+		testing.expect_value(t, tree.rows[2].label, `"version": 9007199254740993`)
+		session.key(s, .F6)
+		testing.expect_value(t, app.keys_at, Keys_At.Inspector)
+		session.key(s, .Down)
+		session.key(s, .Right)
+		session.wait_until(s, json_ready, "open array")
+		session.frames(s, 2)
+		if !testing.expect_value(t, len(tree.rows), 5) { return }
+		session.key(s, .Right)
+		session.key(s, .Right)
+		session.wait_until(s, json_ready, "open object")
+		session.frames(s, 2)
+		if !testing.expect_value(t, len(tree.rows), 7) { return }
+		testing.expect_value(t, tree.rows[3].label, `"name": "Classeur"`)
+		testing.expect_value(t, tree.rows_derived, 0)
+		testing.expect_value(t, folder_cursor_entry(&tab.folder).name, "catalog.JSON")
+		for mode in ([]ui.Theme_Mode{.Dark, .Light}) {
+			app.settings.theme, app.settings.mode = "Midnight", mode
+			session.frames(s, 4)
+			testing.expect_value(t, app.theme_shown.light, mode == .Light)
+			testing.expect(t, session.find(s, "json_path") != nil)
+			session.save_png(s, mode == .Light ? "json-light.png" : "json-dark.png")
+		}
+		session.key(s, .Left)
+		session.wait_until(s, json_ready, "collapse object")
+		session.frames(s, 2)
+		testing.expect_value(t, len(tree.rows), 5)
+		path := session.get(s, "json_path")
+		session.click_at(s, session.center(session.get(s, "pb_part_1", within = path)))
+		session.frames(s, 2)
+		testing.expect_value(t, tree.sel, 1)
+		session.key(s, .Escape)
+		testing.expect_value(t, app.keys_at, Keys_At.List)
+		session.key(s, .F6)
+		session.key(s, .Space)
+		testing.expect(t, !inspector_shown(app))
+		point_at(t, tab, "notes.txt")
+		session.key(s, .Space)
+		session.wait_until(s, json_ready, "next preview")
+		testing.expect_value(t, app.inspector.text, "the file notes.txt\n")
+		testing.expect_value(t, len(tree.rows), 0)
+	})
+}
+
+@(test)
+test_inspector_json_cancel :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {"next.txt"})
+		items, _ := strings.repeat("0,", 16000, context.temp_allocator)
+		text := strings.concatenate({"[[", items, "1]]"}, context.temp_allocator) or_else ""
+		_ = os.write_entire_file(fs.join(dir, "wide.json", context.temp_allocator), transmute([]u8)text)
+		s, app := start(t, {dir})
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		tab := current_tab(app)
+		point_at(t, tab, "wide.json")
+		session.key(s, .Space)
+		session.wait_until(s, json_ready, "closed array")
+		session.frames(s, 2)
+		tree := &app.inspector.json.tree
+		if !testing.expect_value(t, len(tree.rows), 2) { return }
+		ui.tree_set_open(tree, 2, true)
+		session.frames(s, 1)
+		// Cancel before the next frame can deliver the worker's answer.
+		testing.expect(t, app.inspector.ordering)
+		inspector_free(app)
+		point_at(t, tab, "next.txt")
+		session.wait_until(s, json_ready, "replacement preview")
+		testing.expect_value(t, app.inspector.text, "the file next.txt\n")
+		testing.expect_value(t, len(tree.rows), 0)
+	})
+}
+
+@(test)
+test_inspector_json_text :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, nil)
+		padding, _ := strings.repeat(" ", INSPECTOR_TEXT_BYTES - 2, context.temp_allocator)
+		exact := strings.concatenate({"{}", padding}, context.temp_allocator) or_else ""
+		long := strings.concatenate({exact, " "}, context.temp_allocator) or_else ""
+		names := []string{"broken.json", "partial.json", "large.json", "utf8.json", "exact.json"}
+		for text, i in ([]string{`{"x":1} extra`, `{"x":`, long, "{}\xc3", exact}) {
+			_ = os.write_entire_file(fs.join(dir, names[i], context.temp_allocator), transmute([]u8)text)
+		}
+		s, app := start(t, {dir})
+		tab := current_tab(app)
+		point_at(t, tab, "exact.json")
+		session.key(s, .Space)
+		session.wait_until(s, json_ready, "JSON at size limit")
+		session.frames(s, 2)
+		testing.expect_value(t, len(app.inspector.json.tree.rows), 1)
+		for name, i in names[:4] {
+			point_at(t, tab, name)
+			session.frames(s, 1)
+			session.wait_until(s, json_ready, "text preview")
+			session.frames(s, 2)
+			testing.expect(t, session.find(s, "insp_text") != nil && session.find(s, "json_tree") == nil)
+			testing.expect_value(t, app.inspector.cut, i == 2)
+		}
+	})
+}

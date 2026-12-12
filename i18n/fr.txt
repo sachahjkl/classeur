@@ -877,6 +877,9 @@ fr Dernier accès
 en Owner
 fr Propriétaire
 
+en JSON path
+fr Chemin JSON
+
 en Classeur in the terminal (on the PATH)
 fr Classeur dans le terminal (dans le PATH)
 

@@ -6,6 +6,10 @@ it (the decisions, the refused alternatives, the subtle points) are in [src/md](
 
 ## Packages and files
 
+The inspector (`src/inspector.fm`, `src/inspector_json.fm`) reads at most 64 KiB plus one byte.
+The worker parses complete JSON files and prepares the indexed tree. Branch changes queue behind the active update.
+The frame reads visible rows and follows parent indices for the selected path.
+
 | Where | What |
 |---|---|
 | `src/fs/` | The file system, the same interface on every system. `list` reads a folder into a `Listing` (one array of `Entry`, the names in one arena). Linux: `getdents64` into 64 KB, then one `statx` per entry relative to the folder's descriptor. Windows: `FindFirstFileExW` with the basic level and large fetches (no call per file). `stat`, `space`, `volumes`, the operations (`copy_file`, `copy_link`, `rename` that never replaces, `make_folder`, `remove`, `trash`, `free_name`), the paths (`clean`, `join`, `parent`, `base`, `crumbs`), the devices of the network (`network_devices`, `dns_parse`) and the natural sort (`name_compare`: digits by value, case and Latin accents ignored, so it is kept over the toolkit's `ascii.compare_natural`, which ignores only the ASCII case; `sort_order`: a stable merge sort of indices). |
