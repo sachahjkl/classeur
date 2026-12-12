@@ -74,7 +74,9 @@ GOTO_TOP :: 0.12
 
 goto_register :: proc(app: ^App) {
 	// (no header: its field is its top, as the palette's)
-	ui.view_register(&app.views, GOTO_VIEW, goto_view, ui.View_Options{title = i18n.later("Go to"), icon = lucide.FOLDER_SEARCH, icon_font = app.icons, no_header = true, top = GOTO_TOP, width_em = GOTO_WIDTH_EM})
+	ui.view_register(&app.views, GOTO_VIEW, goto_view, ui.View_Options{title = i18n.later("Go to"), icon = lucide.FOLDER_SEARCH, icon_font = app.icons,
+		panel = {size_em = {GOTO_WIDTH_EM, 0}},
+		dialog = {no_header = true, top = GOTO_TOP, width_em = GOTO_WIDTH_EM}})
 }
 
 Goto_Row :: struct {

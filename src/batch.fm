@@ -136,7 +136,9 @@ BATCH_WIDTH_EM :: 52
 BATCH_TOP :: 0.1
 
 batch_register :: proc(app: ^App) {
-	ui.view_register(&app.views, BATCH_VIEW, batch_view, ui.View_Options{title = i18n.later("Rename"), icon = lucide.PENCIL, icon_font = app.icons, top = BATCH_TOP, width_em = BATCH_WIDTH_EM})
+	ui.view_register(&app.views, BATCH_VIEW, batch_view, ui.View_Options{title = i18n.later("Rename"), icon = lucide.PENCIL, icon_font = app.icons,
+		panel = {size_em = {BATCH_WIDTH_EM, 0}},
+		dialog = {top = BATCH_TOP, width_em = BATCH_WIDTH_EM}})
 }
 
 // The new name of item `i`.

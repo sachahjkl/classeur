@@ -131,7 +131,9 @@ Conflict_View :: struct {
 }
 
 conflict_register :: proc(app: ^App) {
-	ui.view_register(&app.views, CONFLICT_VIEW, conflict_view, ui.View_Options{title = i18n.later("A name is taken"), icon = lucide.FILES, icon_font = app.icons, width_em = CONFLICT_WIDTH_EM})
+	ui.view_register(&app.views, CONFLICT_VIEW, conflict_view, ui.View_Options{title = i18n.later("A name is taken"), icon = lucide.FILES, icon_font = app.icons,
+		panel = {size_em = {CONFLICT_WIDTH_EM, 0}},
+		dialog = {width_em = CONFLICT_WIDTH_EM}})
 }
 
 // The view is open while a job asks (the program opens and closes it, whatever the person does). Closed by the person

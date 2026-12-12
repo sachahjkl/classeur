@@ -33,10 +33,12 @@ views_start :: proc(app: ^App) {
 	ui.set_views(&h.state, &app.views)
 	ui.views_set_windows(&app.views, host.view_windows(h.shared))
 	vs := &app.views
-	ui.view_register(vs, SIDEBAR_VIEW, sidebar_view, ui.View_Options{title = i18n.later("Sidebar"), icon = lucide.PANEL_LEFT,
-		home = .Panel, home_place = {edge = .Left}, extent_em = SIDEBAR_EM, width_em = SIDEBAR_EM, min_width_em = SIDEBAR_MIN_EM})
-	ui.view_register(vs, INSPECTOR_VIEW, inspector_view, ui.View_Options{title = i18n.later("Inspector"), icon = lucide.INFO,
-		home = .Panel, home_place = {edge = .Right}, extent_em = INSPECTOR_EM, width_em = INSPECTOR_EM, min_width_em = INSPECTOR_MIN_EM})
+	ui.view_register(vs, SIDEBAR_VIEW, sidebar_view, ui.View_Options{title = i18n.later("Sidebar"), icon = lucide.PANEL_LEFT, home = .Panel,
+		panel = {place = {edge = .Left}, extent_em = SIDEBAR_EM, fold_below_em = SIDEBAR_MIN_EM},
+		dialog = {width_em = SIDEBAR_EM, min_width_em = SIDEBAR_MIN_EM}})
+	ui.view_register(vs, INSPECTOR_VIEW, inspector_view, ui.View_Options{title = i18n.later("Inspector"), icon = lucide.INFO, home = .Panel,
+		panel = {place = {edge = .Right}, extent_em = INSPECTOR_EM, fold_below_em = INSPECTOR_MIN_EM},
+		dialog = {width_em = INSPECTOR_EM, min_width_em = INSPECTOR_MIN_EM}})
 	goto_register(app)
 	options_register(app)
 	conflict_register(app)
