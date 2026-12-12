@@ -8,6 +8,7 @@
 #import "std:os"
 #import "std:strings"
 win :: #import "std:sys/windows"
+trame_base :: #import "trame:base"
 time :: #import "std:temporal"
 thread :: #import "std:threads"
 fsx :: #import "trame:fsx"
@@ -60,7 +61,7 @@ op_error :: proc(code: win.DWORD) -> Error {
 }
 
 @(private = "file")
-wide :: proc(path: string) -> win.LPCWSTR { return win.utf8_to_wstring(path, context.temp_allocator) }
+wide :: proc(path: string) -> win.LPCWSTR { return trame_base.utf8_to_wstring(path, context.temp_allocator) }
 
 @(private = "file")
 Copy_State :: struct {
@@ -109,7 +110,7 @@ link_target :: proc(path: string) -> (string, bool) {
 	buf: [win.MAX_PATH * 4]u16
 	n := GetFinalPathNameByHandleW(h, win.LPWSTR(&buf[0]), len(buf), 0)
 	if n == 0 || int(n) >= len(buf) { return "", false }
-	s, _ := win.wstring_to_utf8(win.wstring(&buf[0]), int(n), context.temp_allocator)
+	s, _ := trame_base.wstring_to_utf8(win.wstring(&buf[0]), int(n), context.temp_allocator)
 	return strings.trim_prefix(s, "\\\\?\\"), true
 }
 
@@ -259,7 +260,7 @@ trash_native :: proc(path: string, allocator: Allocator = context.allocator) -> 
 	_ = op.Vtbl.GetAnyOperationsAborted(op, &aborted)
 	if !win.SUCCEEDED(hr) || !win.SUCCEEDED(sink.result) || bool(aborted) { return "", .Other }
 	if sink.created == nil { return "", .None }
-	s, err := win.wstring_to_utf8(win.wstring(sink.created), -1, allocator)
+	s, err := trame_base.wstring_to_utf8(win.wstring(sink.created), -1, allocator)
 	return err == nil ? s : "", .None
 }
 

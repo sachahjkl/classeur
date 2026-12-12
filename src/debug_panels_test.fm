@@ -73,13 +73,13 @@ test_debug_panels_acts :: proc(t: ^testing.T) {
 
 		testing.expect_value(t, debug.press(st, "File search/Index the folder shown"), "")
 		session.wait_until(s, proc(s: ^session.Session) -> bool {
-			d := &(^App)(s.user).deep
-			return d.fs_index != 0 && !d.opening && d.done
+			files := &(^App)(s.user).palette.files
+			return files.index != 0 && !files.opening && !files.scanning
 		}, "the folder indexed")
-		testing.expect_value(t, app.deep.root, tab.path)
+		testing.expect_value(t, app.palette.files.root, tab.path)
 		testing.expect_value(t, debug.press(st, "File search/Drop the index"), "")
 		session.frames(s, 1)
-		testing.expect_value(t, app.deep.root, "")
+		testing.expect_value(t, app.palette.files.root, "")
 
 		// (the tick's time at 0: a row checks at once, animations on)
 		ui.set_animations(st, .On)

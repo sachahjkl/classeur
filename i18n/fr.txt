@@ -810,11 +810,11 @@ en+ Searching: {} items read
 fr Recherche : {} élément lu
 fr+ Recherche : {} éléments lus
 
-en Go to: a path, or a few letters of a file or folder below
-fr Aller à : un chemin, ou quelques lettres d'un fichier ou d'un dossier en dessous
+en Search files and folders or enter a path
+fr Rechercher un fichier ou un dossier, ou saisir un chemin
 
-en Up, Down: choose   Tab: complete the path   Enter: go   Esc: close
-fr Haut, Bas : choisir   Tab : compléter le chemin   Entrée : ouvrir   Échap : fermer
+en ↑ ↓ Choose   Tab Complete   Enter Open   Esc Close
+fr ↑ ↓ Choisir   Tab Compléter   Entrée Ouvrir   Échap Fermer
 
 en First page
 fr Première page

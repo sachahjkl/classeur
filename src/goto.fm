@@ -87,6 +87,13 @@ Goto_Row :: struct {
 	folder: bool,
 }
 
+// Only a folder accepts another path component. Roots already end in a separator.
+goto_completion :: proc(app: ^App, row: Goto_Row) -> string {
+	path := home_path(app, row.path)
+	if !row.folder || path == "" || fs.is_separator(path[len(path) - 1]) { return path }
+	return fmt.temp("{}{}", path, fs.SEPARATOR_STRING)
+}
+
 // What goto_rows says besides its rows: the deep search reads on (`reading`), and the entries it has read.
 Goto_Rows :: struct {
 	rows:    []Goto_Row,
@@ -336,16 +343,16 @@ goto_view :: proc(v: ^ui.View, app: ^App) {
 		if n > 0 {
 			if ui.key_press(.Down) { g.sel = (g.sel + 1) % n; g.moved = true }
 			if ui.key_press(.Up) { g.sel = (g.sel + n - 1) % n; g.moved = true }
-			if ui.key_press(.Page_Down) { g.sel = min(g.sel + GOTO_ROWS, n - 1) }
-			if ui.key_press(.Page_Up) { g.sel = max(g.sel - GOTO_ROWS, 0) }
+			if ui.key_press(.Page_Down) { g.sel = min(g.sel + GOTO_ROWS, n - 1); g.moved = true }
+			if ui.key_press(.Page_Up) { g.sel = max(g.sel - GOTO_ROWS, 0); g.moved = true }
 			g.sel = clamp(g.sel, 0, n - 1)
 			if g.sel < g.scroll { g.scroll = g.sel }
 			if g.sel >= g.scroll + GOTO_ROWS { g.scroll = g.sel - GOTO_ROWS + 1 }
 			g.scroll = clamp(g.scroll, 0, max(n - GOTO_ROWS, 0))
 			// Tab: the path completed to the row chosen, ready for the next folder
 			if ui.key_press(.Tab) {
-				ui.line_edit_set(&g.field, fmt.temp("{}{}", home_path(app, rows[g.sel].path), fs.SEPARATOR_STRING))
-				g.sel, g.scroll = 0, 0
+				ui.line_edit_set(&g.field, goto_completion(app, rows[g.sel]))
+				g.sel, g.scroll, g.moved = 0, 0, false
 			}
 		}
 		if ui.style({width = ui.px(pw)}) {
@@ -356,7 +363,7 @@ goto_view :: proc(v: ^ui.View, app: ^App) {
 				input_key := ui.key_from_string(ui.parent_box().key, "###goto_input")
 				ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.3))})
 				res: ui.Edit_Result
-				if ui.tags("bare") { res = ui.line_edit("###goto_input", &g.field, {placeholder = i18n.tr("Go to: a path, or a few letters of a file or folder below"), clearable = true}) }
+				if ui.tags("bare") { res = ui.line_edit("###goto_input", &g.field, {placeholder = i18n.tr("Search files and folders or enter a path"), clearable = true}) }
 				if res.changed { g.sel, g.scroll, g.moved = 0, 0, false }
 				if res.cancelled { ui.view_end(v, ui.VIEW_CANCELLED) }
 				if res.committed {
@@ -417,10 +424,14 @@ goto_view :: proc(v: ^ui.View, app: ^App) {
 				ui.space(ui.SPACE_4)
 				if ui.tags("weak") {
 					ui.next({width = ui.fill(), height = ui.pct(1), font_size = math.round(em * 0.85)})
-					ui.label(fmt.temp("{}###goto_help", i18n.tr("Up, Down: choose   Tab: complete the path   Enter: go   Esc: close")))
-					if found.reading {
+					ui.label(fmt.temp("{}###goto_help", i18n.tr("↑ ↓ Choose   Tab Complete   Enter Open   Esc Close")))
+					if n > 0 {
 						ui.next({width = ui.text_size(em * 0.5), height = ui.pct(1), font_size = math.round(em * 0.85)})
-						ui.label(fmt.temp("{}###goto_reading", goto_reading_text(found.read)))
+						if found.reading {
+							ui.label(fmt.temp("{}###goto_reading", goto_reading_text(found.read)))
+						} else {
+							ui.label(fmt.temp("{} / {}###goto_position", g.sel + 1, n))
+						}
 					}
 				}
 				ui.space(ui.SPACE_4)

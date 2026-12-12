@@ -1,6 +1,6 @@
 // classeurtool: the project's machinery, one program, whatever the shell.
 //
-//   formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/classeurtool -o build/classeurtool.o
+//   formula build --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/classeurtool -o build/classeurtool.o
 //   cc -no-pie build/classeurtool.o -lm -ldl -lpthread -o build/classeurtool && rm -f build/classeurtool.o
 //   ./build/classeurtool <command>
 //   (build.sh and build.bat are its shortcuts for `build`)

@@ -20,12 +20,12 @@ records it in the shared frecency store (`ui.palette_files_opened`).
 
 ## Why `trame:filesearch`, and where the index lives
 
-`deep_find.fm` keeps one `filesearch.Index` for the current root folder, shared by GoTo, the path field, and the
-command palette's `/` files source (`ui.Palette_Files`). Opening, searching, frecency updates, and closing all run on
-background workers (`app.pool` / `ui.task`): the interface thread never touches disk or LMDB.
+The command palette owns the folder index. GoTo and the address bar borrow it for their own searches.
+Trame opens and closes it on workers through `ui.palette_files_root`. A root change invalidates pending matches.
+Only show results for the current text and hidden-file setting. Otherwise Enter can open a result from the previous query.
 
-- Opening a new root closes the previous index on a worker and opens the new one with a monotonic `open_serial` (late
-  opens for a root left behind are closed immediately).
+- Page Up and Page Down select a result just as the arrow keys do. Enter respects that selection even for a complete path.
+- Tab adds a separator only to folders. A completed file stays a valid path for Enter.
 - In normal runs, the index runs with `watch = true` and shares the vendor frecency store
   (`<data>/FromentSoftware/filesearch`) so files opened in `classeur` rank higher across the suite. Because the
   watcher keeps the index live, reopening GoTo in the same folder reuses the warm index instead of rescanning.

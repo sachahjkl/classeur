@@ -10,7 +10,7 @@ nix develop
 build/classeur ~/Downloads ~/Pictures
 ```
 
-On Windows: Formula and LLVM (`lld-link`, `llvm-rc`), then `build.bat`.
+On Windows, install Formula and LLVM (`lld-link`). Run `build.bat`.
 
 ## classeurtool
 

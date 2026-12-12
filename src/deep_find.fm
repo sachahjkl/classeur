@@ -10,7 +10,6 @@
 #import "std:os"
 #import "std:strings"
 filesearch :: #import "trame:filesearch"
-platform :: #import "trame:platform"
 tasks :: #import "trame:tasks"
 ui :: #import "trame:ui"
 fs :: #import "fs"
@@ -26,8 +25,6 @@ DEEP_POLL_MS :: 100
 DEEP_OPEN_WAIT_MS :: 250
 // Headless tests run without a watcher and wait for the fixture tree to finish scanning deterministically.
 DEEP_HEADLESS_WAIT_MS :: 5000
-// Shared vendor frecency folder under XDG_DATA_HOME / LocalAppData (trame file-search.md).
-FILESEARCH_FRECENCY_FOLDER :: "FromentSoftware" + platform.USER_DIR_SEPARATOR + "filesearch"
 
 // One row of an answer: the path relative to the index's root, and the letters matched in it.
 Deep_Row :: struct {
@@ -37,14 +34,8 @@ Deep_Row :: struct {
 	score:  int,
 }
 
-// Interface-thread state (App.deep): one open filesearch.Index for `root`, the in-flight query, and the last answer.
 Deep_Search :: struct {
-	root:          string,                      // owned (heap): folder indexed (or being opened)
-	fs_index:      filesearch.Index,            // 0 while opening or reset
-	open_serial:   u64,                         // monotonic serial of open requests (stale opens close themselves)
-	opening:       bool,
 	reading:       bool,                        // initial scan still running
-	done:          bool,                        // initial scan finished
 	read:          int,                         // entries scanned so far
 	serial:        u64,                         // monotonic serial of search requests (stale answers are dropped)
 	in_flight:     bool,
@@ -65,183 +56,67 @@ deep_rows_free :: proc(rows: ^collections.Array(Deep_Row)) {
 	collections.clear(rows)
 }
 
-@(private = "file")
-deep_close_async :: proc(app: ^App, idx: filesearch.Index) {
-	if idx == 0 { return }
-	Close_Job :: struct { idx: filesearch.Index }
-	heap := os.heap_allocator()
-	j := (memory.new(Close_Job, heap) or_else nil)
-	j.idx = idx
-	if !tasks.add(&app.pool, proc(data: rawptr) {
-		j := (^Close_Job)(data)
-		filesearch.close(j.idx)
-		memory.free(j, os.heap_allocator())
-	}, j) {
-		filesearch.close(j.idx)
-		memory.free(j, heap)
-	}
-}
-
-// Releases the current index (closing it on a worker) and clears any cached rows.
+// Trame owns the shared index. Only matches and their query belong to Classeur.
 deep_reset :: proc(app: ^App) {
-	d := &app.deep
-	ui.palette_files_set(&app.palette.files, 0, "")
-	if d.fs_index != 0 {
-		deep_close_async(app, d.fs_index)
-		d.fs_index = 0
-	}
-	d.open_serial += 1
-	d.opening, d.reading, d.done, d.read = false, false, false, 0
+	ui.palette_files_root(&app.palette.files, &app.main.state, "")
+	deep_clear_matches(&app.deep)
+}
+
+@(private = "file")
+deep_clear_matches :: proc(d: ^Deep_Search) {
 	d.serial += 1
-	d.in_flight = false
-	d.last_match_ms = 0
+	d.in_flight, d.reading, d.read = false, false, 0
 	deep_rows_free(&d.rows)
 	heap := os.heap_allocator()
-	memory.free(d.root, heap)
 	memory.free(d.asked, heap)
 	memory.free(d.rows_for, heap)
-	d.root, d.asked, d.rows_for = "", "", ""
+	d.asked, d.rows_for = "", ""
 }
 
-// Called during app_free after worker pools have stopped.
 deep_free :: proc(app: ^App) {
-	d := &app.deep
-	if d.fs_index != 0 {
-		filesearch.close(d.fs_index)
-		d.fs_index = 0
-	}
-	deep_rows_free(&d.rows)
-	collections.destroy(&d.rows)
-	heap := os.heap_allocator()
-	memory.free(d.root, heap)
-	memory.free(d.asked, heap)
-	memory.free(d.rows_for, heap)
-	app.deep = {}
+	deep_clear_matches(&app.deep)
+	collections.destroy(&app.deep.rows)
 }
 
-// Ensures a trame:filesearch index is open (or opening) for `root`, shared with the palette's '/' files source.
 deep_ensure_index :: proc(app: ^App, root: string) {
+	files := &app.palette.files
 	if root == "" || !filesearch.available() { return }
-	d := &app.deep
-	if d.root == root && (d.fs_index != 0 || d.opening) { return }
-	deep_reset(app)
-	heap := os.heap_allocator()
-	if d.rows.allocator.procedure == nil { d.rows = collections.array_make(Deep_Row, 0, heap) }
-	d.root = (strings.clone(root, heap) or_else "")
-	d.opening = true
-	d.reading = true
-	d.open_serial += 1
-	frecency := ""
-	if !app.headless { frecency = platform.user_dir(.Data, FILESEARCH_FRECENCY_FOLDER, context.temp_allocator) }
-	job := (memory.new(Deep_Open_Job, heap) or_else nil)
-	job^ = {
-		app          = app,
-		serial       = d.open_serial,
-		root         = (strings.clone(root, heap) or_else ""),
-		frecency_dir = frecency != "" ? (strings.clone(frecency, heap) or_else "") : "",
-		watch        = !app.headless,
-	}
-	if !tasks.add(&app.pool, deep_open_run, job) {
-		d.opening, d.reading, d.done = false, false, true
-		deep_open_free(job)
-	}
+	if files.root == root && (files.opening || files.index != 0) { return }
+	deep_clear_matches(&app.deep)
+	ui.palette_files_root(files, &app.main.state, root, {
+		frecency_dir = app.headless ? "" : ui.palette_files_frecency_dir(),
+		watch = !app.headless,
+		allow_home = true,
+		wait_ms = app.headless ? DEEP_HEADLESS_WAIT_MS : DEEP_OPEN_WAIT_MS,
+	})
 }
 
-// Records that the user opened `path` in the shared LMDB frecency store on a background chore.
 deep_note_opened :: proc(app: ^App, path: string) {
-	if app.headless || app.deep.fs_index == 0 || path == "" { return }
-	ui.palette_files_opened(&app.main.state, app.deep.fs_index, path)
+	if !app.headless { ui.palette_files_opened(&app.main.state, app.palette.files.index, path) }
 }
 
-// True once the index for the active query has finished its initial scan and answered `d.asked` (tests).
 deep_ready :: proc(app: ^App) -> bool {
 	d := &app.deep
-	return d.fs_index != 0 && !d.opening && !d.in_flight && d.done && d.asked != "" && d.rows_for == d.asked
+	return app.palette.files.index != 0 && !d.in_flight && !d.reading && d.asked != "" && d.rows_for == d.asked
 }
 
-// Rows matching `query` below `root` from the last answer; opens the index and dispatches matches on workers.
 deep_rows :: proc(app: ^App, root, query: string) -> (rows: []Deep_Row, reading: bool, read: int) {
-	d := &app.deep
-	if root == "" || query == "" { return nil, false, 0 }
+	if root == "" || query == "" { return }
 	deep_ensure_index(app, root)
-	if d.opening {
-		ui.wake_within(&app.main.state, DEEP_POLL_MS)
-		return collections.to_slice(&d.rows), true, d.read
-	}
-	if d.fs_index == 0 { return nil, false, 0 }
+	files := &app.palette.files
+	if files.opening { return nil, true, 0 }
+	if files.index == 0 { return }
 
+	d := &app.deep
 	now := ui.now_ms()
-	stale_query := query != d.asked || app.show_hidden != d.asked_hidden
-	scan_poll := d.reading && (now - d.last_match_ms >= DEEP_POLL_MS)
-	if !d.in_flight && (stale_query || scan_poll) {
+	stale := query != d.asked || app.show_hidden != d.asked_hidden
+	if !d.in_flight && (stale || d.reading && now - d.last_match_ms >= DEEP_POLL_MS) {
 		deep_match_ask(app, query, now)
 	}
 	if d.reading { ui.wake_within(&app.main.state, DEEP_POLL_MS) }
+	// Never let Enter open a match from a different query or visibility setting.
+	if stale || d.rows_for != query { return nil, true, d.read }
 	return collections.to_slice(&d.rows), d.reading, d.read
-}
-
-////////////////////////////////
-// Worker: opening the index
-
-@(private = "file")
-Deep_Open_Job :: struct {
-	app:          ^App,
-	serial:       u64,
-	root:         string,
-	frecency_dir: string,
-	watch:        bool,
-	idx:          filesearch.Index,
-	scanning:     bool,
-	scanned:      int,
-}
-
-@(private = "file")
-deep_open_free :: proc(j: ^Deep_Open_Job) {
-	heap := os.heap_allocator()
-	memory.free(j.root, heap)
-	memory.free(j.frecency_dir, heap)
-	memory.free(j, heap)
-}
-
-@(private = "file")
-deep_open_run :: proc(data: rawptr) {
-	j := (^Deep_Open_Job)(data)
-	idx, err := filesearch.open({
-		root         = j.root,
-		frecency_dir = j.frecency_dir,
-		watch        = j.watch,
-		allow_home   = true,
-	})
-	if err == .None && idx != 0 {
-		j.idx = idx
-		ready := filesearch.wait_ready(idx, j.watch ? DEEP_OPEN_WAIT_MS : DEEP_HEADLESS_WAIT_MS)
-		st := filesearch.state(idx)
-		j.scanning = !ready && st.scanning
-		j.scanned = st.scanned
-	}
-	if !ui.post(&j.app.main.state, deep_open_done, j) {
-		filesearch.close(j.idx)
-		deep_open_free(j)
-	}
-}
-
-@(private = "file")
-deep_open_done :: proc(data: rawptr, word: u64) {
-	j := (^Deep_Open_Job)(data)
-	app := j.app
-	d := &app.deep
-	defer deep_open_free(j)
-	if j.serial != d.open_serial {
-		deep_close_async(app, j.idx)
-		return
-	}
-	d.opening = false
-	d.fs_index = j.idx
-	d.reading = j.idx != 0 && j.scanning
-	d.done = j.idx == 0 || !j.scanning
-	d.read = j.scanned
-	ui.palette_files_set(&app.palette.files, d.fs_index, d.root)
-	app_frames(app)
 }
 
 ////////////////////////////////
@@ -274,6 +149,10 @@ deep_match_free :: proc(m: ^Deep_Match) {
 deep_match_ask :: proc(app: ^App, query: string, now: f64) {
 	d := &app.deep
 	heap := os.heap_allocator()
+	if d.asked_hidden != app.show_hidden {
+		memory.free(d.rows_for, heap)
+		d.rows_for = ""
+	}
 	memory.free(d.asked, heap)
 	d.asked = (strings.clone(query, heap) or_else "")
 	d.asked_hidden = app.show_hidden
@@ -283,8 +162,8 @@ deep_match_ask :: proc(app: ^App, query: string, now: f64) {
 	m := (memory.new(Deep_Match, heap) or_else nil)
 	m^ = {
 		app    = app,
-		idx    = d.fs_index,
-		root   = (strings.clone(d.root, heap) or_else ""),
+		idx    = app.palette.files.index,
+		root   = (strings.clone(app.palette.files.root, heap) or_else ""),
 		query  = (strings.clone(query, heap) or_else ""),
 		hidden = app.show_hidden,
 		serial = d.serial,
@@ -379,7 +258,6 @@ deep_match_done :: proc(data: rawptr, word: u64) {
 	heap := os.heap_allocator()
 	d.in_flight = false
 	d.reading = m.scanning
-	d.done = !m.scanning
 	d.read = m.scanned
 	deep_rows_free(&d.rows)
 	d.rows, m.rows = m.rows, d.rows

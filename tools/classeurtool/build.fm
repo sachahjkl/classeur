@@ -80,49 +80,7 @@ check_cmd :: proc(_: []string) -> cli.Exit {
 }
 
 classeur_build :: proc(release: bool = false, debug: bool = false) -> bool {
-	p := project()
-	mode := release ? toolbox.Build_Mode.Release : toolbox.Build_Mode.Debug
-	_ = debug
-	if !classeur_prepare(p, mode == .Release) { return false }
-	lucide := lucide_subset_abs()
-	if .Lucide_Subset in p.features && lucide == "" {
-		_ = os.write_standard_error(fmt.temp("build: the Lucide subset ({}) is not there\n", toolbox.LUCIDE_SUBSET_FILE))
-		return false
-	}
-	defs := collections.array_make(string, 12, context.temp_allocator)
-	collections.append_slice(&defs, toolbox.project_defines(p, target.OS, linked = true, lucide = lucide))
-	if mode == .Debug { collections.append(&defs, "DEBUG=true") }
-	if mode == .Release {
-		for d in collections.to_slice(&defs) {
-			if strings.contains(d, "TRAME_ELEVATED_UNRESTRICTED") {
-				_ = os.write_standard_error("build: a release never carries TRAME_ELEVATED_UNRESTRICTED\n")
-				return false
-			}
-		}
-	}
-	win_res, res_ok := toolbox.compile_windows_resource(p)
-	if !res_ok { return false }
-	opts := toolbox.Formula_Build_Options{
-		pkg              = "src",
-		out              = PROGRAM,
-		root             = toolbox.toolkit_dir(p),
-		collections      = toolbox.project_collections(p),
-		defines          = collections.to_slice(&defs),
-		release          = mode == .Release,
-		link_native      = true,
-		link_fontconfig  = target.OS == .Linux,
-		windows_gui      = mode != .Debug && target.OS == .Windows,
-		windows_system32 = target.OS == .Windows,
-		windows_res      = win_res,
-	}
-	if !toolbox.formula_build_exe(opts, {echo = true}) { return false }
-	mode_file := fmt.temp("{}{}", PROGRAM, toolbox.MODE_SUFFIX)
-	if !toolbox.write_if_changed(mode_file, toolbox.build_mode_name(mode)) {
-		_ = os.write_standard_error(fmt.temp("build: {} cannot be written\n", mode_file))
-		return false
-	}
-	_ = os.write_standard_output(fmt.temp("built {}, {}\n", PROGRAM, toolbox.build_mode_name(mode)))
-	return true
+	return toolbox.program_build({project = project(), prepare = prepare_warp}, release, debug)
 }
 
 @(private)

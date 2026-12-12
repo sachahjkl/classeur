@@ -11,6 +11,7 @@
 fmt :: #import "std:format"
 #import "std:strings"
 win :: #import "std:sys/windows"
+trame_base :: #import "trame:base"
 fsx :: #import "trame:fsx"
 i18n :: #import "trame:i18n"
 
@@ -98,7 +99,7 @@ recycle_bins :: proc() -> []string {
 	for i in 0 ..< 26 {
 		if mask & (1 << uint(i)) == 0 { continue }
 		root := fmt.temp("{:c}:\\", rune('A' + i))
-		kind := GetDriveTypeW(win.utf8_to_wstring(root, context.temp_allocator))
+		kind := GetDriveTypeW(trame_base.utf8_to_wstring(root, context.temp_allocator))
 		if kind != DRIVE_FIXED && kind != DRIVE_REMOVABLE { continue }
 		collections.append(&out, strings.concatenate([]string{root, "$Recycle.Bin\\", sid}, context.temp_allocator) or_else "")
 	}
@@ -120,6 +121,6 @@ user_sid :: proc() -> string {
 	text: ^u16
 	if !bool(ConvertSidToStringSidW(user.User.Sid, &text)) { return "" }
 	defer _ = win.LocalFree(win.HLOCAL(text))
-	s, _ := win.wstring_to_utf8(win.wstring(text), -1, context.temp_allocator)
+	s, _ := trame_base.wstring_to_utf8(win.wstring(text), -1, context.temp_allocator)
 	return s
 }

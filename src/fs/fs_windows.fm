@@ -7,6 +7,7 @@
 #import "std:collections"
 #import "std:strings"
 win :: #import "std:sys/windows"
+trame_base :: #import "trame:base"
 i18n :: #import "trame:i18n"
 
 @(private = "file")
@@ -59,7 +60,7 @@ attributes_entry :: proc(attrs: win.DWORD, size_high, size_low: win.DWORD, mtime
 list_native :: proc(l: ^Listing, path: string) -> Error {
 	sep := strings.has_suffix(path, "\\") || strings.has_suffix(path, "/") ? "" : "\\"
 	joined := strings.concatenate([]string{path, sep, "*"}, context.temp_allocator) or_else ""
-	pattern := win.utf8_to_wstring(joined, context.temp_allocator)
+	pattern := trame_base.utf8_to_wstring(joined, context.temp_allocator)
 	data: win.WIN32_FIND_DATAW
 	h := FindFirstFileExW(pattern, FIND_EX_INFO_BASIC, &data, FIND_EX_SEARCH_NAME_MATCH, nil, FIND_FIRST_EX_LARGE_FETCH)
 	if h == win.INVALID_HANDLE_VALUE {
@@ -69,7 +70,7 @@ list_native :: proc(l: ^Listing, path: string) -> Error {
 	}
 	defer _ = win.FindClose(h)
 	for {
-		name, _ := win.wstring_to_utf8(win.wstring(&data.cFileName[0]), -1, context.temp_allocator)
+		name, _ := trame_base.wstring_to_utf8(win.wstring(&data.cFileName[0]), -1, context.temp_allocator)
 		if name != "." && name != ".." {
 			e := Entry{size = -1}
 			attributes_entry(data.dwFileAttributes, data.nFileSizeHigh, data.nFileSizeLow, data.ftLastWriteTime, &e)
@@ -85,7 +86,7 @@ list_native :: proc(l: ^Listing, path: string) -> Error {
 
 stat_native :: proc(path: string) -> (info: Info, ok: bool) {
 	data: win.WIN32_FILE_ATTRIBUTE_DATA
-	if !bool(win.GetFileAttributesExW(win.utf8_to_wstring(path, context.temp_allocator), .GetFileExInfoStandard, &data)) { return }
+	if !bool(win.GetFileAttributesExW(trame_base.utf8_to_wstring(path, context.temp_allocator), .GetFileExInfoStandard, &data)) { return }
 	e := Entry{size = -1}
 	attributes_entry(data.dwFileAttributes, data.nFileSizeHigh, data.nFileSizeLow, data.ftLastWriteTime, &e)
 	return Info{kind = e.kind, size = e.size, mtime = e.mtime, flags = e.flags}, true
@@ -93,14 +94,14 @@ stat_native :: proc(path: string) -> (info: Info, ok: bool) {
 
 space :: proc(path: string) -> (s: Space, ok: bool) {
 	free, total, all_free: win.ULARGE_INTEGER
-	if !bool(GetDiskFreeSpaceExW(win.utf8_to_wstring(path, context.temp_allocator), &free, &total, &all_free)) { return }
+	if !bool(GetDiskFreeSpaceExW(trame_base.utf8_to_wstring(path, context.temp_allocator), &free, &total, &all_free)) { return }
 	return Space{free = i64(free), total = i64(total)}, true
 }
 
 // Its creation and access times, its attributes (no owner: the security descriptor is not read).
 properties_native :: proc(path: string) -> (p: Properties, ok: bool) {
 	data: win.WIN32_FILE_ATTRIBUTE_DATA
-	if !bool(win.GetFileAttributesExW(win.utf8_to_wstring(path, context.temp_allocator), .GetFileExInfoStandard, &data)) { return }
+	if !bool(win.GetFileAttributesExW(trame_base.utf8_to_wstring(path, context.temp_allocator), .GetFileExInfoStandard, &data)) { return }
 	p.created, p.accessed = filetime_ns(data.ftCreationTime), filetime_ns(data.ftLastAccessTime)
 	words := collections.array_make(string, 6, context.temp_allocator)
 	a := data.dwFileAttributes

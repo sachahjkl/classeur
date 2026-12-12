@@ -27,6 +27,31 @@ wait_deep :: proc(s: ^session.Session) {
 }
 
 @(test)
+test_goto_completion_and_page_selection :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, []string{"first/", "second/", "notes.txt"})
+		s, app := start(t, []string{dir})
+		session.key(s, .G, {.Ctrl})
+		session.type_text(s, fs.join(dir, "note", context.temp_allocator))
+		session.wait_box(s, "goto_row0")
+		session.key(s, .Tab)
+		testing.expect_value(t, ui.line_edit_string(&app.goto.field), home_path(app, fs.join(dir, "notes.txt", context.temp_allocator)))
+		session.key(s, .Escape)
+
+		// A trailing separator normally opens the folder itself. Paging selects a child instead.
+		session.key(s, .G, {.Ctrl})
+		session.type_text(s, dir)
+		session.type_text(s, fs.SEPARATOR_STRING)
+		session.wait_box(s, "goto_row2")
+		session.key(s, .Page_Down)
+		session.key(s, .Return)
+		wait_read(s)
+		e := folder_cursor_entry(&current_tab(app).folder)
+		testing.expect(t, e != nil && e.name == "notes.txt", "Enter follows the paged selection")
+	})
+}
+
+@(test)
 test_goto_deep :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 		files := DEEP_FIXTURE

@@ -11,7 +11,7 @@ Read first: [README.md](README.md), [src/md/README.md](src/md/README.md) (the in
 
 Every step is a command of `tools/classeurtool` (`help` lists them). Build `tools/classeurtool` once:
 
-    formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/classeurtool -o build/classeurtool.o && cc -no-pie build/classeurtool.o -lm -ldl -lpthread -o build/classeurtool && rm -f build/classeurtool.o
+    formula build --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/classeurtool -o build/classeurtool.o && cc -no-pie build/classeurtool.o -lm -ldl -lpthread -o build/classeurtool && rm -f build/classeurtool.o
     ./build/classeurtool <command>
 
 - `build [release]` builds `build/classeur` (`build.sh` / `build.bat` are shortcuts).

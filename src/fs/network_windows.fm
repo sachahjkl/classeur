@@ -7,6 +7,7 @@
 #import "std:collections"
 #import "std:strings"
 win :: #import "std:sys/windows"
+trame_base :: #import "trame:base"
 location :: #import "trame:location"
 
 @(private = "file")
@@ -45,7 +46,7 @@ system_devices_add :: proc(list: ^collections.Array(Network_Device), allocator: 
 		records := ([^]NETRESOURCEW)(rawptr(&buf[0]))[:int(count)]
 		for r in records {
 			if r.dwDisplayType != RESOURCEDISPLAYTYPE_SERVER || r.lpRemoteName == nil { continue }
-			remote, _ := win.wstring_to_utf8(win.wstring(r.lpRemoteName), -1, context.temp_allocator)
+			remote, _ := trame_base.wstring_to_utf8(win.wstring(r.lpRemoteName), -1, context.temp_allocator)
 			name := strings.trim_prefix(remote, "\\\\")
 			if name == "" { continue }
 			uri := location.uri_text({scheme = "smb", host = name, path = "/"}, context.temp_allocator)

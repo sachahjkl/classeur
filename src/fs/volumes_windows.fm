@@ -7,6 +7,7 @@
 fmt :: #import "std:format"
 #import "std:strings"
 win :: #import "std:sys/windows"
+trame_base :: #import "trame:base"
 i18n :: #import "trame:i18n"
 
 @(private = "file")
@@ -29,12 +30,12 @@ volumes :: proc(allocator: Allocator = context.allocator) -> []Volume {
 	for i in 0 ..< 26 {
 		if mask & (1 << uint(i)) == 0 { continue }
 		root := fmt.temp("{:c}:\\", rune('A' + i))
-		wroot := win.utf8_to_wstring(root, context.temp_allocator)
+		wroot := trame_base.utf8_to_wstring(root, context.temp_allocator)
 		kind := GetDriveTypeW(wroot)
 		name: [win.MAX_PATH + 1]u16
 		label := ""
 		if bool(GetVolumeInformationW(wroot, win.LPWSTR(&name[0]), len(name), nil, nil, nil, nil, 0)) {
-			label, _ = win.wstring_to_utf8(win.wstring(&name[0]), -1, context.temp_allocator)
+			label, _ = trame_base.wstring_to_utf8(win.wstring(&name[0]), -1, context.temp_allocator)
 		}
 		if label == "" { label = kind == DRIVE_REMOVABLE ? i18n.tr("Removable drive") : kind == DRIVE_REMOTE ? i18n.tr("Network drive") : i18n.tr("Local disk") }
 		collections.append(&out, Volume{

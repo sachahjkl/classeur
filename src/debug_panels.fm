@@ -147,12 +147,12 @@ debug_undo :: proc(app: ^App) {
 @(private = "file")
 debug_file_search :: proc(app: ^App) {
 	d := &app.deep
-	watch_val("root", d.root)
-	watch_val("index", d.fs_index)
-	watch_val("opening", d.opening)
-	watch_val("scanning", d.reading)
-	watch_val("scanned", d.done)
-	watch_val("entries read", d.read)
+	files := &app.palette.files
+	watch_val("root", files.root)
+	watch_val("index", files.index)
+	watch_val("opening", files.opening)
+	watch_val("scanning", d.asked == "" ? files.scanning : d.reading)
+	watch_val("entries read", d.asked == "" ? files.scanned : d.read)
 	watch_val("asked", d.asked)
 	watch_val("in flight", d.in_flight)
 	watch_val("rows", d.rows.count)
