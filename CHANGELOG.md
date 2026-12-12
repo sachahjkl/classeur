@@ -3,6 +3,15 @@
 All notable changes to classeur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.59.0] - 2026-12-12 09:06
+
+### Changed
+- **Drag tabs without shifting the row.** A line marks the drop position. The tab title follows the pointer below the row.
+
+### Fixed
+- **Close the preview with Space.** After you move focus to the inspector with F6, press Space once to close it and return to the file list.
+- **Keyboard navigation in Go to Folder.** Enter follows a Page Up or Page Down selection. Tab completes file names without adding a trailing separator in both Go to Folder and the address bar. Search results now show the selected position and exclude matches from the previous query.
+
 ## [0.58.0] - 2026-12-10 18:10
 
 ### Changed
@@ -823,6 +832,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   window per person: a second `classeur <folder>` opens a tab in it.
 - Options (Ctrl+,): the theme, the font size, hidden files, extensions, folders first, single click, the measures.
 
+[0.59.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.59.0
 [0.58.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.58.0
 [0.57.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.57.0
 [0.56.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.56.0
