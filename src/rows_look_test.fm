@@ -124,16 +124,21 @@ test_selection_actions :: proc(t: ^testing.T) {
 		height := session.get(s, "list").size.y
 		testing.expect(t, session.find(s, "selection_actions") == nil)
 		session.key(s, .A, {.Ctrl})
-		session.frames(s, 3)
-		testing.expect_value(t, session.get(s, "list").size.y, height)
-		footer := session.get(s, "footer")
-		bar := session.get(s, "selection_actions")
-		for id in ([]string{"copy", "cut", "rename", "select_none"}) {
-			b := session.get(s, id, within = bar)
-			label := session.get(s, "t", within = b)
-			testing.expectf(t, ui.contrast(label.text_color, footer.bg) >= 4.5, "{} reads against the footer", id)
+		for mode in ([]ui.Theme_Mode{.Dark, .Light}) {
+			if mode == .Light { app.settings.theme = "Midnight" }   // The default theme has only a dark version.
+			app.settings.mode = mode
+			session.frames(s, 3)
+			testing.expect_value(t, app.theme_shown.light, mode == .Light)
+			testing.expect_value(t, session.get(s, "list").size.y, height)
+			footer := session.get(s, "footer")
+			bar := session.get(s, "selection_actions")
+			for id in ([]string{"copy", "cut", "rename", "select_none"}) {
+				b := session.get(s, id, within = bar)
+				label := session.get(s, "t", within = b)
+				testing.expectf(t, ui.contrast(label.text_color, footer.bg) >= 4.5, "{} reads against the footer", id)
+			}
+			#if SHOTS { session.save_png(s, mode == .Light ? "wide-light.png" : "wide.png") }
 		}
-		#if SHOTS { session.save_png(s, "wide.png") }
 
 		// A replacement selection of the same size must not receive the old press.
 		folder_pick(f, 2, {.Ctrl})

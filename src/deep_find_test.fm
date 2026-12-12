@@ -100,7 +100,7 @@ test_goto_deep :: proc(t: ^testing.T) {
 @(test)
 test_crumbs_keep_their_empty_part :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		LONG :: "a_folder_with_a_name_much_longer_than_the_bar_of_crumbs_can_ever_show_whole_in_one_row_of_a_window_that_is_not_wide_at_all/"
+		LONG :: "runner/work/classeur/one/two/a_folder_with_a_name_much_longer_than_the_bar_of_crumbs_can_ever_show_whole_in_one_row_of_a_window_that_is_not_wide_at_all/"
 		files := [1]string{LONG}
 		dir := make_fixture(t, files[:])
 		s, app := start(t, []string{fs.join(dir, LONG[:len(LONG) - 1], context.temp_allocator)}, size = [2]int{900, 600})
@@ -108,16 +108,38 @@ test_crumbs_keep_their_empty_part :: proc(t: ^testing.T) {
 		ctx.allocator = os.heap_allocator()
 		context = ctx
 		tab := current_tab(app)
-		session.frames(s, 3)
-		crumbs := session.get(s, "crumbs")
-		if !testing.expect(t, crumbs != nil, "the crumbs") { return }
-		// (the parts drawn end before the row does: the spacer after them, the empty part, keeps a width)
-		end: f32
-		for b := crumbs.first; b != nil; b = b.next { if b.rect.max.y > b.rect.min.y { end = max(end, b.rect.max.x) } }
-		testing.expectf(t, crumbs.rect.max.x - end > 8, "an empty part at the end: the parts end at {:f} in ({:.1f},{:.1f})-({:.1f},{:.1f})", end, crumbs.rect.min.x, crumbs.rect.min.y, crumbs.rect.max.x, crumbs.rect.max.y)
-		session.click_at(s, {crumbs.rect.max.x - 4, (crumbs.rect.min.y + crumbs.rect.max.y) * 0.5})
-		session.frames(s, 2)
-		testing.expect(t, tab.address_open, "the path field")
+		for mode in ([]ui.Theme_Mode{.Dark, .Light}) {
+			if mode == .Light { app.settings.theme = "Midnight" }   // The default theme has only a dark version.
+			app.settings.mode = mode
+			session.frames(s, 2)
+			right := session.get(s, "crumbs").rect.max.x
+			session.frames(s, 1)
+			testing.expect_value(t, app.theme_shown.light, mode == .Light)
+			crumbs := session.get(s, "crumbs")
+			if !testing.expect(t, crumbs != nil, "the crumbs") { return }
+			testing.expect_value(t, crumbs.rect.max.x, right)
+			folders := session.get(s, "folders", within = crumbs)
+			panel := session.get(s, "panel0")
+			menu := session.get(s, "panelmenu0")
+			testing.expectf(t, crumbs.rect.max.x <= menu.rect.min.x && menu.rect.max.x <= panel.rect.max.x,
+				"path ends at {}, menu at {}, panel at {}", crumbs.rect.max.x, menu.rect.max.x, panel.rect.max.x)
+			// A gap after the wrapper alone says nothing about the buttons that receive the click.
+			end: f32
+			current := false
+			for b := folders.first; b != nil; b = b.next {
+				if b.rect.max.y <= b.rect.min.y { continue }
+				testing.expect(t, b.rect.min.x >= folders.rect.min.x && b.rect.max.x <= folders.rect.max.x, "the part fits")
+				end = max(end, b.rect.max.x)
+				if b.a11y != nil && b.a11y.current == .Location { current = b.size.x > 0 }
+			}
+			testing.expect(t, current, "the current folder is visible")
+			testing.expectf(t, crumbs.rect.max.x - end > 8, "an empty part at the end: the parts end at {:f} in ({:.1f},{:.1f})-({:.1f},{:.1f})", end, crumbs.rect.min.x, crumbs.rect.min.y, crumbs.rect.max.x, crumbs.rect.max.y)
+			#if SHOTS { session.save_png(s, mode == .Light ? "light.png" : "dark.png") }
+			session.click_at(s, {crumbs.rect.max.x - 4, (crumbs.rect.min.y + crumbs.rect.max.y) * 0.5})
+			session.frames(s, 2)
+			testing.expect(t, tab.address_open, "the path field")
+			session.key(s, .Escape)
+		}
 	})
 }
 

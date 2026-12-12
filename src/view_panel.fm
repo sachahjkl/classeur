@@ -263,7 +263,8 @@ crumbs :: proc(app: ^App, t: ^Tab, em: f32) {
 		for c, i in parts {
 			items[i] = {id = c.path, label = ui.text_shown(c.name), omit_separator = strings.has_suffix(c.name, "/")}
 		}
-		ui.next({width = ui.fill(), height = ui.pct(1)})
+		// Trame fits the labels to the available width. Their previous widths must not push the panel menu out.
+		ui.next({width = ui.fill(), height = ui.pct(1), flags = {.Fits_Width}})
 		ev := ui.breadcrumb("###folders", items)
 		ui.spacer(ui.px(em * 2))
 

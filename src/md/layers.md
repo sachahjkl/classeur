@@ -21,7 +21,8 @@ This file keeps, per layer, the decisions that the code does not explain. The pl
 - Classeur names Home, shares and the Recycle Bin. Trame fits the breadcrumb and lists hidden ancestors in a menu.
   Each destination uses its full path, since folders can share a name. The position of each visible button identifies
   its drop target even when the menu hides intervening folders. A separate gap keeps path entry available when the
-  current name fills the bar.
+  current name fills the bar. The breadcrumb fits its own width. If its buttons contribute a minimum width, the
+  previous layout pushes the gap and panel menu past the panel edge. Clipping alone cannot keep them in reach.
 - The tests drive the whole program with no window of the system (`src/app_test.fm`); the README's pictures come from a
   test.
 
