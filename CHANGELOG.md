@@ -3,6 +3,22 @@
 All notable changes to classeur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.61.0] - 2026-12-12 22:15
+
+### Added
+- **Selection actions.** Select several items to copy, cut, rename or clear the selection from the footer. The … menu holds actions that do not fit.
+
+### Changed
+- **Folder path.** Open hidden folders from the … menu. Ctrl-click a folder to open it in a new tab.
+- **Retry a job in one history entry.** A retry replaces the old failure and checks destination conflicts again.
+The panel and footer share progress while the job runs in the background.
+
+### Fixed
+- **Start navigating with the arrow keys.** With no file selected, Down selects the first entry and Up selects the last. The arrows wrap at either end.
+- **Long folder paths.** The panel menu and the space to click to enter a path stay inside the panel, even in deep folders.
+- **Refresh the preview when a file changes.** The inspector now reloads a changed file at the same path.
+Closing the inspector or selecting several files cancels the previous preview.
+
 ## [0.60.0] - 2026-12-12 15:32
 
 ### Added
@@ -859,6 +875,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   window per person: a second `classeur <folder>` opens a tab in it.
 - Options (Ctrl+,): the theme, the font size, hidden files, extensions, folders first, single click, the measures.
 
+[0.61.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.61.0
 [0.60.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.60.0
 [0.59.3]: https://github.com/sachahjkl/classeur/releases/tag/v0.59.3
 [0.59.2]: https://github.com/sachahjkl/classeur/releases/tag/v0.59.2
