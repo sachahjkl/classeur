@@ -42,6 +42,8 @@ App_Hub :: struct {
 	lock:           sync.Mutex,             // guards `windows` against the single-instance server thread (app_message)
 	windows:        collections.Array(^App),
 	next_window_id: u64,
+	drag_source:    ^App,                   // only during the system drag, including synchronous drops
+	drag_tab:       u64,
 	handoff:        ^Tab,                   // detached tab from a same-process drag to another window, claimed by tab_drop
 	handoff_id:     u64,
 	handoff_from:   u64,
@@ -201,7 +203,6 @@ App :: struct {
 	tab_out_home: bool,                               // that drag came back and was dropped in this window
 	tab_coming:   bool,                               // a tab of another window is dragged over this one (tab_drop) ...
 	tab_coming_at: [2]f32,                            // ... the pointer there
-	tab_coming_path: string,                          // owned: ... its folder, "" until the system gives it (Linux: at the drop)
 	session_writer: store.Writer,                     // the files written as the window runs, each by a thread of its own: the window
 	prefs_writer:   config.User_Writer,               // never waits for a disk, the latest text wins
 	placement:      prefs_page.Placement_Keeper,      // the window's place, the toolkit's window.placement
@@ -810,7 +811,6 @@ app_free :: proc(app: ^App) {
 	dnd_free(app)
 	memory.free(app.vol_from, heap)
 	memory.free(app.vol_to, heap)
-	memory.free(app.tab_coming_path, heap)
 	memory.free(app.session_written, heap)
 	memory.free(app.session_seen, heap)
 	start_read_forget(app)   // (a window closed before the start's read came)

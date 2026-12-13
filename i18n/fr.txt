@@ -1374,17 +1374,11 @@ fr menu Démarrer
 en Settings > Apps
 fr Paramètres > Applications
 
-en Tab
-fr Onglet
-
 en A new panel at the right
 fr Un nouveau panneau à droite
 
 en A new panel below
 fr Un nouveau panneau en bas
-
-en To a window's edge: a window of its own
-fr Au bord de la fenêtre : dans une nouvelle fenêtre
 
 en Undone: the rename.
 fr Annulé : le renommage.

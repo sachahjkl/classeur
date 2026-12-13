@@ -7,8 +7,12 @@ One process owns every window that it opens, whether started normally, opened by
 The sidebar and inspector use Trame's default menu for a single docked view. The sidebar filter starts at the top.
 Its magnifier and left margin leave room for the panel menu. The text field keeps its own context menu.
 
-During a local tab drag, keep tab widths and positions fixed. Moving a tab changes its hit area under a stationary pointer.
-A narrow marker shows the insertion point. The title follows the pointer below the strip so it cannot hide the marker.
+Use the unshifted layout for drop decisions. Slide neighbouring tabs with Trame's strip offsets.
+The dragged tab leaves one gap. Another window reserves room for one incoming tab, without a second title.
+The accent marks the gap even before the system supplies the folder path.
+
+Capture the opaque preview itself, not the source tab. It carries the folder icon and title but no close
+button. Keep it below the pointer so the insertion point stays visible across the system handoff.
 
 ### In-process multi-window (`App_Hub`)
 
@@ -17,7 +21,10 @@ A narrow marker shows the insertion point. The title follows the pointer below t
 - Tearing off a tab (`tab_window`) detaches the `^Tab` from its panel and opens a new `^App` on `hub.shared`, moving the `^Tab` directly into the new window's panel. The new window keeps the tab's loaded listing, selection, scroll, history, filter, sort, and zoom without re-reading the disk.
 - `New window` (`Ctrl+N`) opens a new `^App` on `hub.shared` at the home folder.
 - `app_run` drives every open window in one loop (`host.hosts_wait` and `app_frame`). When the first window closes while another stays open, `host.host_close` hands the renderer to the remaining window (`trame`'s `first-window.md`).
-- A tab dragged out of one window and dropped on another window of the same process carries `<pid>:<window_id>:<tab_id>:<path>` in `TAB_MIME`. When the source window's drag completes with `.Move`, it parks the detached `^Tab` in `hub.handoff`; the target window's `.Drop` claims that `^Tab` directly instead of reopening the path from disk. If the drop went to another process, the unconsumed handoff tab is destroyed at the end of the round.
+- A system drop can run inside the source's drag call or after it returns. While the call runs, the hub
+  identifies the source window and the one tab it offers. The target can take that live tab immediately.
+  After the call, the target can claim the detached tab from the hub for a bounded number of rounds.
+  Match both window and tab identifiers. A path alone loses the selection and history.
 
 ### Refused alternatives
 

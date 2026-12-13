@@ -17,7 +17,6 @@ i18n :: #import "trame:i18n"
 platform :: #import "trame:platform"
 render :: #import "trame:render"
 ui :: #import "trame:ui"
-fs :: #import "fs"
 
 Tab_Rect :: struct {
 	panel, index: int,
@@ -31,10 +30,9 @@ Tab_Drag :: struct {
 	pending:      bool,             // released: the move is made before the next build (the panels are built now)
 	to, at:       int,
 	split:        Split,
-	grab:         [2]f32,           // where the pointer holds it: pointer minus the tab's corner (the ghost and the picture)
-	size:         [2]f32,           // the tab's size (the ghost's)
-	capture:      bool,             // a picture of the tab was asked of the renderer (the system's drag shows it) ...
-	alone:        int,              // ... the builds left that show the tab alone for it (its ghost and marks after them)
+	size, grab:   [2]f32,           // opaque card and pointer relative to its top left
+	capture:      bool,
+	pad, radius:  int,              // physical pixels at capture time
 	panel_now:    int,              // the panel the dragged tab is in (found by its id each frame)
 	land_panel:   int,              // where it would land now (tab_drag_land, before the build): a panel's row ...
 	land_at:      int,              // ... its place there (-1: none, or nowhere it would move)
@@ -54,7 +52,7 @@ tab_drag_land :: proc(app: ^App) {
 		if to, at, _, ok := tab_drop_place(app, app.tab_coming_at, own = false); ok { d.land_panel, d.land_at = to, at }
 		return
 	}
-	if !d.active || d.alone > 0 { return }
+	if !d.active { return }
 	to, at, split, ok := tab_drop_place(app, ui.mouse_pos())
 	if !ok { return }
 	d.land_panel, d.land_split = to, split
@@ -76,36 +74,12 @@ tab_ghost_slot :: proc(app: ^App, index: int) -> int {
 	return d.land_at
 }
 
-// Keep the hit areas fixed while the pointer crosses tab midpoints.
-tab_insert_mark :: proc(width: f32, trailing: bool) {
+// Keep the marker in the original coordinate system even while the neighbours move.
+tab_insert_mark :: proc(x: f32) {
 	w := max(2, math.round(ui.scale() * 3))
 	ui.next({width = ui.px(w), height = ui.pct(0.8), bg = ui.color("accent"), radius = 2})
 	mark := ui.build_box({.Floating_X, .Floating_Y, .Draw_Background}, "###tab_land")
-	mark.fixed_pos = {trailing ? width - w : 0, ui.parent_box().size.y * 0.1}
-}
-
-// A tab from another window has no local drag image.
-tab_ghost :: proc(app: ^App, width, em: f32) {
-	path := app.tab_coming_path
-	title := path != "" ? fs.base(path) : i18n.tr("Tab")
-	// (the toolkit's Folder tab shape, in the top bar's ground with an accent outline where the tab will land)
-	if ui.tabs_over(.Folder, {ground = draw.hex(surfaces(app).top), edge = ui.color("accent")}) {
-		ui.next({width = ui.px(width), height = ui.pct(1)})
-		b := ui.build_box({}, "###tab_land")
-		ui.tab_face(b, true)
-		if ui.parent(b) {
-			if ui.tab_body() {
-				ui.parent_box().pref[.X] = ui.pct(1)
-				ui.space(ui.SPACE_3)
-				if path != "" {
-					path_icon(app, path, true, em * 1.6)
-					ui.space(ui.ICON_GAP)
-				}
-				ui.next({width = ui.fill(), height = ui.pct(1)})
-				ui.label(fmt.temp("{}###title", title))
-			}
-		}
-	}
+	mark.fixed_pos = {x, ui.parent_box().size.y * 0.1}
 }
 
 // Before a build: the move of a tab released in the last one. A drag whose tab went (closed while dragged) is over.
@@ -163,18 +137,12 @@ tab_drag_signal :: proc(app: ^App, panel, index: int, sig: ui.Signal) {
 		th := platform.drag_threshold(app.main.win)
 		if abs(sig.drag_delta.x) >= th.x || abs(sig.drag_delta.y) >= th.y {
 			d.active, d.panel, d.index, d.tab, d.panel_now = true, panel, index, app.panels.data[panel].tabs.data[index].id, panel
-			r := sig.box.rect
-			d.grab, d.size = ui.mouse_pos() - sig.drag_delta - r.min, r.max - r.min
-			// (its picture, read back from the next frame: what the system's drag shows out of the window)
 			tab_image_free(app)
-			d.capture = render.capture_request(&app.shared.r, {int(r.min.x), int(r.min.y), int(r.max.x - r.min.x), int(r.max.y - r.min.y)})
-			// (this build and the next, the frames read back; however long the reading takes, the ghost shows after)
-			d.alone = d.capture ? 2 : 0
 		}
 	}
 	// (the dragged tab is told by its id: the tabs may shift while it is dragged)
 	mine := d.active && app.panels.data[panel].tabs.data[index].id == d.tab
-	if mine { d.panel_now = panel }
+	if mine { d.panel_now, d.index = panel, index }
 
 	if mine && sig.dragging {
 		app_frames(app)
@@ -278,13 +246,9 @@ tab_mime_parse :: proc(data: string) -> (pid: int, win, id: u64, path: string, o
 // How near the window's edge a dragged tab leaves it (em): the system's drag starts there.
 TAB_OUT_EDGE_EM :: 1.2
 
-// Each frame of a tab's drag: its picture, once the renderer has read it back (faded: the usual ghost).
+// A capture can finish after release. Drain it before requesting another one.
 tab_drag_poll :: proc(app: ^App) {
 	d := &app.tab_drag
-	if d.alone > 0 {
-		d.alone -= 1
-		app_frames(app)
-	}
 	if !d.capture { return }
 	pixels, size, status := render.capture_poll(&app.shared.r)
 	switch status {
@@ -294,7 +258,7 @@ tab_drag_poll :: proc(app: ^App) {
 		// (read back after the drag ended: no one to show it)
 		if !d.active && app.tab_out == 0 { memory.free(pixels, context.allocator); return }
 		app.tab_image = {pixels, size, {}}
-		platform.drag_image_fade(app.tab_image, 0.85)
+		ui.tab_preview_mask(app.tab_image, d.pad, d.radius)
 	case .Failed:
 		d.capture = false
 	case .Pending:
@@ -309,13 +273,9 @@ tab_image_free :: proc(app: ^App) {
 	app.tab_image = {}
 }
 
-// Over the window while a tab is dragged: the tab following the pointer, and where it lands: a line between the tabs of
-// a row, the half of a panel that a new panel takes (at the right, below), the panel that takes it whole; out of the
-// window, a window of its own (said under the ghost).
+// Paint the drop destination before the card so its pixels stay opaque.
 tab_drag_overlay :: proc(app: ^App, em: f32) {
 	d := &app.tab_drag
-	// (while its picture is taken: the frame shows the tab alone, no ghost over it)
-	if d.alone > 0 { return }
 	// (after the tabs' signals: a press that ended out of its tab's box, a capture lost, ends the drag)
 	if d.active && ui.active_key() == 0 {
 		d.active = false
@@ -356,36 +316,26 @@ tab_drag_overlay :: proc(app: ^App, em: f32) {
 			}
 		}
 	}
+	pad := max(1, math.round(0.55 * em))
+	d.size = {math.round(10 * em), math.round(2.2 * em)}
+	d.grab = {math.round(d.size.x * 0.35), -math.round(em * 1.5)}
 	at := m - d.grab
-	in_row := false
-	for tr in collections.to_slice(&app.tab_rects_last) {
-		if m.y >= tr.rect.min.y && m.y < tr.rect.max.y {
-			at.y = tr.rect.max.y + em * 0.25
-			in_row = true
-			break
-		}
+	for axis in 0 ..< 2 {
+		at[axis] = math.round(clamp(at[axis], pad, max(pad, app.window_px[axis] - d.size[axis] - pad)))
 	}
-	hint_w := max(d.size.x, em * 17)
-	at.x = clamp(at.x, 0, max(app.window_px.x - d.size.x, 0))
-	at.y = clamp(at.y, 0, max(app.window_px.y - d.size.y, 0))
-	// (one line around it, the tabs' own: the accent marks where it lands, not the tab)
-	ghost := place({at, at + d.size}, draw.hex(surfaces(app).list) * {1, 1, 1, 0.94}, draw.hex(surfaces(app).edge), "###tab_ghost", tab_radius(em) / max(ui.rounding(ui.current_state()), 0.01))
+	ghost := place({at, at + d.size}, draw.hex(surfaces(app).list), draw.hex(surfaces(app).edge), "###tab_ghost", TAB_RADIUS_EM * em)
+	ghost.flags += {.Draw_Shadow}
 	if ui.parent(ghost) {
 		ui.space(ui.SPACE_3)
-		path_icon(app, t.path, true, em * 1.6)
+		path_icon(app, t.path, true, em * 1.35)
 		ui.space(ui.ICON_GAP)
 		ui.next({width = ui.fill(), height = ui.pct(1)})
 		ui.label(fmt.temp("{}###title", ui.text_shown(tab_title(app, t))))
+		ui.space(ui.SPACE_2)
 	}
-	if in_row || d.land_split != .None || d.land_at >= 0 { return }
-	at.x = min(at.x, max(app.window_px.x - hint_w, 0))
-	hint := ui.Rect{{at.x, at.y + d.size.y + em * 0.3}, {at.x + hint_w, at.y + d.size.y + em * 2}}
-	if ui.tags("weak") {
-		b := place(hint, {}, {}, "###tab_ghost_hint")
-		if ui.parent(b) {
-			ui.next({width = ui.fill(), height = ui.pct(1), font_size = math.round(em * 0.85)})
-			ui.label(fmt.temp("{}###t", i18n.tr("To a window's edge: a window of its own")))
-		}
+	if !d.capture && !platform.drag_image_valid(app.tab_image) {
+		d.pad, d.radius = int(pad), int(tab_radius(em))
+		d.capture = render.capture_request(&app.shared.r, {int(at.x - pad), int(at.y - pad), int(d.size.x + 2 * pad), int(d.size.y + 2 * pad)})
 	}
 }
 
@@ -407,11 +357,18 @@ tab_out_run :: proc(app: ^App) {
 	image: Maybe(platform.Drag_Image)
 	if platform.drag_image_valid(app.tab_image) {
 		img := app.tab_image
-		img.offset = {clamp(int(app.tab_drag.grab.x), 0, img.size.x), clamp(int(app.tab_drag.grab.y), 0, img.size.y)}
+		img.offset = {int(app.tab_drag.grab.x) + app.tab_drag.pad, int(app.tab_drag.grab.y) + app.tab_drag.pad}
 		image = img
 	}
 	defer tab_image_free(app)
+	if hub := app.hub; hub != nil {
+		hub.drag_source, hub.drag_tab = app, id
+	}
 	effect, started := platform.drag_start(app.main.win, data, {.Move}, image)
+	if hub := app.hub; hub != nil {
+		if hub.drag_source == nil { return }   // A synchronous target already took the tab.
+		hub.drag_source, hub.drag_tab = nil, 0
+	}
 	if !started || app.tab_out_home { return }
 	alone := app.panels.count == 1 && app.panels.data[0].tabs.count == 1
 	_, moved := effect.?
@@ -420,7 +377,12 @@ tab_out_run :: proc(app: ^App) {
 		if !alone { if q := find_tab(app, id); q != nil { tab_window(app, q) } }
 		return
 	}
-	// Park the detached tab on the hub so a target window in this process adopts it directly without re-reading the disk.
+	tab_handoff(app, id)
+}
+
+// The target can take the live tab before drag_start returns or on its next frame.
+tab_handoff :: proc(app: ^App, id: u64) {
+	alone := app.panels.count == 1 && app.panels.data[0].tabs.count == 1
 	for p in collections.to_slice(&app.panels) {
 		for q, i in collections.to_slice(&p.tabs) {
 			if q.id != id { continue }
@@ -507,14 +469,14 @@ tab_drop :: proc(app: ^App, data: ^platform.Drag_Data, pos: [2]f32, kind: platfo
 	}
 	// (Linux reads the data at the drop only: before it, a tab is told by its type, and taken)
 	if kind != .Drop && path == "" && slice.contains(platform.drop_types(app.main.win), TAB_MIME) {
-		tab_coming(app, pos, "")
+		tab_coming(app, pos)
 		return .Move, true
 	}
 	if path == "" { return nil, false }
 	same_window := pid == os.pid() && win_id == app.window_id
 	// (over the window: its ghost where it would land, its folder known on Windows)
 	if kind != .Drop {
-		tab_coming(app, pos, same_window ? "" : path)
+		tab_coming(app, pos)
 		return .Move, true
 	}
 	tab_coming_end(app)
@@ -533,6 +495,11 @@ tab_drop :: proc(app: ^App, data: ^platform.Drag_Data, pos: [2]f32, kind: platfo
 	}
 	p := app.panels.data[panel]
 	insert_at := at >= 0 ? at : p.active + 1
+	if hub := app.hub; pid == os.pid() && hub != nil && hub.drag_source != nil && hub.drag_source.window_id == win_id && hub.drag_tab == id {
+		source := hub.drag_source
+		hub.drag_source, hub.drag_tab = nil, 0
+		tab_handoff(source, id)
+	}
 	if pid == os.pid() && app.hub != nil && app.hub.handoff != nil && app.hub.handoff_id == id && app.hub.handoff_from == win_id {
 		adopted := app.hub.handoff
 		app.hub.handoff, app.hub.handoff_id, app.hub.handoff_from, app.hub.handoff_ttl = nil, 0, 0, 0
@@ -553,20 +520,13 @@ act_tab_window :: proc(app: ^App) {
 	tab_window(app, t)
 }
 
-// A tab of another window over this one, at `pos` (`path`: its folder when known): its ghost shows in the row there.
-tab_coming :: proc(app: ^App, pos: [2]f32, path: string) {
+tab_coming :: proc(app: ^App, pos: [2]f32) {
 	app.tab_coming, app.tab_coming_at = true, pos
-	if path != app.tab_coming_path {
-		memory.free(app.tab_coming_path, context.allocator)
-		app.tab_coming_path = (strings.clone(path, context.allocator) or_else "")
-	}
 	app_frames(app)
 }
 
 tab_coming_end :: proc(app: ^App) {
 	if !app.tab_coming { return }
 	app.tab_coming = false
-	memory.free(app.tab_coming_path, context.allocator)
-	app.tab_coming_path = ""
 	app_frames(app)
 }
