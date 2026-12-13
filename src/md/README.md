@@ -64,6 +64,9 @@ the Windows runtime beside the tests. A writable copy can hide accidental writes
 - The tests open the real program headless; they wait for the answers with `wait_read` (`app.answers_due`), never for
   a delay.
 
+On a tag push, publication requires the master CI run for the same commit.
+Manual builds run their own checks. The Linux package uses Debian for its glibc baseline.
+
 ## File Index
 
 - [layers.md](layers.md): how the program grew layer by layer, and the decisions of each layer (jobs, the clipboard of

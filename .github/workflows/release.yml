@@ -1,7 +1,6 @@
 name: Release
 
-# A version tag vX.Y.Z (classeurtool ship makes it) runs Linux verification (Nix / Mesa 26), Linux glibc-2.36 release
-# packaging (Debian bookworm), and Windows check + packaging in parallel using prebuilt trame native release archives,
+# A version tag vX.Y.Z builds the Debian bookworm and Windows packages, waits for master CI on the same commit,
 # then publishes both platforms' archives, SHA-256 sums, standalone binaries, and signed update manifests in one GitHub
 # release.
 on:
@@ -15,6 +14,7 @@ permissions:
 
 jobs:
   check-linux:
+    if: github.event_name != 'push'
     name: Check Linux x64
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -112,7 +112,7 @@ jobs:
             build/LICENSE-WARP.txt
           key: d3d12-windows-v2-${{ hashFiles('ext/trame/tools/trame/d3d12_runtime.fm') }}
 
-      - name: Build, test, package
+      - name: Build and package
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -124,7 +124,11 @@ jobs:
           lld-link build/classeurtool.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib winhttp.lib /SUBSYSTEM:CONSOLE /OUT:build/classeurtool.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Remove-Item -Force -ErrorAction SilentlyContinue build/classeurtool.obj
-          ./build/classeurtool.exe check
+          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+            ./build/classeurtool.exe build release
+          } else {
+            ./build/classeurtool.exe check
+          }
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if ("${{ github.ref }}".StartsWith("refs/tags/")) {
             ./build/classeurtool.exe package ${{ github.ref_name }}
@@ -152,10 +156,19 @@ jobs:
   publish:
     name: Publish
     needs: [check-linux, release-linux, release-windows]
-    if: startsWith(github.ref, 'refs/tags/')
+    if: >-
+      always() && !cancelled() && startsWith(github.ref, 'refs/tags/') &&
+      needs.release-linux.result == 'success' && needs.release-windows.result == 'success' &&
+      (github.event_name == 'push' || needs.check-linux.result == 'success')
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      actions: read
+      checks: read
     steps:
+      - uses: sachahjkl/trame/.github/actions/require-branch-ci@0b4312c064701a8ea7960d41c2d8f6e58551e73e
+        if: github.event_name == 'push'
       - uses: actions/download-artifact@v4
         with:
           name: classeur-linux-x64
