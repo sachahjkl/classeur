@@ -46,7 +46,7 @@ Copy_Progress :: #type proc "system" (total, transferred, stream_size, stream_tr
 	GetFinalPathNameByHandleW :: proc "win64" (file: win.HANDLE, path: win.LPWSTR, size, flags: win.DWORD) -> win.DWORD ---
 }
 
-@(private = "file")
+@(private)
 op_error :: proc(code: win.DWORD) -> Error {
 	switch code {
 	case 0:                                                             return .None
@@ -60,7 +60,7 @@ op_error :: proc(code: win.DWORD) -> Error {
 	return .Other
 }
 
-@(private = "file")
+@(private)
 wide :: proc(path: string) -> win.LPCWSTR { return trame_base.utf8_to_wstring(path, context.temp_allocator) }
 
 @(private = "file")

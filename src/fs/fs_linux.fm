@@ -57,7 +57,7 @@ errno_error :: proc(e: linux.Errno) -> Error {
 	return .Other
 }
 
-@(private = "file")
+@(private)
 statx_kind :: proc(m: u16) -> Kind {
 	switch u32(m) & S_IFMT {
 	case S_IFDIR: return .Directory

@@ -91,6 +91,10 @@ job_title :: proc(job: ^Job) -> string {
 	case .Restore:
 		if more > 0 { return fmt.temp(i18n.tr(more, "Putting back {} and {} more", "Putting back {} and {} more"), name, more) }
 		return fmt.temp(i18n.tr("Putting back {}"), name)
+	case .Extract:
+		return fmt.temp(i18n.tr("Extracting {} to {}"), name, to)
+	case .Compress:
+		return fmt.temp(i18n.tr("Creating ZIP archive {}"), to)
 	}
 	return ""
 }

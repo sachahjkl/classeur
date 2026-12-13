@@ -42,6 +42,8 @@ Its site: [classeur.froment.software](https://classeur.froment.software/).
 - **Drag and drop**: rows out to any program as files, files from anywhere onto folders, lists, tabs and the sidebar; the
   rectangle selection.
 - **Copy, cut, paste, trash** in a queue of jobs with their progress; a cut is a move for the other file managers too.
+- **ZIP**: right-click files or folders to compress them together. Right-click a ZIP to extract it here, in a folder
+  named after the archive, or in a folder you choose. Double-click the ZIP to browse it.
 - **Folder sizes**: what each folder holds all the way down, its folders, files and bytes, measured as you look.
 - **Command palette** (Ctrl+K, or the "…" menu): every action found by typing, the last ones first, under their groups; resizable
   by its corner. **Settings** (Ctrl+,): a page per subject, searched, the themes as cards. The menus are searched by

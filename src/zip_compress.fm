@@ -1,0 +1,164 @@
+#module classeur
+
+#import "base:intrinsics"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
+archive :: #import "trame:archive"
+fs :: #import "fs"
+
+ZIP_IO_CHUNK :: 1024 * 1024
+
+@(private = "file")
+Zip_Member :: struct {
+	path, name: string,
+	info: fs.Info,
+}
+
+@(private = "file")
+zip_collect :: proc(job: ^Job, members: ^collections.Array(Zip_Member), folder, path, name, output: string) -> bool {
+	if cancelled(job) { return false }
+	disk := fs.join(folder, fs.base(path), context.temp_allocator)
+	if zip_same_name(path, job.dest) || zip_same_entry(disk, output) { return true }
+	if !zip_component(fs.base(path)) || len(name) >= 0xFFFF {
+		zip_archive_error(job, name, .Unsafe_Name)
+		return false
+	}
+	info, found := fs.stat(disk)
+	if !found { job_error(job, path, .Not_Found); return false }
+	if .Link in info.flags { job_error(job, path, .Denied); return false }
+	switch info.kind {
+	case .Directory:
+		dir := zip_open_folder(disk) or err { job_error(job, path, err); return false }
+		defer _ = os.close(dir.file)
+		entries := os.read_directory(dir.path, context.temp_allocator) or { job_error(job, path, .Denied); return false }
+		before := members.count
+		for e in entries {
+			if !zip_collect(job, members, dir.path, fs.join(path, e.name, context.temp_allocator), fmt.temp("{}/{}", name, e.name), output) { return false }
+		}
+		if members.count == before { collections.append(members, {path, name, info}) }
+	case .File:
+		if info.size < 0 || info.size > ZIP_READ_LIMIT {
+			zip_archive_error(job, name, .Too_Large)
+			return false
+		}
+		collections.append(members, {path, name, info})
+	case:
+		job_error(job, path, .Denied)
+		return false
+	}
+	return true
+}
+
+@(private = "file")
+zip_write_member :: proc(job: ^Job, w: ^archive.Zip_Writer, m: Zip_Member) -> bool {
+	arena := memory.growing_arena_make(os.page_allocator())
+	defer memory.destroy(&arena)
+	ctx := context
+	ctx.temp_allocator = memory.growing_arena_allocator(&arena)
+	context = ctx
+	if m.info.kind == .Directory {
+		e := archive.zip_add_directory(w, m.name)
+		if e != .None { zip_archive_error(job, m.name, e); return false }
+		return true
+	}
+	dir: Zip_Path
+	defer zip_path_close(&dir)
+	if e := zip_path_open(&dir, fs.parent(m.path)); e != .None { job_error(job, m.path, e); return false }
+	input := fs.join(dir.path, fs.base(m.path), context.temp_allocator)
+	file := fs.zip_open_file(input) or err { job_error(job, m.path, err); return false }
+	defer _ = os.close(file)
+	if size, err := os.file_size(file); err != .None || size != m.info.size {
+		job_error(job, m.path, .Other)
+		return false
+	}
+	data := (memory.make_slice(u8, int(m.info.size), context.temp_allocator) or_else nil)
+	if i64(len(data)) != m.info.size { zip_archive_error(job, m.name, .Too_Large); return false }
+	for at := 0; at < len(data); {
+		if cancelled(job) { return false }
+		n, e := os.read(file, data[at:min(at + ZIP_IO_CHUNK, len(data))])
+		if n <= 0 || e != .None { job_error(job, m.path, .Other); return false }
+		intrinsics.atomic_add(&job.bytes_done, i64(n))
+		at += n
+	}
+	if cancelled(job) { return false }
+	mode: u32 = 0o644
+	if .Executable in m.info.flags { mode = 0o755 }
+	if e := archive.zip_add(w, m.name, data, mode = mode); e != .None {
+		zip_archive_error(job, m.name, e)
+		return false
+	}
+	return true
+}
+
+@(private = "file")
+zip_write :: proc(job: ^Job, path: string, members: []Zip_Member) -> bool {
+	w: archive.Zip_Writer
+	if e := archive.zip_begin(&w, path); e != .None {
+		_ = archive.zip_end(&w)
+		zip_archive_error(job, fs.base(job.dest), e)
+		return false
+	}
+	for member in members {
+		set_current(job, member.name)
+		if cancelled(job) || !zip_write_member(job, &w, member) {
+			_ = archive.zip_end(&w)
+			return false
+		}
+		intrinsics.atomic_add(&job.files_done, 1)
+	}
+	// Trame writes classic ZIP fields, in which the maximum field value marks a ZIP64 extension.
+	if w.at >= 0xFFFFFFFF || w.central.count >= 0xFFFFFFFF {
+		w.err = .Too_Large
+	}
+	if e := archive.zip_end(&w); e != .None { zip_archive_error(job, fs.base(job.dest), e); return false }
+	return true
+}
+
+zip_compress :: proc(job: ^Job) {
+	kind, recognized := archive.kind_of(job.dest)
+	if len(job.sources) == 0 || !zip_absolute(job.dest) || !recognized || kind != .Zip {
+		job_error(job, job.dest, .Denied)
+		return
+	}
+	dest_folder, name := fs.parent(job.dest), fs.base(job.dest)
+	dest: Zip_Path
+	defer zip_path_close(&dest)
+	if err := zip_path_open(&dest, dest_folder); err != .None { job_error(job, job.dest, err); return }
+	output := fs.join(dest.path, name, context.temp_allocator)
+	members := collections.array_make(Zip_Member, 0, context.temp_allocator)
+	seen := collections.map_make(string, bool, len(job.sources), context.temp_allocator)
+	for source in job.sources {
+		if cancelled(job) { return }
+		if !zip_absolute(source) || fs.is_root(source) || zip_same_name(source, job.dest) {
+			job_error(job, source, .Denied)
+			return
+		}
+		key := fs.name_key(fs.base(source), context.temp_allocator)
+		if collections.has(&seen, key) { job_error(job, source, .Exists); return }
+		collections.set(&seen, key, true)
+		parent: Zip_Path
+		defer zip_path_close(&parent)
+		if e := zip_path_open(&parent, fs.parent(source)); e != .None { job_error(job, source, e); return }
+		if zip_same_entry(fs.join(parent.path, fs.base(source), context.temp_allocator), output) {
+			job_error(job, source, .Denied)
+			return
+		}
+		if !zip_collect(job, &members, parent.path, source, fs.base(source), output) { return }
+	}
+	if members.count >= 0xFFFF {
+		zip_archive_error(job, name, .Too_Large)
+		return
+	}
+	total: i64
+	for m in collections.to_slice(&members) { if m.info.kind == .File { total += m.info.size } }
+	intrinsics.atomic_store(&job.bytes_total, total)
+	intrinsics.atomic_store(&job.files_total, members.count)
+	stage := zip_stage_open(dest.path) or err { job_error(job, job.dest, err); return }
+	defer zip_stage_close(stage)
+	draft := fs.join(stage.folder.path, "archive.zip", context.temp_allocator)
+	intrinsics.atomic_store(&job.state, Job_State.Running)
+	if !zip_write(job, draft, collections.to_slice(&members)) { return }
+	_ = zip_publish(job, draft, dest.path, dest_folder, name, "")
+}

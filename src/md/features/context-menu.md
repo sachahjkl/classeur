@@ -6,6 +6,13 @@ and Thunar custom actions) load asynchronously via `ui.Shell_Menu` (`trame:ui` o
 
 ## Decisions
 
+- **ZIP belongs to the file selection.** Opening an archive still browses it. Its submenu can instead unpack all
+  entries beside the archive, inside a folder named after it, or in a folder the user chooses. Use the archive's
+  actual parent, even for search results. Compression takes the selected files and folders as one archive.
+  Capture the sources before asking for a destination. Run both operations in the job queue so that closing the
+  menu or changing folders cannot redirect work. Keep the existing conflict prompts. Never write through a link
+  outside the extraction folder or publish an incomplete ZIP.
+
 - **Toolkit widget (`ui.Shell_Menu`)**: `Entry_Menu.shell` uses `ui.Shell_Menu` directly instead of keeping a custom
   callback/post/rendering wrapper in `classeur`. `ui.Shell_Menu` manages the refcounted `ui.post` gate, lazy GPU
   icon textures (Windows `MIIM_BITMAP` icons and Linux icon-theme icons), recursive submenus, and safe teardown.

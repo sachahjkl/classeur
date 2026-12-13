@@ -1,6 +1,6 @@
 #module classeur
 
-// The jobs: copy, move, trash and delete, one at a time, on a thread of their own (two copies at once on one disk are
+// File jobs run one at a time on a thread of their own (two copies at once on one disk are
 // slower than one after the other). A job is made on the interface's thread with what it must do (its sources, its
 // destination); the thread reports its progress in atomics the status bar reads, and posts to the interface when it
 // needs an answer (a name already taken) and when it ends. The interface owns the list of jobs; a job is freed by the
@@ -21,7 +21,7 @@ timefmt :: #import "trame:timefmt"
 ui :: #import "trame:ui"
 fs :: #import "fs"
 
-Job_Kind :: enum u8 { Copy, Move, Trash, Delete, Restore }
+Job_Kind :: enum u8 { Copy, Move, Trash, Delete, Restore, Extract, Compress }
 
 Job_State :: enum u8 { Waiting, Counting, Running, Asking, Done, Failed, Cancelled }
 
@@ -29,7 +29,11 @@ Job_State :: enum u8 { Waiting, Counting, Running, Asking, Done, Failed, Cancell
 Conflict :: enum u8 { Ask, Replace, Skip, Keep_Both }
 
 // What a job does, a label (i18n.later: tr where it is shown).
-JOB_VERB := [Job_Kind]string{.Copy = i18n.later("Copying"), .Move = i18n.later("Moving"), .Trash = i18n.later("Moving to the trash"), .Delete = i18n.later("Deleting"), .Restore = i18n.later("Putting back")}
+JOB_VERB := [Job_Kind]string{
+	.Copy = i18n.later("Copying"), .Move = i18n.later("Moving"), .Trash = i18n.later("Moving to the trash"),
+	.Delete = i18n.later("Deleting"), .Restore = i18n.later("Putting back"),
+	.Extract = i18n.later("Extracting"), .Compress = i18n.later("Compressing"),
+}
 
 
 Job :: struct {
@@ -37,7 +41,7 @@ Job :: struct {
 	id:      u64,
 	kind:    Job_Kind,
 	sources: []string,     // owned, absolute
-	dest:    string,       // owned: the folder (Copy, Move)
+	dest:    string,       // owned: destination folder, or the full ZIP path (Compress)
 	targets: []string,     // owned: when set, each source's own target path (Copy, Move), not dest/<its name>
 	policy:  Conflict,     // for every conflict; Ask: the person says, then maybe for all
 	undoing: bool,         // an undo's job: what it does is not undone in turn
@@ -125,7 +129,10 @@ job_add :: proc(app: ^App, kind: Job_Kind, sources: []string, dest: string = "",
 	ok: bool
 	if previous == nil {
 		j.next_id += 1
-		kinds := [Job_Kind]string{.Copy = "file.copy", .Move = "file.move", .Trash = "file.trash", .Delete = "file.delete", .Restore = "file.restore"}
+		kinds := [Job_Kind]string{
+			.Copy = "file.copy", .Move = "file.move", .Trash = "file.trash", .Delete = "file.delete",
+			.Restore = "file.restore", .Extract = "file.extract", .Compress = "file.compress",
+		}
 		attempt, ok = tasks.operation_begin(&j.operations, j.next_id, {kind = kinds[kind], unit = "bytes", cancel_id = "job.cancel", retry_id = "job.retry"})
 	} else {
 		attempt, ok = tasks.operation_retry(&j.operations, previous.attempt)
@@ -361,6 +368,8 @@ job_run :: proc(job: ^Job) {
 			}
 			intrinsics.atomic_add(&job.files_done, 1)
 		}
+	case .Extract, .Compress:
+		zip_job_run(job)
 	}
 	end: Job_State = .Done
 	if cancelled(job) { end = .Cancelled } else if job.errors.count > 0 { end = .Failed }
@@ -368,7 +377,6 @@ job_run :: proc(job: ^Job) {
 	_ = ui.post(&job.app.main.state, job_ended, job)   // (false: the program ends, nobody reads it)
 }
 
-@(private = "file")
 cancelled :: proc(job: ^Job) -> bool { return intrinsics.atomic_load(&job.cancel) }
 
 @(private = "file")
@@ -378,14 +386,12 @@ is_folder :: proc(path: string) -> bool {
 }
 
 // A source done: where it is now.
-@(private = "file")
 job_did :: proc(job: ^Job, source, now: string) {
 	sync.mutex_lock(&job.mutex)
 	collections.append(&job.done, [2]string{(strings.clone(source, context.allocator) or_else ""), (strings.clone(now, context.allocator) or_else "")})
 	sync.mutex_unlock(&job.mutex)
 }
 
-@(private = "file")
 set_current :: proc(job: ^Job, name: string) {
 	sync.mutex_lock(&job.mutex)
 	memory.free(job.current, context.allocator)
@@ -393,9 +399,12 @@ set_current :: proc(job: ^Job, name: string) {
 	sync.mutex_unlock(&job.mutex)
 }
 
-@(private = "file")
 job_error :: proc(job: ^Job, path: string, e: fs.Error) {
-	if e == .Cancelled { return }
+	if e == .None || e == .Cancelled { return }
+	job_error_reason(job, fs.base(path), i18n.tr(fs.ERROR_REASON[e]))
+}
+
+job_error_reason :: proc(job: ^Job, name, reason: string) {
 	said := ""
 	switch job.kind {
 	case .Copy:    said = i18n.tr("{} cannot be copied: {}.")
@@ -403,10 +412,10 @@ job_error :: proc(job: ^Job, path: string, e: fs.Error) {
 	case .Trash:   said = i18n.tr("{} cannot be moved to the trash: {}.")
 	case .Delete:  said = i18n.tr("{} cannot be deleted: {}.")
 	case .Restore: said = i18n.tr("{} cannot be put back: {}.")
+	case .Extract: said = i18n.tr("{} cannot be extracted: {}.")
+	case .Compress: said = i18n.tr("{} cannot be compressed: {}.")
 	}
-	sync.mutex_lock(&job.mutex)
-	collections.append(&job.errors, fmt.to_string(said, fs.base(path), i18n.tr(fs.ERROR_REASON[e]), allocator = context.allocator))
-	sync.mutex_unlock(&job.mutex)
+	append_line(job, fmt.to_string(said, name, reason, allocator = context.allocator))
 }
 
 // The files and bytes under `path` (what the progress counts to).
@@ -433,7 +442,6 @@ on_cancelled :: proc(user: rawptr) -> bool { return cancelled((^Job)(user)) }
 
 // What to do with `target`, taken: the job's policy, else the person's answer (asked through the interface). `there`
 // and `coming`: the two files as read here (the interface reads no disk).
-@(private = "file")
 resolve :: proc(job: ^Job, target: string, there, coming: fs.Info) -> Conflict {
 	if job.policy != .Ask { return job.policy }
 	memory.free(job.ask_name, context.allocator)
@@ -574,7 +582,6 @@ restore_one :: proc(job: ^Job, s: string) {
 	if e != .None { job_error(job, s, e) } else { job_did(job, s, original) }
 }
 
-@(private = "file")
 append_line :: proc(job: ^Job, line: string) {
 	sync.mutex_lock(&job.mutex)
 	collections.append(&job.errors, line)
@@ -597,7 +604,13 @@ job_ended :: proc(data: rawptr, word: u64) {
 	job := (^Job)(data)
 	app := job.app
 	touched := collections.array_make(string, 0, context.temp_allocator)
-	if job.dest != "" { collections.append(&touched, job.dest) }
+	dest_folder := job.kind == .Compress ? fs.parent(job.dest) : job.dest
+	if dest_folder != "" { collections.append(&touched, dest_folder) }
+	if job.kind == .Extract {
+		for folder := fs.parent(dest_folder); folder != ""; folder = fs.parent(folder) {
+			collections.append(&touched, folder)
+		}
+	}
 	for s in job.sources { collections.append(&touched, fs.parent(s)) }
 	for s in job.targets { collections.append(&touched, fs.parent(s)) }
 	for d in collections.to_slice(&job.done) { collections.append(&touched, fs.parent(d[1])) }   // (a restore: where the items came back)
@@ -612,7 +625,7 @@ job_ended :: proc(data: rawptr, word: u64) {
 	for p in collections.to_slice(&app.panels) {
 		for t in collections.to_slice(&p.tabs) {
 			// (a copy or a move into the tab's folder: what it made there is selected once the folder is read again)
-			if (job.kind == .Copy || job.kind == .Move) && job.dest != "" && t.path == job.dest {
+			if (job.kind == .Copy || job.kind == .Move || job.kind == .Compress || job.kind == .Extract) && dest_folder != "" && t.path == dest_folder {
 				tab_select_forget(t)
 				for d in collections.to_slice(&job.done) {
 					if fs.parent(d[1]) == t.path { collections.append(&t.select_names, (strings.clone(fs.base(d[1]), context.allocator) or_else "")) }
@@ -623,6 +636,7 @@ job_ended :: proc(data: rawptr, word: u64) {
 	}
 	st := intrinsics.atomic_load(&job.state)
 	n := len(job.sources)
+	if job.kind == .Extract || job.kind == .Compress { n = job.done.count }
 	said := ""
 	switch st {
 	case .Done:      said = fmt.temp(job_done_text(job.kind, n), n)
@@ -649,6 +663,8 @@ job_done_text :: proc(kind: Job_Kind, n: int) -> string {
 	case .Trash:   return i18n.tr(n, "{} item moved to the trash.", "{} items moved to the trash.")
 	case .Delete:  return i18n.tr(n, "{} item deleted.", "{} items deleted.")
 	case .Restore: return i18n.tr(n, "{} item put back.", "{} items put back.")
+	case .Extract: return i18n.tr(n, "{} item extracted.", "{} items extracted.")
+	case .Compress: return i18n.tr(n, "{} ZIP archive created.", "{} ZIP archives created.")
 	}
 	return ""
 }

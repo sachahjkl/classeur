@@ -75,6 +75,9 @@ undo_push_job :: proc(app: ^App, job: ^Job) {
 	case .Copy:  kind = .Copy
 	case .Move:  kind = .Move
 	case .Trash: kind = .Trash
+	case .Extract, .Compress:
+		if job.done.count > 0 { redo_clear(app) }
+		return
 	case .Delete, .Restore: return
 	}
 	undo_push(app, kind, collections.to_slice(&job.done), job.redoing)
@@ -109,7 +112,7 @@ job_running :: proc(app: ^App) -> bool {
 
 act_undo :: proc(app: ^App) {
 	if job_running(app) {
-		say(app, i18n.tr("A copy or a move is running: undo once it has ended."))
+		say(app, i18n.tr("A file job is running: undo once it has ended."))
 		return
 	}
 	// (a rename or a new folder on the edits' worker: its step comes with its answer; an undo now would take the one
@@ -151,7 +154,7 @@ act_undo :: proc(app: ^App) {
 
 act_redo :: proc(app: ^App) {
 	if job_running(app) {
-		say(app, i18n.tr("A copy or a move is running: redo once it has ended."))
+		say(app, i18n.tr("A file job is running: redo once it has ended."))
 		return
 	}
 	if app.redo.count == 0 {

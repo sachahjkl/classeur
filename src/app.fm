@@ -66,7 +66,7 @@ App :: struct {
 	thumb_pool:  tasks.Pool,        // the thumbnails of the grid: the newest asked first, the cards on screen
 	edit_pool:   tasks.Pool,        // the changes to files the interface asks for (a rename, a new folder, an undo): one
 	                                // worker, so that they are done in the order they were asked (edit_submit)
-	answers_due: int,               // the tasks of edit_submit and places_load whose answer has not come back
+	answers_due: int,               // worker answers still due
 	steps_due:   int,               // the changes on the edits' worker whose step of the undo is not there yet
 	places_asked: u64,              // the last read of the places asked (an older answer is dropped)
 	places_language: u32,           // i18n.version() the places' names were asked in (app_frame reads them again)
@@ -165,6 +165,7 @@ App :: struct {
 	watch:       Folder_Watch,                        // the folders of the tabs, watched
 	jobs:        Jobs,                                // copies, moves, the trash
 	confirm:     Confirm,                             // delete for good?
+	zip:         Zip_Actions,
 	conflict:    Conflict_View,                       // a name taken: what to do
 	about_open:  bool,                                // About Classeur modal (ui.about_modal)
 	files:       prefs_page.Program_Files,            // standard config and state file paths (prefs, themes, views, palette)
@@ -588,6 +589,7 @@ app_open :: proc(o: Open_Options) -> ^App {
 	// (the desktop icon's own pictures: the title bar and About draw the same mark the system shows)
 	ui.set_logo(&app.main.state, [][]u8{ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[4].png})
 	pools_start(app)
+	zip_actions_start(app)
 	licence_open(app)
 	palette_start(app)
 	app.side_open = {.Recents = false, .Bookmarks = true, .Storage = true, .Network = true, .Places = true}
@@ -793,6 +795,7 @@ app_free :: proc(app: ^App) {
 	collections.destroy(&app.cut)
 	memory.free(app.paste.dir, heap)
 	confirm_free(&app.confirm)
+	zip_actions_free(&app.zip)
 	options_free(&app.options)
 	licence_close(app)
 	prefs_close(app)

@@ -130,6 +130,7 @@ entry_menu_items :: proc(app: ^App, m: ^Entry_Menu) {
 		// (in a search the item's folder is not the one shown)
 		menu_command(app, "open_folder", enabled = e != nil && fs.parent(full) != t.path, title = i18n.tr("Go to its folder"))
 		if folder { menu_command(app, "terminal_in") }
+		zip_menu(app, t)
 		ui.menu_separator()
 		menu_command(app, "cut")
 		menu_command(app, "copy")
@@ -185,6 +186,22 @@ entry_menu_items :: proc(app: ^App, m: ^Entry_Menu) {
 	if m.on_entry {
 		ui.menu_separator()
 		menu_command(app, "properties", enabled = folder_cursor_entry(&t.folder) != nil)
+	}
+}
+
+@(private = "file")
+zip_menu :: proc(app: ^App, t: ^Tab) {
+	archive, compress := zip_selection(app, t)
+	if archive == nil && !compress { return }
+	if ui.menu_submenu(fmt.temp("{}###zip", i18n.tr("ZIP")), icon = lucide.FILE_ARCHIVE) {
+		if archive != nil {
+			menu_command(app, "zip_extract_here")
+			if stem := zip_stem(archive.name); zip_name_valid(stem) {
+				menu_command(app, "zip_extract_named", title = fmt.temp(i18n.tr("Extract to “{}/”"), ui.text_shown(stem)))
+			}
+			menu_command(app, "zip_extract_to")
+		}
+		if compress { menu_command(app, "zip_compress") }
 	}
 }
 

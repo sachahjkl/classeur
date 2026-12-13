@@ -303,6 +303,18 @@ fr Mettre à la corbeille
 en Delete permanently
 fr Supprimer définitivement
 
+en Extract here
+fr Extraire ici
+
+en Extract to named folder
+fr Extraire dans un dossier du même nom
+
+en Extract to…
+fr Extraire vers…
+
+en Compress to ZIP…
+fr Compresser en ZIP…
+
 en Put back
 fr Restaurer
 
@@ -898,6 +910,12 @@ fr Suppression
 en Putting back
 fr Restauration
 
+en Extracting
+fr Extraction
+
+en Compressing
+fr Compression
+
 en {} s left
 fr {} s restantes
 
@@ -931,6 +949,12 @@ fr {} ne peut pas être supprimé : {}.
 en {} cannot be put back: {}.
 fr {} ne peut pas être restauré : {}.
 
+en {} cannot be extracted: {}.
+fr Impossible d'extraire {} : {}.
+
+en {} cannot be compressed: {}.
+fr Impossible de compresser {} : {}.
+
 en {} cannot be copied into itself.
 fr {} ne peut pas être copié dans lui-même.
 
@@ -956,6 +980,16 @@ en {} item put back.
 en+ {} items put back.
 fr {} élément restauré.
 fr+ {} éléments restaurés.
+
+en {} item extracted.
+en+ {} items extracted.
+fr {} élément extrait.
+fr+ {} éléments extraits.
+
+en {} ZIP archive created.
+en+ {} ZIP archives created.
+fr {} archive ZIP créée.
+fr+ {} archives ZIP créées.
 
 en {} again.
 fr {} : nouvelle tentative.
@@ -1015,6 +1049,12 @@ fr+ Restauration de {} et {} autres
 
 en Putting back {}
 fr Restauration de {}
+
+en Extracting {} to {}
+fr Extraction de {} vers {}
+
+en Creating ZIP archive {}
+fr Création de l'archive ZIP {}
 
 en No job yet
 fr Aucune tâche
@@ -1118,6 +1158,12 @@ fr Retirer des favoris
 
 en Sort by
 fr Trier par
+
+en ZIP
+fr ZIP
+
+en Extract to “{}/”
+fr Extraire dans « {}/ »
 
 en Every date and size
 fr Toutes les dates et tailles
@@ -1452,8 +1498,8 @@ fr Rétabli : la mise à la corbeille.
 en Done again: the move to the trash of several items.
 fr Rétabli : la mise à la corbeille de plusieurs éléments.
 
-en A copy or a move is running: undo once it has ended.
-fr Une copie ou un déplacement est en cours : attendez la fin pour annuler.
+en A file job is running: undo once it has ended.
+fr Une opération est en cours. Attendez la fin pour annuler.
 
 en A change to files is being made: undo once it is done.
 fr Une modification de fichiers est en cours : attendez la fin pour annuler.
@@ -1461,8 +1507,8 @@ fr Une modification de fichiers est en cours : attendez la fin pour annuler.
 en Nothing to undo.
 fr Rien à annuler.
 
-en A copy or a move is running: redo once it has ended.
-fr Une copie ou un déplacement est en cours : attendez la fin pour rétablir.
+en A file job is running: redo once it has ended.
+fr Une opération est en cours. Attendez la fin pour rétablir.
 
 en Nothing to do again.
 fr Rien à rétablir.
@@ -1611,3 +1657,42 @@ fr Replier ici (Gauche)
 
 en Expand here (Right)
 fr Déplier ici (Droite)
+
+en Extract
+fr Extraire
+
+en Choose a folder for extraction.
+fr Choisissez le dossier de destination.
+
+en Archive name
+fr Nom de l'archive
+
+en Compress to ZIP
+fr Compresser en ZIP
+
+en Compress
+fr Compresser
+
+en Enter a ZIP file name without a path.
+fr Saisissez un nom de fichier ZIP sans chemin.
+
+en Choose a name that differs from the selected files.
+fr Choisissez un nom différent de ceux des fichiers sélectionnés.
+
+en not a ZIP archive
+fr ce fichier n'est pas une archive ZIP
+
+en damaged ZIP data
+fr les données de l'archive ZIP sont endommagées
+
+en unsupported ZIP compression or encryption
+fr Classeur ne prend pas en charge cette méthode de compression ou de chiffrement
+
+en ZIP size limit reached
+fr la taille limite de l'archive ZIP est atteinte
+
+en unsafe ZIP entry name
+fr le nom d'un élément de l'archive ZIP est dangereux
+
+en cannot read or write ZIP data
+fr impossible de lire ou d'écrire les données de l'archive ZIP

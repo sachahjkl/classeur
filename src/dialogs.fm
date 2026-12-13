@@ -72,6 +72,7 @@ confirm_empty_trash :: proc(app: ^App, paths: []string, names: []string = nil) {
 dialogs_build :: proc(app: ^App) {
 	confirm_follow(app)
 	conflict_follow(app)
+	zip_name_follow(app)
 	about_build(app)
 }
 

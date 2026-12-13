@@ -1,0 +1,180 @@
+#module classeur
+
+#import "base:intrinsics"
+#import "base:target"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+archive :: #import "trame:archive"
+session :: #import "trame:testkit/session"
+unwatched :: #import "trame:testkit/unwatched"
+fs :: #import "fs"
+
+@(private = "file")
+zip_test_text :: proc(t: ^testing.T, path, text: string, loc := #caller_location) {
+	data, e := os.read_entire_file(path, context.temp_allocator)
+	if testing.expect_value(t, e, .None, loc = loc) { testing.expect_value(t, string(data), text, loc = loc) }
+}
+
+@(private = "file")
+zip_test_state :: proc(t: ^testing.T, job: ^Job, state: Job_State, loc := #caller_location) {
+	if !testing.expect(t, job != nil, loc = loc) { return }
+	why := job.errors.count > 0 ? job.errors.data[0] : ""
+	testing.expectf(t, intrinsics.atomic_load(&job.state) == state, "expected {}, got {} ({})", state, job.state, why, loc = loc)
+}
+
+@(test)
+test_zip_jobs_round_trip :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {"tree/nested/", "tree/nested/empty/", "tree/nested/report.txt", "notes.txt"})
+		folder := fs.join(dir, "tree", context.temp_allocator)
+		empty := fs.join(folder, "nested/empty.txt", context.temp_allocator)
+		to := fs.join(folder, "collection.zip", context.temp_allocator)
+		notes := fs.join(dir, "notes.txt", context.temp_allocator)
+		tokens := []string{folder, notes}
+		_ = os.write_entire_file(empty, nil)
+		_ = os.write_entire_file(to, transmute([]u8)string("old ZIP"))
+		s, app := start(t, {dir})
+
+		compress := job_add(app, .Compress, tokens, to)
+		session.wait_until(s, proc(s: ^session.Session) -> bool { return job_asking((^App)(s.user)) != nil }, "the ZIP name conflict")
+		zip_test_text(t, to, "old ZIP")
+		job_answer(compress, .Replace, false)
+		wait_jobs(s)
+		zip_test_state(t, compress, .Done)
+		if !testing.expect(t, fs.exists(to)) { return }
+		zip_test_text(t, notes, "the file notes.txt\n")
+		idx, err := archive.open(to)
+		if !testing.expect_value(t, err, .None) { return }
+		defer archive.index_destroy(&idx)
+		empty_dir := archive.find(&idx, "tree/nested/empty")
+		empty_file := archive.find(&idx, "tree/nested/empty.txt")
+		testing.expect(t, empty_dir != nil && empty_dir.dir)
+		testing.expect(t, empty_file != nil && !empty_file.dir && empty_file.size == 0)
+		testing.expect(t, archive.find(&idx, "tree/collection.zip") == nil, "the old ZIP is not packed into its replacement")
+		testing.expect_value(t, idx.entries.count, 4)
+
+		out := fs.join(dir, "more/unpacked", context.temp_allocator)
+		extract := job_add(app, .Extract, {to}, out)
+		wait_jobs(s)
+		zip_test_state(t, extract, .Done)
+		zip_test_text(t, fs.join(out, "notes.txt", context.temp_allocator), "the file notes.txt\n")
+		zip_test_text(t, fs.join(out, "tree/nested/report.txt", context.temp_allocator), "the file tree/nested/report.txt\n")
+		zip_test_text(t, fs.join(out, "tree/nested/empty.txt", context.temp_allocator), "")
+		info, found := fs.stat(fs.join(out, "tree/nested/empty", context.temp_allocator))
+		testing.expect(t, found && info.kind == .Directory)
+		testing.expect(t, fs.exists(to))
+	})
+}
+
+@(test)
+test_zip_jobs_collisions :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {"docs/", "docs/page.txt", "out/docs/", "out/docs/page.txt", "out/keep.txt"})
+		input := fs.join(dir, "docs", context.temp_allocator)
+		out := fs.join(dir, "out", context.temp_allocator)
+		zip := fs.join(dir, "docs.zip", context.temp_allocator)
+		s, app := start(t, {dir})
+		job_add(app, .Compress, {input}, zip)
+		wait_jobs(s)
+
+		job := job_add(app, .Extract, {zip}, out)
+		session.wait_until(s, proc(s: ^session.Session) -> bool { return job_asking((^App)(s.user)) != nil }, "the nested file conflict")
+		job_answer(job, .Keep_Both, true)
+		wait_jobs(s)
+		zip_test_state(t, job, .Done)
+		zip_test_text(t, fs.join(out, "docs/page.txt", context.temp_allocator), "the file out/docs/page.txt\n")
+		zip_test_text(t, fs.join(out, "docs/page 2.txt", context.temp_allocator), "the file docs/page.txt\n")
+		zip_test_text(t, fs.join(out, "keep.txt", context.temp_allocator), "the file out/keep.txt\n")
+
+		job = job_add(app, .Extract, {zip}, out)
+		session.wait_until(s, proc(s: ^session.Session) -> bool { return job_asking((^App)(s.user)) != nil }, "the conflict before cancellation")
+		job_cancel(job)
+		wait_jobs(s)
+		zip_test_state(t, job, .Cancelled)
+		zip_test_text(t, fs.join(out, "docs/page.txt", context.temp_allocator), "the file out/docs/page.txt\n")
+	})
+}
+
+@(test)
+test_zip_jobs_failed_input :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {"out/", "out/first.txt", "existing.zip", "plain.txt"})
+		out := fs.join(dir, "out", context.temp_allocator)
+		broken := fs.join(dir, "broken.zip", context.temp_allocator)
+		existing := fs.join(dir, "existing.zip", context.temp_allocator)
+		missing := fs.join(dir, "missing.txt", context.temp_allocator)
+		first := fs.join(out, "first.txt", context.temp_allocator)
+		w: archive.Zip_Writer
+		testing.expect_value(t, archive.zip_begin(&w, broken), .None)
+		testing.expect_value(t, archive.zip_add(&w, "first.txt", transmute([]u8)string("new")), .None)
+		second_header := w.at
+		testing.expect_value(t, archive.zip_add(&w, "second.txt", transmute([]u8)string("abc")), .None)
+		testing.expect_value(t, archive.zip_end(&w), .None)
+		f, err := os.open(broken, {.Write})
+		if !testing.expect_value(t, err, .None) { return }
+		_, err = os.write_at(f, []u8{'z'}, second_header + 30 + i64(len("second.txt")))
+		_ = os.close(f)
+		if !testing.expect_value(t, err, .None) { return }
+
+		s, app := start(t, {dir})
+		extract := job_add(app, .Extract, {broken}, out, policy = .Replace)
+		compress := job_add(app, .Compress, {fs.join(dir, "plain.txt", context.temp_allocator), missing}, existing, policy = .Replace)
+		wait_jobs(s)
+		zip_test_state(t, extract, .Failed)
+		zip_test_state(t, compress, .Failed)
+		zip_test_text(t, first, "the file out/first.txt\n")
+		zip_test_text(t, existing, "the file existing.zip\n")
+		folders := []string{dir, out}
+		for folder in folders {
+			entries, _ := os.read_directory(folder, context.temp_allocator)
+			for e in entries { testing.expect(t, !strings.has_prefix(e.name, ".classeur-zip-"), "the staging folder is removed") }
+		}
+	})
+}
+
+@(test)
+test_zip_jobs_unsafe_name :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {"out/"})
+		path := fs.join(dir, "unsafe.zip", context.temp_allocator)
+		out := fs.join(dir, "out", context.temp_allocator)
+		w: archive.Zip_Writer
+		testing.expect_value(t, archive.zip_begin(&w, path), .None)
+		testing.expect_value(t, archive.zip_add(&w, "xfile.txt", transmute([]u8)string("data")), .None)
+		central := w.at
+		testing.expect_value(t, archive.zip_end(&w), .None)
+		f, err := os.open(path, {.Write})
+		if !testing.expect_value(t, err, .None) { return }
+		_, local_err := os.write_at(f, []u8{'/'}, 30)
+		_, central_err := os.write_at(f, []u8{'/'}, central + 46)
+		_ = os.close(f)
+		if !testing.expect_value(t, local_err, .None) || !testing.expect_value(t, central_err, .None) { return }
+		s, app := start(t, {dir})
+		extract := job_add(app, .Extract, {path}, out)
+		wait_jobs(s)
+		zip_test_state(t, extract, .Failed)
+		testing.expect(t, !fs.exists(fs.join(out, "file.txt", context.temp_allocator)), "absolute names are refused")
+	})
+}
+
+@(test)
+test_zip_jobs_symlink_escape :: proc(t: ^testing.T) {
+	#if target.OS != .Linux { return }
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {"source/sub/", "source/sub/file.txt", "out/source/", "outside/", "outside/file.txt"})
+		source := fs.join(dir, "source", context.temp_allocator)
+		out := fs.join(dir, "out", context.temp_allocator)
+		outside := fs.join(dir, "outside", context.temp_allocator)
+		link := fs.join(out, "source/sub", context.temp_allocator)
+		zip := fs.join(dir, "input.zip", context.temp_allocator)
+		testing.expect_value(t, os.symlink(outside, link), .None)
+		s, app := start(t, {dir})
+		job_add(app, .Compress, {source}, zip)
+		wait_jobs(s)
+		extract := job_add(app, .Extract, {zip}, out, policy = .Replace)
+		wait_jobs(s)
+		zip_test_state(t, extract, .Failed)
+		zip_test_text(t, fs.join(outside, "file.txt", context.temp_allocator), "the file outside/file.txt\n")
+	})
+}

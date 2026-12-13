@@ -22,7 +22,7 @@ SYS_UTIMENSAT       :: uintptr(280)
 @(private = "file")
 SYS_COPY_FILE_RANGE :: uintptr(326)
 
-@(private = "file")
+@(private)
 op_error :: proc(e: linux.Errno) -> Error {
 	#partial switch e {
 	case .NONE:               return .None
@@ -39,7 +39,7 @@ op_error :: proc(e: linux.Errno) -> Error {
 	return .Other
 }
 
-@(private = "file")
+@(private)
 cpath :: proc(path: string) -> cstring { return strings.clone_to_cstring(path, context.temp_allocator) or_else nil }
 
 copy_file_native :: proc(from, to: string, p: ^Progress = nil) -> Error {

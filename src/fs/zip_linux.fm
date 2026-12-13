@@ -1,0 +1,40 @@
+#+build linux
+#module fs
+
+#import "std:os"
+#import "std:sys/linux"
+fmt :: #import "std:format"
+
+zip_root_allowed :: proc(root: string) -> bool { return root == "/" }
+zip_path_name_allowed :: proc(name: string) -> bool { return true }
+
+// Keep the directory open so each child path resolves from this directory, even if its old name changes.
+zip_guard_path :: proc(file: os.File, path: string) -> string {
+	return fmt.temp("/proc/self/fd/{}", file.descriptor)
+}
+
+zip_open_directory :: proc(path: string) -> (os.File, Error) {
+	fd, err := linux.open(cpath(path), {.PATH, .DIRECTORY, .NOFOLLOW, .CLOEXEC})
+	if err != .NONE { return {}, op_error(err) }
+	return {descriptor = fd, kind = .Handle}, .None
+}
+
+zip_open_file :: proc(path: string) -> (os.File, Error) {
+	fd, err := linux.open(cpath(path), {.NOFOLLOW, .NONBLOCK, .CLOEXEC})
+	if err != .NONE { return {}, op_error(err) }
+	st: linux.Statx
+	e := linux.statx(fd, "", {.EMPTY_PATH}, {.TYPE}, &st)
+	if e != .NONE || statx_kind(st.mode) != .File {
+		_ = linux.close(fd)
+		return {}, .Denied
+	}
+	return {descriptor = fd, kind = .Handle}, .None
+}
+
+zip_make_stage :: proc(path: string) -> Error {
+	return op_error(linux.mkdir(cpath(path), {.IRUSR, .IWUSR, .IXUSR}))
+}
+
+zip_replace_file :: proc(from, to: string) -> Error {
+	return op_error(linux.renameat2(linux.AT_FDCWD, cpath(from), linux.AT_FDCWD, cpath(to), {}))
+}

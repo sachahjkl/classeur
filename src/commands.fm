@@ -43,7 +43,7 @@ LAYOUT_OPEN_ARGUMENTS := [1]config.Def{
 }
 
 // (not rodata: i18n.later marks the titles for the catalogue, a call the compiler does not fold)
-COMMANDS := [121]Command{
+COMMANDS := [125]Command{
 	{id = "open", title = i18n.later("Open"), icon = lucide.FOLDER_OPEN, keys = {{.Return, {}}}, run = act_open},
 	{id = "open_new_tab", title = i18n.later("Open in new tab"), icon = lucide.LAYERS_2, keys = {{.Return, {.Ctrl}}}, run = act_open_new_tab},
 	{id = "open_other_panel", title = i18n.later("Open in other panel"), icon = lucide.SEND_HORIZONAL, keys = {{.Return, {.Shift}}}, run = act_open_other_panel},
@@ -85,6 +85,10 @@ COMMANDS := [121]Command{
 	{id = "move_to_other", title = i18n.later("Move to other panel"), icon = lucide.FOLDER_INPUT, keys = {{.F6, {.Shift}}}, run = act_move_to_other},
 	{id = "trash", title = i18n.later("Move to trash"), icon = lucide.TRASH_2, keys = {{.Delete, {}}}, run = act_trash},
 	{id = "delete", title = i18n.later("Delete permanently"), icon = lucide.ALERT_TRIANGLE, tags = {"for good"}, keys = {{.Delete, {.Shift}}}, run = act_delete},
+	{id = "zip_extract_here", title = i18n.later("Extract here"), icon = lucide.PACKAGE_OPEN, tags = {"zip", "unpack"}, run = act_zip_extract_here, enabled = can_zip_extract},
+	{id = "zip_extract_named", title = i18n.later("Extract to named folder"), icon = lucide.FOLDER_DOWN, tags = {"zip", "unpack"}, run = act_zip_extract_named, enabled = can_zip_extract_named},
+	{id = "zip_extract_to", title = i18n.later("Extract to…"), icon = lucide.FOLDER_SEARCH_2, tags = {"zip", "unpack"}, run = act_zip_extract_to, enabled = can_zip_extract},
+	{id = "zip_compress", title = i18n.later("Compress to ZIP…"), icon = lucide.FILE_ARCHIVE, tags = {"zip", "archive"}, run = act_zip_compress, enabled = can_zip_compress},
 	{id = "put_back", title = i18n.later("Put back"), icon = lucide.ARCHIVE_RESTORE, tags = {"restore", "items of the trash", "where they came from"}, keys = {{.R, {.Ctrl, .Alt}}}, run = act_put_back},
 	{id = "empty_trash", title = i18n.later("Empty trash"), icon = lucide.ARCHIVE, keys = {{.Delete, {.Ctrl, .Shift}}}, run = act_empty_trash},
 	{id = "undo", title = i18n.later("Undo"), icon = lucide.UNDO_2, tags = {"last change to files"}, keys = {{.Z, {.Ctrl}}}, run = act_undo},

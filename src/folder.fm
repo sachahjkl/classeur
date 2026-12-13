@@ -72,6 +72,7 @@ Folder :: struct {
 	// the selection is made again: its bytes, the inspector's summary)
 	using selection: ui.Item_Selection,
 	sel_bytes:    i64,                            // the bytes of the files selected (folders count none), as of `bytes_of`
+	sel_entry:    int,                            // one selected entry's index plus one, from the size pass
 	bytes_of:     u64,                            // the selection's version `sel_bytes` was counted at
 	bytes_known:  bool,                           // `sel_bytes` holds for `bytes_of` (false: a new listing, sizes changed)
 	// the types' popup's counts (folder_types_kept), exts owned: counted when the listing or its rows change, not each frame
@@ -685,6 +686,21 @@ folder_row_entry :: proc(f: ^Folder, row: int) -> ^fs.Entry {
 	return &f.listing.entries.data[f.shown.data[row]]
 }
 
+// When Ctrl moves the cursor away from a single selection, reuse the size pass's index. Check it against the current rows and selection.
+folder_single_target :: proc(f: ^Folder) -> ^fs.Entry {
+	if f.selected.count > 1 { return nil }
+	rows := folder_rows(f)
+	if ui.item_rows_selectable(rows, f.sel) && (f.selected.count == 0 || folder_row_selected(f, f.sel)) {
+		return folder_cursor_entry(f)
+	}
+	i := f.sel_entry - 1
+	if f.selected.count == 1 && i >= 0 && i < f.row_of.count {
+		row := int(f.row_of.data[i])
+		if ui.item_rows_selectable(rows, row) && folder_row_selected(f, row) { return folder_row_entry(f, row) }
+	}
+	return nil
+}
+
 folder_cursor_to_name :: proc(f: ^Folder, name: string) -> bool {
 	i := folder_find_name(f, name)
 	if i < 0 || i >= f.row_of.count || f.row_of.data[i] < 0 { return false }
@@ -753,10 +769,14 @@ folder_targets :: proc(f: ^Folder, allocator: Allocator = context.temp_allocator
 // row by row (folder_set_row).
 folder_selection_size :: proc(f: ^Folder) -> (bytes: i64, files: int) {
 	if !f.bytes_known || f.bytes_of != f.version {
-		f.sel_bytes = 0
+		f.sel_bytes, f.sel_entry = 0, 0
 		if f.selected.count > 0 {
 			for i, row in collections.to_slice(&f.shown) {
-				if collections.has(&f.selected, f.ids.data[row]) { f.sel_bytes += file_bytes(f.listing.entries.data[i]) }
+				if collections.has(&f.selected, f.ids.data[row]) {
+					f.sel_bytes += file_bytes(f.listing.entries.data[i])
+					f.sel_entry = int(i) + 1
+					if f.selected.count == 1 { break }
+				}
 			}
 		}
 		f.bytes_of, f.bytes_known = f.version, true

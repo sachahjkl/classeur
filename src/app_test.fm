@@ -1270,13 +1270,15 @@ test_tab_drag :: proc(t: ^testing.T) {
 	})
 }
 
-// No two commands share a key; every command has one.
+// No two commands share a key. The ZIP commands have no default keys.
 @(test)
 test_keys :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 		seen := collections.map_make(Shortcut, string, 0, context.temp_allocator)
 		for c in COMMANDS {
-			testing.expectf(t, len(c.keys) > 0 && c.keys[0].key != .None, "{} has a key", c.id)
+			if !strings.has_prefix(c.id, "zip_") {
+				testing.expectf(t, len(c.keys) > 0 && c.keys[0].key != .None, "{} has a key", c.id)
+			}
 			for k in c.keys {
 				if k.key == .None { continue }
 				if other, taken := collections.get(&seen, k); taken {
