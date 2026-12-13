@@ -78,6 +78,15 @@ prefs_open :: proc(app: ^App, pref_args: []string = nil) {
 	defs := [1][]config.Def{PREF_DEFS[:]}
 	_, pref_problems := prefs_page.prefs_open(&app.prefs, app.files, prefs_page.STANDARD_ALL + {.Rows}, standard_defaults(), defs[:], pref_args, memory.allocator(&app.prefs_words))
 	for p in collections.to_slice(&pref_problems) { log.warn(p) }
+	// A move in another window can still be queued on the profile writer.
+	if app.hub != nil {
+		for other in collections.to_slice(&app.hub.windows) {
+			if other.files.prefs != app.files.prefs { continue }
+			order := config.string_of(&other.prefs, "side.order")
+			if order != config.string_of(&app.prefs, "side.order") { config.set_string(&app.prefs, "side.order", order) }
+			break
+		}
+	}
 	if r := config.ref_of(&app.prefs, prefs_page.SYSTEM_TITLE_PREF); r != config.NO_REF {
 		e := config.entry(&app.prefs, r)
 		// (offered where the system can draw a title bar: Windows, X11, a Wayland compositor with server-side ones;

@@ -7,6 +7,14 @@ FileManager1 service has no window and waits on the session bus independently of
 The session (`session.fm`: the panels and their tabs, the bookmarks, the recent folders) and the layouts
 (`layouts.fm`) are two small files of the settings' folder. They come back at the start.
 
+The order of sidebar sections belongs to the profile, not to an open folder. A move must survive
+closing the window immediately. A second window that saves its placement must not restore an older
+order. Verify this by reopening the same profile, not by inspecting the live list after a drag.
+
+The writer serializes the last user layer on shutdown. Stop it before destroying the registry.
+Each window writes a complete profile, so copy section moves to all windows using that file.
+A new window takes the live order before the first frame, even when the disk write is pending.
+
 ## Decision: read on a worker
 
 The window opens at once with the start's panels: one panel, a tab for each folder of the command line, or one tab at

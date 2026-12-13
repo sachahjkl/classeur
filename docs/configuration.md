@@ -35,6 +35,7 @@ settings' Installation page, `classeur --install`): their switches show once thi
 
 The details' columns, their widths and the sidebar's order are the program's own memory of what you changed: the
 settings do not show them, and the header and the sidebar change them.
+Moving a sidebar section updates the other windows in the same instance. Classeur restores the order at the next start.
 
 | Name | Type | Default | What it does |
 |---|---|---|---|

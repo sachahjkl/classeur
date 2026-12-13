@@ -361,7 +361,17 @@ side_move :: proc(app: ^App, s: Side_Section, to: int) {
 		if i > 0 { strings.builder_write_byte(&b, ',') }
 		strings.builder_write_string(&b, (strings.to_lower(SECTION_TITLES[x], context.temp_allocator) or_else ""))
 	}
-	config.set_string(&app.prefs, "side.order", strings.to_string(&b))
+	order := strings.to_string(&b)
+	config.set_string(&app.prefs, "side.order", order)
+	// Each window can save the whole profile when its placement changes.
+	if app.hub != nil {
+		for other in collections.to_slice(&app.hub.windows) {
+			if other == app || other.files.prefs != app.files.prefs { continue }
+			config.set_string(&other.prefs, "side.order", order)
+			other.side_order = app.side_order
+			app_frames(other)
+		}
+	}
 }
 
 // The place a dragged heading goes: before the first heading whose middle is under the pointer, else at the end. While

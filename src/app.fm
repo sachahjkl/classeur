@@ -756,6 +756,8 @@ app_close :: proc(app: ^App) {
 	ui.palette_destroy(&app.palette.pal)
 	// (after the last build, while the window's State is there: which views were open is written, their windows close)
 	ui.views_destroy(&app.views)
+	// Flush the live profile even if a blocked worker prevents app_free from running.
+	_ = config.user_writer_stop(&app.prefs_writer, &app.prefs)
 	host.host_close(&app.main)
 	if !reads_ended || !edits_ended || !measures_ended || !thumbs_ended { return }
 	app_free(app)
@@ -814,7 +816,6 @@ app_free :: proc(app: ^App) {
 	start_read_forget(app)   // (a window closed before the start's read came)
 	store.writer_close(&app.session_writer)
 	prefs_page.placement_keeper_destroy(&app.placement)
-	_ = config.user_writer_stop(&app.prefs_writer, &app.prefs)
 	store.writer_close(&app.layouts_writer)
 	for u in collections.to_slice(&app.mounting) { memory.free(u, heap) }
 	collections.destroy(&app.mounting)

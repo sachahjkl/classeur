@@ -2113,6 +2113,42 @@ test_column_filters :: proc(t: ^testing.T) {
 	})
 }
 
+@(test)
+sidebar_order_survives_restart :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		dir := strings.clone(make_fixture(t, FIXTURE[:]), context.allocator) or_else ""
+		defer memory.free(dir, context.allocator)
+		file := fs.join(dir, ".session")
+		defer memory.free(file, context.allocator)
+		options := Open_Options{folders = {dir}, headless = true, session = file}
+		app := app_open(options)
+		side_move(app, .Places, 0)
+		app_frame(app)
+		app_close(app)
+		hub: App_Hub
+		defer hub_destroy(&hub)
+		first := hub_open_window(&hub, options, show = false)
+		testing.expect_value(t, first.side_order[0], Side_Section.Places)
+		side_move(first, .Storage, 0)
+		second := hub_open_window(&hub, options, show = false)
+		testing.expect_value(t, second.side_order[0], Side_Section.Storage)
+		side_move(first, .Network, 0)
+		testing.expect_value(t, second.side_order[0], Side_Section.Network)
+		hub_close_window(&hub, 0)
+		pref_set_bool(second, "files.show_hidden", true)
+		hub_close_window(&hub, 0)
+		again := app_open(options)
+		defer app_close(again)
+		testing.expect_value(t, again.side_order[0], Side_Section.Network)
+		testing.expect_value(t, again.side_order[1], Side_Section.Storage)
+		testing.expect_value(t, again.side_order[2], Side_Section.Places)
+		testing.expect(t, config.bool_of(&again.prefs, "files.show_hidden"))
+	})
+}
+
 // The sidebar's sections are moved: a heading's menu (Move to the top), a heading dragged under another (a line says
 // where it lands); the order is kept in side.order.
 @(test)
