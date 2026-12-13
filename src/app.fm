@@ -203,6 +203,7 @@ App :: struct {
 	tab_out_home: bool,                               // that drag came back and was dropped in this window
 	tab_coming:   bool,                               // a tab of another window is dragged over this one (tab_drop) ...
 	tab_coming_at: [2]f32,                            // ... the pointer there
+	tab_preview_drawn: bool,                          // repaint once after the pointer leaves
 	session_writer: store.Writer,                     // the files written as the window runs, each by a thread of its own: the window
 	prefs_writer:   config.User_Writer,               // never waits for a disk, the latest text wins
 	placement:      prefs_page.Placement_Keeper,      // the window's place, the toolkit's window.placement

@@ -13,6 +13,7 @@ fmt :: #import "std:format"
 #import "std:strings"
 strconv :: #import "std:text/strconv"
 draw :: #import "trame:draw"
+host :: #import "trame:host"
 i18n :: #import "trame:i18n"
 platform :: #import "trame:platform"
 render :: #import "trame:render"
@@ -31,6 +32,8 @@ Tab_Drag :: struct {
 	to, at:       int,
 	split:        Split,
 	size, grab:   [2]f32,           // opaque card and pointer relative to its top left
+	grip:         [2]f32,           // press as a fraction of the source tab
+	snapped:      bool,             // the destination strip takes over from the drag icon
 	capture:      bool,
 	pad, radius:  int,              // physical pixels at capture time
 	panel_now:    int,              // the panel the dragged tab is in (found by its id each frame)
@@ -49,7 +52,7 @@ tab_drag_land :: proc(app: ^App) {
 	d.land_at, d.land_split = -1, .None
 	// (a tab of another window over this one: its ghost where the drop puts it)
 	if !d.active && app.tab_coming {
-		if to, at, _, ok := tab_drop_place(app, app.tab_coming_at, own = false); ok { d.land_panel, d.land_at = to, at }
+		if to, at, _, ok := tab_drop_place(app, app.tab_coming_at, own = false, strip_only = true); ok { d.land_panel, d.land_at = to, at }
 		return
 	}
 	if !d.active { return }
@@ -74,12 +77,32 @@ tab_ghost_slot :: proc(app: ^App, index: int) -> int {
 	return d.land_at
 }
 
-// Keep the marker in the original coordinate system even while the neighbours move.
-tab_insert_mark :: proc(x: f32) {
-	w := max(2, math.round(ui.scale() * 3))
-	ui.next({width = ui.px(w), height = ui.pct(0.8), bg = ui.color("accent"), radius = 2})
-	mark := ui.build_box({.Floating_X, .Floating_Y, .Draw_Background}, "###tab_land")
-	mark.fixed_pos = {x, ui.parent_box().size.y * 0.1}
+// A narrow strip can be smaller than the card. Fit the live title into the actual slot.
+tab_insert_mark :: proc(app: ^App, x, width, em: f32) {
+	accent := ui.color("accent")
+	inset := math.round(em * 0.24)
+	// Occlude the neighbour as it slides away, even on the first frame of the animation.
+	bg := draw.mix(draw.hex(surfaces(app).list), accent, 0.09)
+	ui.next({width = ui.px(width - inset * 2), height = ui.px(max(1, ui.parent_box().size.y - inset * 2)), bg = bg, border = accent * {1, 1, 1, 0.65}, radius = tab_radius(em), axis = .X, cross = .Center})
+	mark := ui.build_box({.Floating_X, .Floating_Y, .Draw_Background, .Draw_Border, .Clip}, "###tab_land")
+	mark.fixed_pos = {x + inset, inset}
+	if ui.parent(mark) {
+		source, id := app, app.tab_drag.tab
+		if !app.tab_drag.active {
+			if app.hub == nil || app.hub.drag_source == nil { return }
+			source, id = app.hub.drag_source, app.hub.drag_tab
+		}
+		if t := find_tab(source, id); t != nil {
+			ui.space(ui.SPACE_2)
+			if width > em * 8 {
+				path_icon(app, t.path, true, em * 1.6)
+				ui.space(ui.ICON_GAP)
+			}
+			ui.next({width = ui.fill(), height = ui.pct(1), fg = accent, text_pad = 0})
+			ui.label(fmt.temp("{}###tab_land_title", ui.text_shown(tab_title(source, t))))
+			ui.space(ui.SPACE_2)
+		}
+	}
 }
 
 // Before a build: the move of a tab released in the last one. A drag whose tab went (closed while dragged) is over.
@@ -100,7 +123,7 @@ tab_drag_apply :: proc(app: ^App) {
 
 // Where a tab let go at `pos` goes: a panel and the place in its row, or a new panel after `panel` (`split`).
 @(private = "file")
-tab_drop_place :: proc(app: ^App, pos: [2]f32, own: bool = true) -> (panel, at: int, split: Split, ok: bool) {
+tab_drop_place :: proc(app: ^App, pos: [2]f32, own: bool = true, strip_only := false) -> (panel, at: int, split: Split, ok: bool) {
 	// a row of tabs: before the tab whose middle is right of the pointer
 	for tr in collections.to_slice(&app.tab_rects_last) {
 		r := tr.rect
@@ -114,6 +137,7 @@ tab_drop_place :: proc(app: ^App, pos: [2]f32, own: bool = true) -> (panel, at: 
 		}
 		return tr.panel, at, .None, true
 	}
+	if strip_only { return }
 	for pr, i in collections.to_slice(&app.panel_rects) {
 		if i >= app.panels.count { break }
 		if pos.x < pr.min.x || pos.x >= pr.max.x || pos.y < pr.min.y || pos.y >= pr.max.y { continue }
@@ -132,11 +156,18 @@ tab_drop_place :: proc(app: ^App, pos: [2]f32, own: bool = true) -> (panel, at: 
 
 // A tab's signal: a drag past the system's distance starts the tab's drag; its release moves it.
 tab_drag_signal :: proc(app: ^App, panel, index: int, sig: ui.Signal) {
+	// A nested repaint still sees the press that started the system drag.
+	if app.hub != nil && app.hub.drag_source != nil { return }
 	d := &app.tab_drag
 	if sig.dragging && !d.active && !app.gesture_cancelled {
 		th := platform.drag_threshold(app.main.win)
 		if abs(sig.drag_delta.x) >= th.x || abs(sig.drag_delta.y) >= th.y {
 			d.active, d.panel, d.index, d.tab, d.panel_now = true, panel, index, app.panels.data[panel].tabs.data[index].id, panel
+			r := sig.box.rect
+			press := ui.mouse_pos() - sig.drag_delta
+			for axis in 0 ..< 2 {
+				d.grip[axis] = clamp((press[axis] - r.min[axis]) / max(1, r.max[axis] - r.min[axis]), 0, 1)
+			}
 			tab_image_free(app)
 		}
 	}
@@ -301,6 +332,7 @@ tab_drag_overlay :: proc(app: ^App, em: f32) {
 				if tr.panel == to && m.y >= tr.rect.min.y && m.y < tr.rect.max.y { row = true }
 			}
 			// (in the row: the ghost there, built with the row; on the panel: the panel lit, the ghost at its row's end)
+			if row && d.land_at >= 0 && (d.capture || platform.drag_image_valid(app.tab_image)) { return }
 			if !row {
 				place(pr, accent * {1, 1, 1, 0.06}, accent, "###tab_drop_panel")
 			}
@@ -318,10 +350,13 @@ tab_drag_overlay :: proc(app: ^App, em: f32) {
 	}
 	pad := max(1, math.round(0.55 * em))
 	d.size = {math.round(10 * em), math.round(2.2 * em)}
-	d.grab = {math.round(d.size.x * 0.35), -math.round(em * 1.5)}
+	d.grab = {math.round(d.size.x * d.grip.x), math.round(d.size.y * d.grip.y)}
 	at := m - d.grab
 	for axis in 0 ..< 2 {
-		at[axis] = math.round(clamp(at[axis], pad, max(pad, app.window_px[axis] - d.size[axis] - pad)))
+		if !d.capture && !platform.drag_image_valid(app.tab_image) {
+			at[axis] = clamp(at[axis], pad, max(pad, app.window_px[axis] - d.size[axis] - pad))
+		}
+		at[axis] = math.round(at[axis])
 	}
 	ghost := place({at, at + d.size}, draw.hex(surfaces(app).list), draw.hex(surfaces(app).edge), "###tab_ghost", TAB_RADIUS_EM * em)
 	ghost.flags += {.Draw_Shadow}
@@ -364,7 +399,22 @@ tab_out_run :: proc(app: ^App) {
 	if hub := app.hub; hub != nil {
 		hub.drag_source, hub.drag_tab = app, id
 	}
-	effect, started := platform.drag_start(app.main.win, data, {.Move}, image)
+	// The outer window loop is suspended until the compositor finishes the drag.
+	app.tab_drag.snapped = false
+	carry := platform.Drag_Carry{user = app, preview_drawn = &app.tab_drag.snapped, frame = proc(user: rawptr) {
+		source := (^App)(user)
+		hub := source.hub
+		if hub == nil { return }
+		source.tab_drag.snapped = false
+		for w in collections.to_slice(&hub.windows) {
+			if (w == source || w.tab_coming || w.tab_preview_drawn) && !platform.is_closed(w.main.win) {
+				host.host_frame(&w.main, inner = true)
+				if w.tab_coming && w.tab_preview_drawn && w.tab_drag.land_at >= 0 { source.tab_drag.snapped = true }
+			}
+		}
+	}}
+	defer app_frames(app)
+	effect, started := platform.drag_start(app.main.win, data, {.Move}, image, carry)
 	if hub := app.hub; hub != nil {
 		if hub.drag_source == nil { return }   // A synchronous target already took the tab.
 		hub.drag_source, hub.drag_tab = nil, 0
@@ -484,11 +534,12 @@ tab_drop :: proc(app: ^App, data: ^platform.Drag_Data, pos: [2]f32, kind: platfo
 	if to, place, _, ok := tab_drop_place(app, pos, own = false); ok { panel, at = to, place }
 	panel = clamp(panel, 0, app.panels.count - 1)
 	if same_window {
-		// (our own tab back home: that very tab moved to that panel, or left where it was)
+		// Returning over the source strip is a reorder. The panel body alone keeps the original position.
 		app.tab_out_home = true
+		_, _, _, on_strip := tab_drop_place(app, pos, own = false, strip_only = true)
 		for p, pi in collections.to_slice(&app.panels) {
 			for q, ti in collections.to_slice(&p.tabs) {
-				if q.id == id && pi != panel { tab_move(app, pi, ti, panel, at >= 0 ? at : app.panels.data[panel].tabs.count, .None); return .Move, true }
+				if q.id == id && (pi != panel || on_strip) { tab_move(app, pi, ti, panel, at >= 0 ? at : app.panels.data[panel].tabs.count, .None); return .Move, true }
 			}
 		}
 		return .Move, true

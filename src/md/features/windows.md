@@ -9,10 +9,20 @@ Its magnifier and left margin leave room for the panel menu. The text field keep
 
 Use the unshifted layout for drop decisions. Slide neighbouring tabs with Trame's strip offsets.
 The dragged tab leaves one gap. Another window reserves room for one incoming tab, without a second title.
-The accent marks the gap even before the system supplies the folder path.
+When the pointer enters the strip, replace the floating card with a tinted tab in the exact slot.
+Show the title from the live tab when both windows share a hub. Other processes supply the path only on drop.
+Outside the strip the pointer carries the card again.
+Returning to the source strip is a reorder, even after the compositor took the drag.
+Use the existing slot rather than reserving a second copy of the source tab.
+Nested repaints can still see the original press. Ignore its drag signal until the system releases it,
+or the same press starts a second drag and opens an unwanted window.
+During a system drag the outer window loop stops. Draw the target from the drag callback, including
+one last repaint on leave. Keep the source tab dimmed until the drag ends, including the handoff
+to the compositor. The synchronous drop still owns the transfer.
 
 Capture the opaque preview itself, not the source tab. It carries the folder icon and title but no close
-button. Keep it below the pointer so the insertion point stays visible across the system handoff.
+button. Map the original press proportionally onto the compact card. Keep that point under the pointer
+through the system handoff. The shadow margin belongs to the capture, not the visible tab.
 
 ### In-process multi-window (`App_Hub`)
 

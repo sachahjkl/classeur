@@ -2260,7 +2260,7 @@ test_tab_drag_feedback :: proc(t: ^testing.T) {
 			testing.expectf(t, session.find(s, "tab_land") != nil, "its ghost where it lands in the row: active {} land {}/{} out {} tabs {} panels {}",
 				d.active, d.land_panel, d.land_at, app.tab_out, app.tab_rects_last.count, app.panel_rects.count)
 		}
-		testing.expect(t, session.find(s, "tab_ghost") != nil, "the title follows the pointer")
+		testing.expect(t, session.find(s, "tab_land_title") != nil, "the title snaps into the insertion slot")
 		testing.expect(t, session.find(s, "tab_ghost_hint") == nil && session.find(s, "tip0") == nil, "only the card follows the pointer")
 		testing.expect(t, app.tab_drag.size.x < first.max.x - first.min.x, "the card is narrower than a full tab")
 		testing.expect_value(t, collections.to_slice(&app.tab_rects_last)[1].rect.min.x, last.min.x)
@@ -2268,7 +2268,8 @@ test_tab_drag_feedback :: proc(t: ^testing.T) {
 			testing.expect(t, neighbour.rect.min.x < last.min.x, "the neighbour slides into the vacated slot")
 		}
 		if mark := session.find(s, "tab_land"); mark != nil {
-			testing.expect(t, mark.size.x < app.tab_drag.size.x / 4, "the marker does not take a tab slot")
+			testing.expect(t, mark.rect.min.x >= last.min.x && mark.rect.max.x <= last.max.x, "the preview fits inside the slot")
+			testing.expect(t, abs(app.tab_drag.grab.x - app.tab_drag.size.x * 0.5) <= 1 && abs(app.tab_drag.grab.y - app.tab_drag.size.y * 0.5) <= 1, "the card keeps the central grip")
 		}
 		#if SHOTS { session.save_png(s, "tab_land.png") }
 		// the right quarter of the panel: a new panel at the right

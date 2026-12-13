@@ -49,6 +49,8 @@ test_tab_window_in_process :: proc(t: ^testing.T) {
 
 		// The destination receives Drop inside the system drag, before the source parks the tab.
 		app.hub.drag_source, app.hub.drag_tab = win2, moved.id
+		tab_drag_signal(win2, 0, 0, {dragging = true, drag_delta = {120, 45}})
+		testing.expect(t, !win2.tab_drag.active && win2.tab_out == 0, "a nested frame cannot lift the same tab twice")
 		data: platform.Drag_Data
 		data.custom = collections.array_make(platform.Drag_Entry, 1, context.allocator)
 		collections.append(&data.custom, platform.Drag_Entry{TAB_MIME, tab_mime_data(int(os.pid()), win2.window_id, moved.id, moved.path)})
@@ -72,6 +74,13 @@ test_tab_window_in_process :: proc(t: ^testing.T) {
 		tab_handoff(win2, moved.id)
 		_, taken := tab_drop(app, &data, at, .Drop)
 		testing.expect(t, taken && app.hub.handoff == nil && current_tab(app) == moved, "a queued drop takes the same tab")
+
+		// A tab can re-enter its own strip after crossing the window edge.
+		session.frames(s, 2)
+		last := app.tab_rects_last.data[1].rect
+		data.custom.data[0].data = tab_mime_data(int(os.pid()), app.window_id, moved.id, moved.path)
+		_, home := tab_drop(app, &data, {last.max.x - 1, at.y}, .Drop)
+		testing.expect(t, home && app.tab_out_home && p.tabs.count == 2 && p.tabs.data[1] == moved, "the previewed gap becomes the new index")
 
 		// New window (Ctrl+N) opens another in-process window on the home folder.
 		act_app_new_window(app)
