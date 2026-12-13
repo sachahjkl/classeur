@@ -3,6 +3,11 @@
 All notable changes to classeur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.63.1] - 2026-12-13 10:52
+
+### Fixed
+- **See where a tab will land.** The source tab fades while you drag. The preview follows your grip and snaps into the receiving tab strip before you release.
+
 ## [0.63.0] - 2026-12-13 08:38
 
 ### Changed
@@ -907,6 +912,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   window per person: a second `classeur <folder>` opens a tab in it.
 - Options (Ctrl+,): the theme, the font size, hidden files, extensions, folders first, single click, the measures.
 
+[0.63.1]: https://github.com/sachahjkl/classeur/releases/tag/v0.63.1
 [0.63.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.63.0
 [0.62.2]: https://github.com/sachahjkl/classeur/releases/tag/v0.62.2
 [0.62.1]: https://github.com/sachahjkl/classeur/releases/tag/v0.62.1
