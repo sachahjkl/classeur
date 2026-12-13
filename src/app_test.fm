@@ -8,6 +8,7 @@
 #import "base:target"
 #import "std:collections"
 fmt :: #import "std:format"
+#import "std:hash"
 #import "std:math"
 #import "std:memory"
 #import "std:os"
@@ -2392,12 +2393,13 @@ stored_zip :: proc(files: [][2]string) -> []u8 {
 	central := collections.array_make(u8, 0, context.temp_allocator)
 	for f in files {
 		at := b.count
+		crc := int(hash.crc32(transmute([]u8)f[1]))
 		le32(&b, 0x04034b50); le16(&b, 20); le16(&b, 0); le16(&b, 0); le16(&b, 0); le16(&b, 0x5a21)
-		le32(&b, 0); le32(&b, len(f[1])); le32(&b, len(f[1])); le16(&b, len(f[0])); le16(&b, 0)
+		le32(&b, crc); le32(&b, len(f[1])); le32(&b, len(f[1])); le16(&b, len(f[0])); le16(&b, 0)
 		collections.append_slice(&b, transmute([]u8)f[0])
 		collections.append_slice(&b, transmute([]u8)f[1])
 		le32(&central, 0x02014b50); le16(&central, 20); le16(&central, 20); le16(&central, 0); le16(&central, 0)
-		le16(&central, 0); le16(&central, 0x5a21); le32(&central, 0); le32(&central, len(f[1])); le32(&central, len(f[1]))
+		le16(&central, 0); le16(&central, 0x5a21); le32(&central, crc); le32(&central, len(f[1])); le32(&central, len(f[1]))
 		le16(&central, len(f[0])); le16(&central, 0); le16(&central, 0); le16(&central, 0); le16(&central, 0); le32(&central, 0); le32(&central, at)
 		collections.append_slice(&central, transmute([]u8)f[0])
 	}
