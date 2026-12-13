@@ -622,7 +622,7 @@ check_box :: proc(app: ^App, id: string, on, some: bool, width: f32) -> bool {
 // box in its place. The row takes the presses (a drag from the icon drags the row, a double click opens it); a click on
 // the icon checks the row or not, the others kept (the caller reads it with the row's signal). True: the pointer is over it.
 @(private = "file")
-icon_check :: proc(app: ^App, t: ^Tab, e: fs.Entry, row: int, selected: bool, em: f32) -> (over: bool) {
+icon_check :: proc(app: ^App, t: ^Tab, e: fs.Entry, row: int, selected, focused: bool, em: f32) -> (over: bool) {
 	width := em * ICON_CELL_EM
 	ui.next({width = ui.px(width), height = ui.pct(1)})
 	cell := ui.build_box({}, fmt.temp("###check{}", row))
@@ -637,7 +637,7 @@ icon_check :: proc(app: ^App, t: ^Tab, e: fs.Entry, row: int, selected: bool, em
 			ui.next({width = ui.px(width), height = ui.pct(1)})
 			ui.custom("###box", check_draw, d)
 		} else {
-			entry_glyph(app, t.path, e, width)
+			entry_glyph(app, t.path, e, width, selected && focused)
 		}
 	}
 	return
@@ -978,7 +978,7 @@ entry_row :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, row: int, selected, focused:
 	if ui.row(.Center, {}, "###name_cell") {
 		ui.space(ROW_INSET_EM + ROW_LEAD_EM)
 		tree_lead(app, t, e, row, selected, focused, active_branch, em)
-		check = icon_check(app, t, e^, row, selected, em)
+		check = icon_check(app, t, e^, row, selected, focused, em)
 		ui.space(ui.ICON_GAP)
 		entry_name(app, t, e, selected, em)
 	}

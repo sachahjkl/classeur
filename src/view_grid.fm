@@ -127,11 +127,11 @@ item :: proc(app: ^App, t: ^Tab, row: int, look: ^Row_Look, active_branch: int, 
 		if line {
 			ui.space(ui.SPACE_2)
 			tree_lead(app, t, e, row, selected, look.focused, active_branch, em)
-			entry_glyph(app, t.path, e^, em * 1.9)
+			entry_glyph(app, t.path, e^, em * 1.9, selected && look.focused)
 			ui.space(ui.ICON_GAP)
 			entry_name(app, t, e, selected, em)
 		} else {
-			card_body(app, t, e, selected, width, height, em)
+			card_body(app, t, e, selected, look.focused, width, height, em)
 		}
 	}
 	if selected && look.focused { ui.pop_tags() }
@@ -169,7 +169,7 @@ item :: proc(app: ^App, t: ^Tab, row: int, look: ^Row_Look, active_branch: int, 
 }
 
 @(private = "file")
-card_body :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, selected: bool, width, height, em: f32) {
+card_body :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, selected, focused: bool, width, height, em: f32) {
 	pic := width * CARD_PICTURE
 	ui.space(ui.SPACE_2)
 	ui.next({width = ui.fill(), height = ui.px(pic)})
@@ -182,7 +182,7 @@ card_body :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, selected: bool, width, heigh
 			ui.next({width = ui.fill(), height = ui.pct(1)})
 			_ = ui.thumb_picture("###thumb", th, 2 * corner_k())
 		} else {
-			big_icon(app, t.path, e^, pic)
+			big_icon(app, t.path, e^, pic, selected && focused)
 		}
 		ui.space(ui.SPACE_2)
 	}
@@ -206,9 +206,9 @@ card_body :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, selected: bool, width, heigh
 
 // The icon of an entry, `size` large.
 @(private = "file")
-big_icon :: proc(app: ^App, dir: string, e: fs.Entry, size: f32) {
+big_icon :: proc(app: ^App, dir: string, e: fs.Entry, size: f32, on_selection: bool) {
 	ui.spacer(ui.fill())
-	entry_glyph(app, dir, e, size)
+	entry_glyph(app, dir, e, size, on_selection)
 	ui.spacer(ui.fill())
 }
 

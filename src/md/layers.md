@@ -89,7 +89,10 @@ This file keeps, per layer, the decisions that the code does not explain. The pl
     what was missing was a tick slow enough to be seen. No empty outline shows
     first, and an unchecked row gets its icon back at once: both read as a delay. A rectangle drawn over the
     rows then checks them one after the other as it reaches them. Its state is the box shown checked (the row
-    selected among others), not the selection: a row selected alone shows its icon. Only the rows built ask for it (one `ui.tween` each, by tab and row id): a row scrolled into view
+    selected among others), not the selection: a row selected alone shows its icon. On the active selection, a
+    monochrome file or folder glyph needs contrast against the selection fill. The muted colour is for the list
+    background. System images keep their colours so their file types stay recognisable.
+    Only the rows built ask for it (one `ui.tween` each, by tab and row id): a row scrolled into view
     starts at its state, and no frame passes over the folder. The Animations setting off: at once.
   - a folded group's title row cannot be selected (`Folder.selectable`, given in `folder_rows`, made with the rows in
     `folder_refilter`). The row stands for a group whose files are not shown: no click, key, Select all, Invert
