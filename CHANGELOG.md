@@ -3,6 +3,14 @@
 All notable changes to classeur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.64.0] - 2026-12-13 19:24
+
+### Added
+- **ZIP submenu.** Right-click files and folders to compress them together. Extract a ZIP beside the archive, into its own folder, or to a destination you choose.
+
+### Fixed
+- **Classeur icon in setup.** The installation dialog now shows the Classeur icon.
+
 ## [0.63.1] - 2026-12-13 10:52
 
 ### Fixed
@@ -912,6 +920,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   window per person: a second `classeur <folder>` opens a tab in it.
 - Options (Ctrl+,): the theme, the font size, hidden files, extensions, folders first, single click, the measures.
 
+[0.64.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.64.0
 [0.63.1]: https://github.com/sachahjkl/classeur/releases/tag/v0.63.1
 [0.63.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.63.0
 [0.62.2]: https://github.com/sachahjkl/classeur/releases/tag/v0.62.2
