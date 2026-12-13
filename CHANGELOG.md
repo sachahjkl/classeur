@@ -3,6 +3,15 @@
 All notable changes to classeur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.63.0] - 2026-12-13 08:38
+
+### Changed
+- **Drag a compact tab between windows.** The folder icon and title follow the pointer at the same scale. Neighbouring tabs slide aside to show where the tab will land.
+
+### Fixed
+- **Keep the selection when a tab returns.** Drag a detached tab back to its original window without losing the folder selection or navigation history.
+- **Drop files on Hyprland.** Drag files into a Classeur window from another window or application.
+
 ## [0.62.2] - 2026-12-13 07:26
 
 ### Fixed
@@ -898,6 +907,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   window per person: a second `classeur <folder>` opens a tab in it.
 - Options (Ctrl+,): the theme, the font size, hidden files, extensions, folders first, single click, the measures.
 
+[0.63.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.63.0
 [0.62.2]: https://github.com/sachahjkl/classeur/releases/tag/v0.62.2
 [0.62.1]: https://github.com/sachahjkl/classeur/releases/tag/v0.62.1
 [0.62.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.62.0
