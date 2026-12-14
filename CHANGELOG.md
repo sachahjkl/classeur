@@ -3,6 +3,13 @@
 All notable changes to classeur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.65.1] - 2026-12-14 09:47
+
+### Fixed
+- **Progressive JPEG previews.** The grid and inspector now display progressive JPEGs. Classeur decodes large JPEGs at reduced resolution for the grid.
+- **Reuse photo thumbnails when scrolling back.** On Linux, Classeur now saves thumbnails for small photos in the desktop cache. It reuses them after they leave memory and when you reopen the folder.
+- **Image previews in the inspector.** Classeur now uses system thumbnails for AVIF, HEIC, TIFF, JXL, ICO and other image formats. On Linux, the inspector reports the MIME type when no thumbnailer is installed.
+
 ## [0.65.0] - 2026-12-14 01:46
 
 ### Added
@@ -930,6 +937,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   window per person: a second `classeur <folder>` opens a tab in it.
 - Options (Ctrl+,): the theme, the font size, hidden files, extensions, folders first, single click, the measures.
 
+[0.65.1]: https://github.com/sachahjkl/classeur/releases/tag/v0.65.1
 [0.65.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.65.0
 [0.64.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.64.0
 [0.63.1]: https://github.com/sachahjkl/classeur/releases/tag/v0.63.1
