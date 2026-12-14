@@ -46,7 +46,11 @@ job_retry :: proc(app: ^App, job: ^Job) {
 	jobs_tidy(app)
 }
 
-job_view_verb :: proc(kind: Job_Kind, state: Job_State, outputs: int) -> string {
+job_view_verb :: proc(kind: Job_Kind, state: Job_State, outputs: int, update: Zip_Update) -> string {
+	if kind == .Compress && update != .Create {
+		if state != .Done { return i18n.tr("Updating ZIP archive") }
+		return zip_update_result(outputs)
+	}
 	if state != .Done { return i18n.tr(JOB_VERB[kind]) }
 	// A conflict can end with every output skipped.
 	if outputs == 0 && (kind == .Extract || kind == .Compress) { return fmt.temp(job_done_text(kind, 0), 0) }
@@ -99,7 +103,7 @@ Job_View_Row :: struct {
 
 @(private = "file")
 job_view_detail :: proc(row: Job_View_Row, destination: string) -> string {
-	detail := job_view_verb(row.job.kind, row.state, row.state == .Done ? row.job.done.count : 0)
+	detail := job_view_verb(row.job.kind, row.state, row.state == .Done ? row.job.done.count : 0, row.job.zip.update)
 	status := ""
 	switch row.state {
 	case .Waiting:   status = i18n.tr("waiting")
@@ -199,7 +203,6 @@ jobs_view_build :: proc(app: ^App, em: f32) {
 		// The worker publishes counters without posting a frame for every update.
 		if intrinsics.atomic_load(&job.state) != .Asking { ui.wake_within(&app.main.state, JOBS_PROGRESS_MS) }
 	}
-	job_feedback_build(app, job, em)
 	if !v.open { return }
 	w := min(em * 32, app.window_px.x * 0.94)
 	list := collections.to_slice(&app.jobs.list)

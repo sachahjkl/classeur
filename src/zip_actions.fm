@@ -19,9 +19,12 @@ Zip_Actions :: struct {
 	dialog:      Zip_Dialog,
 	sources:     []string,
 	dir:         string,
+	archive:     string,
 	options:     Zip_Options,
 	editor:      Zip_Editor,
 	name:        ui.Line_Edit,
+	exclude:     ui.Line_Edit,
+	comment:     ui.Line_Edit,
 	trash_path:  string,
 	trash_ready: bool,
 }
@@ -56,18 +59,26 @@ zip_actions_start :: proc(app: ^App) {
 zip_actions_free :: proc(z: ^Zip_Actions) {
 	zip_dialog_clear(z)
 	ui.line_edit_destroy(&z.name)
+	ui.line_edit_destroy(&z.exclude)
+	ui.line_edit_destroy(&z.comment)
 	memory.free(z.trash_path, os.heap_allocator())
 }
 
 @(private = "file")
 zip_dialog_clear :: proc(z: ^Zip_Actions) {
 	heap := os.heap_allocator()
+	if z.dialog == .Compress {
+		ui.line_edit_clear(&z.exclude)
+		ui.line_edit_clear(&z.comment)
+		z.editor = {}
+	}
 	for path in z.sources { memory.free(path, heap) }
 	memory.free(z.sources, heap)
 	memory.free(z.dir, heap)
+	memory.free(z.archive, heap)
 	zip_options_free(z.options, heap)
 	z.options = {}
-	z.sources, z.dir, z.dialog = nil, "", .None
+	z.sources, z.dir, z.archive, z.dialog = nil, "", "", .None
 }
 
 @(private = "file")
@@ -352,8 +363,8 @@ zip_dialog_sources :: proc(z: ^Zip_Actions, sources: []string, dialog: Zip_Dialo
 }
 
 @(private = "file")
-zip_editor_folder_valid :: proc(z: ^Zip_Actions, dir: string) -> bool {
-	return zip_local_folder(z, dir) && zip_absolute(dir)
+zip_editor_path_valid :: proc(z: ^Zip_Actions, path: string, archive: bool) -> bool {
+	return zip_local_folder(z, path) && zip_absolute(path) && (!archive || zip_extension(fs.base(path)))
 }
 
 zip_name_follow :: proc(app: ^App) {
@@ -367,21 +378,14 @@ zip_name_follow :: proc(app: ^App) {
 zip_editor_submit :: proc(app: ^App) -> bool {
 	z := &app.zip
 	if z.editor.picking { return false }
-	name := strings.trim_space(ui.line_edit_string(&z.name))
-	if !zip_name_valid(name) || zip_stem(name) == "" {
-		z.editor.error = .Name
+	dest := z.archive
+	if z.options.update == .Create {
+		dest = zip_editor_create_path(z)
+		if dest == "" { return false }
+	} else if !zip_editor_path_valid(z, dest, true) {
+		z.editor.error = .Archive
 		return false
 	}
-	if !zip_extension(name) { name = strings.concatenate({name, ".zip"}, context.temp_allocator) or_else "" }
-	if !fs.zip_path_name_allowed(name) {
-		z.editor.error = .Name
-		return false
-	}
-	if !zip_editor_folder_valid(z, z.dir) {
-		z.editor.error = .Folder
-		return false
-	}
-	dest := fs.join(z.dir, name, context.temp_allocator)
 	key := fs.name_key(dest, context.temp_allocator)
 	for path in z.sources {
 		if fs.name_key(path, context.temp_allocator) == key {
@@ -389,36 +393,76 @@ zip_editor_submit :: proc(app: ^App) -> bool {
 			return false
 		}
 	}
-	// Only the job can check the final name on disk and resolve a conflict at publication.
-	if job_add(app, .Compress, z.sources, dest, zip = z.options) == nil {
+	// The job clones this text before the editor can change or close.
+	options := z.options
+	options.exclude = ui.line_edit_string(&z.exclude)
+	if options.update == .Create {
+		options.comment = ui.line_edit_string(&z.comment)
+		if len(options.comment) > 0xFFFF { z.editor.error = .Comment; return false }
+	}
+	options.verify = options.verify || options.update != .Create
+	if job_add(app, .Compress, z.sources, dest, zip = options) == nil {
 		z.editor.error = .Queue
 		return false
 	}
 	return true
 }
 
-zip_editor_pick_folder :: proc(app: ^App) {
+@(private = "file")
+zip_editor_create_path :: proc(z: ^Zip_Actions) -> string {
+	name := strings.trim_space(ui.line_edit_string(&z.name))
+	if !zip_name_valid(name) || zip_stem(name) == "" {
+		z.editor.error = .Name
+		return ""
+	}
+	if !zip_extension(name) { name = strings.concatenate({name, ".zip"}, context.temp_allocator) or_else "" }
+	if !fs.zip_path_name_allowed(name) {
+		z.editor.error = .Name
+		return ""
+	}
+	if !zip_editor_path_valid(z, z.dir, false) {
+		z.editor.error = .Folder
+		return ""
+	}
+	return fs.join(z.dir, name, context.temp_allocator)
+}
+
+zip_editor_pick :: proc(app: ^App) {
 	z := &app.zip
 	if z.editor.picking { return }
 	z.editor.picking = true
-	ui.file_dialog(&app.main.state, .Folder, {
-		owner = app.main.win, title = i18n.tr("Choose the ZIP destination"), start_dir = z.dir, act = i18n.tr("Select folder"),
-	}, proc(result: platform.Dialog_Result, user: rawptr) {
+	archive := z.options.update != .Create
+	kind := archive ? platform.File_Dialog_Kind.Open : platform.File_Dialog_Kind.Folder
+	dialog := platform.File_Dialog{
+		owner = app.main.win,
+		title = i18n.tr("Choose the ZIP destination"),
+		start_dir = z.dir,
+		act = i18n.tr("Select folder"),
+	}
+	if archive {
+		dialog.title = i18n.tr("Choose an existing ZIP archive")
+		dialog.act = i18n.tr("Select archive")
+		dialog.filters = {{name = i18n.tr("ZIP archives"), patterns = {"*.zip"}}}
+		if z.archive != "" { dialog.start_dir = fs.parent(z.archive) }
+	}
+	ui.file_dialog(&app.main.state, kind, dialog, proc(result: platform.Dialog_Result, user: rawptr) {
 		app := (^App)(user)
 		z := &app.zip
 		z.editor.picking = false
 		if !ui.view_is_open(&app.views, ZIP_NAME_VIEW) || result.status == .Cancelled { return }
-		if result.status != .Chosen || len(result.paths) != 1 || !zip_editor_folder_valid(z, result.paths[0]) {
-			z.editor.error = .Folder
-			return
-		}
+		archive := z.options.update != .Create
+		path := result.status == .Chosen && len(result.paths) == 1 ? result.paths[0] : ""
+		error := archive ? Zip_Editor_Error.Archive : Zip_Editor_Error.Folder
 		heap := os.heap_allocator()
-		if dir, ok := strings.clone(result.paths[0], heap); ok == .None {
-			memory.free(z.dir, heap)
-			z.dir = dir
-			if z.editor.error == .Folder || z.editor.error == .Source { z.editor.error = .None }
-		} else {
-			z.editor.error = .Folder
+		if zip_editor_path_valid(z, path, archive) {
+			if chosen, ok := strings.clone(path, heap); ok == .None {
+				dest := archive ? &z.archive : &z.dir
+				memory.free(dest^, heap)
+				dest^ = chosen
+				if z.editor.error == error || z.editor.error == .Source { z.editor.error = .None }
+				return
+			}
 		}
+		z.editor.error = error
 	}, app)
 }

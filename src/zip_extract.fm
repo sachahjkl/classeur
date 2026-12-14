@@ -67,7 +67,6 @@ zip_write_entry :: proc(job: ^Job, name, stage: string, data: []u8) -> bool {
 	return ok
 }
 
-@(private = "file")
 zip_member_name :: proc(name: string) -> bool {
 	if name == "" || strings.has_suffix(name, "/") { return false }
 	rest := name

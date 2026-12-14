@@ -103,7 +103,9 @@ zip_archive_error :: proc(job: ^Job, name: string, e: archive.Error) {
 	case .None: return
 	case .Not_An_Archive: why = i18n.tr("not a ZIP archive")
 	case .Bad_Data: why = i18n.tr("damaged ZIP data")
-	case .Unsupported: why = i18n.tr("unsupported ZIP compression or encryption")
+	case .Unsupported:
+		if job.zip.update != .Create { why = i18n.tr("this ZIP format does not support updates") }
+		else { why = i18n.tr("unsupported ZIP compression or encryption") }
 	case .Too_Large: why = i18n.tr("ZIP size limit reached")
 	case .Unsafe_Name: why = i18n.tr("unsafe ZIP entry name")
 	case .Unreadable: why = i18n.tr("cannot read or write ZIP data")
@@ -145,6 +147,12 @@ zip_publish :: proc(job: ^Job, from, folder, display_folder, name, source: strin
 		if job.kind == .Extract && coming.kind == .Directory && there.kind == .Directory {
 			return zip_merge(job, from, target, display, source)
 		}
+		stamp: Zip_Update_Stamp
+		if job.kind == .Compress && there.kind == .File {
+			e: fs.Error
+			stamp, e = zip_update_stamp(target)
+			if e != .None { job_error(job, display, e); return false }
+		}
 		choice := resolve(job, display, there, coming)
 		if cancelled(job) { return false }
 		switch choice {
@@ -164,6 +172,14 @@ zip_publish :: proc(job: ^Job, from, folder, display_folder, name, source: strin
 				job_error_reason(job, name, i18n.tr("it is a source archive"))
 				return false
 			}
+			if job.kind == .Compress {
+				current, e := zip_update_stamp(target)
+				if e != .None || current != stamp || !zip_same_entry(target, display) {
+					job_error(job, display, .Other)
+					return false
+				}
+			}
+			if cancelled(job) { return false }
 			if e := fs.zip_replace_file(from, target); e != .None { job_error(job, display, e); return false }
 			job_did(job, job.sources[0], display)
 			return true

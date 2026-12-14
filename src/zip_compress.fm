@@ -4,41 +4,49 @@
 #import "std:collections"
 #import "std:memory"
 #import "std:os"
+#import "std:strings"
 fmt :: #import "std:format"
 archive :: #import "trame:archive"
 fs :: #import "fs"
 
 ZIP_IO_CHUNK :: 1024 * 1024
 
-@(private = "file")
 Zip_Member :: struct {
 	path, name: string,
 	info: fs.Info,
 }
 
 @(private = "file")
-zip_collect :: proc(job: ^Job, members: ^collections.Array(Zip_Member), folder, path, name, output: string) -> bool {
+zip_collect :: proc(job: ^Job, members: ^collections.Array(Zip_Member), names: ^Zip_Names, masks: []string, folder, path, prefix, output: string, root: bool) -> bool {
 	if cancelled(job) { return false }
-	disk := fs.join(folder, fs.base(path), context.temp_allocator)
+	base := fs.base(path)
+	disk := fs.join(folder, base, context.temp_allocator)
 	if zip_same_name(path, job.dest) || zip_same_entry(disk, output) { return true }
-	if !zip_component(fs.base(path)) || len(name) >= 0xFFFF {
+	if job.zip.skip_hidden && strings.has_prefix(base, ".") { return true }
+	for mask in masks { if mask != "" && zip_mask_match(mask, base) { return true } }
+	info, found := fs.stat(disk)
+	if !found { job_error(job, path, .Not_Found); return false }
+	if job.zip.skip_hidden && .Hidden in info.flags { return true }
+	name := prefix == "" ? base : fmt.temp("{}/{}", prefix, base)
+	if !zip_component(base) || len(name) >= 0xFFFF {
 		zip_archive_error(job, name, .Unsafe_Name)
 		return false
 	}
-	info, found := fs.stat(disk)
-	if !found { job_error(job, path, .Not_Found); return false }
 	if .Link in info.flags { job_error(job, path, .Denied); return false }
 	switch info.kind {
 	case .Directory:
+		if job.zip.paths == .Flat || root && job.zip.paths == .Contents { name = "" }
+		if name != "" && !zip_claim_name(names, name, true) { job_error(job, path, .Exists); return false }
 		dir := zip_open_folder(disk) or err { job_error(job, path, err); return false }
 		defer _ = os.close(dir.file)
 		entries := os.read_directory(dir.path, context.temp_allocator) or { job_error(job, path, .Denied); return false }
 		before := members.count
 		for e in entries {
-			if !zip_collect(job, members, dir.path, fs.join(path, e.name, context.temp_allocator), fmt.temp("{}/{}", name, e.name), output) { return false }
+			if !zip_collect(job, members, names, masks, dir.path, fs.join(path, e.name, context.temp_allocator), name, output, false) { return false }
 		}
-		if members.count == before { collections.append(members, {path, name, info}) }
+		if name != "" && members.count == before { collections.append(members, {path, name, info}) }
 	case .File:
+		if !zip_claim_name(names, name, false) { job_error(job, path, .Exists); return false }
 		if info.size < 0 || info.size > ZIP_READ_LIMIT {
 			zip_archive_error(job, name, .Too_Large)
 			return false
@@ -85,21 +93,30 @@ zip_write_member :: proc(job: ^Job, w: ^archive.Zip_Writer, m: Zip_Member) -> bo
 	if cancelled(job) { return false }
 	mode: u32 = 0o644
 	if .Executable in m.info.flags { mode = 0o755 }
-	compression := job.zip.store ? archive.Zip_Compression.Store : archive.Zip_Compression.Auto
-	if e := archive.zip_add(w, m.name, data, mode = mode, compression = compression); e != .None {
+	if e := archive.zip_add(w, m.name, data, mode = mode, compression = job.zip.level); e != .None {
 		zip_archive_error(job, m.name, e)
 		return false
 	}
 	return true
 }
 
-@(private = "file")
-zip_write :: proc(job: ^Job, path: string, members: []Zip_Member) -> bool {
+zip_write :: proc(job: ^Job, path: string, members: []Zip_Member, original: ^archive.Index = nil, retained: []archive.Entry = nil) -> bool {
 	w: archive.Zip_Writer
 	if e := archive.zip_begin(&w, path); e != .None {
 		_ = archive.zip_end(&w)
 		zip_archive_error(job, fs.base(job.dest), e)
 		return false
+	}
+	for entry in retained {
+		set_current(job, entry.name)
+		if cancelled(job) { _ = archive.zip_end(&w); return false }
+		if err := archive.zip_copy(&w, original, entry); err != .None {
+			zip_archive_error(job, entry.name, err)
+			_ = archive.zip_end(&w)
+			return false
+		}
+		intrinsics.atomic_add(&job.bytes_done, entry.size)
+		intrinsics.atomic_add(&job.files_done, 1)
 	}
 	for member in members {
 		set_current(job, member.name)
@@ -110,10 +127,11 @@ zip_write :: proc(job: ^Job, path: string, members: []Zip_Member) -> bool {
 		intrinsics.atomic_add(&job.files_done, 1)
 	}
 	// Trame writes classic ZIP fields, in which the maximum field value marks a ZIP64 extension.
-	if w.at >= 0xFFFFFFFF || w.central.count >= 0xFFFFFFFF {
+	if w.at >= 0xFFFFFFFF || w.central.count >= 0xFFFFFFFF || w.count >= 0xFFFF {
 		w.err = .Too_Large
 	}
-	if e := archive.zip_end(&w); e != .None { zip_archive_error(job, fs.base(job.dest), e); return false }
+	err := archive.zip_end(&w, comment = original == nil ? job.zip.comment : original.zip_comment)
+	if err != .None { zip_archive_error(job, fs.base(job.dest), err); return false }
 	return true
 }
 
@@ -129,16 +147,15 @@ zip_compress :: proc(job: ^Job) {
 	if err := zip_path_open(&dest, dest_folder); err != .None { job_error(job, job.dest, err); return }
 	output := fs.join(dest.path, name, context.temp_allocator)
 	members := collections.array_make(Zip_Member, 0, context.temp_allocator)
-	seen := collections.map_make(string, bool, len(job.sources), context.temp_allocator)
+	names := collections.map_make(string, Zip_Name, len(job.sources), context.temp_allocator)
+	masks := strings.split(job.zip.exclude, ";", context.temp_allocator) or_else nil
+	for &mask in masks { mask = strings.trim_space(mask) }
 	for source in job.sources {
 		if cancelled(job) { return }
 		if !zip_absolute(source) || fs.is_root(source) || zip_same_name(source, job.dest) {
 			job_error(job, source, .Denied)
 			return
 		}
-		key := fs.name_key(fs.base(source), context.temp_allocator)
-		if collections.has(&seen, key) { job_error(job, source, .Exists); return }
-		collections.set(&seen, key, true)
 		parent: Zip_Path
 		defer zip_path_close(&parent)
 		if e := zip_path_open(&parent, fs.parent(source)); e != .None { job_error(job, source, e); return }
@@ -146,7 +163,11 @@ zip_compress :: proc(job: ^Job) {
 			job_error(job, source, .Denied)
 			return
 		}
-		if !zip_collect(job, &members, parent.path, source, fs.base(source), output) { return }
+		if !zip_collect(job, &members, &names, masks, parent.path, source, "", output, true) { return }
+	}
+	if job.zip.update != .Create {
+		zip_update(job, dest.path, output, collections.to_slice(&members))
+		return
 	}
 	if members.count >= 0xFFFF {
 		zip_archive_error(job, name, .Too_Large)

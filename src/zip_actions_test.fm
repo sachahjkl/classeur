@@ -184,7 +184,6 @@ test_zip_compress_menu :: proc(t: ^testing.T) {
 	})
 }
 
-@(private = "file")
 zip_menu_fixture_archive :: proc(t: ^testing.T, path, member: string, shared: bool) {
 	writer: archive.Zip_Writer
 	testing.expect_value(t, archive.zip_begin(&writer, path), .None)

@@ -3,6 +3,7 @@
 #import "std:os"
 #import "std:strings"
 #import "std:testing"
+archive :: #import "trame:archive"
 session :: #import "trame:testkit/session"
 unwatched :: #import "trame:testkit/unwatched"
 ui :: #import "trame:ui"
@@ -11,14 +12,15 @@ fs :: #import "fs"
 @(test)
 test_zip_editor :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, {"Exports/", "notes.txt", "report.txt"})
+		dir := make_fixture(t, {"Exports/", "notes.txt", "Tree/", "Tree/report.txt", "Tree/scratch.tmp",
+			"Tree/log-1.txt", "Tree/cache/", "Tree/cache/item.txt", "Tree/.hidden"})
 		s, app := start(t, {dir}, size = {1100, 800})
 		ctx := context
 		ctx.allocator = os.heap_allocator()
 		context = ctx
 		tab := current_tab(app)
 		point_at(t, tab, "notes.txt")
-		if !testing.expect(t, folder_cursor_to_name(&tab.folder, "report.txt")) { return }
+		if !testing.expect(t, folder_cursor_to_name(&tab.folder, "Tree")) { return }
 		folder_pick(&tab.folder, tab.folder.sel, {.Ctrl})
 		id := app.jobs.next_id
 
@@ -58,9 +60,21 @@ test_zip_editor :: proc(t: ^testing.T) {
 			testing.expect(t, strings.has_suffix(label.text, "Exports"), "the destination name stays visible")
 		}
 
+		if level := session.find(s, "zip_level"); testing.expect(t, level != nil) {
+			testing.expect(t, ui.box_find(s.state, "", "Auto", within = level) != nil)
+		}
+		session.click(s, "zip_comment")
+		session.type_text(s, "Données 2026")
+		session.click(s, "zip_level")
+		_ = session.wait_text(s, "Maximum")
 		session.click_text(s, "Store")
+		session.click(s, "zip_paths")
+		session.click_text(s, "Keep folder contents")
+		session.click(s, "zip_exclude")
+		session.type_text(s, "*.tmp; cache; log-?.txt")
+		session.click(s, "zip_hidden")
 		session.click(s, "zip_verify")
-		testing.expect(t, app.zip.options.store && app.zip.options.verify)
+		testing.expect(t, app.zip.options.level == .Store && app.zip.options.verify)
 		#if SHOTS {
 			animations := ui.animations(s.state)
 			ui.set_animations(s.state, .Off)
@@ -73,18 +87,30 @@ test_zip_editor :: proc(t: ^testing.T) {
 		wait_jobs(s)
 		testing.expect_value(t, app.jobs.next_id, id + 1)
 		path := fs.join(dir, "Exports/bundle.zip", context.temp_allocator)
+		idx, err := archive.open(path)
+		if !testing.expect_value(t, err, .None) { return }
+		defer archive.index_destroy(&idx)
+		testing.expect_value(t, idx.zip_comment, "Données 2026")
 		testing.expect(t, fs.exists(fs.join(path, "notes.txt", context.temp_allocator)))
 		testing.expect(t, fs.exists(fs.join(path, "report.txt", context.temp_allocator)))
+		exclusions := []string{"Tree", "scratch.tmp", "cache", "log-1.txt", ".hidden"}
+		for excluded in exclusions {
+			testing.expect(t, !fs.exists(fs.join(path, excluded, context.temp_allocator)), excluded)
+		}
 		if testing.expect(t, app.jobs.list.count > 0) {
 			job := app.jobs.list.data[0]
-			testing.expect(t, job.zip.store && job.zip.verify)
+			testing.expect(t, job.zip.level == .Store && job.zip.verify)
+			testing.expect(t, job.zip.skip_hidden && job.zip.paths == .Contents)
+			testing.expect_value(t, job.zip.exclude, "*.tmp; cache; log-?.txt")
 			testing.expect_value(t, job.errors.count, 0)
 		}
 
 		point_at(t, tab, "notes.txt")
 		act_zip_compress(app)
 		_ = session.wait_box(s, "zip_name_field")
-		testing.expect(t, !app.zip.options.store && !app.zip.options.verify)
+		testing.expect(t, app.zip.options.level == .Auto && !app.zip.options.verify)
+		testing.expect_value(t, ui.line_edit_string(&app.zip.exclude), "")
+		testing.expect_value(t, ui.line_edit_string(&app.zip.comment), "")
 		session.key(s, .Escape)
 		wait_view_answered(t, s, ZIP_NAME_VIEW)
 		testing.expect_value(t, app.jobs.next_id, id + 1)
@@ -97,8 +123,80 @@ test_zip_editor :: proc(t: ^testing.T) {
 	})
 }
 
+@(test)
+test_zip_editor_update :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {"notes.txt", "report.txt"})
+		path := fs.join(dir, "existing.zip", context.temp_allocator)
+		zip_menu_fixture_archive(t, path, "notes.txt", true)
+		s, app := start(t, {dir}, size = {420, 425})
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		tab := current_tab(app)
+		point_at(t, tab, "notes.txt")
+		if !testing.expect(t, folder_cursor_to_name(&tab.folder, "report.txt")) { return }
+		folder_pick(&tab.folder, tab.folder.sel, {.Ctrl})
+		id := app.jobs.next_id
+
+		act_zip_compress(app)
+		_ = session.wait_box(s, "zip_name_field")
+		session.wait_idle(s)
+		session.click(s, "zip_update")
+		session.click_text(s, "Add or replace files")
+		_ = session.wait_text(s, "No archive selected")
+		session.key(s, .Return, {.Ctrl})
+		_ = session.wait_text(s, "Choose an existing ZIP archive.")
+		testing.expect_value(t, app.jobs.next_id, id)
+
+		session.click(s, "zip_pick")
+		_ = session.wait_box(s, "fb_body")
+		session.wait_until(s, proc(s: ^session.Session) -> bool { return zip_editor_test_pick_row(s, "existing.zip") != nil }, "the existing ZIP row")
+		testing.expect(t, zip_editor_test_pick_row(s, "report.txt") == nil, "the picker filters for ZIP files")
+		session.click_at(s, session.center(session.acts_on(zip_editor_test_pick_row(s, "existing.zip"))))
+		session.click(s, "fb_act")
+		session.wait_until(s, proc(s: ^session.Session) -> bool { return !ui.file_dialog_shown(s.state) }, "the chosen archive")
+		testing.expect_value(t, app.zip.archive, path)
+
+		session.click(s, "zip_update")
+		session.click_text(s, "Replace existing files only")
+		testing.expect_value(t, app.zip.options.update, .Refresh)
+		testing.expect_value(t, app.zip.archive, path)
+		if button := session.find(s, "zip_create"); testing.expect(t, button != nil) {
+			testing.expect(t, button.rect.max.y <= s.state.window_size.y, "the action stays in the window")
+		}
+		#if SHOTS {
+			ui.set_animations(s.state, .Off)
+			session.frame(s)
+			session.save_png(s, "zip-editor-update.png")
+		}
+		session.key(s, .Return, {.Ctrl})
+		wait_view_answered(t, s, ZIP_NAME_VIEW)
+		wait_jobs(s)
+		testing.expect_value(t, app.jobs.next_id, id + 1)
+		if testing.expect(t, app.jobs.list.count > 0) {
+			job := app.jobs.list.data[0]
+			testing.expect_value(t, job.dest, path)
+			testing.expect_value(t, job.zip.update, .Refresh)
+			testing.expect(t, job.zip.verify)
+			testing.expect_value(t, job.state, .Done)
+		}
+		idx, err := archive.open_as(path, .Zip, strict = true)
+		if !testing.expect_value(t, err, .None) { return }
+		defer archive.index_destroy(&idx)
+		zip_update_test_member(t, &idx, "notes.txt", "the file notes.txt\n")
+		zip_update_test_member(t, &idx, "shared.txt", "notes.txt")
+		testing.expect(t, archive.find(&idx, "report.txt") == nil)
+	})
+}
+
 @(private = "file")
 zip_editor_test_folder :: proc(s: ^session.Session) -> ^ui.Box {
+	return zip_editor_test_pick_row(s, "Exports")
+}
+
+@(private = "file")
+zip_editor_test_pick_row :: proc(s: ^session.Session, name: string) -> ^ui.Box {
 	body := session.find(s, "fb_body")
-	return body != nil ? ui.box_find(s.state, "", "Exports", within = body) : nil
+	return body != nil ? ui.box_find(s.state, "", name, within = body) : nil
 }

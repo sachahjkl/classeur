@@ -1,0 +1,213 @@
+#module classeur
+
+#import "base:intrinsics"
+#import "std:collections"
+#import "std:os"
+#import "std:testing"
+threads :: #import "std:threads"
+archive :: #import "trame:archive"
+session :: #import "trame:testkit/session"
+unwatched :: #import "trame:testkit/unwatched"
+fs :: #import "fs"
+
+zip_update_test_member :: proc(t: ^testing.T, idx: ^archive.Index, name, text: string, loc := #caller_location) {
+	data, e := archive.read(idx, name, allocator = context.temp_allocator)
+	if testing.expect_value(t, e, .None, loc = loc) { testing.expect_value(t, string(data), text, loc = loc) }
+}
+
+@(private = "file")
+zip_update_test_state :: proc(t: ^testing.T, job: ^Job, state: Job_State, loc := #caller_location) {
+	why := job.errors.count > 0 ? job.errors.data[0] : ""
+	testing.expectf(t, job.state == state, "expected {}, got {} ({})", state, job.state, why, loc = loc)
+}
+
+@(test)
+test_zip_update_add_and_refresh :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {"tree/stay/", "tree/stay/data.txt", "tree/change.txt", "extra.txt"})
+		tree := fs.join(dir, "tree", context.temp_allocator)
+		input := fs.join(tree, "change.txt", context.temp_allocator)
+		extra := fs.join(dir, "extra.txt", context.temp_allocator)
+		dest := fs.join(dir, "archive.zip", context.temp_allocator)
+		s, app := start(t, {dir})
+		job := job_add(app, .Compress, {tree}, dest, zip = {paths = .Contents, comment = "Original"})
+		wait_jobs(s)
+		zip_update_test_state(t, job, .Done)
+
+		before, read_err := os.read_entire_file(dest, context.temp_allocator)
+		testing.expect_value(t, read_err, .None)
+		job = job_add(app, .Compress, {extra}, dest, zip = {update = .Refresh})
+		wait_jobs(s)
+		zip_update_test_state(t, job, .Done)
+		after, after_err := os.read_entire_file(dest, context.temp_allocator)
+		testing.expect_value(t, after_err, .None)
+		testing.expect_value(t, string(after), string(before))
+
+		testing.expect_value(t, os.write_entire_file(input, []u8{'a'}), .None)
+		job = job_add(app, .Compress, {input, extra}, dest, zip = {update = .Refresh})
+		wait_jobs(s)
+		zip_update_test_state(t, job, .Done)
+		testing.expect_value(t, job.files_total, 6)
+		testing.expect_value(t, job.files_done, job.files_total)
+		testing.expect_value(t, job.bytes_done, job.bytes_total)
+		{
+			idx, e := archive.open_as(dest, .Zip, strict = true)
+			if !testing.expect_value(t, e, .None) { return }
+			defer archive.index_destroy(&idx)
+			zip_update_test_member(t, &idx, "change.txt", "a")
+			zip_update_test_member(t, &idx, "stay/data.txt", "the file tree/stay/data.txt\n")
+			testing.expect(t, archive.find(&idx, "extra.txt") == nil)
+		}
+
+		testing.expect_value(t, os.write_entire_file(input, []u8{'b'}), .None)
+		job = job_add(app, .Compress, {input, extra}, dest, zip = {update = .Add, exclude = "stay"})
+		wait_jobs(s)
+		zip_update_test_state(t, job, .Done)
+		testing.expect_value(t, job.files_total, 8)
+		testing.expect_value(t, job.files_done, job.files_total)
+		testing.expect_value(t, job.bytes_done, job.bytes_total)
+		idx, e := archive.open_as(dest, .Zip, strict = true)
+		if !testing.expect_value(t, e, .None) { return }
+		defer archive.index_destroy(&idx)
+		testing.expect_value(t, idx.zip_comment, "Original")
+		zip_update_test_member(t, &idx, "change.txt", "b")
+		zip_update_test_member(t, &idx, "stay/data.txt", "the file tree/stay/data.txt\n")
+		zip_update_test_member(t, &idx, "extra.txt", "the file extra.txt\n")
+	})
+}
+
+@(test)
+test_zip_update_preserves_prefix :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {"change.txt", "prefix"})
+		input := fs.join(dir, "change.txt", context.temp_allocator)
+		dest := fs.join(dir, "archive.zip", context.temp_allocator)
+		w: archive.Zip_Writer
+		testing.expect_value(t, archive.zip_begin(&w, dest, after = fs.join(dir, "prefix", context.temp_allocator)), .None)
+		testing.expect_value(t, archive.zip_add(&w, "change.txt", []u8{'a'}), .None)
+		testing.expect_value(t, archive.zip_end(&w), .None)
+		before := os.read_entire_file(dest, context.temp_allocator) or_else nil
+		s, app := start(t, {dir})
+		job := job_add(app, .Compress, {input}, dest, zip = {update = .Refresh})
+		wait_jobs(s)
+		zip_update_test_state(t, job, .Failed)
+		after := os.read_entire_file(dest, context.temp_allocator) or_else nil
+		testing.expect_value(t, string(after), string(before))
+	})
+}
+
+@(test)
+test_zip_update_paths_and_masks :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {
+			"tree/keep/", "tree/keep/yes.txt", "tree/keep/a.tmp", "tree/keep/log-1.txt", "tree/cache/", "tree/cache/no.txt", "tree/empty/",
+			"tree/.hidden/", "tree/.hidden/no.txt", "tree/.hidden.txt", "other/", "other/yes.txt",
+		})
+		tree := fs.join(dir, "tree", context.temp_allocator)
+		other := fs.join(dir, "other", context.temp_allocator)
+		dest := fs.join(dir, "archive.zip", context.temp_allocator)
+		s, app := start(t, {dir})
+		modes := []Zip_Paths{.Contents, .Flat}
+		for paths in modes {
+			job := job_add(app, .Compress, {tree}, dest, policy = .Replace, zip = {paths = paths, skip_hidden = true, exclude = "*.tmp; cache; log-?.txt"})
+			wait_jobs(s)
+			zip_update_test_state(t, job, .Done)
+			idx, e := archive.open_as(dest, .Zip, strict = true)
+			if !testing.expect_value(t, e, .None) { return }
+			defer archive.index_destroy(&idx)
+			zip_update_test_member(t, &idx, paths == .Flat ? "yes.txt" : "keep/yes.txt", "the file tree/keep/yes.txt\n")
+			testing.expect_value(t, idx.entries.count, paths == .Flat ? 1 : 2)
+			if paths == .Contents {
+				entry := archive.find(&idx, "empty")
+				testing.expect(t, entry != nil && entry.dir)
+			}
+		}
+		job := job_add(app, .Compress, {tree, other}, dest, zip = {update = .Add, paths = .Flat, skip_hidden = true, exclude = "cache"})
+		wait_jobs(s)
+		zip_update_test_state(t, job, .Failed)
+		idx, e := archive.open_as(dest, .Zip, strict = true)
+		if !testing.expect_value(t, e, .None) { return }
+		defer archive.index_destroy(&idx)
+		testing.expect_value(t, idx.entries.count, 1)
+	})
+	testing.expect(t, zip_mask_match("?.txt", "à.txt"))
+	testing.expect(t, !zip_mask_match("?.txt", "ab.txt"))
+	testing.expect(t, zip_mask_match("*ab?c", "aababbc"))
+}
+
+@(test)
+test_zip_update_rejects_bad_original :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {"change.txt", "invalid.zip"})
+		dest := fs.join(dir, "damaged.zip", context.temp_allocator)
+		w: archive.Zip_Writer
+		testing.expect_value(t, archive.zip_begin(&w, dest), .None)
+		testing.expect_value(t, archive.zip_add(&w, "change.txt", []u8{'a'}, compression = .Store), .None)
+		testing.expect_value(t, archive.zip_end(&w), .None)
+		f, err := os.open(dest, {.Write})
+		if !testing.expect_value(t, err, .None) { return }
+		_, err = os.write_at(f, []u8{'b'}, 30 + len("change.txt"))
+		_ = os.close(f)
+		if !testing.expect_value(t, err, .None) { return }
+
+		s, app := start(t, {dir})
+		names := []string{"damaged.zip", "invalid.zip", "missing.zip"}
+		for name in names {
+			path := fs.join(dir, name, context.temp_allocator)
+			before, e := os.read_entire_file(path, context.temp_allocator)
+			job := job_add(app, .Compress, {fs.join(dir, "change.txt", context.temp_allocator)}, path, zip = {update = .Add})
+			wait_jobs(s)
+			zip_update_test_state(t, job, .Failed)
+			after, after_err := os.read_entire_file(path, context.temp_allocator)
+			testing.expect_value(t, after_err, e)
+			testing.expect_value(t, string(after), string(before))
+		}
+	})
+}
+
+@(test)
+test_zip_update_create_conflict_changed :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {"change.txt", "archive.zip"})
+		input := fs.join(dir, "change.txt", context.temp_allocator)
+		dest := fs.join(dir, "archive.zip", context.temp_allocator)
+		s, app := start(t, {dir})
+		job := job_add(app, .Compress, {input}, dest)
+		session.wait_until(s, proc(s: ^session.Session) -> bool { return job_asking((^App)(s.user)) != nil }, "the ZIP name conflict")
+		testing.expect_value(t, os.write_entire_file(dest, []u8{'a'}), .None)
+		job_answer(job, .Replace, false)
+		wait_jobs(s)
+		zip_update_test_state(t, job, .Failed)
+		zip_test_text(t, dest, "a")
+	})
+}
+
+@(test)
+test_zip_update_publish_guard :: proc(t: ^testing.T) {
+	thread := threads.create_and_start_with_poly_data(t, zip_update_test_publish_worker, init_context = context)
+	threads.join(thread)
+	threads.destroy(thread)
+}
+
+@(private = "file")
+zip_update_test_publish_worker :: proc(t: ^testing.T) {
+	folder := make_fixture(t, {})
+	dest := fs.join(folder, "archive.zip", context.temp_allocator)
+	snapshot := fs.join(folder, "snapshot", context.temp_allocator)
+	draft := fs.join(folder, "draft", context.temp_allocator)
+	testing.expect_value(t, os.write_entire_file(dest, []u8{'b'}), .None)
+	testing.expect_value(t, os.write_entire_file(snapshot, []u8{'a'}), .None)
+	testing.expect_value(t, os.write_entire_file(draft, []u8{'c'}), .None)
+	stamp, err := zip_update_stamp(dest)
+	if !testing.expect_value(t, err, .None) { return }
+	ctx := context
+	ctx.allocator = context.temp_allocator
+	context = ctx
+	job := Job{kind = .Compress, dest = dest, errors = collections.array_make(string, 0, context.allocator)}
+	testing.expect(t, !zip_update_publish(&job, dest, draft, draft, snapshot, stamp))
+	testing.expect_value(t, job.errors.count, 1)
+	testing.expect_value(t, os.write_entire_file(snapshot, []u8{'b'}), .None)
+	intrinsics.atomic_store(&job.cancel, true)
+	testing.expect(t, !zip_update_publish(&job, dest, draft, draft, snapshot, stamp))
+	zip_test_text(t, dest, "b")
+}

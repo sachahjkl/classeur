@@ -1108,6 +1108,9 @@ fr Impossible d'extraire {} : {}.
 en {} cannot be compressed: {}.
 fr Impossible de compresser {} : {}.
 
+en {} cannot be updated: {}.
+fr Impossible de mettre à jour {} : {}.
+
 en {} failed the ZIP test: {}.
 fr Échec de la vérification de {} : {}.
 
@@ -1119,6 +1122,12 @@ fr Archive ZIP vérifiée : {}.
 
 en {}: cancelled.
 fr {} : opération annulée.
+
+en Updated ZIP archive
+fr Archive ZIP mise à jour
+
+en No files updated
+fr Aucun fichier mis à jour
 
 en {} item moved.
 en+ {} items moved.
@@ -1149,6 +1158,9 @@ en {} ZIP archive created.
 en+ {} ZIP archives created.
 fr {} archive ZIP créée.
 fr+ {} archives ZIP créées.
+
+en Updating ZIP archive
+fr Mise à jour du ZIP
 
 en Moved to the trash
 fr Mis à la corbeille
@@ -1838,8 +1850,29 @@ fr Choisir la destination du ZIP
 en Select folder
 fr Sélectionner le dossier
 
+en Choose an existing ZIP archive
+fr Choisir une archive ZIP existante
+
+en Select archive
+fr Sélectionner l’archive
+
+en ZIP archives
+fr Archives ZIP
+
 en Compress to ZIP
 fr Compresser en ZIP
+
+en Mode
+fr Mode
+
+en Create new archive
+fr Créer une archive
+
+en Add or replace files
+fr Ajouter ou remplacer des fichiers
+
+en Replace existing files only
+fr Remplacer les fichiers existants seulement
 
 en Archive name
 fr Nom de l'archive
@@ -1847,11 +1880,17 @@ fr Nom de l'archive
 en Save in
 fr Enregistrer dans
 
-en Browse…
-fr Parcourir…
+en Comment
+fr Commentaire
+
+en Existing ZIP
+fr ZIP existant
 
 en Compression
 fr Compression
+
+en Level
+fr Niveau
 
 en Auto
 fr Auto
@@ -1859,11 +1898,40 @@ fr Auto
 en Store
 fr Sans compression
 
-en Compress files when it reduces their size.
-fr Compresser les fichiers si leur taille diminue.
+en Fast
+fr Rapide
 
-en Store files without compression.
-fr Enregistrer les fichiers sans les compresser.
+en Normal
+fr Normal
+
+en Maximum
+fr Maximal
+
+en {} selected item
+en+ {} selected items
+fr {} élément sélectionné
+fr+ {} éléments sélectionnés
+
+en Paths
+fr Chemins
+
+en Keep selected folders
+fr Garder les dossiers sélectionnés
+
+en Keep folder contents
+fr Garder le contenu des dossiers
+
+en Use file names only
+fr Garder les noms de fichiers seuls
+
+en Exclude names
+fr Noms à exclure
+
+en Match file and folder names with * or ?. Separate masks with ;.
+fr Utilisez * ou ? dans les noms de fichiers et de dossiers. Séparez les motifs par un point-virgule.
+
+en Skip hidden files and folders
+fr Ignorer les fichiers et dossiers cachés
 
 en Verify before publishing
 fr Vérifier l’archive avant de l’enregistrer
@@ -1871,24 +1939,29 @@ fr Vérifier l’archive avant de l’enregistrer
 en Create archive
 fr Créer l’archive
 
-en {} selected item
-en+ {} selected items
-fr {} élément sélectionné
-fr+ {} éléments sélectionnés
+en Update archive
+fr Mettre à jour l’archive
 
-en and {} more item
-en+ and {} more items
-fr et {} autre élément
-fr+ et {} autres éléments
+en No archive selected
+fr Aucune archive sélectionnée
+
+en Browse…
+fr Parcourir…
 
 en Enter a ZIP file name without a path.
 fr Saisissez un nom de fichier ZIP sans chemin.
 
+en The ZIP comment exceeds 65,535 bytes.
+fr Le commentaire du ZIP dépasse 65 535 octets.
+
 en Choose a folder for the ZIP archive.
 fr Choisissez un dossier pour l’archive ZIP.
 
-en Choose a name that differs from the selected files.
-fr Choisissez un nom différent de ceux des fichiers sélectionnés.
+en Choose an existing ZIP archive.
+fr Choisissez une archive ZIP existante.
+
+en The destination ZIP is one of the selected files.
+fr Le ZIP de destination fait partie de la sélection.
 
 en Could not start compression.
 fr Impossible de lancer la compression.
@@ -1898,6 +1971,9 @@ fr ce fichier n'est pas une archive ZIP
 
 en damaged ZIP data
 fr les données de l'archive ZIP sont endommagées
+
+en this ZIP format does not support updates
+fr Classeur ne peut pas mettre à jour ce type de ZIP
 
 en unsupported ZIP compression or encryption
 fr Classeur ne prend pas en charge cette méthode de compression ou de chiffrement
@@ -1913,3 +1989,6 @@ fr impossible de lire ou d'écrire les données de l'archive ZIP
 
 en it is a source archive
 fr ce fichier est une archive source
+
+en the original archive changed or is unreadable
+fr l’archive d’origine a changé ou est illisible

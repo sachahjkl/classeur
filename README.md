@@ -48,8 +48,20 @@ Its site: [classeur.froment.software](https://classeur.froment.software/).
   In an open ZIP, use the bottom toolbar or right-click. **Extract all…** includes the entire archive.
   **Extract selection…** preserves subfolders relative to the folder on screen.
   To compress a selection, choose the suggested ZIP name or **Add to archive…**.
-  Choose the destination, automatic compression or storage without compression, and optional verification before saving.
-  The jobs menu shows progress and lets you cancel or retry an operation.
+  Choose **Create new archive** to set the name, destination and optional comment. You can verify the ZIP before saving it.
+  To update an existing ZIP, choose **Add or replace files** or **Replace existing files only**.
+  Both modes preserve the archive comment and copy unchanged entries without recompressing them.
+  Classeur checks the original and the new ZIP before replacing the file.
+  Updates support ZIP32 with stored or Deflate entries. Classeur refuses encrypted, self-extracting and ZIP64 archives
+  and entries with data descriptors.
+
+  **Auto** uses Deflate only when it saves space. **Store** skips compression.
+  **Fast**, **Normal** and **Maximum** set the Deflate search effort.
+  Keep the selected folders, start at their contents, or store only file names.
+  To exclude names, enter patterns separated by semicolons, for example `*.tmp;cache;log-?.txt`.
+  Each pattern matches a file or folder name at any depth. You can also skip hidden files and folders.
+
+  The footer shows progress and the result, even for a quick operation. Click the status to cancel or retry a job.
 - **Folder sizes**: what each folder holds all the way down, its folders, files and bytes, measured as you look.
 - **Command palette** (Ctrl+K, or the "…" menu): every action found by typing, the last ones first, under their groups; resizable
   by its corner. **Settings** (Ctrl+,): a page per subject, searched, the themes as cards. The menus are searched by

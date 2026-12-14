@@ -4,7 +4,6 @@ fmt :: #import "std:format"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 ui :: #import "trame:ui"
-fs :: #import "fs"
 
 Zip_Editor :: struct {
 	focus_name: bool,
@@ -12,13 +11,15 @@ Zip_Editor :: struct {
 	error:      Zip_Editor_Error,
 }
 
-Zip_Editor_Error :: enum u8 { None, Name, Folder, Source, Queue }
+Zip_Editor_Error :: enum u8 { None, Name, Folder, Archive, Comment, Source, Queue }
+
+ZIP_EDITOR_WIDTH_EM :: 36
 
 zip_editor_open :: proc(app: ^App) {
 	if !ui.view_registered(&app.views, ZIP_NAME_VIEW) {
 		ui.view_register(&app.views, ZIP_NAME_VIEW, zip_editor_view, {
 			title = i18n.later("Compress to ZIP"), icon = lucide.FILE_ARCHIVE, icon_font = app.icons,
-			dialog = {width_em = 36, quick = true},
+			dialog = {width_em = ZIP_EDITOR_WIDTH_EM, quick = true},
 		})
 	}
 	ui.view_open(&app.views, ZIP_NAME_VIEW, app, owner = &app.main.state)
@@ -28,47 +29,102 @@ zip_editor_open :: proc(app: ^App) {
 zip_editor_view :: proc(view: ^ui.View, app: ^App) {
 	z := &app.zip
 	em := ui.font_size()
-	submit := false
-	pick := false
+	window := ui.current_state().window_size
+	label_width := window.x >= em * 32 ? em * 9.5 : 0
+	height := ui.dense(em * 2)
+	submit, cancel, pick := false, false, false
 	if ui.dialog_body("zip_body") {
-		zip_editor_sources(app, em)
-		ui.spacer(ui.px(em * 1.15))
-		name := zip_editor_label("zip_name_label", i18n.tr("Archive name"), em)
-		ui.a11y({labelled_by = name})
-		ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.2))})
-		e := ui.line_edit("###zip_name_field", &z.name)
-		if z.editor.focus_name {
-			ui.set_focus(e.box.key)
-			z.editor.focus_name = false
+		// Keep the buttons in view when the form is taller than the window.
+		room := max(em * 2, window.y - em * (z.editor.error == .None ? 11 : 15))
+		natural := em * 25
+		if previous := ui.prev_box("###zip_scroll"); previous != nil && previous.first != nil {
+			natural = previous.first.size.y
+			label_width = previous.first.size.x >= em * 30 ? em * 9.5 : 0
 		}
-		if e.changed && (z.editor.error == .Name || z.editor.error == .Source) { z.editor.error = .None }
-		if e.cancelled { ui.view_end(view, ui.VIEW_CANCELLED); return }
-		submit = e.committed
+		ui.next({width = ui.fill(), height = ui.px(min(room, natural))})
+		if ui.scroll_y("###zip_scroll") {
+			ui.next({width = ui.fill(), height = ui.children_sum(), gap = {0, em * 0.24}})
+			if ui.column(id = "###zip_form") {
+				zip_editor_heading("zip_archive_heading", i18n.tr("Archive"), em)
+				mode := int(z.options.update)
+				if ui.disabled(z.editor.picking) {
+					if zip_editor_choice("zip_update", i18n.tr("Mode"), {i18n.tr("Create new archive"),
+						i18n.tr("Add or replace files"), i18n.tr("Replace existing files only")}, &mode, label_width, height, em) {
+						z.options.update = Zip_Update(mode)
+						z.editor.error = .None
+					}
+				}
+				if z.options.update == .Create {
+					if zip_editor_row("zip_name_row", label_width, em) {
+						label := zip_editor_label("zip_name_label", i18n.tr("Archive name"), label_width, em)
+						ui.a11y({labelled_by = label})
+						ui.next({width = ui.fill(), height = ui.px(height)})
+						edit := ui.line_edit("###zip_name_field", &z.name)
+						if z.editor.focus_name {
+							ui.set_focus(edit.box.key)
+							z.editor.focus_name = false
+						}
+						if edit.changed && (z.editor.error == .Name || z.editor.error == .Source) { z.editor.error = .None }
+						submit, cancel = edit.committed, edit.cancelled
+					}
+					pick = zip_editor_destination(app, i18n.tr("Save in"), z.dir, label_width, height, em)
+					if zip_editor_row("zip_comment_row", label_width, em) {
+						label := zip_editor_label("zip_comment_label", i18n.tr("Comment"), label_width, em)
+						ui.a11y({labelled_by = label})
+						ui.next({width = ui.fill(), height = ui.px(height)})
+						edit := ui.line_edit("###zip_comment", &z.comment, {clearable = true})
+						if edit.changed && z.editor.error == .Comment { z.editor.error = .None }
+						cancel = cancel || edit.cancelled
+					}
+				} else {
+					pick = zip_editor_destination(app, i18n.tr("Existing ZIP"), z.archive, label_width, height, em)
+				}
 
-		ui.spacer(ui.px(em * 0.9))
-		_ = zip_editor_label("zip_folder_label", i18n.tr("Save in"), em)
-		height := ui.dense(em * 2.2)
-		ui.next({width = ui.fill(), height = ui.children_sum(), gap = {em * 0.55, 0}})
-		if ui.row(.Center, id = "###zip_folder_row") {
-			zip_editor_path_label(z.dir, height)
-			pick = ui.button("zip_pick", i18n.tr("Browse…"), lucide.FOLDER_OPEN, {height = height, icon_font = app.icons, busy = z.editor.picking}).clicked
+				ui.spacer(ui.px(em * 0.3))
+				zip_editor_heading("zip_compression_heading", i18n.tr("Compression"), em)
+				level := int(z.options.level)
+				if zip_editor_choice("zip_level", i18n.tr("Level"), {i18n.tr("Auto"), i18n.tr("Store"),
+					i18n.tr("Fast"), i18n.tr("Normal"), i18n.tr("Maximum")}, &level, label_width, height, em) {
+					z.options.level = Zip_Level(level)
+				}
+
+				ui.spacer(ui.px(em * 0.3))
+				count := len(z.sources)
+				zip_editor_heading("zip_files_heading", i18n.tr("Files"), em,
+					fmt.temp(i18n.tr(count, "{} selected item", "{} selected items"), count))
+				paths := int(z.options.paths)
+				if zip_editor_choice("zip_paths", i18n.tr("Paths"), {i18n.tr("Keep selected folders"),
+					i18n.tr("Keep folder contents"), i18n.tr("Use file names only")}, &paths, label_width, height, em) {
+					z.options.paths = Zip_Paths(paths)
+				}
+				if zip_editor_row("zip_exclude_row", label_width, em) {
+					label := zip_editor_label("zip_exclude_label", i18n.tr("Exclude names"), label_width, em)
+					ui.a11y({labelled_by = label})
+					ui.next({width = ui.fill(), height = ui.px(height)})
+					edit := ui.line_edit("###zip_exclude", &z.exclude, {placeholder = "*.tmp; cache; log-?.txt", clearable = true})
+					cancel = cancel || edit.cancelled
+				}
+				if zip_editor_row("zip_mask_row", label_width, em) {
+					if label_width > 0 { ui.spacer(ui.px(label_width)) }
+					if ui.tags("weak") {
+						ui.next({width = ui.fill(), text_pad = 0, font_size = em * 0.9})
+						ui.paragraph(fmt.temp("{}###zip_mask_help", i18n.tr("Match file and folder names with * or ?. Separate masks with ;.")), selectable = false)
+					}
+				}
+				ui.next({width = ui.fill(), height = ui.children_sum()})
+				ui.checkbox("###zip_hidden", i18n.tr("Skip hidden files and folders"), &z.options.skip_hidden, wrap = true)
+				required := z.options.update != .Create
+				verify := required || z.options.verify
+				if ui.disabled(required) {
+					ui.next({width = ui.fill(), height = ui.children_sum()})
+					ui.checkbox("###zip_verify", i18n.tr("Verify before publishing"), &verify, wrap = true)
+				}
+				if !required { z.options.verify = verify }
+			}
 		}
-
-		ui.spacer(ui.px(em * 0.9))
-		method := zip_editor_label("zip_method_label", i18n.tr("Compression"), em)
-		mode := z.options.store ? 1 : 0
-		ui.a11y({labelled_by = method})
-		ui.next({height = ui.px(height)})
-		ui.segmented("###zip_method", {i18n.tr("Auto"), i18n.tr("Store")}, &mode, tips = {
-			i18n.tr("Compress files when it reduces their size."), i18n.tr("Store files without compression."),
-		})
-		z.options.store = mode == 1
-		ui.spacer(ui.px(em * 0.45))
-		ui.next({width = ui.fill(), height = ui.children_sum()})
-		ui.checkbox("###zip_verify", i18n.tr("Verify before publishing"), &z.options.verify, wrap = true)
 
 		if z.editor.error != .None {
-			ui.spacer(ui.px(em * 0.5))
+			ui.spacer(ui.px(em * 0.4))
 			if ui.tags("bad text") {
 				ui.a11y({live = .Polite})
 				ui.next({width = ui.fill()})
@@ -77,71 +133,90 @@ zip_editor_view :: proc(view: ^ui.View, app: ^App) {
 		}
 	}
 	if ui.dialog_buttons("zip_buttons") {
-		if ui.button("zip_cancel", i18n.tr("Cancel")).clicked {
+		if ui.button("zip_cancel", i18n.tr("Cancel")).clicked || cancel {
 			ui.view_end(view, ui.VIEW_CANCELLED)
 			return
 		}
-		submit = ui.button("zip_create", i18n.tr("Create archive"), lucide.CHECK, {
+		word := z.options.update == .Create ? i18n.tr("Create archive") : i18n.tr("Update archive")
+		submit = ui.button("zip_create", word, lucide.CHECK, {
 			intent = .Primary, icon_font = app.icons, disabled = z.editor.picking,
 		}).clicked || submit || ui.key_press(.Return, {.Ctrl})
 	}
 	if pick {
-		zip_editor_pick_folder(app)
+		zip_editor_pick(app)
 	} else if submit && zip_editor_submit(app) {
 		ui.view_end(view, 1)
 	}
 }
 
 @(private = "file")
-zip_editor_label :: proc(id, text: string, em: f32) -> ui.Key {
-	ui.next({width = ui.fill(), height = ui.px(em * 1.45), text_pad = 0})
-	return ui.label(fmt.temp("{}###{}", text, id)).box.key
-}
-
-@(private = "file")
-zip_editor_path_label :: proc(path: string, height: f32) {
-	shown := ui.text_shown(path)
-	text := shown
-	if prev := ui.prev_box("###zip_folder_path"); prev != nil {
-		text = ui.elide(prev.font, prev.font_size, shown, prev.rect.max.x - prev.rect.min.x, .Middle)
-	}
-	ui.a11y({name = path})
-	ui.next({width = ui.fill(), height = ui.px(height), text_pad = 0})
-	label := ui.label(fmt.temp("{}###zip_folder_path", text))
-	if text != shown && ui.hovered_box_for(label.box) {
-		if ui.tooltip() { ui.tooltip_text(shown) }
-	}
-}
-
-@(private = "file")
-zip_editor_sources :: proc(app: ^App, em: f32) {
-	sources := app.zip.sources
-	count := len(sources)
-	ui.next({width = ui.fill(), height = ui.children_sum(), bg = ui.color("well"), radius = em * 0.45})
-	if ui.row(.Center, {.Draw_Background}, "###zip_sources") {
-		ui.a11y({ignore = true})
-		ui.next({width = ui.px(em * 2.6), height = ui.px(em * 1.8), font = app.icons, font_size = em * 1.15,
-			text_pad = 0, text_align = .Center, fg = ui.color("accent")})
-		ui.label(lucide.FILES + "###zip_source_icon")
-		ui.next({width = ui.fill(), height = ui.children_sum()})
-		if ui.column(id = "###zip_summary") {
-			ui.spacer(ui.px(em * 0.5))
-			_ = zip_editor_label("zip_count", fmt.temp(i18n.tr(count, "{} selected item", "{} selected items"), count), em)
+zip_editor_heading :: proc(id, title: string, em: f32, detail: string = "") {
+	ui.next({width = ui.fill(), height = ui.px(em * 1.5)})
+	if ui.row(.Center, id = fmt.temp("###{}", id)) {
+		ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0, fg = ui.color("accent")})
+		ui.label(fmt.temp("{}###title", title))
+		if detail != "" {
 			if ui.tags("weak") {
-				shown := min(count, 2)
-				for path, index in sources[:shown] {
-					ui.next({width = ui.fill(), height = ui.text_size(), text_pad = 0})
-					ui.label_tip(fmt.temp("{}###zip_source{}", ui.text_shown(fs.base(path)), index))
-				}
-				if count > shown {
-					ui.next({width = ui.fill(), height = ui.text_size(), text_pad = 0})
-					ui.label(fmt.temp(i18n.tr(count - shown, "and {} more item", "and {} more items"), count - shown))
+				ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0, font_size = em * 0.9})
+				ui.label(fmt.temp("{}###zip_count", detail))
+			}
+		}
+	}
+}
+
+@(private = "file")
+@(scoped)
+zip_editor_row :: proc(id: string, label_width, em: f32) -> bool #expand {
+	ui.next({width = ui.fill(), height = ui.children_sum(), gap = {em * 0.6, em * 0.12},
+		axis = label_width > 0 ? .X : .Y, cross = label_width > 0 ? .Center : .Start})
+	ui.push_parent(ui.build_box({}, fmt.temp("###{}", id)))
+	defer ui.pop_parent()
+	return true
+}
+
+@(private = "file")
+zip_editor_label :: proc(id, text: string, label_width, em: f32) -> ui.Key {
+	ui.next({width = label_width > 0 ? ui.px(label_width) : ui.fill(), height = ui.px(em * 1.25), text_pad = 0})
+	return ui.label_tip(fmt.temp("{}###{}", text, id)).box.key
+}
+
+@(private = "file")
+zip_editor_choice :: proc(id, title: string, items: []string, selected: ^int, label_width, height, em: f32) -> bool {
+	changed := false
+	if zip_editor_row(fmt.temp("{}_row", id), label_width, em) {
+		label := zip_editor_label(fmt.temp("{}_label", id), title, label_width, em)
+		ui.a11y({labelled_by = label})
+		ui.next({width = ui.fill(), height = ui.px(height)})
+		changed = ui.dropdown(fmt.temp("{}###{}", title, id), items, selected)
+	}
+	return changed
+}
+
+@(private = "file")
+zip_editor_destination :: proc(app: ^App, title, path: string, label_width, height, em: f32) -> bool {
+	pick := false
+	if zip_editor_row("zip_destination_row", label_width, em) {
+		_ = zip_editor_label("zip_destination_label", title, label_width, em)
+		ui.next({width = ui.fill(), height = ui.px(height), gap = {em * 0.45, 0}})
+		if ui.row(.Center, id = "###zip_destination_control") {
+			shown := path == "" ? i18n.tr("No archive selected") : ui.text_shown(path)
+			text := shown
+			if prev := ui.prev_box("###zip_folder_path"); prev != nil {
+				text = ui.elide(prev.font, prev.font_size, shown, prev.size.x, .Middle)
+			}
+			if ui.tags("weak") {
+				ui.a11y({name = shown})
+				ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0})
+				label := ui.label(fmt.temp("{}###zip_folder_path", text))
+				if text != shown && ui.hovered_box_for(label.box) {
+					if ui.tooltip() { ui.tooltip_text(shown) }
 				}
 			}
-			ui.spacer(ui.px(em * 0.5))
+			icon := app.zip.options.update == .Create ? lucide.FOLDER_OPEN : lucide.FILE_ARCHIVE
+			pick = ui.button("zip_pick", i18n.tr("Browse…"), icon, {height = height, icon_font = app.icons, busy = app.zip.editor.picking}).clicked
 		}
-		ui.spacer(ui.px(em * 0.7))
 	}
+	return pick
 }
 
 @(private = "file")
@@ -149,8 +224,10 @@ zip_editor_message :: proc(error: Zip_Editor_Error) -> string {
 	switch error {
 	case .None: return ""
 	case .Name: return i18n.tr("Enter a ZIP file name without a path.")
+	case .Comment: return i18n.tr("The ZIP comment exceeds 65,535 bytes.")
 	case .Folder: return i18n.tr("Choose a folder for the ZIP archive.")
-	case .Source: return i18n.tr("Choose a name that differs from the selected files.")
+	case .Archive: return i18n.tr("Choose an existing ZIP archive.")
+	case .Source: return i18n.tr("The destination ZIP is one of the selected files.")
 	case .Queue: return i18n.tr("Could not start compression.")
 	}
 	return ""
