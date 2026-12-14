@@ -3,6 +3,17 @@
 All notable changes to classeur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.67.0] - 2026-12-14 17:42
+
+### Added
+- **Update ZIP archives.** Add or replace files, or replace existing files only. Choose the folder layout, exclude names and skip hidden files.
+- **Choose a compression level.** Select fast, normal or maximum Deflate, automatic compression or storage without compression.
+- **Extract from an open ZIP.** Use the bottom toolbar or right-click to extract everything or just the selected files and folders.
+
+### Changed
+- **Track operations in the footer.** The Jobs button shows progress and the result without covering files. Click it for details.
+- **Create ZIP archives in Classeur.** Choose the destination, add a comment and verify the archive before saving it.
+
 ## [0.66.1] - 2026-12-14 13:13
 
 ### Fixed
@@ -952,6 +963,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   window per person: a second `classeur <folder>` opens a tab in it.
 - Options (Ctrl+,): the theme, the font size, hidden files, extensions, folders first, single click, the measures.
 
+[0.67.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.67.0
 [0.66.1]: https://github.com/sachahjkl/classeur/releases/tag/v0.66.1
 [0.66.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.66.0
 [0.65.1]: https://github.com/sachahjkl/classeur/releases/tag/v0.65.1
