@@ -178,7 +178,12 @@ Only report free space from a mounted filesystem. Never infer free space from un
 The properties view follows the stable device identity across refreshes, never a borrowed string or row index.
 Mounting is an explicit action through the system service. Discovery never changes the disk.
 Recheck both device path and filesystem UUID before the request. Linux can reuse a device path after unplugging a disk.
-The Nix package binds the two tools by absolute path. The file manager service has a minimal PATH, unlike a login shell.
+The application calls only fs.volumes and fs.volume_mount. On Linux a provider returns flat block records
+and accepts an opaque mount target. Only the adapter knows the UDisks2 object graph and D-Bus methods.
+Linux joins the records with mountinfo in the current namespace and checks eligibility again before a change.
+Tests supply a provider in memory. A replacement needs no changes to the page, the workers or the mount policy.
+Do not start a helper process. The service has a minimal PATH and the data already has a typed API.
+If UDisks2 is unavailable, keep the mount points from the kernel and disable mount actions.
 
 ## Known gaps
 

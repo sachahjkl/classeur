@@ -823,6 +823,12 @@ fr Corbeille
 en Recycle Bin
 fr Corbeille
 
+en Cannot connect to the system bus.
+fr Impossible de se connecter au bus système.
+
+en The storage service did not respond.
+fr Le service de stockage ne répond pas.
+
 en The volume changed. Refresh and try again.
 fr Le volume a changé. Actualisez la liste et réessayez.
 

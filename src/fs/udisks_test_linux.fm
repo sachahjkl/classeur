@@ -1,0 +1,185 @@
+#+build linux
+#module fs
+
+#import "std:collections"
+#import "std:testing"
+#import "trame:dbus"
+
+@(test)
+test_udisks_managed_objects :: proc(t: ^testing.T) {
+	writer := test_udisks_reply()
+	defer dbus.writer_destroy(&writer)
+	body := collections.to_slice(&writer.buf)
+	msg := dbus.Message{signature = "a{oa{sa{sv}}}", body_bytes = body}
+	objects := udisks_decode(&msg)
+	// A connection can release the original reply as soon as the worker returns.
+	for &byte in body { byte = 0 }
+
+	testing.expect(t, len(objects) == 4)
+	if len(objects) != 4 { return }
+	drive, disk, partition, cleartext := objects[0], objects[1], objects[2], objects[3]
+	testing.expect(t, drive.is_drive && drive.size == 8_000_000_000 && drive.removable)
+	testing.expect(t, drive.model == "Portable drive" && drive.transport == "usb")
+	testing.expect(t, disk.is_block && !disk.is_partition && disk.scheme == "gpt")
+	testing.expect(t, disk.device == "/dev/sda" && disk.drive == drive.object)
+	testing.expect(t, disk.backing == "" && disk.size == 7_000_000_000)
+	testing.expect(t, partition.is_partition && partition.number == 2 && partition.table == disk.object)
+	testing.expect(t, partition.encrypted && !partition.is_filesystem && partition.size == 5_000_000_000)
+	testing.expect(t, partition.partition_name == "Vault" && partition.partition_type == "linux-data")
+	testing.expect(t, partition.usage == "crypto" && partition.filesystem == "crypto_LUKS")
+	testing.expect(t, cleartext.is_filesystem && cleartext.mounted && cleartext.drive == "")
+	testing.expect(t, cleartext.backing == partition.object && cleartext.device == "/dev/dm-0")
+	testing.expect(t, cleartext.preferred == "/dev/mapper/cryptroot" && cleartext.device_number == 64768)
+	testing.expect(t, cleartext.filesystem == "btrfs" && cleartext.usage == "filesystem")
+	testing.expect(t, cleartext.uuid == "filesystem-uuid" && cleartext.label == "Files")
+	testing.expect(t, cleartext.read_only && cleartext.ignore && !cleartext.loop)
+}
+
+@(test)
+test_udisks_truncated_objects :: proc(t: ^testing.T) {
+	writer := test_udisks_reply()
+	defer dbus.writer_destroy(&writer)
+	body := collections.to_slice(&writer.buf)
+	msg := dbus.Message{signature = "a{sv}", body_bytes = body}
+	testing.expect(t, len(udisks_decode(&msg)) == 0)
+
+	msg.signature = "a{oa{sa{sv}}}"
+	msg.body_bytes = body[:len(body) - 1]
+	testing.expect(t, len(udisks_decode(&msg)) == 0)
+
+	// Keep the outer length valid so a shorter nested dictionary cannot return a partial snapshot.
+	_ = collections.resize(&writer.buf, len(msg.body_bytes))
+	dbus.w_array_end(&writer, 0, 8)
+	msg.body_bytes = collections.to_slice(&writer.buf)
+	testing.expect(t, len(udisks_decode(&msg)) == 0)
+}
+
+@(private = "file")
+test_udisks_entry :: proc(w: ^dbus.Writer, name: string) -> (int, int) {
+	dbus.arg_dict_entry(w, name)
+	return dbus.arg_dict_begin(w)
+}
+
+@(private = "file")
+test_udisks_string :: proc(w: ^dbus.Writer, key, value: string) {
+	dbus.arg_dict_entry(w, key)
+	dbus.arg_variant_string(w, value)
+}
+
+@(private = "file")
+test_udisks_path :: proc(w: ^dbus.Writer, key, path: string) {
+	dbus.arg_dict_entry(w, key)
+	dbus.arg_variant_object(w, path)
+}
+
+@(private = "file")
+test_udisks_bool :: proc(w: ^dbus.Writer, key: string, value: bool) {
+	dbus.arg_dict_entry(w, key)
+	dbus.arg_variant_bool(w, value)
+}
+
+@(private = "file")
+test_udisks_u64 :: proc(w: ^dbus.Writer, key: string, value: u64) {
+	dbus.arg_dict_entry(w, key)
+	dbus.w_signature(w, "t")
+	dbus.w_u64(w, value)
+}
+
+@(private = "file")
+test_udisks_byte_string :: proc(w: ^dbus.Writer, value: string) {
+	length, content := dbus.w_array_begin(w, 1)
+	dbus.w_bytes(w, transmute([]u8)value)
+	dbus.w_u8(w, 0)
+	dbus.w_array_end(w, length, content)
+}
+
+@(private = "file")
+test_udisks_device :: proc(w: ^dbus.Writer, key, path: string) {
+	dbus.arg_dict_entry(w, key)
+	dbus.w_signature(w, "ay")
+	test_udisks_byte_string(w, path)
+}
+
+@(private = "file")
+test_udisks_reply :: proc() -> dbus.Writer {
+	drive_path := "/org/freedesktop/UDisks2/drives/Portable_drive"
+	disk_path := "/org/freedesktop/UDisks2/block_devices/sda"
+	partition_path := "/org/freedesktop/UDisks2/block_devices/sda2"
+	cleartext_path := "/org/freedesktop/UDisks2/block_devices/dm_2d0"
+	w := dbus.body_writer()
+	objects_length, objects_content := dbus.arg_dict_begin(&w)
+
+	ifaces_length, ifaces_content := test_udisks_entry(&w, drive_path)
+	props_length, props_content := test_udisks_entry(&w, "org.freedesktop.UDisks2.Drive")
+	test_udisks_string(&w, "Model", "Portable drive")
+	test_udisks_string(&w, "ConnectionBus", "usb")
+	test_udisks_bool(&w, "Removable", true)
+	test_udisks_u64(&w, "Size", 8_000_000_000)
+	dbus.arg_dict_end(&w, props_length, props_content)
+	dbus.arg_dict_end(&w, ifaces_length, ifaces_content)
+
+	ifaces_length, ifaces_content = test_udisks_entry(&w, disk_path)
+	props_length, props_content = test_udisks_entry(&w, "org.freedesktop.UDisks2.Block")
+	test_udisks_device(&w, "Device", "/dev/sda")
+	test_udisks_path(&w, "Drive", drive_path)
+	test_udisks_path(&w, "CryptoBackingDevice", "/")
+	test_udisks_u64(&w, "Size", 7_000_000_000)
+	dbus.arg_dict_end(&w, props_length, props_content)
+	props_length, props_content = test_udisks_entry(&w, "org.freedesktop.UDisks2.PartitionTable")
+	test_udisks_string(&w, "Type", "gpt")
+	dbus.arg_dict_end(&w, props_length, props_content)
+	dbus.arg_dict_end(&w, ifaces_length, ifaces_content)
+
+	ifaces_length, ifaces_content = test_udisks_entry(&w, partition_path)
+	props_length, props_content = test_udisks_entry(&w, "org.freedesktop.UDisks2.Partition")
+	dbus.arg_dict_entry(&w, "Number")
+	dbus.w_signature(&w, "u")
+	dbus.w_u32(&w, 2)
+	test_udisks_path(&w, "Table", disk_path)
+	test_udisks_string(&w, "Type", "linux-data")
+	test_udisks_string(&w, "Name", "Vault")
+	test_udisks_u64(&w, "Size", 5_000_000_000)
+	dbus.arg_dict_end(&w, props_length, props_content)
+	props_length, props_content = test_udisks_entry(&w, "org.freedesktop.UDisks2.Block")
+	test_udisks_u64(&w, "Size", 5_000_004_096)
+	test_udisks_string(&w, "IdType", "crypto_LUKS")
+	test_udisks_string(&w, "IdUsage", "crypto")
+	dbus.arg_dict_end(&w, props_length, props_content)
+	props_length, props_content = test_udisks_entry(&w, "org.freedesktop.UDisks2.Encrypted")
+	dbus.arg_dict_end(&w, props_length, props_content)
+	dbus.arg_dict_end(&w, ifaces_length, ifaces_content)
+
+	ifaces_length, ifaces_content = test_udisks_entry(&w, cleartext_path)
+	props_length, props_content = test_udisks_entry(&w, "org.freedesktop.UDisks2.Block")
+	test_udisks_device(&w, "Device", "/dev/dm-0")
+	test_udisks_device(&w, "PreferredDevice", "/dev/mapper/cryptroot")
+	test_udisks_path(&w, "Drive", "/")
+	test_udisks_path(&w, "CryptoBackingDevice", partition_path)
+	test_udisks_u64(&w, "DeviceNumber", 64768)
+	test_udisks_bool(&w, "ReadOnly", true)
+	test_udisks_bool(&w, "HintIgnore", true)
+	dbus.arg_dict_entry(&w, "Configuration")
+	dbus.w_signature(&w, "a(sa{sv})")
+	config_length, config_content := dbus.w_array_begin(&w, 8)
+	config_props_length, config_props_content := test_udisks_entry(&w, "fstab")
+	test_udisks_string(&w, "opts", "ro")
+	dbus.arg_dict_end(&w, config_props_length, config_props_content)
+	dbus.w_array_end(&w, config_length, config_content)
+	test_udisks_string(&w, "IdType", "btrfs")
+	test_udisks_string(&w, "IdUsage", "filesystem")
+	test_udisks_string(&w, "IdUUID", "filesystem-uuid")
+	test_udisks_string(&w, "IdLabel", "Files")
+	dbus.arg_dict_end(&w, props_length, props_content)
+	props_length, props_content = test_udisks_entry(&w, "org.freedesktop.UDisks2.Filesystem")
+	dbus.arg_dict_entry(&w, "MountPoints")
+	dbus.w_signature(&w, "aay")
+	mounts_length, mounts_content := dbus.w_array_begin(&w, 4)
+	test_udisks_byte_string(&w, "/mnt/files")
+	test_udisks_byte_string(&w, "/mnt/other")
+	dbus.w_array_end(&w, mounts_length, mounts_content)
+	dbus.arg_dict_end(&w, props_length, props_content)
+	dbus.arg_dict_end(&w, ifaces_length, ifaces_content)
+
+	dbus.arg_dict_end(&w, objects_length, objects_content)
+	return w
+}

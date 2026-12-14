@@ -1,0 +1,72 @@
+#+build linux
+#module fs
+
+#import "std:os"
+#import "std:testing"
+
+// Both machines have a volatile root. The last mount of cryptroot can be a single file.
+@(test)
+test_house_laptop_volumes :: proc(t: ^testing.T) {
+	objects := []UDisks_Object{
+		{object = "clear", is_block = true, device = "/dev/dm-0", preferred = "/dev/mapper/cryptroot", backing = "crypt", filesystem = "btrfs", uuid = "inner"},
+		{object = "crypt", is_block = true, device = "/dev/nvme0n1p2", table = "disk", is_partition = true, size = 254985371648, encrypted = true, partition_name = "cryptroot"},
+		{object = "disk", is_block = true, device = "/dev/nvme0n1", drive = "kingston", size = 256060514304, scheme = "gpt"},
+		{object = "esp", is_block = true, device = "/dev/nvme0n1p1", table = "disk", is_partition = true, size = 1073741824, filesystem = "vfat", partition_name = "ESP", device_number = (259 << 8) | 1},
+		{object = "kingston", is_drive = true, model = "KINGSTON RBUSNS8154P3256GJ1"},
+	}
+	blocks := udisks_blocks(objects)
+	info := `1 0 0:35 / / rw - tmpfs tmpfs rw
+2 1 259:1 / /boot rw - vfat /dev/root-esp rw
+3 1 0:44 /nix /nix rw - btrfs /dev/mapper/cryptroot rw
+4 1 0:45 /persist /persist rw - btrfs /dev/mapper/cryptroot rw
+5 1 0:45 /persist/etc/machine-id /etc/machine-id rw - btrfs /dev/mapper/cryptroot rw`
+	a := os.heap_allocator()
+	v := volume_snapshot(blocks, info, a)
+	defer volumes_destroy(v, a)
+	testing.expect(t, len(v) == 3)
+	if len(v) != 3 { return }
+	testing.expect(t, v[0].path == "/" && v[0].filesystem == "tmpfs")
+	testing.expect(t, v[1].path == "/boot" && !v[1].can_unmount && v[1].label == "ESP")
+	testing.expect(t, v[2].path == "/persist" && v[2].encrypted && !v[2].can_unmount)
+	testing.expect(t, v[2].device == "/dev/nvme0n1p2" && v[2].uuid == "inner" && v[2].filesystem == "btrfs")
+	testing.expect(t, v[2].size == 254985371648 && v[2].disk_size == 256060514304)
+	testing.expect(t, v[2].scheme == "gpt" && v[2].disk_id == v[1].disk_id && v[2].transport == "nvme")
+}
+
+@(test)
+test_house_desktop_volumes :: proc(t: ^testing.T) {
+	objects := []UDisks_Object{
+		{object = "pny", is_drive = true, model = "PNY 2TB SATA SSD"},
+		{object = "first", is_block = true, drive = "pny", device = "/dev/sda", size = 2000398934016},
+		{object = "reserved", is_block = true, is_partition = true, table = "first", device = "/dev/sda1", partition_name = "Microsoft reserved partition"},
+		{object = "data", is_block = true, is_partition = true, table = "first", device = "/dev/sda2", label = "Scrumptious & Savory Data", is_filesystem = true, filesystem = "ntfs"},
+		{object = "system", is_drive = true, model = "PNY CS2230 1TB SSD"},
+		{object = "second", is_block = true, drive = "system", device = "/dev/nvme1n1", size = 1000204886016},
+		{object = "esp", is_block = true, is_partition = true, table = "second", device = "/dev/nvme1n1p1", filesystem = "vfat", label = "ESP"},
+		{object = "luks", is_block = true, is_partition = true, table = "second", device = "/dev/nvme1n1p2", encrypted = true},
+		{object = "clear", is_block = true, backing = "luks", device = "/dev/mapper/cryptroot", filesystem = "btrfs"},
+		{object = "samsung", is_drive = true, model = "Samsung SSD 970 EVO Plus"},
+		{object = "third", is_block = true, drive = "samsung", device = "/dev/nvme0n1", size = 1000204886016},
+		{object = "efi", is_block = true, is_partition = true, table = "third", device = "/dev/nvme0n1p1", filesystem = "vfat", is_filesystem = true, partition_type = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"},
+		{object = "msr", is_block = true, is_partition = true, table = "third", device = "/dev/nvme0n1p2"},
+		{object = "windows", is_block = true, is_partition = true, table = "third", device = "/dev/nvme0n1p3", filesystem = "ntfs", is_filesystem = true, label = "Windows Root Drive"},
+		{object = "recovery", is_block = true, is_partition = true, table = "third", device = "/dev/nvme0n1p4", filesystem = "ntfs", ignore = true},
+		{object = "virtual", is_block = true, device = "/dev/zram0", size = 12345},
+		{object = "loop", is_block = true, device = "/dev/loop0", loop = true},
+	}
+	blocks := udisks_blocks(objects)
+	info := `1 0 0:36 / / rw - tmpfs tmpfs rw
+2 1 259:1 / /boot rw - vfat /dev/nvme1n1p1 rw
+3 1 0:44 /nix /nix rw - btrfs /dev/mapper/cryptroot rw
+4 1 0:45 /persist /persist rw - btrfs /dev/mapper/cryptroot rw`
+	a := os.heap_allocator()
+	v := volume_snapshot(blocks, info, a)
+	defer volumes_destroy(v, a)
+	testing.expect(t, len(v) == 9)
+	if len(v) != 9 { return }
+	testing.expect(t, v[0].path == "/" && v[1].path == "/boot" && v[2].path == "/persist")
+	testing.expect(t, !v[3].can_mount && v[3].label == "Microsoft reserved partition")
+	testing.expect(t, v[4].can_mount && v[4].path == "" && v[4].label == "Scrumptious & Savory Data")
+	testing.expect(t, v[4].model == "PNY 2TB SATA SSD" && v[5].partition_type != "" && !v[5].can_mount)
+	testing.expect(t, v[7].label == "Windows Root Drive" && v[7].can_mount && v[8].label == "nvme0n1p4")
+}

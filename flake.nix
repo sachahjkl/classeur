@@ -72,13 +72,6 @@
       runtimeDependencies = runtime;
       NIX_ENFORCE_PURITY = 0;
 
-      # The file manager service does not inherit the user's PATH.
-      postPatch = ''
-        substituteInPlace src/fs/volumes_linux.fm \
-          --replace-fail '"lsblk"' '"${lib.getExe' pkgs.util-linux "lsblk"}"' \
-          --replace-fail '"udisksctl"' '"${lib.getExe' pkgs.udisks2 "udisksctl"}"'
-      '';
-
       buildPhase = ''
         runHook preBuild
         mkdir -p build

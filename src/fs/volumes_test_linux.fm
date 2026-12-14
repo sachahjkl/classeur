@@ -1,75 +1,17 @@
 #+build linux
 #module fs
 
+#import "std:collections"
 #import "std:os"
 #import "std:testing"
 
-// Both machines have a volatile root. The last mount of cryptroot can be a single file.
-@(test)
-test_house_laptop_volumes :: proc(t: ^testing.T) {
-	blocks := `{"blockdevices":[
-		{"path":"/dev/nvme0n1","type":"disk","size":256060514304,"pttype":"gpt","model":"KINGSTON RBUSNS8154P3256GJ1","tran":"nvme","children":[
-			{"path":"/dev/nvme0n1p1","type":"part","size":1073741824,"fstype":"vfat","partlabel":"ESP","maj:min":"259:1"},
-			{"path":"/dev/nvme0n1p2","type":"part","size":254985371648,"fstype":"crypto_LUKS","partlabel":"cryptroot","children":[
-				{"path":"/dev/mapper/cryptroot","type":"crypt","fstype":"btrfs","uuid":"inner","maj:min":"254:0"}]}]}]}`
-	info := `1 0 0:35 / / rw - tmpfs tmpfs rw
-2 1 259:1 / /boot rw - vfat /dev/root-esp rw
-3 1 0:44 /nix /nix rw - btrfs /dev/mapper/cryptroot rw
-4 1 0:45 /persist /persist rw - btrfs /dev/mapper/cryptroot rw
-5 1 0:45 /persist/etc/machine-id /etc/machine-id rw - btrfs /dev/mapper/cryptroot rw`
-	a := os.heap_allocator()
-	v := volume_snapshot(blocks, info, a)
-	defer volumes_destroy(v, a)
-	testing.expect(t, len(v) == 3)
-	if len(v) != 3 { return }
-	testing.expect(t, v[0].path == "/" && v[0].filesystem == "tmpfs")
-	testing.expect(t, v[1].path == "/boot" && !v[1].can_unmount && v[1].label == "ESP")
-	testing.expect(t, v[2].path == "/persist" && v[2].encrypted && !v[2].can_unmount)
-	testing.expect(t, v[2].device == "/dev/nvme0n1p2" && v[2].uuid == "inner" && v[2].filesystem == "btrfs")
-	testing.expect(t, v[2].size == 254985371648 && v[2].disk_size == 256060514304)
-	testing.expect(t, v[2].scheme == "gpt" && v[2].disk_id == v[1].disk_id && v[2].transport == "nvme")
-}
-
-@(test)
-test_house_desktop_volumes :: proc(t: ^testing.T) {
-	blocks := `{"blockdevices":[
-		{"path":"/dev/sda","type":"disk","model":"PNY 2TB SATA SSD","size":2000398934016,"children":[
-			{"path":"/dev/sda1","type":"part","partlabel":"Microsoft reserved partition","size":16759808,"fstype":null},
-			{"path":"/dev/sda2","type":"part","label":"Scrumptious & Savory Data","size":1899717722112,"fstype":"ntfs"}]},
-		{"path":"/dev/nvme1n1","type":"disk","size":1000204886016,"children":[
-			{"path":"/dev/nvme1n1p1","type":"part","fstype":"vfat","partlabel":"ESP"},
-			{"path":"/dev/nvme1n1p2","type":"part","fstype":"crypto_LUKS","children":[
-				{"path":"/dev/mapper/cryptroot","type":"crypt","fstype":"btrfs"}]}]},
-		{"path":"/dev/nvme0n1","type":"disk","size":1000204886016,"children":[
-			{"path":"/dev/nvme0n1p1","type":"part","fstype":"vfat","parttype":"c12a7328-f81f-11d2-ba4b-00a0c93ec93b"},
-			{"path":"/dev/nvme0n1p2","type":"part","fstype":null},
-			{"path":"/dev/nvme0n1p3","type":"part","fstype":"ntfs","label":"Windows Root Drive"},
-			{"path":"/dev/nvme0n1p4","type":"part","fstype":"ntfs"}]},
-		{"path":"/dev/zram0","type":"disk","size":12345},
-		{"path":"/dev/loop0","type":"loop","size":12345}]}`
-	info := `1 0 0:36 / / rw - tmpfs tmpfs rw
-2 1 259:1 / /boot rw - vfat /dev/nvme1n1p1 rw
-3 1 0:44 /nix /nix rw - btrfs /dev/mapper/cryptroot rw
-4 1 0:45 /persist /persist rw - btrfs /dev/mapper/cryptroot rw`
-	a := os.heap_allocator()
-	v := volume_snapshot(blocks, info, a)
-	defer volumes_destroy(v, a)
-	testing.expect(t, len(v) == 9)
-	if len(v) != 9 { return }
-	testing.expect(t, v[0].path == "/" && v[1].path == "/boot" && v[2].path == "/persist")
-	testing.expect(t, !v[3].can_mount && v[3].label == "Microsoft reserved partition")
-	testing.expect(t, v[4].can_mount && v[4].path == "" && v[4].label == "Scrumptious & Savory Data")
-	testing.expect(t, v[4].model == "PNY 2TB SATA SSD" && v[5].partition_type != "" && !v[5].can_mount)
-	testing.expect(t, v[7].label == "Windows Root Drive" && v[7].can_mount && v[8].label == "nvme0n1p4")
-}
-
 @(test)
 test_volume_root_and_fallback :: proc(t: ^testing.T) {
-	blocks := `{"blockdevices":[
-		{"path":"/dev/sda","type":"disk","size":800000,"fstype":"exfat","tran":"usb"},
-		{"path":"/dev/sdb","type":"disk","size":900000,"children":[
-			{"path":"/dev/sdb1","type":"part","fstype":"vfat"},
-			{"path":"/dev/sdb2","type":"part","fstype":"btrfs"}]}]}`
+	blocks := []Block_Volume{
+		{volume = {device = "/dev/sda", disk_id = "/dev/sda", filesystem = "exfat", removable = true}, source = "/dev/sda", target = "external", mounted = true},
+		{volume = {device = "/dev/sdb1", disk_id = "/dev/sdb", filesystem = "vfat"}, source = "/dev/sdb1", target = "boot"},
+		{volume = {device = "/dev/sdb2", disk_id = "/dev/sdb", filesystem = "btrfs"}, source = "/dev/sdb2", target = "system", mounted = true},
+	}
 	info := `1 0 0:36 /root / rw - btrfs /dev/sdb2 rw
 2 1 0:36 /root/tmp /mnt/bind rw - btrfs /dev/sdb2 rw
 3 1 8:0 / /run/media/user/My\040Disk ro - exfat /dev/sda ro`
@@ -80,7 +22,7 @@ test_volume_root_and_fallback :: proc(t: ^testing.T) {
 	if len(v) != 3 { return }
 	testing.expect(t, v[0].device == "/dev/sdb2" && v[0].path == "/" && !v[0].can_unmount)
 	testing.expect(t, v[1].device == "/dev/sdb1" && v[2].can_unmount && v[2].read_only)
-	fallback := volume_snapshot("", info, a)
+	fallback := volume_snapshot(nil, info, a)
 	defer volumes_destroy(fallback, a)
 	testing.expect(t, len(fallback) == 2 && fallback[0].path == "/" && fallback[1].path == "/run/media/user/My Disk")
 	if len(fallback) != 2 { return }
@@ -88,4 +30,38 @@ test_volume_root_and_fallback :: proc(t: ^testing.T) {
 	unknown := volume_snapshot(blocks, "", a)
 	defer volumes_destroy(unknown, a)
 	for item in unknown { testing.expect(t, !item.can_mount && !item.can_unmount) }
+}
+
+@(test)
+test_mount_provider :: proc(t: ^testing.T) {
+	provider := Volume_Provider{
+		read = proc() -> []Block_Volume {
+			items := collections.array_make(Block_Volume, 2, context.temp_allocator)
+			collections.append(&items, Block_Volume{
+				volume = {device = "/dev/example", filesystem = "ext4", uuid = "current"},
+				source = "/dev/example", target = "opaque",
+			})
+			collections.append(&items, Block_Volume{
+				volume = {device = "/dev/hidden", filesystem = "ext4", uuid = "hidden"},
+				source = "/dev/hidden", target = "hidden", mounted = true,
+			})
+			return collections.to_slice(&items)
+		},
+		change = proc(target: string, mount: bool, allocator: Allocator) -> (ok: bool, why: string) {
+			return true, target == "opaque" ? (mount ? "mounted" : "unmounted") : "wrong target"
+		},
+	}
+	root := "1 0 0:36 / / rw - tmpfs tmpfs rw"
+	info := "1 0 0:36 / / rw - tmpfs tmpfs rw\n2 1 8:0 / /mnt/external rw - ext4 /dev/example rw"
+	a := context.temp_allocator
+	ok, result := change_mount(provider, root, "/dev/example", "current", true, a)
+	testing.expect(t, ok && result == "mounted")
+	ok, result = change_mount(provider, info, "/dev/example", "current", false, a)
+	testing.expect(t, ok && result == "unmounted")
+	ok, _ = change_mount(provider, root, "/dev/example", "replaced", true, a)
+	testing.expect(t, !ok)
+	ok, _ = change_mount(provider, root, "/dev/hidden", "hidden", true, a)
+	testing.expect(t, !ok)
+	ok, _ = change_mount(provider, info, "/dev/example", "current", true, a)
+	testing.expect(t, !ok)
 }

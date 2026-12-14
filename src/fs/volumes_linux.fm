@@ -2,31 +2,50 @@
 #module fs
 
 #import "std:collections"
-#import "std:encoding/json"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
 i18n :: #import "trame:i18n"
-process :: #import "trame:process"
+
+// The provider owns the topology and returns a flat snapshot on the worker's temporary allocator.
+// Only the provider interprets target. It never survives a refresh.
+@(private)
+Volume_Provider :: struct {
+	read: proc() -> []Block_Volume,
+	change: proc(target: string, mount: bool, allocator: Allocator) -> (ok: bool, why: string),
+}
+
+@(private)
+Block_Volume :: struct {
+	volume: Volume,
+	source, alias, number: string,
+	target: string,
+	mounted: bool,
+}
+
+@(private)
+mount_info :: proc() -> string {
+	// procfs reports a file size of zero. Read the stream to EOF.
+	return string(os.read_entire_file("/proc/self/mountinfo", context.temp_allocator) or_else nil)
+}
 
 volumes :: proc(allocator: Allocator = context.allocator) -> []Volume {
-	// Never ask lsblk for filesystem usage: it can stat a stalled mount.
-	result := process.run({"lsblk", "--json", "--bytes", "--tree", "--exclude", "7", "--output",
-		"PATH,KNAME,TYPE,SIZE,FSTYPE,LABEL,UUID,PARTLABEL,PARTTYPE,PTTYPE,MODEL,TRAN,MAJ:MIN,RM,RO"},
-		allocator = context.temp_allocator)
-	// procfs reports a file size of zero. Read the stream to EOF.
-	info := os.read_entire_file("/proc/self/mountinfo", context.temp_allocator) or_else nil
-	return volume_snapshot(result.ok ? result.stdout : "", string(info), allocator)
+	provider := volume_provider()
+	return volume_snapshot(provider.read(), mount_info(), allocator)
 }
 
 volume_mount :: proc(device, uuid: string, mount: bool, allocator: Allocator) -> (ok: bool, why: string) {
+	return change_mount(volume_provider(), mount_info(), device, uuid, mount, allocator)
+}
+
+@(private)
+change_mount :: proc(provider: Volume_Provider, info, device, uuid: string, mount: bool, allocator: Allocator) -> (ok: bool, why: string) {
 	// A refresh or unplug can invalidate the menu while it is open.
-	for v in volumes(context.temp_allocator) {
-		if v.device != device || v.uuid != uuid || !(mount ? v.can_mount : v.can_unmount) { continue }
-		result := process.run({"udisksctl", mount ? "mount" : "unmount", "--block-device", v.device},
-			allocator = context.temp_allocator)
-		if result.ok { return true, "" }
-		return false, strings.clone(strings.trim_space(result.stderr), allocator) or_else ""
+	mounts := volume_mounts(info)
+	for block in provider.read() {
+		if block.volume.device != device || block.volume.uuid != uuid { continue }
+		v := block_volume(block, mounts)
+		if mount ? v.can_mount : v.can_unmount { return provider.change(block.target, mount, allocator) }
 	}
 	return false, strings.clone(i18n.tr("The volume changed. Refresh and try again."), allocator) or_else ""
 }
@@ -79,35 +98,16 @@ mount_priority :: proc(path: string) -> int {
 }
 
 @(private)
-block_volume :: proc(disk, part: json.Value, mounts: []Volume_Mount) -> Volume {
-	fs := part
-	children := json.array(part, "children")
-	items := json.array_slice(&children)
-	if len(items) == 1 && json.text(items[0], "type") == "crypt" { fs = items[0] }
-	v := Volume{
-		device = json.text(part, "path"), disk_id = json.text(disk, "path"),
-		model = strings.trim_space(json.text(disk, "model")), transport = json.text(disk, "tran"),
-		size = json.integer(part, "size"), disk_size = json.integer(disk, "size"),
-		scheme = json.text(disk, "pttype"), partition_type = json.text(part, "parttype"),
-		filesystem = json.text(fs, "fstype"), uuid = json.text(fs, "uuid"),
-		encrypted = json.text(part, "fstype") == "crypto_LUKS" || json.text(fs, "type") == "crypt",
-		read_only = json.boolean(disk, "ro") || json.boolean(part, "ro") || json.boolean(fs, "ro"),
-		removable = json.boolean(disk, "rm") || json.text(disk, "tran") == "usb",
-		label = json.text(fs, "label"),
-	}
-	if v.label == "" { v.label = json.text(part, "partlabel") }
+block_volume :: proc(block: Block_Volume, mounts: []Volume_Mount) -> Volume {
+	v := block.volume
 	if v.label == "" { v.label = base(v.device) }
 
 	// Btrfs uses anonymous device numbers per subvolume. Its source names the backing device.
-	number := json.text(fs, "maj:min")
-	source := json.text(fs, "path")
-	kernel := json.text(fs, "kname")
 	count := 0
 	subtree := false
 	device_read_only := v.read_only
 	for &m in mounts {
-		if m.source != source && (number == "" || m.number != number) &&
-			(kernel == "" || !strings.has_prefix(m.source, "/dev/") || m.source[5:] != kernel) { continue }
+		if m.source != block.source && m.source != block.alias && (block.number == "" || m.number != block.number) { continue }
 		m.matched = true
 		count += 1
 		if mount_priority(m.path) > mount_priority(v.path) {
@@ -117,7 +117,10 @@ block_volume :: proc(disk, part: json.Value, mounts: []Volume_Mount) -> Volume {
 			if v.filesystem == "" { v.filesystem = m.filesystem }
 		}
 	}
-	// Only ordinary filesystems can go straight to udisksctl. Never target a container or system mount.
+	if block.target == "" || v.encrypted { return v }
+	root_seen := false
+	for m in mounts { if m.path == "/" { root_seen = true; break } }
+	if !root_seen { return v }
 	switch v.partition_type {
 	case "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "e3c9e316-0b5c-4db8-817d-f92df00215ae",
 		"de94bba4-06d1-4d40-a16a-bfd50179d6ac", "0xef":
@@ -126,8 +129,8 @@ block_volume :: proc(disk, part: json.Value, mounts: []Volume_Mount) -> Volume {
 	}
 	switch v.filesystem {
 	case "ext2", "ext3", "ext4", "vfat", "exfat", "ntfs", "ntfs3", "btrfs", "xfs", "f2fs", "udf", "iso9660":
-		if len(items) == 0 && len(mounts) > 0 && strings.has_prefix(v.device, "/dev/") {
-			v.can_mount = count == 0
+		if strings.has_prefix(v.device, "/dev/") {
+			v.can_mount = count == 0 && !block.mounted
 			v.can_unmount = count == 1 && !subtree && is_person_mount(v.path)
 		}
 	}
@@ -135,45 +138,30 @@ block_volume :: proc(disk, part: json.Value, mounts: []Volume_Mount) -> Volume {
 }
 
 @(private)
-volume_snapshot :: proc(blocks, info: string, allocator: Allocator) -> []Volume {
+volume_snapshot :: proc(blocks: []Block_Volume, info: string, allocator: Allocator) -> []Volume {
 	mounts := volume_mounts(info)
 	root := Volume{path = "/", device = "/", disk_id = "/", label = i18n.tr("File system")}
-	root_seen := false
 	for m in mounts {
 		if m.path == "/" {
 			if strings.has_prefix(m.source, "/dev/") { root.device = m.source; root.disk_id = m.source }
 			root.filesystem = m.filesystem
 			root.read_only = m.read_only
-			root_seen = true
 		}
 	}
-	tree, err := json.parse_string(blocks, allocator = context.temp_allocator)
-	if err.kind != .None { tree = {} }
-	disks := json.array(tree, "blockdevices")
 	rows := collections.array_make(Volume, 8, context.temp_allocator)
 	first_disk := ""
-	for disk in json.array_slice(&disks) {
-		id := json.text(disk, "path")
-		if json.text(disk, "type") != "disk" || !strings.has_prefix(id, "/dev/") ||
-			strings.has_prefix(id, "/dev/zram") || strings.has_prefix(id, "/dev/ram") ||
-			json.integer(disk, "size") <= 0 { continue }
-		children := json.array(disk, "children")
-		parts := json.array_slice(&children)
-		if len(parts) == 0 || json.text(parts[0], "type") != "part" { parts = []json.Value{disk} }
-		for part in parts {
-			v := block_volume(disk, part, mounts)
-			if v.device == "" { continue }
-			if !root_seen { v.can_mount = false; v.can_unmount = false }
-			if v.path == "/" {
-				root = v
-				first_disk = id
-				continue
-			}
-			if first_disk == "" && (v.path == "/boot" || v.path == "/persist") { first_disk = id }
-			collections.append(&rows, v)
+	for block in blocks {
+		v := block_volume(block, mounts)
+		if v.device == "" { continue }
+		if v.path == "/" {
+			root = v
+			first_disk = v.disk_id
+			continue
 		}
+		if first_disk == "" && (v.path == "/boot" || v.path == "/persist") { first_disk = v.disk_id }
+		collections.append(&rows, v)
 	}
-	// A network share or a machine without lsblk still has browsable mount points.
+	// The kernel still exposes mounted folders when the provider is unavailable.
 	for m in mounts {
 		if m.matched || !is_person_mount(m.path) || strings.has_prefix(m.source, "/dev/loop") ||
 			strings.has_prefix(m.source, "/dev/zram") { continue }

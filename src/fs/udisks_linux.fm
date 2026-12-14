@@ -1,0 +1,199 @@
+#+build linux
+#module fs
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "trame:dbus"
+
+@(private)
+UDisks_Object :: struct {
+	object, device, preferred, drive, table, backing: string,
+	model, transport, scheme, partition_type, partition_name: string,
+	filesystem, label, uuid, usage: string,
+	size: i64,
+	device_number: u64,
+	number: int,
+	read_only, removable, is_drive, is_block, is_partition, is_filesystem, encrypted, loop, ignore, mounted: bool,
+}
+
+@(private = "file")
+UDISKS_OBJECTS_SIGNATURE :: "a{oa{sa{sv}}}"
+
+// The worker owns the connection. The snapshot lives on its temp allocator.
+@(private)
+udisks_objects :: proc() -> []UDisks_Object {
+	conn := dbus.connect_bus(.System, os.heap_allocator())
+	if conn == nil { return nil }
+	defer dbus.conn_close(conn)
+	msg, ok := dbus.call(conn, "org.freedesktop.UDisks2", "/org/freedesktop/UDisks2",
+		"org.freedesktop.DBus.ObjectManager", "GetManagedObjects", "", nil, 5000)
+	if !ok { return nil }
+	return udisks_decode(&msg)
+}
+
+@(private)
+udisks_decode :: proc(msg: ^dbus.Message) -> []UDisks_Object {
+	if msg.signature != UDISKS_OBJECTS_SIGNATURE { return nil }
+	// Strings borrow from the reply body, which the connection frees on close.
+	body := memory.make_slice(u8, len(msg.body_bytes), context.temp_allocator) or_else nil
+	copy(body, msg.body_bytes)
+	r := dbus.reader_make(body, msg.big)
+	end := udisks_array_end(&r, "{oa{sa{sv}}}")
+	if r.err || end != len(body) { return nil }
+
+	objects := collections.array_make(UDisks_Object, 0, context.temp_allocator)
+	for r.pos < end && !r.err {
+		dbus.r_align_entry(&r)
+		object := UDisks_Object{object = dbus.r_string(&r)}
+		udisks_read_interfaces(&r, &object)
+		collections.append(&objects, object)
+	}
+	if r.err { return nil }
+	return collections.to_slice(&objects)
+}
+
+@(private = "file")
+udisks_array_end :: proc(r: ^dbus.Reader, elem: string) -> int {
+	end := dbus.r_array_begin(r, elem)
+	if end < r.pos || end > len(r.buf) { r.err = true }
+	return end
+}
+
+@(private = "file")
+udisks_read_interfaces :: proc(r: ^dbus.Reader, object: ^UDisks_Object) {
+	end := udisks_array_end(r, "{sa{sv}}")
+	if r.err { return }
+	// Keep the body-relative alignment but bound every read by its containing array.
+	body := r.buf
+	defer r.buf = body
+	r.buf = body[:end]
+
+	drive_size, block_size, partition_size: u64
+	for r.pos < end && !r.err {
+		dbus.r_align_entry(r)
+		iface := dbus.r_string(r)
+		size: ^u64
+		switch iface {
+		case "org.freedesktop.UDisks2.Drive":          object.is_drive = true; size = &drive_size
+		case "org.freedesktop.UDisks2.Block":          object.is_block = true; size = &block_size
+		case "org.freedesktop.UDisks2.Partition":      object.is_partition = true; size = &partition_size
+		case "org.freedesktop.UDisks2.Filesystem":     object.is_filesystem = true
+		case "org.freedesktop.UDisks2.Encrypted":      object.encrypted = true
+		case "org.freedesktop.UDisks2.Loop":           object.loop = true
+		}
+		udisks_read_properties(r, iface, object, size)
+	}
+	size := block_size
+	if partition_size != 0 { size = partition_size }
+	if drive_size != 0 { size = drive_size }
+	object.size = i64(min(size, (1 << 63) - 1))
+}
+
+@(private = "file")
+udisks_read_properties :: proc(r: ^dbus.Reader, iface: string, object: ^UDisks_Object, size: ^u64) {
+	end := udisks_array_end(r, "{sv}")
+	if r.err { return }
+	body := r.buf
+	defer r.buf = body
+	r.buf = body[:end]
+	for r.pos < end && !r.err {
+		dbus.r_align_entry(r)
+		key := dbus.r_string(r)
+		sig := dbus.r_variant_sig(r)
+		if r.err { return }
+		udisks_read_property(r, iface, key, sig, object, size)
+	}
+}
+
+@(private = "file")
+udisks_read_property :: proc(r: ^dbus.Reader, iface, key, sig: string, object: ^UDisks_Object, size: ^u64) {
+	text: ^string
+	flag: ^bool
+	integer: ^u64
+	expected := "s"
+	switch iface {
+	case "org.freedesktop.UDisks2.Drive":
+		switch key {
+		case "Model":          text = &object.model
+		case "ConnectionBus":  text = &object.transport
+		case "Removable":      flag = &object.removable
+		case "Size":           integer = size
+		}
+	case "org.freedesktop.UDisks2.Block":
+		switch key {
+		case "Device":              text = &object.device; expected = "ay"
+		case "PreferredDevice":     text = &object.preferred; expected = "ay"
+		case "Drive":               text = &object.drive; expected = "o"
+		case "CryptoBackingDevice": text = &object.backing; expected = "o"
+		case "IdType":              text = &object.filesystem
+		case "IdLabel":             text = &object.label
+		case "IdUUID":              text = &object.uuid
+		case "IdUsage":             text = &object.usage
+		case "Size":                integer = size
+		case "DeviceNumber":        integer = &object.device_number
+		case "ReadOnly":            flag = &object.read_only
+		case "HintIgnore":          flag = &object.ignore
+		}
+	case "org.freedesktop.UDisks2.Partition":
+		switch key {
+		case "Table":  text = &object.table; expected = "o"
+		case "Type":   text = &object.partition_type
+		case "Name":   text = &object.partition_name
+		case "Size":   integer = size
+		case "Number":
+			if sig != "u" { r.err = true; return }
+			object.number = int(dbus.r_u32(r))
+			return
+		}
+	case "org.freedesktop.UDisks2.PartitionTable":
+		if key == "Type" { text = &object.scheme }
+	case "org.freedesktop.UDisks2.Filesystem":
+		if key == "MountPoints" {
+			if sig != "aay" { r.err = true; return }
+			end := udisks_array_end(r, "ay")
+			if r.err { return }
+			object.mounted = r.pos < end
+			for r.pos < end && !r.err {
+				next := udisks_array_end(r, "y")
+				if next > end { r.err = true; return }
+				if !r.err { r.pos = next }
+			}
+			return
+		}
+	}
+
+	if text != nil {
+		if sig != expected { r.err = true; return }
+		if sig == "ay" {
+			text^ = udisks_read_device(r)
+		} else {
+			text^ = dbus.r_string(r)
+			if sig == "o" && text^ == "/" { text^ = "" }
+		}
+	} else if flag != nil {
+		if sig != "b" { r.err = true; return }
+		flag^ = dbus.r_bool(r)
+	} else if integer != nil {
+		if sig != "t" { r.err = true; return }
+		integer^ = dbus.r_u64(r)
+	} else {
+		// Unknown properties can use any D-Bus type, including containers.
+		at := r.pos
+		if dbus.r_skip(r, sig) != len(sig) || r.pos == at { r.err = true }
+	}
+}
+
+@(private = "file")
+udisks_read_device :: proc(r: ^dbus.Reader) -> string {
+	end := udisks_array_end(r, "y")
+	if r.err { return "" }
+	bytes := r.buf[r.pos:end]
+	r.pos = end
+	for byte, i in bytes {
+		if byte == 0 { bytes = bytes[:i]; break }
+	}
+	device := string(bytes)
+	return strings.has_prefix(device, "/dev/") ? device : ""
+}
