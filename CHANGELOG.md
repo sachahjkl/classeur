@@ -3,6 +3,11 @@
 All notable changes to classeur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.66.1] - 2026-12-14 13:13
+
+### Fixed
+- **Read Linux disks through the system API.** Disk discovery and mount actions work without external commands, even when the file manager runs as a service.
+
 ## [0.66.0] - 2026-12-14 12:55
 
 ### Added
@@ -947,6 +952,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   window per person: a second `classeur <folder>` opens a tab in it.
 - Options (Ctrl+,): the theme, the font size, hidden files, extensions, folders first, single click, the measures.
 
+[0.66.1]: https://github.com/sachahjkl/classeur/releases/tag/v0.66.1
 [0.66.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.66.0
 [0.65.1]: https://github.com/sachahjkl/classeur/releases/tag/v0.65.1
 [0.65.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.65.0
