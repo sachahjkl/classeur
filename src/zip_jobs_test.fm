@@ -2,10 +2,12 @@
 
 #import "base:intrinsics"
 #import "base:target"
+#import "std:collections"
 #import "std:os"
 #import "std:strings"
 #import "std:testing"
 archive :: #import "trame:archive"
+tasks :: #import "trame:tasks"
 session :: #import "trame:testkit/session"
 unwatched :: #import "trame:testkit/unwatched"
 fs :: #import "fs"
@@ -176,5 +178,163 @@ test_zip_jobs_symlink_escape :: proc(t: ^testing.T) {
 		wait_jobs(s)
 		zip_test_state(t, extract, .Failed)
 		zip_test_text(t, fs.join(outside, "file.txt", context.temp_allocator), "the file outside/file.txt\n")
+	})
+}
+
+@(private = "file")
+zip_test_write :: proc(t: ^testing.T, path, name, text: string) {
+	w: archive.Zip_Writer
+	testing.expect_value(t, archive.zip_begin(&w, path), .None)
+	if name != "" { testing.expect_value(t, archive.zip_add(&w, name, transmute([]u8)text), .None) }
+	testing.expect_value(t, archive.zip_end(&w), .None)
+}
+
+@(private = "file")
+zip_test_damage :: proc(t: ^testing.T, path, name: string) {
+	f, err := os.open(path, {.Write})
+	if !testing.expect_value(t, err, .None) { return }
+	defer _ = os.close(f)
+	// Change the first stored byte while leaving both header CRCs intact.
+	_, err = os.write_at(f, []u8{'z'}, 30 + i64(len(name)))
+	testing.expect_value(t, err, .None)
+}
+
+@(test)
+test_zip_jobs_test_archive :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {})
+		good := fs.join(dir, "good.zip", context.temp_allocator)
+		empty := fs.join(dir, "empty.zip", context.temp_allocator)
+		damaged := fs.join(dir, "damaged.zip", context.temp_allocator)
+		w: archive.Zip_Writer
+		testing.expect_value(t, archive.zip_begin(&w, good), .None)
+		testing.expect_value(t, archive.zip_add(&w, "report.txt", transmute([]u8)string("report")), .None)
+		testing.expect_value(t, archive.zip_add(&w, "empty.txt", nil), .None)
+		testing.expect_value(t, archive.zip_add_directory(&w, "empty"), .None)
+		testing.expect_value(t, archive.zip_end(&w), .None)
+		zip_test_write(t, empty, "", "")
+		zip_test_write(t, damaged, "file.txt", "abc")
+		zip_test_damage(t, damaged, "file.txt")
+		before, _ := os.read_entire_file(damaged, context.temp_allocator)
+
+		s, app := start(t, {dir})
+		good_job := job_add(app, .Test_Archive, {good})
+		empty_job := job_add(app, .Test_Archive, {empty})
+		damaged_job := job_add(app, .Test_Archive, {damaged})
+		wait_jobs(s)
+		zip_test_state(t, good_job, .Done)
+		zip_test_state(t, empty_job, .Done)
+		zip_test_state(t, damaged_job, .Failed)
+		testing.expect_value(t, intrinsics.atomic_load(&good_job.files_done), 3)
+		testing.expect_value(t, intrinsics.atomic_load(&good_job.bytes_done), i64(len("report")))
+		good_result := tasks.operation_find(&app.jobs.operations, good_job.attempt.id)
+		bad_result := tasks.operation_find(&app.jobs.operations, damaged_job.attempt.id)
+		testing.expect(t, good_result != nil && good_result.phase == .Succeeded && strings.contains(good_result.progress.status, "good.zip"))
+		testing.expect(t, bad_result != nil && bad_result.phase == .Failed && strings.contains(bad_result.progress.status, "file.txt"))
+		zip_test_text(t, damaged, string(before))
+		entries, _ := os.read_directory(dir, context.temp_allocator)
+		testing.expect(t, len(entries) == 3, "the test creates no output")
+
+		zip_test_write(t, damaged, "file.txt", "abc")
+		job_retry(app, damaged_job)
+		retry := job_front(app)
+		wait_jobs(s)
+		zip_test_state(t, retry, .Done)
+	})
+}
+
+@(test)
+test_zip_jobs_test_archive_descriptor :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {})
+		valid := fs.join(dir, "descriptor.zip", context.temp_allocator)
+		damaged := fs.join(dir, "damaged.zip", context.temp_allocator)
+		w: archive.Zip_Writer
+		testing.expect_value(t, archive.zip_begin(&w, valid), .None)
+		testing.expect_value(t, archive.zip_add(&w, "file.txt", transmute([]u8)string("abc")), .None)
+		// Move the local CRC and sizes to a data descriptor after the stored data.
+		_, flag_err := os.write_at(w.f, []u8{8}, 6)
+		_, clear_err := os.write_at(w.f, []u8{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 14)
+		descriptor := []u8{0x50, 0x4b, 0x07, 0x08, 0xc2, 0x41, 0x24, 0x35, 3, 0, 0, 0, 3, 0, 0, 0}
+		_, descriptor_err := os.write_at(w.f, descriptor, w.at)
+		_, seek_err := os.seek(w.f, w.at + i64(len(descriptor)), .Start)
+		w.at += i64(len(descriptor))
+		w.central.data[8] |= 8
+		testing.expect_value(t, archive.zip_end(&w), .None)
+		if !testing.expect(t, flag_err == .None && clear_err == .None && descriptor_err == .None && seek_err == .None) { return }
+		bytes, err := os.read_entire_file(valid, context.temp_allocator)
+		if !testing.expect_value(t, err, .None) { return }
+		testing.expect_value(t, os.write_entire_file(damaged, bytes), .None)
+		zip_test_damage(t, damaged, "file.txt")
+		s, app := start(t, {dir})
+		good_job := job_add(app, .Test_Archive, {valid})
+		damaged_job := job_add(app, .Test_Archive, {damaged})
+		wait_jobs(s)
+		zip_test_state(t, good_job, .Done)
+		zip_test_state(t, damaged_job, .Failed)
+	})
+}
+
+@(test)
+test_zip_jobs_extract_batch :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {"out/"})
+		out := fs.join(dir, "out", context.temp_allocator)
+		first := fs.join(dir, "first.zip", context.temp_allocator)
+		damaged := fs.join(dir, "damaged.zip", context.temp_allocator)
+		last := fs.join(dir, "last.zip", context.temp_allocator)
+		zip_test_write(t, first, "note.txt", "one")
+		zip_test_write(t, damaged, "note.txt", "bad")
+		zip_test_damage(t, damaged, "note.txt")
+		zip_test_write(t, last, "note.txt", "two")
+
+		s, app := start(t, {dir})
+		zip_extract_batch_add(app, {first, damaged, last}, {out, out, out})
+		jobs := collections.to_slice(&app.jobs.list)
+		if !testing.expect_value(t, len(jobs), 3) { return }
+		first_job, damaged_job, last_job := jobs[0], jobs[1], jobs[2]
+		cancelled_job := job_add(app, .Test_Archive, {last})
+		session.wait_until(s, proc(s: ^session.Session) -> bool { return job_asking((^App)(s.user)) != nil }, "the last ZIP's name conflict")
+		testing.expect_value(t, job_asking(app), last_job)
+		zip_test_state(t, first_job, .Done)
+		zip_test_state(t, damaged_job, .Failed)
+		job_cancel(cancelled_job)
+		job_answer(last_job, .Keep_Both, false)
+		wait_jobs(s)
+		zip_test_state(t, last_job, .Done)
+		zip_test_state(t, cancelled_job, .Cancelled)
+		zip_test_text(t, fs.join(out, "note.txt", context.temp_allocator), "one")
+		zip_test_text(t, fs.join(out, "note 2.txt", context.temp_allocator), "two")
+	})
+}
+
+@(test)
+test_zip_jobs_protect_batch_sources :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {})
+		first := fs.join(dir, "first.zip", context.temp_allocator)
+		later := fs.join(dir, "later.zip", context.temp_allocator)
+		zip_test_write(t, first, "later.zip", "replacement")
+		zip_test_write(t, later, "note.txt", "original")
+
+		s, app := start(t, {dir})
+		zip_extract_batch_add(app, {first, later}, {dir, dir})
+		jobs := collections.to_slice(&app.jobs.list)
+		if !testing.expect_value(t, len(jobs), 2) { return }
+		first_job, later_job := jobs[0], jobs[1]
+		session.wait_until(s, proc(s: ^session.Session) -> bool { return job_asking((^App)(s.user)) != nil }, "the conflict with another source archive")
+		job_answer(first_job, .Replace, false)
+		wait_jobs(s)
+		zip_test_state(t, first_job, .Failed)
+		zip_test_state(t, later_job, .Done)
+		zip_test_text(t, fs.join(dir, "note.txt", context.temp_allocator), "original")
+
+		job_retry(app, first_job)
+		retry := job_front(app)
+		session.wait_until(s, proc(s: ^session.Session) -> bool { return job_asking((^App)(s.user)) != nil }, "the conflict on retry")
+		job_answer(retry, .Keep_Both, false)
+		wait_jobs(s)
+		zip_test_state(t, retry, .Done)
+		zip_test_text(t, fs.join(dir, "later 2.zip", context.temp_allocator), "replacement")
 	})
 }

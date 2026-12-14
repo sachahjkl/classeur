@@ -12,6 +12,13 @@ and Thunar custom actions) load asynchronously via `ui.Shell_Menu` (`trame:ui` o
   Capture the sources before asking for a destination. Run both operations in the job queue so that closing the
   menu or changing folders cannot redirect work. Keep the existing conflict prompts. Never write through a link
   outside the extraction folder or publish an incomplete ZIP.
+- **Batch archive actions use the entire selection.** Extract here resolves each archive's own parent. Extract to
+  `*/` derives a separate sibling folder from each archive name. A chosen destination is shared. Queue a separate
+  job for each archive so failures, retries and conflicts stay local. Testing reads each entry without writing it.
+  Keep compression available on archives, including a one-click ZIP named from the selection.
+- **Advanced compression** passes the selection to an installed archive manager. This exposes its format,
+  password and volume options without collecting credentials in Classeur. Find the program on a worker and
+  pass paths as separate arguments. The built-in ZIP commands work without an external program.
 
 - **Toolkit widget (`ui.Shell_Menu`)**: `Entry_Menu.shell` uses `ui.Shell_Menu` directly instead of keeping a custom
   callback/post/rendering wrapper in `classeur`. `ui.Shell_Menu` manages the refcounted `ui.post` gate, lazy GPU

@@ -146,7 +146,7 @@ item :: proc(app: ^App, t: ^Tab, row: int, look: ^Row_Look, active_branch: int, 
 		folder_pick(f, row, sig.mods)
 	}
 	if sig.clicked && selected && sig.mods == {} && f.selected.count > 1 && !app.drag_started { folder_pick(f, row) }
-	drag_maybe(app, t, sig)
+	drag_maybe(app, t, e, sig)
 	if e.kind == .Directory {
 		dir := fs.join(t.path, e.name, context.temp_allocator)
 		drop_zone(app, b.rect, dir)
@@ -160,7 +160,7 @@ item :: proc(app: ^App, t: ^Tab, row: int, look: ^Row_Look, active_branch: int, 
 	if sig.middle_clicked && e.kind == .Directory {
 		tab_open(app, current_panel(app), fs.join(t.path, e.name, context.temp_allocator), current_panel(app).active + 1)
 	}
-	if sig.double_clicked {
+	if sig.second_click && sig.mods == {} && !app.drag_started {
 		folder_pick(f, row)
 		act_open(app)
 		return true, pressed

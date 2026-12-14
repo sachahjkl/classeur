@@ -106,6 +106,5 @@ band_row_changed :: proc(user: rawptr, row: int, now_selected: bool) {
 	bb := (^Band_Bytes)(user)
 	if bb == nil || !bb.known { return }
 	f := bb.f
-	b := file_bytes(f.listing.entries.data[f.shown.data[row]])
-	f.sel_bytes += now_selected ? b : -b
+	folder_selection_tally(f, int(f.shown.data[row]), now_selected ? 1 : -1)
 }

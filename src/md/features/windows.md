@@ -4,6 +4,21 @@ One process owns every window that it opens, whether started normally, opened by
 
 ## Decisions
 
+On Wayland, start the system file drag at the drag threshold. If we wait for the edge, a fast
+motion can already end over the other window. ShojiWM then waits for another motion before it
+sends the offer. Keep the local preview, folder hover and spring opening during the system drag.
+Only the drop handler can queue a transfer once the compositor owns the gesture.
+
+A file drag needs a preview even over another application. Give the system a compact image
+at the drag threshold. A frame capture can arrive too late for a fast drag. Show the name and icon
+of the item under the initial press, with the selection count for a batch. Keep the image alive across
+nested frames. Once the compositor has the image, it alone draws the name, icon and count.
+Hiding it as a local frame appears can show two images for one frame. A local destination
+can still show the copy or move action separately.
+
+A second press can start a drag immediately after Ctrl-click adds the last item. Wait for the
+second release before opening the item. Opening on press would discard the other selected paths.
+
 The sidebar and inspector use Trame's default menu for a single docked view. The sidebar filter starts at the top.
 Its magnifier and left margin leave room for the panel menu. The text field keeps its own context menu.
 

@@ -303,17 +303,29 @@ fr Mettre à la corbeille
 en Delete permanently
 fr Supprimer définitivement
 
+en Open archive
+fr Ouvrir l’archive
+
+en Extract to…
+fr Extraire vers…
+
 en Extract here
 fr Extraire ici
 
 en Extract to named folder
 fr Extraire dans un dossier du même nom
 
-en Extract to…
-fr Extraire vers…
+en Test archive
+fr Tester l’archive
 
-en Compress to ZIP…
-fr Compresser en ZIP…
+en Add to archive…
+fr Ajouter à l’archive…
+
+en Add to suggested ZIP
+fr Créer le ZIP proposé
+
+en Advanced compression…
+fr Compression avancée…
 
 en Put back
 fr Restaurer
@@ -629,16 +641,16 @@ fr Dossier
 en · newer
 fr · plus récent
 
-en {} item
-en+ {} items
-fr {} élément
-fr+ {} éléments
-
 en Move to {}
 fr Déplacer vers {}
 
 en Copy to {}
 fr Copier vers {}
+
+en {} item
+en+ {} items
+fr {} élément
+fr+ {} éléments
 
 en Folders
 fr Dossiers
@@ -916,6 +928,9 @@ fr Extraction
 en Compressing
 fr Compression
 
+en Testing ZIP archive
+fr Vérification de l’archive ZIP
+
 en {} s left
 fr {} s restantes
 
@@ -955,8 +970,14 @@ fr Impossible d'extraire {} : {}.
 en {} cannot be compressed: {}.
 fr Impossible de compresser {} : {}.
 
+en {} failed the ZIP test: {}.
+fr Échec de la vérification de {} : {}.
+
 en {} cannot be copied into itself.
 fr {} ne peut pas être copié dans lui-même.
+
+en {} passed the ZIP test.
+fr Archive ZIP vérifiée : {}.
 
 en {}: cancelled.
 fr {} : opération annulée.
@@ -1055,6 +1076,9 @@ fr Extraction de {} vers {}
 
 en Creating ZIP archive {}
 fr Création de l'archive ZIP {}
+
+en Testing ZIP archive {}
+fr Vérification de l’archive ZIP {}
 
 en No job yet
 fr Aucune tâche
@@ -1164,6 +1188,15 @@ fr ZIP
 
 en Extract to “{}/”
 fr Extraire dans « {}/ »
+
+en Extract to */
+fr Extraire dans */
+
+en Test archives
+fr Tester les archives
+
+en Add to “{}”
+fr Ajouter à « {} »
 
 en Every date and size
 fr Toutes les dates et tailles
@@ -1696,3 +1729,6 @@ fr le nom d'un élément de l'archive ZIP est dangereux
 
 en cannot read or write ZIP data
 fr impossible de lire ou d'écrire les données de l'archive ZIP
+
+en it is a source archive
+fr ce fichier est une archive source

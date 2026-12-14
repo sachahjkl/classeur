@@ -191,17 +191,23 @@ entry_menu_items :: proc(app: ^App, m: ^Entry_Menu) {
 
 @(private = "file")
 zip_menu :: proc(app: ^App, t: ^Tab) {
-	archive, compress := zip_selection(app, t)
-	if archive == nil && !compress { return }
+	single, archives, compress := zip_selection(app, t)
+	if archives == 0 && !compress { return }
 	if ui.menu_submenu(fmt.temp("{}###zip", i18n.tr("ZIP")), icon = lucide.FILE_ARCHIVE) {
-		if archive != nil {
-			menu_command(app, "zip_extract_here")
-			if stem := zip_stem(archive.name); zip_name_valid(stem) {
-				menu_command(app, "zip_extract_named", title = fmt.temp(i18n.tr("Extract to “{}/”"), ui.text_shown(stem)))
-			}
+		if archives > 0 {
+			if archives == 1 { menu_command(app, "zip_open") }
 			menu_command(app, "zip_extract_to")
+			menu_command(app, "zip_extract_here")
+			named := archives == 1 ? fmt.temp(i18n.tr("Extract to “{}/”"), ui.text_shown(zip_extract_folder_name(single.name))) : i18n.tr("Extract to */")
+			menu_command(app, "zip_extract_named", title = named)
+			menu_command(app, "zip_test", title = archives > 1 ? i18n.tr("Test archives") : "")
+			ui.menu_separator()
 		}
-		if compress { menu_command(app, "zip_compress") }
+		if compress {
+			menu_command(app, "zip_compress")
+			menu_command(app, "zip_compress_quick", title = fmt.temp(i18n.tr("Add to “{}”"), ui.text_shown(zip_compress_name(t, single))))
+			if archive_manager_available(app) { menu_command(app, "zip_advanced") }
+		}
 	}
 }
 

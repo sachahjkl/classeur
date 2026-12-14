@@ -78,7 +78,7 @@ undo_push_job :: proc(app: ^App, job: ^Job) {
 	case .Extract, .Compress:
 		if job.done.count > 0 { redo_clear(app) }
 		return
-	case .Delete, .Restore: return
+	case .Delete, .Restore, .Test_Archive: return
 	}
 	undo_push(app, kind, collections.to_slice(&job.done), job.redoing)
 }

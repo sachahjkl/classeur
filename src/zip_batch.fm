@@ -1,0 +1,64 @@
+#module classeur
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+fsx :: #import "trame:fsx"
+fs :: #import "fs"
+
+Zip_Batch :: struct {
+	refs: int, // The interface owns each reference, including those held by jobs.
+	paths: collections.Map(string, string),
+	entries: collections.Map([2]u64, bool), // The worker builds this index only if it needs to check aliases.
+	scan_at: int,
+	arena: memory.Growing_Arena,
+}
+
+zip_extract_batch_add :: proc(app: ^App, sources, destinations: []string) {
+	if len(sources) == 0 || len(sources) != len(destinations) { return }
+	if len(sources) == 1 {
+		_ = job_add(app, .Extract, {sources[0]}, destinations[0])
+		return
+	}
+	batch := (memory.new(Zip_Batch, os.heap_allocator()) or_else nil)
+	if batch == nil { return }
+	batch.refs = 1
+	batch.arena = memory.growing_arena_make(os.heap_allocator())
+	allocator := memory.growing_arena_allocator(&batch.arena)
+	batch.paths = collections.map_make(string, string, len(sources), allocator)
+	defer zip_batch_release(batch)
+	for path in sources {
+		key := fs.name_key(path, allocator)
+		collections.set(&batch.paths, key, strings.clone(path, allocator) or_else "")
+	}
+	for path, i in sources { _ = job_add(app, .Extract, {path}, destinations[i], batch = batch) }
+}
+
+zip_batch_release :: proc(batch: ^Zip_Batch) {
+	if batch == nil { return }
+	batch.refs -= 1
+	if batch.refs != 0 { return }
+	memory.destroy(&batch.arena)
+	memory.free(batch, os.heap_allocator())
+}
+
+zip_batch_protects :: proc(job: ^Job, path, target: string) -> bool {
+	batch := job.zip_batch
+	if batch == nil { return false }
+	if collections.has(&batch.paths, fs.name_key(path, context.temp_allocator)) { return true }
+	volume, index, found := fsx.entry_identity(target)
+	if !found { return false }
+	if batch.entries.allocator.procedure == nil {
+		allocator := memory.growing_arena_allocator(&batch.arena)
+		batch.entries = collections.map_make([2]u64, bool, batch.paths.count, allocator)
+	}
+	for batch.scan_at < len(batch.paths.entries) {
+		if cancelled(job) { return false }
+		entry := batch.paths.entries[batch.scan_at]
+		batch.scan_at += 1
+		if entry.state != .Occupied { continue }
+		if v, i, ok := fsx.entry_identity(entry.value); ok { collections.set(&batch.entries, [2]u64{v, i}, true) }
+	}
+	return collections.has(&batch.entries, [2]u64{volume, index})
+}

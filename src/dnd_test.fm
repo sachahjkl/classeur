@@ -1,0 +1,142 @@
+#module classeur
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:testing"
+fs :: #import "fs"
+platform :: #import "trame:platform"
+session :: #import "trame:testkit/session"
+unwatched :: #import "trame:testkit/unwatched"
+ui :: #import "trame:ui"
+
+@(test)
+test_wayland_file_drag_threshold_list :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) { wayland_file_drag_threshold(t, 0) })
+}
+
+@(test)
+test_wayland_file_drag_threshold_grid :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) { wayland_file_drag_threshold(t, 8) })
+}
+
+@(private = "file")
+wayland_file_drag_threshold :: proc(t: ^testing.T, zoom: int) {
+	dir := make_fixture(t, []string{"Photos/", "notes###.txt", "alpha.txt"})
+	s, app := start(t, []string{dir})
+	app.file_drag_early = true
+	tab := current_tab(app)
+	tab_set_zoom(app, tab, zoom)
+	point_at(t, tab, "notes###.txt")
+	session.frames(s, 4)
+	to: [2]f32
+	for z in collections.to_slice(&app.drop_zones_last) {
+		if fs.base(z.path) == "Photos" { to = (z.rect.min + z.rect.max) * 0.5 }
+	}
+	if !testing.expect(t, to != {}, "Photos has a drop zone") { return }
+	row := tab.cursor_rect
+	if tab_mode(tab) >= .Columns { row = session.get(s, fmt.temp("item{}", tab.folder.sel)).rect }
+	from := [2]f32{row.min.x + 65, (row.min.y + row.max.y) * 0.5}
+	point_at(t, tab, "alpha.txt")
+	session.frames(s, 2)
+	Probe :: struct { app: ^App, session: ^session.Session, test: ^testing.T, enters: int }
+	probe := Probe{app = app, session = s, test = t}
+	platform.drop_sync_set(app.main.win, proc(user: rawptr, w: ^platform.Window, ev: platform.Event) -> Maybe(platform.Drop_Effect) {
+		p := (^Probe)(user)
+		app := p.app
+		effect := drop_answer(app, ev.kind, ev.pos, ev.mods, ev.drop_allowed)
+		size, offset, held := platform.drag_image_held(w)
+		if ev.kind == .Drop_Enter {
+			p.enters += 1
+			image := app.drag_preview.image
+			testing.expect(p.test, platform.drag_image_valid(image), "the drag owns an image")
+			testing.expect(p.test, held && size == image.size && offset == image.offset, "the native drag holds the image")
+			testing.expect_value(p.test, fs.base(app.drag_paths.data[app.drag_preview.index]), "notes###.txt")
+		}
+		if ev.kind == .Drop_Enter && p.enters == 1 {
+			file_drag_carry_frame(app)
+			testing.expect(p.test, session.find(p.session, "file_ghost") == nil, "the only image is native near the edge")
+		} else if ev.kind == .Drop_Over {
+			testing.expect(p.test, effect == .Copy, "Ctrl selects copy")
+			// The compositor can release the original pointer grab before the drop callback.
+			p.session.buttons -= {.Left}
+			session.event(p.session, {kind = .Mouse_Release, button = .Left, pos = ev.pos})
+			file_drag_carry_frame(app)
+			testing.expect(p.test, held && session.find(p.session, "file_ghost") == nil, "the native image has no local duplicate")
+			hint := session.find(p.session, "file_drop_hint")
+			testing.expect(p.test, hint != nil && hint.text == "Copy to Photos", "only the copy action appears locally")
+			if hint != nil {
+				testing.expect(p.test, hint.rect.min.y > ev.pos.y + f32(size.y - offset.y), "the hint is below the native image")
+			}
+			testing.expect(p.test, fs.base(app.drop_hover) == "Photos", "Photos is marked")
+			testing.expect(p.test, fs.base(app.spring_target) == "Photos", "spring target follows the native pointer")
+			testing.expect(p.test, !app.drag_out && app.drag_paths.count == 2, "the two files stay in the original drag")
+			testing.expect_value(p.test, app.jobs.next_id, 0)
+		} else if ev.kind == .Drop_Leave {
+			file_drag_carry_frame(app)
+			testing.expect(p.test, held && session.find(p.session, "file_drop_hint") == nil, "leaving clears the hint and keeps the native image")
+		}
+		return effect
+	}, &probe)
+	near := [2]f32{app.window_px.x - 1, to.y}
+	platform.drag_script(app.main.win, []platform.Drag_Step{{near, {.Ctrl}}, {to, {.Ctrl}}, {{-1, to.y}, {}}, {to, {.Ctrl}}})
+	session.move(s, from)
+	s.buttons += {.Left}
+	session.event(s, {kind = .Mouse_Press, button = .Left, pos = from, mods = {.Ctrl}})
+	session.frame(s)
+	s.buttons -= {.Left}
+	session.event(s, {kind = .Mouse_Release, button = .Left, pos = from, mods = {.Ctrl}})
+	session.frame(s)
+	testing.expect_value(t, tab.folder.selected.count, 2)
+	session.press(s, from)
+	testing.expect_value(t, tab.folder.selected.count, 2)
+	testing.expect_value(t, probe.enters, 0)
+	session.move(s, from + {0, 12})
+	testing.expect_value(t, probe.enters, 2)
+	testing.expect_value(t, app.jobs.next_id, 1)
+	testing.expect(t, !app.file_drag && app.drag_paths.count == 0 && app.drop_hover == "", "the drag is over")
+	testing.expect_value(t, len(app.drag_preview.image.rgba), 0)
+	wait_jobs(s)
+	testing.expect(t, fs.exists(fs.join(dir, "notes###.txt", context.temp_allocator)), "the source remains")
+	testing.expect(t, fs.exists(fs.join(dir, "Photos/notes###.txt", context.temp_allocator)), "the copy arrived")
+	testing.expect(t, fs.exists(fs.join(dir, "Photos/alpha.txt", context.temp_allocator)), "the other selected file arrived")
+}
+
+@(test)
+test_file_drag_image_cleanup :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, []string{"notes###.txt", "alpha.txt"})
+		s, app := start(t, []string{dir})
+		tab := current_tab(app)
+		point_at(t, tab, "alpha.txt")
+		testing.expect(t, folder_cursor_to_name(&tab.folder, "notes###.txt"))
+		folder_pick(&tab.folder, tab.folder.sel, {.Ctrl})
+		session.frames(s, 2)
+		row := tab.cursor_rect
+		from := [2]f32{row.min.x + 65, (row.min.y + row.max.y) * 0.5}
+		session.press(s, from)
+		session.move(s, from + {0, 12})
+		testing.expect(t, platform.drag_image_valid(app.drag_preview.image), "the image is ready before the native handoff")
+		ghost := session.find(s, "file_ghost")
+		if testing.expect(t, ghost != nil, "a local drag shows a ghost") {
+			name := session.find(s, "name", within = ghost)
+			count := session.find(s, "count", within = ghost)
+			shown := name != nil ? name.text : ""
+			visible, _ := strings.replace_all(shown, "\u200b", "", context.temp_allocator)
+			testing.expect_value(t, visible, "notes###.txt")
+			testing.expect(t, count != nil && count.text == "2 items", "the ghost shows the selection count")
+		}
+		session.key(s, .Escape)
+		testing.expect_value(t, len(app.drag_preview.image.rgba), 0)
+		session.release(s, from + {0, 12})
+
+		// An offscreen window without a script refuses the native drag.
+		app.file_drag_early = true
+		session.press(s, from)
+		session.move(s, from + {0, 12})
+		testing.expect(t, app.file_drag, "the local drag continues after refusal")
+		testing.expect_value(t, len(app.drag_preview.image.rgba), 0)
+		testing.expect(t, session.find(s, "file_ghost") != nil, "the local ghost returns when the system has no image")
+		session.release(s, from + {0, 12})
+	})
+}

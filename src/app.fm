@@ -44,6 +44,7 @@ App_Hub :: struct {
 	next_window_id: u64,
 	drag_source:    ^App,                   // only during the system drag, including synchronous drops
 	drag_tab:       u64,
+	file_drag_source: ^App,                 // owns the paths during a Wayland file drag
 	handoff:        ^Tab,                   // detached tab from a same-process drag to another window, claimed by tab_drop
 	handoff_id:     u64,
 	handoff_from:   u64,
@@ -79,7 +80,6 @@ App :: struct {
 	vol_from, vol_to: string,                         // owned: the last pair asked whether on one volume (a drag), and the answer
 	vol_same:    bool,
 	vol_known:   bool,                                // vol_same is the worker's answer (else the guess is used: drag and drop handling)
-	drag_first_folder: bool,                          // the first of the files dragged is a folder (the ghost's icon)
 	drag_checked: string,                             // owned: the folder the dragged files were last checked against (drop_takes) ...
 	drag_check_ok: bool,                              // ... whether it takes them
 	drag_check_valid: bool,                           // ... for this drag's files (a new drag checks again)
@@ -180,9 +180,13 @@ App :: struct {
 	drop_zones_last: collections.Array(Drop_Zone),    // and by the last one (what a drop is tested against)
 	drop_hover:  string,                              // owned: the folder a drop would go into now ("": none)
 	drag_paths:  collections.Array(string),           // owned: what the next drag_start carries
+	drag_preview: File_Drag_Preview,                  // image and the item it shows
 	dragging:    []string,                            // the files of the drag that runs now (drag_paths'), nil between drags
 	drag_started: bool,                               // the press that is held has started its drag
 	file_drag:   bool,                                // drag_paths are dragged in the window (file_drag_frame) ...
+	file_drag_early: bool,                            // Wayland starts the system drag at the threshold
+	file_drop_over: Maybe(platform.Event),           // last native file hover, in this window's coordinates
+	file_drop_redraw: bool,                           // the window still needs a picture after a leave or drop
 	spring_target: string,                            // owned: what the dragged files rest on ("": nothing to open), its timer set when it changed
 	spring_done:   bool,                              // ... and it was opened: not again till the target changes
 	drag_out:    bool,                                // ... or left it: the system's drag takes them after this frame (drag_run)
@@ -589,6 +593,7 @@ app_open :: proc(o: Open_Options) -> ^App {
 	// (the desktop icon's own pictures: the title bar and About draw the same mark the system shows)
 	ui.set_logo(&app.main.state, [][]u8{ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[4].png})
 	pools_start(app)
+	archive_manager_discover(app)
 	zip_actions_start(app)
 	licence_open(app)
 	palette_start(app)

@@ -1,0 +1,17 @@
+#+build windows
+#module classeur
+
+#import "std:testing"
+process :: #import "trame:process"
+
+@(test)
+test_archive_manager_7zip_args :: proc(t: ^testing.T) {
+	exe := `C:\Program Files\7-Zip\7zG.exe`
+	archive := `C:\Work files\Archive`
+	sources := []string{`C:\Work files\-draft.txt`, `D:\Other\@résumé.txt`}
+	command := archive_manager_command(exe, archive, sources)
+	line, err := process.windows_command_line(exe, command, "", context.temp_allocator)
+	testing.expect_value(t, err, process.Command_Line_Error.None)
+	testing.expect_value(t, line.application, exe)
+	testing.expect_value(t, line.line, `"C:\Program Files\7-Zip\7zG.exe" a -ad -saa -spd -- "C:\Work files\Archive" "C:\Work files\-draft.txt" D:\Other\@résumé.txt`)
+}

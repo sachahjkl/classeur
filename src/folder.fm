@@ -72,7 +72,8 @@ Folder :: struct {
 	// the selection is made again: its bytes, the inspector's summary)
 	using selection: ui.Item_Selection,
 	sel_bytes:    i64,                            // the bytes of the files selected (folders count none), as of `bytes_of`
-	sel_entry:    int,                            // one selected entry's index plus one, from the size pass
+	sel_indices:  int,                            // XOR of selected entry indices plus one
+	sel_zips:     int,                            // selected ZIP files, kept with sel_bytes
 	bytes_of:     u64,                            // the selection's version `sel_bytes` was counted at
 	bytes_known:  bool,                           // `sel_bytes` holds for `bytes_of` (false: a new listing, sizes changed)
 	// the types' popup's counts (folder_types_kept), exts owned: counted when the listing or its rows change, not each frame
@@ -686,14 +687,14 @@ folder_row_entry :: proc(f: ^Folder, row: int) -> ^fs.Entry {
 	return &f.listing.entries.data[f.shown.data[row]]
 }
 
-// When Ctrl moves the cursor away from a single selection, reuse the size pass's index. Check it against the current rows and selection.
+// When Ctrl moves the cursor away from a single selection, read its index from the summary.
 folder_single_target :: proc(f: ^Folder) -> ^fs.Entry {
 	if f.selected.count > 1 { return nil }
 	rows := folder_rows(f)
 	if ui.item_rows_selectable(rows, f.sel) && (f.selected.count == 0 || folder_row_selected(f, f.sel)) {
 		return folder_cursor_entry(f)
 	}
-	i := f.sel_entry - 1
+	i := f.sel_indices - 1
 	if f.selected.count == 1 && i >= 0 && i < f.row_of.count {
 		row := int(f.row_of.data[i])
 		if ui.item_rows_selectable(rows, row) && folder_row_selected(f, row) { return folder_row_entry(f, row) }
@@ -729,8 +730,7 @@ folder_set_row :: proc(f: ^Folder, row: int, on: bool) {
 	before := f.version
 	ui.item_selection_set(&f.selection, folder_rows(f), row, on)
 	if f.version == before || !known { return }
-	b := file_bytes(f.listing.entries.data[f.shown.data[row]])
-	f.sel_bytes += on ? b : -b
+	folder_selection_tally(f, int(f.shown.data[row]), on ? 1 : -1)
 	f.bytes_of = f.version
 }
 
@@ -764,17 +764,25 @@ folder_targets :: proc(f: ^Folder, allocator: Allocator = context.temp_allocator
 	return collections.to_slice(&out)
 }
 
-// The total size of the selected files (folders count none), and how many entries are selected. The bytes are counted
+// Keep the selection summary in step with a row change.
+folder_selection_tally :: proc(f: ^Folder, i, delta: int) {
+	e := &f.listing.entries.data[i]
+	f.sel_bytes += i64(delta) * file_bytes(e^)
+	if zip_archive_entry(e) { f.sel_zips += delta }
+	// Toggle the index on add and remove. With one selected row, the result is its index plus one.
+	f.sel_indices = f.sel_indices ~ (i + 1)
+}
+
+// The total size of the selected files (folders count none), and how many entries are selected. The summary is counted
 // again once after a change of the selection (a pass over the rows, the frame after a gesture); a rectangle keeps them
 // row by row (folder_set_row).
 folder_selection_size :: proc(f: ^Folder) -> (bytes: i64, files: int) {
 	if !f.bytes_known || f.bytes_of != f.version {
-		f.sel_bytes, f.sel_entry = 0, 0
+		f.sel_bytes, f.sel_indices, f.sel_zips = 0, 0, 0
 		if f.selected.count > 0 {
 			for i, row in collections.to_slice(&f.shown) {
 				if collections.has(&f.selected, f.ids.data[row]) {
-					f.sel_bytes += file_bytes(f.listing.entries.data[i])
-					f.sel_entry = int(i) + 1
+					folder_selection_tally(f, int(i), 1)
 					if f.selected.count == 1 { break }
 				}
 			}

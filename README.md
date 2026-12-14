@@ -39,11 +39,14 @@ Its site: [classeur.froment.software](https://classeur.froment.software/).
 - **Batch rename** (F2 on several items): a pattern with numbers, dates and ids, find and replace, the case, the names
   from the clipboard.
 - **Undo and redo** (Ctrl+Z, Ctrl+Y): renames, new folders and files, copies, moves, the trash.
-- **Drag and drop**: rows out to any program as files, files from anywhere onto folders, lists, tabs and the sidebar; the
-  rectangle selection.
+- **Drag and drop**: drag files and folders between applications. The preview shows the item name and icon.
+  For multiple items, it also shows the count. Drop files onto folders, lists, tabs or the sidebar.
 - **Copy, cut, paste, trash** in a queue of jobs with their progress; a cut is a move for the other file managers too.
-- **ZIP**: right-click files or folders to compress them together. Right-click a ZIP to extract it here, in a folder
-  named after the archive, or in a folder you choose. Double-click the ZIP to browse it.
+- **ZIP**: select one or more archives and right-click. Choose **Extract here** to unpack each ZIP beside its source.
+  Choose **Extract to `*/`** for one folder per archive, or **Extract to…** for a shared folder.
+  **Test archives** checks the contents without writing files. Double-click a ZIP to browse it.
+  To compress a selection, choose the suggested ZIP name or enter your own.
+  **Advanced compression…** opens File Roller on Linux or 7-Zip on Windows when installed.
 - **Folder sizes**: what each folder holds all the way down, its folders, files and bytes, measured as you look.
 - **Command palette** (Ctrl+K, or the "…" menu): every action found by typing, the last ones first, under their groups; resizable
   by its corner. **Settings** (Ctrl+,): a page per subject, searched, the themes as cards. The menus are searched by

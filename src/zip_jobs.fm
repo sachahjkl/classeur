@@ -115,7 +115,7 @@ zip_archive_error :: proc(job: ^Job, name: string, e: archive.Error) {
 zip_job_run :: proc(job: ^Job) {
 	if cancelled(job) { return }
 	intrinsics.atomic_store(&job.state, Job_State.Counting)
-	if job.kind == .Extract { zip_extract(job) } else { zip_compress(job) }
+	if job.kind == .Compress { zip_compress(job) } else { zip_read_job(job) }
 }
 
 zip_same_name :: proc(a, b: string) -> bool {
@@ -154,8 +154,14 @@ zip_publish :: proc(job: ^Job, from, folder, display_folder, name, source: strin
 			target = fs.join(folder, free, context.temp_allocator)
 			display = fs.join(display_folder, free, context.temp_allocator)
 		case .Replace:
-			if there.kind != .File || coming.kind != .File || source != "" && zip_same_entry(source, target) {
+			if there.kind != .File || coming.kind != .File {
 				job_error(job, display, .Denied)
+				return false
+			}
+			protected := zip_batch_protects(job, display, target) || source != "" && zip_same_entry(source, target)
+			if cancelled(job) { return false }
+			if protected {
+				job_error_reason(job, name, i18n.tr("it is a source archive"))
 				return false
 			}
 			if e := fs.zip_replace_file(from, target); e != .None { job_error(job, display, e); return false }
@@ -163,6 +169,11 @@ zip_publish :: proc(job: ^Job, from, folder, display_folder, name, source: strin
 			return true
 		}
 	}
+	if zip_batch_protects(job, display, target) {
+		job_error_reason(job, name, i18n.tr("it is a source archive"))
+		return false
+	}
+	if cancelled(job) { return false }
 	if e := fs.rename(from, target); e != .None { job_error(job, display, e); return false }
 	job_did(job, job.sources[0], display)
 	return true

@@ -95,6 +95,8 @@ job_title :: proc(job: ^Job) -> string {
 		return fmt.temp(i18n.tr("Extracting {} to {}"), name, to)
 	case .Compress:
 		return fmt.temp(i18n.tr("Creating ZIP archive {}"), to)
+	case .Test_Archive:
+		return fmt.temp(i18n.tr("Testing ZIP archive {}"), name)
 	}
 	return ""
 }
