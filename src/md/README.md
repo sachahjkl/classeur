@@ -41,6 +41,11 @@ the Windows runtime beside the tests. A writable copy can hide accidental writes
 
 ## Subtleties
 
+- The inspector uses Trame's image extensions to decide when to ask the system for a preview. The worker checks
+  the cache and asks the system. Only a confirmed missing thumbnailer explains a failure by MIME type.
+  A broken file or a failed thumbnailer needs a different remedy. A thumbnail's dimensions say nothing about
+  the original image, so only a local decode supplies the dimensions in the header.
+
 - The inspector treats a JSON prefix as text even if it parses. Only EOF within 64 KiB proves that the tree represents
   the whole file. The file worker gives Trame the complete text for a JSON document. The inspector owns the
   document after delivery. Changing files cancels both the file read and any outstanding expansion.

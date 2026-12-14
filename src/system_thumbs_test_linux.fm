@@ -49,10 +49,9 @@ test_system_thumbnails :: proc(t: ^testing.T) {
 			log.info("cp is not on the PATH: the system's thumbnails are not checked")
 			return
 		}
-		files := FIXTURE
+		files := [5]string{"report 2.pdf", "report 10.pdf", "notes.txt", "photo.avif", "scan.tiff"}
 		dir := make_fixture(t, files[:])
-		// the test's own XDG folders: a MIME database that knows PDF files, a thumbnailer of them (cp of a red page of
-		// 300 x 400 to its output), an empty cache
+		// Only PDF and TIFF have a thumbnailer. Both use a red page as their output.
 		data := fs.join(dir, ".xdg/data", context.temp_allocator)
 		cache := fs.join(dir, ".xdg/cache", context.temp_allocator)
 		_ = os.make_directory_all(fs.join(data, "mime", context.temp_allocator))
@@ -63,9 +62,10 @@ test_system_thumbnails :: proc(t: ^testing.T) {
 		for i := 0; i < len(px); i += 4 { px[i], px[i + 3] = 255, 255 }
 		page := fs.join(dir, ".xdg/page.png", context.temp_allocator)
 		testing.expect(t, os.write_entire_file(page, png.encode(px, w, h, .Fast, context.temp_allocator)) == .None)
-		testing.expect(t, os.write_entire_file(fs.join(data, "mime/globs2", context.temp_allocator), transmute([]u8)string("50:application/pdf:*.pdf\n")) == .None)
+		globs := "50:application/pdf:*.pdf\n50:image/avif:*.avif\n50:image/tiff:*.tiff\n"
+		testing.expect(t, os.write_entire_file(fs.join(data, "mime/globs2", context.temp_allocator), transmute([]u8)globs) == .None)
 		exec := strings.concatenate([]string{"cp ", desktop.escape_value(desktop.quote_exec_argument(page)), " %o"}, context.temp_allocator) or_else ""
-		thumb_entry := strings.concatenate([]string{"[Thumbnailer Entry]\nTryExec=cp\nExec=", exec, "\nMimeType=application/pdf;\n"}, context.temp_allocator) or_else ""
+		thumb_entry := strings.concatenate([]string{"[Thumbnailer Entry]\nTryExec=cp\nExec=", exec, "\nMimeType=application/pdf;image/tiff;\n"}, context.temp_allocator) or_else ""
 		testing.expect(t, os.write_entire_file(fs.join(data, "thumbnailers/page.thumbnailer", context.temp_allocator), transmute([]u8)thumb_entry) == .None)
 		env := SYSTEM_THUMBS_ENV
 		before: [3]string
@@ -86,6 +86,8 @@ test_system_thumbnails :: proc(t: ^testing.T) {
 		_ = os.set_env("XDG_CACHE_HOME", cache)
 
 		s, app := start(t, {dir})
+		// Once the renderer has its driver, exclude thumbnailers from the host.
+		_ = os.set_env("XDG_DATA_DIRS", data)
 		ctx := context
 		ctx.allocator = os.heap_allocator()
 		context = ctx
@@ -104,6 +106,27 @@ test_system_thumbnails :: proc(t: ^testing.T) {
 		testing.expect(t, session.find_text(s, "First page") != nil, "said to be the first page")
 		testing.expect(t, session.find_text(s, "No preview") == nil, "not the text of no preview")
 		testing.expect_value(t, cached_count(fs.join(cache, "thumbnails/xx-large", context.temp_allocator)), 1)
+
+		point_at(t, tab, "photo.avif")
+		session.wait_until(s, proc(s: ^session.Session) -> bool {
+			insp := &(^App)(s.user).inspector
+			return insp.ready && fs.base(insp.path) == "photo.avif"
+		}, "the AVIF without a thumbnailer")
+		session.frame(s)
+		testing.expect_value(t, app.inspector.kind, Inspect_Kind.Other)
+		testing.expect(t, session.find_text(s, "No thumbnailer installed for image/avif.") != nil)
+
+		point_at(t, tab, "scan.tiff")
+		session.wait_until(s, proc(s: ^session.Session) -> bool {
+			insp := &(^App)(s.user).inspector
+			return insp.ready && fs.base(insp.path) == "scan.tiff"
+		}, "the TIFF with a thumbnailer")
+		session.frame(s)
+		testing.expect_value(t, app.inspector.kind, Inspect_Kind.Picture)
+		testing.expect_value(t, app.inspector.size, [2]int{300, 400})
+		testing.expect_value(t, app.inspector.pixels, [2]int{})
+		testing.expect(t, session.find(s, "insp_pic") != nil)
+		testing.expect(t, session.find_text(s, "No thumbnailer") == nil)
 		session.key(s, .Space)
 		testing.expect(t, !inspector_shown(app), "the inspector is closed")
 
@@ -136,6 +159,6 @@ test_system_thumbnails :: proc(t: ^testing.T) {
 		}
 		th, asked := state_of(app, tab, "notes.txt")
 		testing.expect(t, asked && th.state == .Failed, "a text file has no thumbnail: its card keeps its icon")
-		testing.expect_value(t, cached_count(fs.join(cache, "thumbnails/large", context.temp_allocator)), 1)   // (report 2.pdf's came from xx-large)
+		testing.expect_value(t, cached_count(fs.join(cache, "thumbnails/large", context.temp_allocator)), 1)   // report 2.pdf and scan.tiff came from xx-large
 	})
 }

@@ -26,7 +26,7 @@ fs :: #import "fs"
 
 INSPECTOR_TEXT_BYTES :: 64 * 1024
 INSPECTOR_PICTURE_PX :: 1600
-INSPECTOR_THUMB_PX   :: 1024   // the system's thumbnail of a PDF or a video: its largest (the xx-large of freedesktop.org)
+INSPECTOR_THUMB_PX   :: 1024   // freedesktop.org's largest thumbnail (xx-large)
 
 Inspect_Kind :: enum u8 { None, Picture, Text, Folder, Other }
 
@@ -94,6 +94,8 @@ Inspect_Job :: struct {
 	size:    [2]int,
 	pixels:  [2]int,
 	caption: string,           // asked of the system's thumbnail (preview_caption; a constant)
+	system_image: bool,
+	missing_mime: string,      // owned until the last reader releases the result
 	listing: fs.Listing,
 	sort:    fs.Sort,          // the listing's order
 	visible: collections.Array(u32),
@@ -173,6 +175,9 @@ inspector_ask :: proc(app: ^App, path: string, e: fs.Entry) {
 	switch {
 	case e.kind == .Directory:                                job.kind = .Folder
 	case e.kind == .File && ui.file_thumbnail_decodes(e.name): job.kind = .Picture
+	case e.kind == .File && ui.file_thumbnail_system_image(e.name):
+		job.kind = app.system_thumbs ? .Picture : .Other
+		job.system_image = app.system_thumbs
 	case e.kind == .File && app.system_thumbs && preview_caption(e.name) != "":
 		job.kind, job.caption = .Picture, preview_caption(e.name)
 	case e.kind == .File && looks_textual(e.name, e.flags):   job.kind = .Text
@@ -183,8 +188,7 @@ inspector_ask :: proc(app: ^App, path: string, e: fs.Entry) {
 	ui.task_shared(&app.main.state, &insp.read, key, inspect_run, job, inspect_release, inspect_done, app, urgent = true)
 }
 
-// What the system's thumbnail of a file shows, by its name: a PDF's first page, a frame of a video; "" for the others
-// (their thumbnail, when the system has one, is no closer look than their icon).
+// Only a partial preview needs a caption.
 @(private = "file")
 preview_caption :: proc(name: string) -> string {
 	switch (strings.to_lower(fs.extension(name), context.temp_allocator) or_else "") {
@@ -199,8 +203,8 @@ preview_caption :: proc(name: string) -> string {
 // A name whose content reads as text (the content decides at last: a zero byte, or no valid UTF-8, is no text).
 @(private = "file")
 looks_textual :: proc(name: string, flags: fs.Flags) -> bool {
-	binary := [51]string{
-		"png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif", "heic", "tif", "tiff", "mp3", "flac", "wav", "ogg",
+	binary := [40]string{
+		"mp3", "flac", "wav", "ogg",
 		"m4a", "opus", "mp4", "mkv", "webm", "mov", "avi", "zip", "tar", "gz", "xz", "bz2", "7z", "rar", "zst", "iso", "pdf", "doc",
 		"docx", "odt", "xls", "xlsx", "ods", "ppt", "pptx", "exe", "dll", "so", "o", "a", "bin", "class", "jar", "ttf", "otf", "woff2",
 	}
@@ -240,10 +244,13 @@ inspect_run :: proc(data: rawptr, read: ^ui.Shared_Read) {
 			job.rgba, job.size = th.rgba, th.size
 			return
 		}
-		// (the toolkit's decode, without the system: at most INSPECTOR_PICTURE_PX, and the picture's own size, which the
-		// pane says)
-		t, ok := ui.file_thumbnail_make(job.path, INSPECTOR_PICTURE_PX, false)
-		if !ok { job.kind = .Other; return }
+		side := job.system_image ? INSPECTOR_THUMB_PX : INSPECTOR_PICTURE_PX
+		t, ok := ui.file_thumbnail_make(job.path, side, job.system_image, diagnose = job.system_image)
+		if !ok {
+			job.kind = .Other
+			if t.failure == .No_Thumbnailer { job.missing_mime = t.mime }
+			return
+		}
 		job.rgba, job.size, job.pixels = t.rgba, {t.width, t.height}, t.picture
 	case .Text:
 		f, err := os.open(job.path)
@@ -294,6 +301,7 @@ inspect_free :: proc(job: ^Inspect_Job) {
 	ui.json_release(job.document)
 	memory.free(job.path, context.allocator)
 	memory.free(job.text, context.allocator)
+	memory.free(job.missing_mime, context.allocator)
 	collections.destroy(&job.spans)
 	props_free(&job.props)
 	fs.listing_destroy(&job.listing)
@@ -486,7 +494,12 @@ inspector_build :: proc(app: ^App, t: ^Tab, em: f32) {
 		case .Other, .None:
 			if ui.tags("weak") {
 				ui.next({width = ui.fill(), height = ui.px(em * 4), text_align = .Center})
-				ui.label(fmt.temp("{}###insp_none", i18n.tr("No preview for this kind of file.")))
+				if insp.result != nil && insp.result.missing_mime != "" {
+					message := fmt.temp(i18n.tr("No thumbnailer installed for {}."), insp.result.missing_mime)
+					ui.paragraph(fmt.temp("{}###insp_none", message), selectable = false)
+				} else {
+					ui.label(fmt.temp("{}###insp_none", i18n.tr("No preview for this kind of file.")))
+				}
 			}
 		}
 	}

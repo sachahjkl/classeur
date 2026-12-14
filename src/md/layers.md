@@ -149,8 +149,8 @@ This file keeps, per layer, the decisions that the code does not explain. The pl
   decoded and reduced; another type, a picture over 64 MB, or one `trame:image` cannot read gets the system's thumbnail),
   on classeur's own pool (`app.thumb_pool`), one call per ask. Classeur passes `app.system_thumbs` as its `system`: off
   headless, so a test never reads nor writes the person's cache.
-- **Clear thumbnails** is `ui.thumb_cache_clear`: the cache frees the entries once no draw reads them, and the asks in
-  flight land as any answer.
+- **Clear thumbnails** invalidates completed entries and their pending upgrades. Initial requests can still finish.
+  Trame frees old entries in batches so the next frame never has to scan the entire cache.
 - The inspector shows a PDF's first page and a frame of a video: the system's large thumbnail, said so under it
   (Trame's `desktop.thumbnail`). The inspector subscribes to a local read by path, file revision, sort order
   and preview policy. An explicit refresh also replaces the request when size and timestamp match.
@@ -158,7 +158,11 @@ This file keeps, per layer, the decisions that the code does not explain. The pl
   or closing the inspector cancels its subscription. The worker never holds the application.
   The inspector retains the immutable result, not a copy of every folder row. Each subscriber uploads
   its own texture. The last delivery releases the temporary pixels.
-- A large picture's thumbnail (over 2 MB) is read from the system's cache first and kept there once decoded.
+- The memory limit bounds texture use, not the number of photos worth revisiting. On Linux, workers check the
+  desktop cache even for small files. A compressed JPEG can cost more to decode than its file size suggests.
+  Keep the two workers and the 400-entry budget. Reuse completed work instead of increasing memory with folder size.
+- A cold cache still needs a first decode. Enable Trame's native JPEG decoder for progressive files and scaled
+  decoding. A grid card does not need a full-resolution camera image.
 
 ## Known gaps
 

@@ -58,6 +58,9 @@ Its site: [classeur.froment.software](https://classeur.froment.software/).
   open, a summary of several items. For complete `.json` files up to 64 KiB, press F6 to focus the tree.
   Use Up and Down to move, Right to expand and Left to collapse. Click an ancestor in the path to return to it.
   Press Escape to return to the file list. Invalid or incomplete JSON stays in the text preview.
+- **Image previews**: Classeur reads PNG, JPEG, BMP, GIF, WebP and SVG directly. Other formats such as AVIF,
+  HEIC, TIFF, JXL and ICO need a system thumbnailer for the grid and the inspector. On Linux, install a
+  thumbnailer such as `glycin-thumbnailer`. If none handles the image, the inspector shows its MIME type.
 - **Panes and dialogs where you want them**: the sidebar, the inspector and each dialog (GoTo, batch rename, the
   settings, the palette, a question) can float inside the window, open in a window of their own, or dock to the left,
   the right or the bottom. To move or close a docked pane, right-click an unused spot along its top edge.

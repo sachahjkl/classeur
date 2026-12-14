@@ -873,6 +873,9 @@ en+ and {} more
 fr et {} autre
 fr+ et {} autres
 
+en No thumbnailer installed for {}.
+fr Aucun générateur de miniatures installé pour {}.
+
 en No preview for this kind of file.
 fr Aucun aperçu disponible pour ce type de fichier.
 
