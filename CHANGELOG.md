@@ -3,6 +3,16 @@
 All notable changes to classeur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.66.0] - 2026-12-14 12:55
+
+### Added
+- **Inspect disks in This PC.** See partitions, mount points, file systems and free space. On Linux, mount or unmount eligible volumes with UDisks.
+- **Browse sidebar groups in tabs.** Click a heading to open its page. Create named groups of folder shortcuts, reorder them and remove shortcuts without deleting files.
+
+### Changed
+- **Track file operations.** See the file name, destination, progress and result in the operations menu. Hide it with Escape.
+- **Use the same zoom in sidebar groups and folders.** Switch between details, names, columns and large icons. The active tab and selection no longer have accent outlines.
+
 ## [0.65.1] - 2026-12-14 09:47
 
 ### Fixed
@@ -937,6 +947,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   window per person: a second `classeur <folder>` opens a tab in it.
 - Options (Ctrl+,): the theme, the font size, hidden files, extensions, folders first, single click, the measures.
 
+[0.66.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.66.0
 [0.65.1]: https://github.com/sachahjkl/classeur/releases/tag/v0.65.1
 [0.65.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.65.0
 [0.64.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.64.0
