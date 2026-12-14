@@ -160,9 +160,12 @@ test_places_on_the_worker :: proc(t: ^testing.T) {
 		context = ctx
 		n := app.places.count
 		testing.expect(t, n > 0, "the places read at the start")
+		volumes := len(app.volumes)
 		places_load(app)
 		testing.expect_value(t, app.places.count, n)
-		testing.expect_value(t, app.answers_due, 1)
+		testing.expect_value(t, len(app.volumes), volumes)
+		testing.expect(t, app.storage.reading)
+		testing.expect_value(t, app.answers_due, 2)
 		wait_read(s)
 		testing.expect_value(t, app.places.count, n)
 		testing.expect_value(t, app.answers_due, 0)

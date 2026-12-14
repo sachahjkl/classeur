@@ -65,7 +65,6 @@ test_focused_panel_stands_out :: proc(t: ^testing.T) {
 		if !testing.expect_value(t, app.panels.count, 2) { return }
 		testing.expect_value(t, app.focus, 1)
 
-		// the shown tab of each: the focused panel's has the accent, the other's none
 		focused := session.find(s, fmt.temp("tab{}", panel_tab(app.panels.data[1]).id))
 		other := session.find(s, fmt.temp("tab{}", panel_tab(app.panels.data[0]).id))
 		if !testing.expect(t, focused != nil && other != nil, "the two shown tabs") { return }
@@ -73,17 +72,13 @@ test_focused_panel_stands_out :: proc(t: ^testing.T) {
 		fr, _ := focused.ring_at(focused)
 		or, _ := other.ring_at(other)
 
-		// the accent band along the top of the focused panel's Folder tab (ui.tab_face's mark): inside its silhouette
-		// top rows differ from the unfocused panel's tab, while deeper inside both show the list's ground
+		// Focus dims the other panel without adding a stripe over the active tab.
 		img := session.capture(s)
 		fx, ox := int((fr.min.x + fr.max.x) * 0.5), int((or.min.x + or.max.x) * 0.5)
 		fy, oy := int(fr.min.y), int(or.min.y)
-		diff_top := 0
-		for dy in 0 ..< 5 {
-			if !session.near(session.pixel(img, fx, fy + dy), session.pixel(img, ox, oy + dy), 16) { diff_top += 1 }
+		for dy in 0 ..< 7 {
+			testing.expect(t, session.near(session.pixel(img, fx, fy + dy), session.pixel(img, ox, oy + dy), 16), "both tabs share the same top surface")
 		}
-		testing.expectf(t, diff_top >= 1, "the focused tab's top has the accent mark ({} differing rows)", diff_top)
-		testing.expect(t, session.near(session.pixel(img, fx, fy + 6), session.pixel(img, ox, oy + 6), 8), "below the accent both tabs share the panel surface")
 
 		// the contents of the panel without the keyboard are dimmed, its column titles with its rows
 		dimmed, lit := session.find(s, "content", 0), session.find(s, "content", 1)
