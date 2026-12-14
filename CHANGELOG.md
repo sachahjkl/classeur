@@ -3,6 +3,16 @@
 All notable changes to classeur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.65.0] - 2026-12-14 01:46
+
+### Added
+- **File drag previews.** The pointer carries the file or folder name and icon across windows. A badge shows how many items you are dragging.
+- **Batch ZIP actions.** Extract several ZIPs beside their sources, into separate folders with `*/`, or into one destination. Test archives without extracting them. Create a ZIP in one click or open advanced compression options in an installed archive manager.
+
+### Fixed
+- **Drag a selection after Ctrl-click.** Starting a drag on the last selected item now keeps the entire selection in list and grid views.
+- **Drag files to other windows on Wayland.** Classeur starts the transfer as soon as the drag begins. A drop can now finish without an extra pointer movement in the destination window.
+
 ## [0.64.0] - 2026-12-13 19:24
 
 ### Added
@@ -920,6 +930,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   window per person: a second `classeur <folder>` opens a tab in it.
 - Options (Ctrl+,): the theme, the font size, hidden files, extensions, folders first, single click, the measures.
 
+[0.65.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.65.0
 [0.64.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.64.0
 [0.63.1]: https://github.com/sachahjkl/classeur/releases/tag/v0.63.1
 [0.63.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.63.0
