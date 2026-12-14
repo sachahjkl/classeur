@@ -60,15 +60,6 @@ cut :: proc(c: ^paint.Canvas, p: paint.Path, width: f32 = 0) {
 	paint.reset_clip(c)
 }
 
-// A shape with its gradient from `y0` to `y1` and an edge inside its outline.
-@(private = "file")
-shape :: proc(c: ^paint.Canvas, p: paint.Path, y0, y1: f32, top, bottom, edge: u32) {
-	paint.fill(c, p, paint.linear({0, y0}, {0, y1}, paint.hex(top), paint.hex(bottom)))
-	paint.set_clip(c, p)   // (the edge inside the outline only: the silhouette keeps its size)
-	paint.stroke(c, p, {width = LOGO_EDGE * 2, join = .Round}, paint.solid(paint.hex(edge, 200)))
-	paint.reset_clip(c)
-}
-
 // 1: both sheets (32 px and up); 0: one (16 to 24).
 detail_for :: proc(size: int) -> int { return size <= 24 ? 0 : 1 }
 
@@ -94,7 +85,7 @@ logo_draw :: proc(pixels, size: int, _: rawptr) -> paint.Canvas {
 	paint.line_to(&back, 96, 432)
 	paint.quad_to(&back, 64, 432, 64, 400)
 	paint.close(&back)
-	shape(&c, back, 88, 432, BACK_TOP, BACK_BOTTOM, BACK_EDGE)
+	paint.fill_gradient_inside_edge(&c, back, 88, 432, BACK_TOP, BACK_BOTTOM, BACK_EDGE, LOGO_EDGE)
 
 	// the sheets standing in it, the second turned a little
 	if detail > 0 {
@@ -103,20 +94,20 @@ logo_draw :: proc(pixels, size: int, _: rawptr) -> paint.Canvas {
 		rounded(&second, 150, 150, 380, 360, 16)
 		paint.path_transform(&second, paint.rotate_at(paint.IDENTITY, 7, 265, 255))
 		cut(&c, second, LOGO_GAP)
-		shape(&c, second, 150, 360, SHEET_TOP, SHEET_BOTTOM, SHEET_EDGE)
+		paint.fill_gradient_inside_edge(&c, second, 150, 360, SHEET_TOP, SHEET_BOTTOM, SHEET_EDGE, LOGO_EDGE)
 	}
 	first: paint.Path
 	defer paint.path_destroy(&first)
 	rounded(&first, 120, 166, 350, 380, 16)
 	cut(&c, first, LOGO_GAP)
-	shape(&c, first, 166, 380, SHEET_TOP, SHEET_BOTTOM, SHEET_EDGE)
+	paint.fill_gradient_inside_edge(&c, first, 166, 380, SHEET_TOP, SHEET_BOTTOM, SHEET_EDGE, LOGO_EDGE)
 
 	// the front panel, lower, a gap around it
 	front: paint.Path
 	defer paint.path_destroy(&front)
 	rounded(&front, 64, 226, 448, 432, 32)
 	cut(&c, front, LOGO_GAP * 2)
-	shape(&c, front, 226, 432, FRONT_TOP, FRONT_BOTTOM, FRONT_EDGE)
+	paint.fill_gradient_inside_edge(&c, front, 226, 432, FRONT_TOP, FRONT_BOTTOM, FRONT_EDGE, LOGO_EDGE)
 	return c
 }
 
