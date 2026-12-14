@@ -58,7 +58,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	collections.clear(&app.text_keys)
 	typing := slice.contains(collections.to_slice(&app.text_keys_before), ui.focus_key())
 	// (a view shown as a dialog, or About, holds the keys; one that floats or is docked keeps those it is given)
-	app.no_dialog = !ui.views_hold_keys(&app.views) && !app.about_open
+	app.no_dialog = !ui.views_hold_keys(&app.views) && !app.about_open && app.groups.edit == .None
 	keys_follow(app)
 	// the palette's choice, before anything is built: a value its run mode writes shows on the settings' view in the
 	// same frame (the views are built first, in views_frame)
@@ -83,7 +83,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 				gesture_escape(app)
 				// (the sidebar, the inspector or another view has the keyboard: its moves are its own, the commands
 				// that act on the list's rows (Enter, Delete...) wait; those that work while typing still run)
-				elsewhere := app.keys_at != .List || focus_in_view(app)
+				elsewhere := app.keys_at != .List || focus_in_view(app) || jobs_view_focused(app)
 				commands_keys(app, typing, elsewhere)
 				if !typing && !elsewhere { list_keys(app) }
 			}
@@ -95,6 +95,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	file_drag_frame(app, em)
 	entry_menu_build(app, em)
 	side_menu_build(app, em)
+	groups_overlay(app, em)
 	panel_menus_build(app, em)
 	layouts_build(app, em)
 	// (the installed copy starts once this one has ended: app_run)
@@ -241,8 +242,7 @@ TAB_RADIUS_EM :: 0.6
 tab_radius :: proc(em: f32) -> f32 { return em * TAB_RADIUS_EM * ui.rounding(ui.current_state()) }
 
 // A panel's tabs, at the top of the window over it: as wide as TAB_EM, narrower when they do not fit; drawn with the
-// toolkit's Folder tab face (ui.tab_face, ui.tab_body, ui.tab_strip_start), with an accent mark along the top when
-// its panel has the keyboard. More tabs than the row holds at TAB_MIN_EM: they scroll on the toolkit's strip (its
+// toolkit's Folder face. More tabs than the row holds at TAB_MIN_EM scroll on the toolkit's strip (its
 // arrows, the wheel), the shown one brought into view, and a chevron lists them.
 tab_region :: proc(app: ^App, p: ^Panel, index: int, width: ui.Size, room: f32, em: f32) {
 	if ui.tabs_over(.Folder, {ground = draw.hex(surfaces(app).list), edge = draw.hex(surfaces(app).edge)}) {
@@ -279,9 +279,7 @@ tab_region :: proc(app: ^App, p: ^Panel, index: int, width: ui.Size, room: f32, 
 					lifted := carried || (d.active && d.tab == t.id)
 					ui.next({width = ui.px(tab_w), height = ui.pct(1)})
 					tab := ui.build_box({.Clickable, .Hot_Within, .Middle_Click}, fmt.temp("###tab{}", t.id))
-					// (the mark along the top says, with several panels, which one has the keyboard)
-					line := on && focused && app.panels.count > 1 ? ui.color("accent") : ui.Color{}
-					ui.tab_face(tab, on, line)
+					ui.tab_face(tab, on, {})
 					if on { ui.strip_reveal(tab) }
 					// (a tab scrolled out of the row takes no drop where it lies, over what is beside the row)
 					part := ui.Rect{{max(tab.rect.min.x, view.rect.min.x), tab.rect.min.y}, {min(tab.rect.max.x, view.rect.max.x), tab.rect.max.y}}
@@ -396,7 +394,7 @@ build_body :: proc(app: ^App, em: f32) {
 @(private = "file")
 list_keys :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil { return }
+	if t == nil || is_group_page(t.path) { return }
 	f := &t.folder
 	n := f.shown.count
 	if n == 0 { return }
@@ -501,6 +499,7 @@ gesture_escape :: proc(app: ^App) {
 
 // The path with "~" for the home folder.
 home_path :: proc(app: ^App, path: string) -> string {
+	if is_group_page(path) { return group_page_title(app, path) }
 	if path == app.home { return "~" }
 	if strings.has_prefix(path, app.home) && fs.is_separator(path[len(app.home)]) { return fmt.temp("~{}", path[len(app.home):]) }
 	return path

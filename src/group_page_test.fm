@@ -1,0 +1,93 @@
+#module classeur
+
+#import "std:collections"
+#import "std:os"
+#import "std:testing"
+session :: #import "trame:testkit/session"
+unwatched :: #import "trame:testkit/unwatched"
+fs :: #import "fs"
+
+@(test)
+test_group_page_bookmarks :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {"first/work/", "second/work/"})
+		first := fs.join(dir, "first/work", context.temp_allocator)
+		second := fs.join(dir, "second/work", context.temp_allocator)
+		s, app := start(t, {dir}, size = {950, 620})
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		tab := current_tab(app)
+		tab_go(app, tab, side_page(.Bookmarks))
+		wait_read(s)
+		testing.expect(t, session.find_text(s, "No bookmarks") != nil)
+		bookmark_toggle(app, first)
+		bookmark_toggle(app, second)
+		session.frames(s, 3)
+		session.key(s, .End)
+		session.frames(s, 1)
+		testing.expect_value(t, tab.storage_device, second)
+		session.key(s, .N2, {.Ctrl})
+		session.frames(s, 2)
+		testing.expect_value(t, tab_mode(tab), View_Mode.Grid)
+		testing.expect_value(t, tab.storage_device, second)
+		session.key(s, .N1, {.Ctrl})
+		session.frames(s, 2)
+		testing.expect_value(t, tab_mode(tab), View_Mode.Details)
+		// Moving a shortcut with the same basename must preserve the keyboard target.
+		bookmark_toggle(app, first)
+		session.frames(s, 2)
+		session.key(s, .Return)
+		wait_read(s)
+		testing.expect_value(t, tab.path, second)
+		tab_back(app, tab)
+		wait_read(s)
+		session.click(s, "group_card0", .Right)
+		session.frames(s, 2)
+		testing.expect(t, session.find_text(s, "Remove the bookmark") != nil)
+		session.key(s, .Escape)
+		session.frames(s, 2)
+		session.click(s, "group_card0", .Middle)
+		wait_read(s)
+		testing.expect_value(t, current_tab(app).path, second)
+		testing.expect_value(t, tab.path, side_page(.Bookmarks))
+		testing.expect_value(t, current_panel(app).tabs.count, 2)
+	})
+}
+
+@(test)
+test_group_page_network :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {"share/"})
+		s, app := start(t, {dir})
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		tab := current_tab(app)
+		tab_go(app, tab, side_page(.Network))
+		wait_read(s)
+		list := collections.array_make(fs.Network_Device, 1, context.allocator)
+		fs.device_add(&list, "Shelf", "shelf.local", "", "sftp", "sftp://shelf.local/")
+		fs.device_add(&list, "Shelf", "shelf.local", "", "ftp", "ftp://shelf.local/")
+		if app.devices != nil { fs.devices_destroy(app.devices) }
+		shares := app.shares
+		defer { app.shares = shares }
+		share := fs.join(dir, "share", context.temp_allocator)
+		app.shares = {{path = share, label = "Share"}}
+		app.devices = collections.to_slice(&list)
+		session.frames(s, 3)
+		session.key(s, .End)
+		session.frames(s, 1)
+		testing.expect_value(t, tab.storage_device, "sftp://shelf.local/")
+		session.click(s, "group_card1", .Right)
+		session.frames(s, 2)
+		testing.expect(t, session.find_text(s, "Open ftp://shelf.local/") != nil)
+		session.key(s, .Escape)
+		session.frames(s, 2)
+		session.click(s, "group_card0")
+		testing.expect_value(t, tab.path, side_page(.Network))
+		session.key(s, .Return)
+		wait_read(s)
+		testing.expect_value(t, tab.path, share)
+	})
+}

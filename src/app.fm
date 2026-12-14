@@ -92,6 +92,8 @@ App :: struct {
 	bookmarks:   collections.Array(string),           // owned
 	undo:        collections.Array(Undo_Step),        // what was done to files, the last at the end
 	redo:        collections.Array(Undo_Step),        // what was undone, to do again (the last undone at the end)
+	groups: Groups,
+	storage: Storage,
 	side_open:   [Side_Section]bool,                  // the sections of the sidebar that are open
 	side_order:  [5]Side_Section,                     // the sections in the person's order (side.order)
 	side_heads:  [Side_Section]ui.Rect,               // each section's heading, as last laid out (where a dragged one lands)
@@ -667,7 +669,7 @@ folders_show :: proc(app: ^App, folders: []string) {
 		return
 	}
 	next: for f in folders {
-		want := fs.clean(f, context.temp_allocator)
+		want := is_group_page(f) ? f : fs.clean(f, context.temp_allocator)
 		for t, i in collections.to_slice(&p.tabs) {
 			if t.path == want {
 				p.active = i
@@ -781,6 +783,8 @@ app_free :: proc(app: ^App) {
 	for p in collections.to_slice(&app.closed_tabs) { memory.free(p, heap) }
 	collections.destroy(&app.closed_tabs)
 	places_free(app)
+	groups_free(app)
+	storage_free(app)
 	collections.destroy(&app.places)
 	devices_free(app)
 	palette_free(&app.palette)

@@ -43,7 +43,17 @@ LAYOUT_OPEN_ARGUMENTS := [1]config.Def{
 }
 
 // (not rodata: i18n.later marks the titles for the catalogue, a call the compiler does not fold)
-COMMANDS := [129]Command{
+COMMANDS := [139]Command{
+	{id = "this_pc", title = i18n.later("This PC"), icon = lucide.MONITOR_PC, tags = {"storage", "disks", "drives", "partitions", "volumes"}, run = act_this_pc},
+	{id = "volume_properties", title = i18n.later("Disk and partition properties"), icon = lucide.DATABASE_SEARCH, run = act_volume_properties},
+	{id = "volume_open", title = i18n.later("Open volume"), icon = lucide.HARD_DRIVE, run = act_volume_open},
+	{id = "volume_mount", title = i18n.later("Mount"), icon = lucide.PLUG, run = act_volume_mount, enabled = storage_can_mount},
+	{id = "volume_unmount", title = i18n.later("Unmount"), icon = lucide.EJECT, run = act_volume_unmount, enabled = storage_can_unmount},
+	{id = "group_new", title = i18n.later("New group"), icon = lucide.LAYERS_PLUS, run = act_group_new},
+	{id = "group_rename", title = i18n.later("Rename group"), icon = lucide.FOLDER_EDIT, run = act_group_rename},
+	{id = "group_remove", title = i18n.later("Delete group"), icon = lucide.FOLDER_X, run = act_group_remove},
+	{id = "group_add", title = i18n.later("Add folder to group"), icon = lucide.FOLDER_SYMLINK, run = act_group_add},
+	{id = "group_forget", title = i18n.later("Remove from group"), icon = lucide.FOLDER_MINUS, run = act_group_forget},
 	{id = "open", title = i18n.later("Open"), icon = lucide.FOLDER_OPEN, keys = {{.Return, {}}}, run = act_open},
 	{id = "open_new_tab", title = i18n.later("Open in new tab"), icon = lucide.LAYERS_2, keys = {{.Return, {.Ctrl}}}, run = act_open_new_tab},
 	{id = "open_other_panel", title = i18n.later("Open in other panel"), icon = lucide.SEND_HORIZONAL, keys = {{.Return, {.Shift}}}, run = act_open_other_panel},

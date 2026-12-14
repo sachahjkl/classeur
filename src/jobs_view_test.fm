@@ -1,0 +1,66 @@
+#module classeur
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:testing"
+session :: #import "trame:testkit/session"
+unwatched :: #import "trame:testkit/unwatched"
+fs :: #import "fs"
+
+@(test)
+test_jobs_menu_layout :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {"Ivoire/", "Moanin-2-piano.flac", "Moanin-3-piano.flac", "Moanin-4-piano.flac"})
+		s, app := start(t, {dir})
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		dest := fs.join(dir, "Ivoire", context.temp_allocator)
+		finished := fs.join(dir, "Moanin-2-piano.flac", context.temp_allocator)
+		completed := job_add(app, .Move, {finished}, dest)
+		wait_jobs(s)
+
+		// Hold the transfer counters still so every window size shows the same progress.
+		sources := []string{fs.join(dir, "Moanin-3-piano.flac", context.temp_allocator), fs.join(dir, "Moanin-4-piano.flac", context.temp_allocator)}
+		running := Job{
+			id = 100, kind = .Move, state = .Running, sources = sources, dest = dest,
+			bytes_total = 600 * 1024 * 1024, bytes_done = 240 * 1024 * 1024, files_total = 2, files_done = 1,
+			rate = 12 * 1024 * 1024, rate_from_ms = -10000,
+		}
+		collections.append(&app.jobs.list, &running)
+		defer { app.jobs.list.count -= 1 }
+
+		session.key(s, .J, {.Ctrl, .Alt})
+		sizes := [3][2]int{{350, 280}, {720, 440}, {1100, 680}}
+		for size in sizes {
+			session.resize(s, size)
+			menu := session.get(s, "jobs_view")
+			active := session.get(s, "job100", menu)
+			finished_row := session.get(s, fmt.temp("job{}", completed.id), menu)
+			name := session.get(s, "what", active)
+			detail := session.get(s, "detail", active)
+			progress := session.get(s, "progress_text", active)
+			bar := session.get(s, "bar", active)
+			cancel := session.get(s, "cancel", active)
+			testing.expect_value(t, name.text, "Moanin-3-piano.flac")
+			testing.expect_value(t, session.get(s, "items", active).text, "+1 more")
+			testing.expect_value(t, detail.text, "Moving · To Ivoire")
+			testing.expect_value(t, progress.text, "1 of 2 · 12 MB/s · 30 s left")
+			testing.expect_value(t, session.get(s, "detail", finished_row).text, "Moved · To Ivoire")
+			testing.expect(t, session.find(s, "bar", 0, finished_row) == nil)
+			testing.expect(t, name.rect.max.x > name.rect.min.x && name.rect.max.x <= cancel.rect.min.x)
+			testing.expect(t, detail.rect.max.y <= progress.rect.min.y && progress.rect.max.y <= bar.rect.min.y)
+			testing.expect(t, menu.rect.min.x >= 0 && menu.rect.max.x <= app.window_px.x)
+			testing.expect(t, menu.rect.min.y >= 0 && menu.rect.max.y <= app.window_px.y)
+			testing.expect(t, bar.a11y != nil && bar.a11y.numeric.? == 40)
+			testing.expect(t, .Draw_Border not_in menu.flags)
+			#if SHOTS { if size[0] == 720 { session.save_png(s, "operations-en.png") } }
+		}
+		testing.expect(t, session.focused(s) == session.get(s, "jobs_bg"))
+		session.key(s, .Tab)
+		testing.expect(t, session.focused(s) == session.get(s, "cancel"))
+		session.key(s, .Escape)
+		testing.expect(t, !app.jobs_view.open)
+	})
+}

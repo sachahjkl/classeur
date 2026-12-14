@@ -187,17 +187,27 @@ Space :: struct {
 	free, total: i64,
 }
 
-// A volume to open from the sidebar: a drive, a mounted device or share.
+// Adjacent partitions share a disk id. Only a nonempty path can be opened.
 Volume :: struct {
-	path:      string,
-	label:     string,
-	removable: bool,
+	path, label: string,
+	device, disk_id, model, transport: string,
+	filesystem, uuid, partition_type, scheme: string,
+	size, disk_size: i64,
+	removable, read_only, encrypted, remote, can_mount, can_unmount: bool,
 }
 
 volumes_destroy :: proc(v: []Volume, allocator: Allocator = context.allocator) {
 	for x in v {
 		memory.free(x.path, allocator)
 		memory.free(x.label, allocator)
+		memory.free(x.device, allocator)
+		memory.free(x.disk_id, allocator)
+		memory.free(x.model, allocator)
+		memory.free(x.transport, allocator)
+		memory.free(x.filesystem, allocator)
+		memory.free(x.uuid, allocator)
+		memory.free(x.partition_type, allocator)
+		memory.free(x.scheme, allocator)
 	}
 	memory.free(v, allocator)
 }

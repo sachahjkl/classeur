@@ -20,6 +20,10 @@ CARD_GAP_EM  :: ui.SPACE_2
 CARD_LINE_EM :: 1.3   // a line of a card's name, in ems
 COLUMN_EM    :: 20
 
+grid_card_em :: proc(t: ^Tab, z: Zoom) -> f32 {
+	return ui.anim(ui.key_from_string(0, fmt.temp("classeur_card{}", t.id)), z.card_em > 0 ? z.card_em : ZOOMS[ZOOM_GRID - 1].card_em, 22)
+}
+
 grid_list :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 	f := &t.folder
 	if empty_state(app, t, em) { return }
@@ -27,7 +31,7 @@ grid_list :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 	lines := z.mode == .Columns
 	// an item's size: a line of a column, or a card of the zoom's size, which goes from step to step smoothly (File
 	// Pilot's zoom: discrete steps, the cards growing between them)
-	card_em := ui.anim(ui.key_from_string(0, fmt.temp("classeur_card{}", t.id)), z.card_em > 0 ? z.card_em : ZOOMS[ZOOM_GRID - 1].card_em, 22)
+	card_em := grid_card_em(t, z)
 	item_w := lines ? em * COLUMN_EM : em * card_em
 	item_h := lines ? em * ROW_EM : em * card_em * CARD_HEIGHT
 	gap_step := lines ? ROW_INSET_EM : CARD_GAP_EM
@@ -110,7 +114,7 @@ item :: proc(app: ^App, t: ^Tab, row: int, look: ^Row_Look, active_branch: int, 
 		l := ui.frame_new(Row_Look)
 		l^ = look^
 		l.inset, l.line = 0, {}
-		l.card, l.card_edge = draw.hex(surfaces(app).head), draw.hex(surfaces(app).edge)
+		l.card = draw.hex(surfaces(app).head)
 		card_look = l
 	}
 	row_paint(b, card_look, selected, cursor)
@@ -168,19 +172,22 @@ item :: proc(app: ^App, t: ^Tab, row: int, look: ^Row_Look, active_branch: int, 
 	return
 }
 
-@(private = "file")
-card_body :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, selected, focused: bool, width, height, em: f32) {
+card_body :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, selected, focused: bool, width, height, em: f32, shortcut: string = "") {
 	pic := width * CARD_PICTURE
 	ui.space(ui.SPACE_2)
 	ui.next({width = ui.fill(), height = ui.px(pic)})
 	if ui.row(.Center) {
 		ui.space(ui.SPACE_2)
-		path := entry_path(t, e)
+		path := shortcut != "" ? shortcut : entry_path(t, e)
 		th: ^ui.Thumb
 		if thumb_wanted(app, e) { th = ui.thumb_cache_get(&app.thumbs, ui.thumb_key(path, e.size, e.mtime), path) }
 		if th != nil && th.state == .Ready {
 			ui.next({width = ui.fill(), height = ui.pct(1)})
 			_ = ui.thumb_picture("###thumb", th, 2 * corner_k())
+		} else if shortcut != "" {
+			ui.spacer(ui.fill())
+			path_icon(app, shortcut, true, pic, selected && focused)
+			ui.spacer(ui.fill())
 		} else {
 			big_icon(app, t.path, e^, pic, selected && focused)
 		}
@@ -196,7 +203,9 @@ card_body :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, selected, focused: bool, wid
 	// (a tile's name is the tile's: its drag moves the files, its press picks them; not text to select)
 	ui.paragraph(fmt.temp("{}###n", name), selectable = false)
 	size := ""
-	if e.size >= 0 { size = timefmt.size(e.size) } else if m, ok := measure_of(app, t, e^); ok { size = timefmt.size(m.bytes) }
+	if shortcut == "" {
+		if e.size >= 0 { size = timefmt.size(e.size) } else if m, ok := measure_of(app, t, e^); ok { size = timefmt.size(m.bytes) }
+	}
 	if !selected { ui.push_tags("weak") }
 	ui.next({width = ui.fill(), height = ui.px(em * 1.3), text_align = .Center, font_size = em * 0.88})
 	ui.label(fmt.temp("{}###s", size))

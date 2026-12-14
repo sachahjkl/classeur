@@ -9,22 +9,38 @@
 #import "base:intrinsics"
 #import "std:collections"
 fmt :: #import "std:format"
-#import "std:sync"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
+timefmt :: #import "trame:timefmt"
 ui :: #import "trame:ui"
 fs :: #import "fs"
 
 JOBS_VIEW_ROWS :: 8
 JOBS_VIEW_AFTER_MS :: 700
+JOBS_VIEW_ERRORS :: 3
 
 Jobs_View :: struct {
 	open:      bool,
+	focus_hide: bool,
 	anchor:    ui.Rect,   // the footer's jobs button, as last laid out (the panel stands over it)
 	shown_for: u64,       // the last job the panel opened by itself for (once per job)
 }
 
-act_jobs :: proc(app: ^App) { app.jobs_view.open = !app.jobs_view.open }
+act_jobs :: proc(app: ^App) {
+	v := &app.jobs_view
+	v.open = !v.open
+	v.focus_hide = v.open
+}
+
+// Route keys to a focused operation button before the file list reads them.
+jobs_view_focused :: proc(app: ^App) -> bool {
+	if !app.jobs_view.open { return false }
+	menu := ui.box_at("###jobs_view")
+	for box := ui.box_from_key(ui.focus_key()); box != nil; box = box.parent {
+		if box == menu { return true }
+	}
+	return false
+}
 
 // Each frame: the panel opens by itself for a job that runs on (once per job; one sent to the background stays there).
 jobs_view_follow :: proc(app: ^App) {
@@ -36,7 +52,9 @@ jobs_view_follow :: proc(app: ^App) {
 	job_rate_update(app, job, now)
 	if job.id <= v.shown_for { return }
 	if job.started_ms == 0 { job.started_ms = now }
-	if now - job.started_ms >= JOBS_VIEW_AFTER_MS {
+	if v.open {
+		v.shown_for = job.id
+	} else if now - job.started_ms >= JOBS_VIEW_AFTER_MS {
 		v.shown_for = job.id
 		v.open = true
 	} else {
@@ -61,134 +79,204 @@ job_retry :: proc(app: ^App, job: ^Job) {
 	jobs_tidy(app)
 }
 
-// What a job is about: its first item, and how many more.
 @(private = "file")
-job_title :: proc(job: ^Job) -> string {
-	if len(job.sources) == 0 { return i18n.tr(JOB_VERB[job.kind]) }
-	// (a whole sentence for each kind, with or without more items and a destination: a language orders them its way)
-	name, more, to := fs.base(job.sources[0]), len(job.sources) - 1, fs.base(job.dest)
-	switch job.kind {
-	case .Copy:
-		switch {
-		case more > 0 && to != "": return fmt.temp(i18n.tr(more, "Copying {} and {} more to {}", "Copying {} and {} more to {}"), name, more, to)
-		case more > 0:             return fmt.temp(i18n.tr(more, "Copying {} and {} more", "Copying {} and {} more"), name, more)
-		case to != "":             return fmt.temp(i18n.tr("Copying {} to {}"), name, to)
-		}
-		return fmt.temp(i18n.tr("Copying {}"), name)
-	case .Move:
-		switch {
-		case more > 0 && to != "": return fmt.temp(i18n.tr(more, "Moving {} and {} more to {}", "Moving {} and {} more to {}"), name, more, to)
-		case more > 0:             return fmt.temp(i18n.tr(more, "Moving {} and {} more", "Moving {} and {} more"), name, more)
-		case to != "":             return fmt.temp(i18n.tr("Moving {} to {}"), name, to)
-		}
-		return fmt.temp(i18n.tr("Moving {}"), name)
-	case .Trash:
-		if more > 0 { return fmt.temp(i18n.tr(more, "Moving to the trash {} and {} more", "Moving to the trash {} and {} more"), name, more) }
-		return fmt.temp(i18n.tr("Moving to the trash {}"), name)
-	case .Delete:
-		if more > 0 { return fmt.temp(i18n.tr(more, "Deleting {} and {} more", "Deleting {} and {} more"), name, more) }
-		return fmt.temp(i18n.tr("Deleting {}"), name)
-	case .Restore:
-		if more > 0 { return fmt.temp(i18n.tr(more, "Putting back {} and {} more", "Putting back {} and {} more"), name, more) }
-		return fmt.temp(i18n.tr("Putting back {}"), name)
-	case .Extract:
-		return fmt.temp(i18n.tr("Extracting {} to {}"), name, to)
-	case .Compress:
-		return fmt.temp(i18n.tr("Creating ZIP archive {}"), to)
-	case .Test_Archive:
-		return fmt.temp(i18n.tr("Testing ZIP archive {}"), name)
+job_view_verb :: proc(kind: Job_Kind, state: Job_State) -> string {
+	if state != .Done { return i18n.tr(JOB_VERB[kind]) }
+	switch kind {
+	case .Copy:         return i18n.tr("Copied")
+	case .Move:         return i18n.tr("Moved")
+	case .Trash:        return i18n.tr("Moved to the trash")
+	case .Delete:       return i18n.tr("Deleted")
+	case .Restore:      return i18n.tr("Restored")
+	case .Extract:      return i18n.tr("Extracted")
+	case .Compress:     return i18n.tr("Created ZIP archive")
+	case .Test_Archive: return i18n.tr("Tested ZIP archive")
 	}
 	return ""
+}
+
+@(private = "file")
+job_view_icon :: proc(state: Job_State) -> (icon, color: string) {
+	switch state {
+	case .Waiting, .Counting: return lucide.HOURGLASS, "weak text"
+	case .Running:            return lucide.ARROW_RIGHT_LEFT, "accent"
+	case .Asking:             return lucide.ALERT_CIRCLE, "warn text"
+	case .Done:               return lucide.CHECK_CIRCLE, "good text"
+	case .Failed:             return lucide.ALERT_CIRCLE, "bad text"
+	case .Cancelled:          return lucide.CIRCLE_X, "weak text"
+	}
+	return "", ""
+}
+
+@(private = "file")
+job_view_name :: proc(path: string) -> string {
+	name := fs.base(path)
+	return ui.text_shown(name != "" ? name : path)
+}
+
+@(private = "file")
+job_view_subject :: proc(job: ^Job) -> (name, destination: string, more: int) {
+	dest := job.dest
+	if job.kind == .Compress { return job_view_name(dest), job_view_name(fs.parent(dest)), 0 }
+	if len(job.targets) == 1 { dest = fs.parent(job.targets[0]) }
+	if len(job.sources) == 0 { return "", job_view_name(dest), 0 }
+	return job_view_name(job.sources[0]), job_view_name(dest), len(job.sources) - 1
+}
+
+@(private = "file")
+Job_View_Row :: struct {
+	job:    ^Job,
+	state:  Job_State,
+	errors: int,
+}
+
+@(private = "file")
+job_view_detail :: proc(row: Job_View_Row, destination: string) -> string {
+	detail := job_view_verb(row.job.kind, row.state)
+	status := ""
+	switch row.state {
+	case .Waiting:   status = i18n.tr("waiting")
+	case .Counting:  status = i18n.tr("counting…")
+	case .Asking:    status = i18n.tr("Waiting for a decision")
+	case .Failed:    status = fmt.temp(i18n.tr(row.errors, "{} failed", "{} failed"), row.errors)
+	case .Cancelled: status = i18n.tr("a job's state", "cancelled")
+	case .Running, .Done:
+	}
+	if status != "" { detail = fmt.temp("{} · {}", detail, status) }
+	if destination != "" { detail = fmt.temp("{} · {}", detail, fmt.temp(i18n.tr("To {}"), destination)) }
+	return detail
+}
+
+@(private = "file")
+jobs_view_label :: proc(id, text: string, height, font_size: f32, color: string, selectable: bool = false) {
+	flags := selectable ? ui.Box_Flags{.Selectable} : ui.Box_Flags{}
+	ui.next({width = ui.fill(), height = ui.px(height), font_size = font_size, text_pad = 0, fg = ui.color(color), flags = flags})
+	ui.label_tip(fmt.temp("{}###{}", text, id))
+}
+
+@(private = "file")
+job_view_progress :: proc(job: ^Job, line, bar, em: f32) {
+	total, done := intrinsics.atomic_load(&job.bytes_total), intrinsics.atomic_load(&job.bytes_done)
+	files, files_done := intrinsics.atomic_load(&job.files_total), intrinsics.atomic_load(&job.files_done)
+	progress := timefmt.size(max(done, 0))
+	if files > 0 { progress = fmt.temp(i18n.tr("{} of {}"), files_done, files) }
+	text := fmt.temp("{}{}", progress, job_rate_fields(job, ui.now_ms()))
+	jobs_view_label("progress_text", text, line, em * 0.9, "text")
+	value: f64
+	if total > 0 { value = f64(done) / f64(total) }
+	else if files > 0 { value = f64(files_done) / f64(files) }
+	ui.next({width = ui.fill(), height = ui.px(bar)})
+	ui.progress("###bar", clamp(f32(value), 0, 1), total <= 0 && files <= 0)
+}
+
+@(private = "file")
+job_view_row :: proc(app: ^App, row: Job_View_Row, action_height, line, bar, pad, em: f32) {
+	job, st := row.job, row.state
+	icon, color := job_view_icon(st)
+	name, destination, more := job_view_subject(job)
+	detail := job_view_detail(row, destination)
+	ui.next({width = ui.fill(), height = ui.children_sum(), bg = ui.color("well")})
+	flags := st == .Running ? ui.Box_Flags{.Draw_Background} : ui.Box_Flags{}
+	if ui.column(.Start, flags, fmt.temp("###job{}", job.id)) {
+		ui.spacer(ui.px(pad), exact = true)
+		ui.next({width = ui.fill(), height = ui.children_sum()})
+		if ui.row(.Start, id = "###body") {
+			ui.space(ui.SPACE_3)
+			ui.next({width = ui.px(em * 1.55), height = ui.px(action_height), font = app.icons, text_align = .Center, fg = ui.color(color)})
+			ui.a11y({hidden = true})
+			ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###status_icon", icon))
+			ui.space(ui.SPACE_2)
+			ui.next({width = ui.fill(), height = ui.children_sum()})
+			if ui.column(.Start, {}, "###summary") {
+				ui.next({width = ui.fill(), height = ui.px(action_height)})
+				if ui.row(.Center, id = "###name_line") {
+					jobs_view_label("what", name, action_height, em, "text", true)
+					if more > 0 {
+						ui.space(ui.SPACE_2)
+						ui.next({width = ui.text_size(0), height = ui.pct(1), font_size = em * 0.82, fg = ui.color("weak text")})
+						ui.label(fmt.temp("{}###items", fmt.temp(i18n.tr(more, "+{} more", "+{} more"), more)))
+					}
+					switch st {
+					case .Waiting, .Counting, .Running, .Asking:
+						ui.space(ui.SPACE_2)
+						if ui.button("cancel", i18n.tr("Cancel"), o = {size = .Small, face = .Ghost, height = action_height}).clicked { job_cancel(job) }
+					case .Failed, .Cancelled:
+						ui.space(ui.SPACE_2)
+						if ui.button("retry", i18n.tr("Retry"), o = {size = .Small, face = .Ghost, intent = .Primary, height = action_height}).clicked { app.jobs.retry = job }
+					case .Done:
+					}
+				}
+				jobs_view_label("detail", detail, line, em * 0.87, "weak text")
+				if st == .Running { job_view_progress(job, line, bar, em) }
+				// The worker publishes the terminal state after its last write to the errors.
+				for i in 0 ..< min(row.errors, JOBS_VIEW_ERRORS) {
+					jobs_view_label(fmt.temp("err{}", i), ui.text_shown(job.errors.data[i]), line, em * 0.85, "bad text", true)
+				}
+				if row.errors > JOBS_VIEW_ERRORS {
+					more_errors := row.errors - JOBS_VIEW_ERRORS
+					jobs_view_label("more", fmt.temp(i18n.tr(more_errors, "    and {} more", "    and {} more"), more_errors), line, em * 0.85, "weak text")
+				}
+			}
+			ui.space(ui.SPACE_3)
+		}
+		ui.spacer(ui.px(pad), exact = true)
+	}
 }
 
 jobs_view_build :: proc(app: ^App, em: f32) {
 	v := &app.jobs_view
 	jobs_view_follow(app)
 	if !v.open { return }
-	w := min(em * 44, app.room * ui.scale() * 0.9)
+	w := min(em * 32, app.window_px.x * 0.94)
 	list := collections.to_slice(&app.jobs.list)
 	n := len(list)
 	anchor := v.anchor
 	if anchor == {} { anchor = {{app.window_px.x - em, app.window_px.y - em * 2}, {app.window_px.x - em, app.window_px.y - em * 2}} }
+	pad, bar := ui.dense(em * 0.48), max(2, ui.dense(em * 0.26))
+	head, action_height, line := ui.dense(em * 2.45), ui.dense(em * 1.8), ui.dense(em * 1.4)
 	if ui.popover("###jobs_view", anchor, w, .Above, true) {
-		ui.next({width = ui.px(w), height = ui.px(ui.dense(em * 2.8))})
+		ui.parent_box().flags -= {.Draw_Border}
+		ui.a11y_set(ui.parent_box(), {role = .Group, name = i18n.tr("Operations")})
+		ui.next({width = ui.px(w), height = ui.px(head)})
 		if ui.row(.Center, id = "###jobs_head") {
-			ui.space(ui.SPACE_4)
-			if ui.tags("weak") { glyph(app, lucide.LAYERS_2, em * 1.6) }
-			ui.next({width = ui.fill(), height = ui.pct(1)})
-			ui.label(fmt.temp("{}###jobs_title", n == 0 ? i18n.tr("No job yet") : fmt.temp(i18n.tr("Jobs: {}"), n)))
-			// (the jobs go on: the panel alone goes, the footer's button brings it back)
-			ui.next({width = ui.text_size(em * 1.2), height = ui.px(ui.dense(em * 1.9))})
-			if ui.button("jobs_bg", i18n.tr("Background")).clicked { v.open = false }
-			ui.space(ui.SPACE_4)
-		}
-		ui.hline(ui.px(w))
-		ui.next({width = ui.px(w), height = ui.children_sum(), axis = .Y})
-		if ui.column(.Start, {}, "###jobs_rows") {
-			// (the last first)
-			for vi in 0 ..< min(n, JOBS_VIEW_ROWS) {
-				job := list[n - 1 - vi]
-				st := intrinsics.atomic_load(&job.state)
-				ui.next({width = ui.px(w), height = ui.children_sum(), axis = .Y})
-				if ui.column(.Start, {.Draw_Side_Bottom}, fmt.temp("###job{}", job.id)) {
-					ui.next({width = ui.px(w), height = ui.px(ui.dense(em * 2.4))})
-					if ui.row(.Center, id = "###line") {
-						ui.space(ui.SPACE_4)
-						ui.next({width = ui.fill(), height = ui.pct(1), flags = {.Selectable}})   // (content: the paths it acts on)
-						ui.label(fmt.temp("{}###what", ui.text_shown(job_title(job))))
-						state := ""
-						switch st {
-						case .Waiting:   state = i18n.tr("waiting")
-						case .Counting:  state = i18n.tr("counting…")
-						case .Running:   state = fmt.temp(i18n.tr("{} of {}{}"), intrinsics.atomic_load(&job.files_done), intrinsics.atomic_load(&job.files_total), job_rate_fields(job, ui.now_ms()))
-						case .Asking:    state = i18n.tr("asks")
-						case .Done:      state = i18n.tr("done")
-						case .Failed:    state = fmt.temp(i18n.tr(job.errors.count, "{} failed", "{} failed"), job.errors.count)
-						case .Cancelled: state = i18n.tr("a job's state", "cancelled")
-						}
-						if ui.tags("weak") {
-							ui.next({width = ui.text_size(em * 0.6), height = ui.pct(1)})
-							ui.label(fmt.temp("{}###state", state))
-						}
-						running := st == .Waiting || st == .Counting || st == .Running || st == .Asking
-						if running {
-							total, done := intrinsics.atomic_load(&job.bytes_total), intrinsics.atomic_load(&job.bytes_done)
-							ui.next({width = ui.px(em * 6), height = ui.px(em * 0.45)})
-							ui.progress("###bar", total > 0 ? clamp(f32(f64(done) / f64(total)), 0, 1) : 0, st == .Counting)
-							ui.space(ui.CONTROL_GAP)
-							ui.next({width = ui.text_size(em * 1.2), height = ui.px(ui.dense(em * 1.9))})
-							if ui.button("cancel", i18n.tr("Cancel")).clicked { job_cancel(job) }
-						}
-						if st == .Failed || st == .Cancelled {
-							ui.space(ui.CONTROL_GAP)
-							ui.next({width = ui.text_size(em * 1.2), height = ui.px(ui.dense(em * 1.9))})
-							if ui.button("retry", i18n.tr("Retry"), o = {intent = .Primary}).clicked { app.jobs.retry = job }
-						}
-						ui.space(ui.SPACE_4)
-					}
-					// what failed, a line each (the first few)
-					sync.mutex_lock(&job.mutex)
-					for e, i in collections.to_slice(&job.errors) {
-						if i == 3 {
-							ui.next({width = ui.px(w), height = ui.px(ui.dense(em * 1.7)), font_size = em * 0.85})
-							if ui.tags("weak") { ui.label(fmt.temp("{}###more", fmt.temp(i18n.tr(job.errors.count - 3, "    and {} more", "    and {} more"), job.errors.count - 3))) }
-							break
-						}
-						// (content: an error, copied to search it or to report it)
-						ui.next({width = ui.px(w), height = ui.px(ui.dense(em * 1.7)), font_size = em * 0.85, fg = ui.color("bad text"), flags = {.Selectable}})
-						ui.label(fmt.temp("    {}###err{}", ui.text_shown(e), i))
-					}
-					sync.mutex_unlock(&job.mutex)
-				}
+			ui.space(ui.SPACE_3)
+			jobs_view_label("jobs_title", i18n.tr("Operations"), head, em * 1.06, "text")
+			ui.a11y({shortcut = "Escape"})
+			ui.next({width = ui.px(head), height = ui.px(head)})
+			hide := ui.button("jobs_bg", icon = lucide.X, o = {icon_font = app.icons, tip = i18n.tr("Hide")})
+			if v.focus_hide {
+				ui.set_focus(hide.box.key)
+				v.focus_hide = false
 			}
+			if hide.clicked { v.open = false }
+			ui.space(ui.SPACE_2)
 		}
-		ui.next({width = ui.px(w), height = ui.px(ui.dense(em * 2.2))})
-		if ui.row(.Center, id = "###jobs_foot") {
-			ui.space(ui.SPACE_4)
-			if ui.tags("weak") {
-				ui.next({width = ui.fill(), height = ui.pct(1), font_size = em * 0.85})
-				ui.label(fmt.temp("{}###jobs_help", n > JOBS_VIEW_ROWS ? fmt.temp(i18n.tr("The last {} of {}   Esc: to the background"), JOBS_VIEW_ROWS, n) : i18n.tr("They run on in the background   Esc: hide")))
-			}
+		shown := min(n, JOBS_VIEW_ROWS)
+		if shown == 0 {
+			ui.next({width = ui.px(w), height = ui.px(head), fg = ui.color("weak text"), text_align = .Center})
+			ui.label(fmt.temp("{}###jobs_empty", i18n.tr("No job yet")))
+			return
+		}
+		rows: [JOBS_VIEW_ROWS]Job_View_Row
+		height: f32
+		for i in 0 ..< shown {
+			job := list[n - 1 - i]
+			st := intrinsics.atomic_load(&job.state)
+			errors := st == .Failed || st == .Cancelled ? job.errors.count : 0
+			rows[i] = {job, st, errors}
+			height += 2 * pad + action_height + line * f32(1 + min(errors, JOBS_VIEW_ERRORS + 1))
+			if st == .Running { height += line + bar }
+		}
+		foot := shown < n ? head : pad
+		ui.next({width = ui.px(w), height = ui.px(min(height, max(line, app.window_px.y - head - foot - em)))})
+		if ui.scroll_y("###jobs_rows") {
+			for row in rows[:shown] { job_view_row(app, row, action_height, line, bar, pad, em) }
+		}
+		if shown < n {
+			ui.next({width = ui.px(w), height = ui.px(foot), fg = ui.color("weak text"), font_size = em * 0.85, text_align = .Center})
+			ui.label(fmt.temp("{}###jobs_recent", fmt.temp(i18n.tr("Latest {} of {}"), shown, n)))
+		} else {
+			ui.spacer(ui.px(foot), exact = true)
 		}
 	}
 }

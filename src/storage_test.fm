@@ -1,0 +1,55 @@
+#module classeur
+
+#import "std:os"
+#import "std:testing"
+session :: #import "trame:testkit/session"
+unwatched :: #import "trame:testkit/unwatched"
+fs :: #import "fs"
+
+@(test)
+test_storage_selection :: proc(t: ^testing.T) {
+	volumes := []fs.Volume{
+		{device = "a", disk_id = "one"},
+		{device = "b", disk_id = "one", can_mount = true},
+		{device = "c", disk_id = "two"},
+	}
+	app := App{volumes = volumes}
+	tab := Tab{path = THIS_PC, storage_device = "b"}
+	app.storage.index = storage_index(volumes, context.temp_allocator)
+	testing.expect_value(t, app.storage.index.rows.count, 5)
+	testing.expect_value(t, storage_selected(&app, &tab), 1)
+	app.volumes = volumes[1:]
+	app.storage.index = storage_index(app.volumes, context.temp_allocator)
+	testing.expect_value(t, storage_selected(&app, &tab), 0)
+	app.volumes = volumes[2:]
+	app.storage.index = storage_index(app.volumes, context.temp_allocator)
+	testing.expect_value(t, storage_selected(&app, &tab), -1)
+}
+
+@(test)
+test_storage_sidebar :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {"folder/"})
+		s, app := start(t, {dir}, size = {820, 560})
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		tab := current_tab(app)
+		session.click(s, "fold_Storage")
+		session.frames(s, 2)
+		testing.expect(t, !app.side_open[.Storage])
+		testing.expect_value(t, tab.path, dir)
+		session.click(s, "sec_Storage")
+		wait_read(s)
+		testing.expect_value(t, tab.path, THIS_PC)
+		testing.expect(t, !app.side_open[.Storage])
+		session.key(s, .Return, {.Alt, .Shift})
+		session.frames(s, 3)
+		testing.expect(t, tab.storage_details)
+		testing.expect(t, session.find(s, "disk_details") != nil)
+		session.click(s, "sec_Places", .Middle)
+		wait_read(s)
+		testing.expect_value(t, current_tab(app).path, side_page(.Places))
+		testing.expect_value(t, tab.path, THIS_PC)
+	})
+}

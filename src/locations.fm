@@ -24,7 +24,7 @@ is_uri :: proc(text: string) -> bool {
 
 // The path `text` stands for; ok = false: a share being found or mounted (tab `tab` goes there when it is) or a place
 // this system does not reach (said). `history` is preserved across the async mount so tab_open leaves no bogus entry.
-location_path :: proc(app: ^App, text: string, tab: u64, history := true) -> (path: string, ok: bool) {
+location_path :: proc(app: ^App, text: string, tab: ^Tab, history := true) -> (path: string, ok: bool) {
 	trimmed := strings.trim_space(text)
 	u, ok_uri := location.uri_parse(trimmed)
 	if ok_uri && u.scheme == "trash" {
@@ -64,6 +64,7 @@ Share_Open :: struct {
 	app:     ^App,
 	text:    string,   // owned: the URI asked
 	tab:     u64,
+	navigation: u64,
 	history: bool,
 	path:    string,   // owned: its folder ("": not reached)
 	e:       location.Error,
@@ -74,13 +75,13 @@ Share_Open :: struct {
 // Finds a share's folder on a worker, mounting it first when it is not, then brings tab `tab` there (one task per URI
 // at a time).
 @(private = "file")
-share_open_start :: proc(app: ^App, text: string, tab: u64, history: bool) {
+share_open_start :: proc(app: ^App, text: string, tab: ^Tab, history: bool) {
 	heap := os.heap_allocator()
 	for u in collections.to_slice(&app.mounting) { if u == text { return } }
 	collections.append(&app.mounting, (strings.clone(text, heap) or_else ""))
 	app.answers_due += 1
 	m := (memory.new(Share_Open, heap) or_else nil)
-	m^ = {app = app, text = (strings.clone(text, heap) or_else ""), tab = tab, history = history}
+	m^ = {app = app, text = (strings.clone(text, heap) or_else ""), tab = tab.id, navigation = tab.navigation, history = history}
 	tasks.add(&app.pool, proc(data: rawptr) {
 		m := (^Share_Open)(data)
 		heap := os.heap_allocator()
@@ -136,6 +137,8 @@ share_opened :: proc(data: rawptr, word: u64) {
 		}
 	}
 	if m.mounted { places_load(app) }
+	t := find_tab(app, m.tab)
+	if t == nil || t.navigation != m.navigation { return }
 	if m.why != "" {
 		say(app, "{}: {}", m.text, m.why)
 		return
@@ -144,6 +147,6 @@ share_opened :: proc(data: rawptr, word: u64) {
 		location_say(app, m.text, m.e)
 		return
 	}
-	if t := find_tab(app, m.tab); t != nil { tab_go(app, t, m.path, history = m.history) }
+	tab_go(app, t, m.path, history = m.history)
 	app_frames(app)
 }

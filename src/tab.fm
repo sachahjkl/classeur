@@ -16,13 +16,20 @@ tasks :: #import "trame:tasks"
 ui :: #import "trame:ui"
 fs :: #import "fs"
 
+THIS_PC :: "computer:///"
+
 Tab :: struct {
 	resort_due:  bool,                      // folders measured since its sort by size: sorted again before the next build
 	walk_shown:  u64,                       // the serial of the walk whose batches it shows (the first one replaced its rows)
 	id:          u64,
-	path:        string,                    // owned, clean (fs.clean)
+	path:        string,                    // owned: a clean folder path or a group URI
+	storage_device: string,                 // owned
+	storage_details: bool,
+	storage_scroll: bool,
+	group_cursor: int,
 	folder:      Folder,
 	serial:      u64,                       // the read asked last; an older answer is dropped
+	navigation:  u64,                       // a folder refresh must not cancel a pending share mount
 	loading:     bool,
 	load_ms:     f64,                       // how long the last read took
 	back:        collections.Array(Visit),
@@ -66,7 +73,7 @@ Tab :: struct {
 // A place of the history: a folder, and where it was left (Back and Forward come back to the same row and scroll).
 Visit :: struct {
 	path:   string,   // owned
-	name:   string,   // owned: the entry the cursor was on, "": none
+	name:   string,   // owned: the entry name or group item under the cursor
 	scroll: f32,      // the list's scroll
 }
 
@@ -79,6 +86,10 @@ visit_delete :: proc(v: Visit) {
 @(private = "file")
 tab_visit :: proc(t: ^Tab) -> Visit {
 	v := Visit{path = t.path}
+	if is_group_page(t.path) {
+		v.name = strings.clone(t.storage_device, context.allocator) or_else ""
+		return v
+	}
 	// (a folder still being read shows the one before it: nothing of it to keep)
 	if t.folder.loaded && t.folder.listing.path == t.path {
 		if e := folder_cursor_entry(&t.folder); e != nil { v.name = (strings.clone(e.name, context.allocator) or_else "") }
@@ -111,8 +122,10 @@ tab_mode :: proc(t: ^Tab) -> View_Mode { return ZOOMS[clamp(t.zoom, 0, len(ZOOMS
 tab_row_items :: proc(t: ^Tab) -> int { return tab_mode(t) >= .Columns ? max(t.grid_cols, 1) : 1 }
 
 tab_set_zoom :: proc(app: ^App, t: ^Tab, zoom: int) {
+	if t.path == THIS_PC { return }
 	t.zoom = clamp(zoom, 0, len(ZOOMS) - 1)
 	app.default_zoom = t.zoom
+	if is_group_page(t.path) { t.storage_scroll = true; return }
 	ui.list_select(&t.vl, t.folder.sel / tab_row_items(t))
 }
 
@@ -125,6 +138,11 @@ Panel :: struct {
 	below:    bool,   // under the panel before it, in its column (File Pilot's split below); else a column of its own
 }
 
+tab_path :: proc(path: string) -> string {
+	if is_group_page(path) { return strings.clone(path, context.allocator) or_else "" }
+	return fs.clean(path)
+}
+
 tab_new :: proc(app: ^App, path: string) -> ^Tab {
 	app.next_tab_id += 1
 	t := (memory.new(Tab, context.allocator) or_else nil)
@@ -134,7 +152,7 @@ tab_new :: proc(app: ^App, path: string) -> ^Tab {
 	t.folder.group_tz = app.tz   // (the days kept with each listing are in it: folder_prepare)
 	t.folder.sel = -1
 	t.zoom = app.default_zoom
-	t.path = fs.clean(path)
+	t.path = tab_path(path)
 	tab_load(app, t)
 	return t
 }
@@ -142,6 +160,7 @@ tab_new :: proc(app: ^App, path: string) -> ^Tab {
 tab_destroy :: proc(t: ^Tab) {
 	if t.walk != nil { intrinsics.atomic_store(&t.walk.cancel, true) }   // (load_done frees it; no tab will take it)
 	memory.free(t.path, context.allocator)
+	memory.free(t.storage_device, context.allocator)
 	folder_destroy(&t.folder)
 	for v in collections.to_slice(&t.back) { visit_delete(v) }
 	collections.destroy(&t.back)
@@ -163,6 +182,7 @@ tab_destroy :: proc(t: ^Tab) {
 }
 
 tab_title :: proc(app: ^App, t: ^Tab) -> string {
+	if is_group_page(t.path) { return group_page_title(app, t.path) }
 	if t.path == app.home { return i18n.tr("Home") }
 	// (a share's root is named by its URI's label, asked with the folder's read: never here, each frame)
 	if t.share_root != "" && t.share_root == t.path { return t.share_label }
@@ -187,13 +207,14 @@ tab_display_path :: proc(t: ^Tab, allocator: Allocator = context.temp_allocator)
 // Goes to `path` (made clean): a path, or a place that stands for one (a file's URI, trash:///, smb://...: locations;
 // a share not mounted yet: the tab goes there once it is). The place left goes to the history unless `history` is false.
 tab_go :: proc(app: ^App, t: ^Tab, path: string, history: bool = true) {
+	t.navigation += 1
 	path := path
-	if is_uri(path) {
-		p, ok := location_path(app, path, t.id, history)
+	if is_uri(path) && !is_group_page(path) {
+		p, ok := location_path(app, path, t, history)
 		if !ok { return }
 		path = p
 	}
-	clean := fs.clean(path)
+	clean := tab_path(path)
 	if clean == t.path {
 		memory.free(clean, context.allocator)
 		tab_load(app, t)
@@ -212,7 +233,7 @@ tab_go :: proc(app: ^App, t: ^Tab, path: string, history: bool = true) {
 	tab_select_forget(t)   // (the rows a paste made: of the folder left)
 	t.reveal_scroll = nil
 	old := history ? t.back.data[t.back.count - 1].path : ""
-	if old != "" && fs.parent(old) == clean { t.reveal_name = (strings.clone(fs.base(old), context.allocator) or_else "") }
+	if old != "" && !is_group_page(old) && fs.parent(old) == clean { t.reveal_name = (strings.clone(fs.base(old), context.allocator) or_else "") }
 	t.path = clean
 	t.flat = false
 	for p in collections.to_slice(&t.tree_open) { memory.free(p, context.allocator) }
@@ -220,6 +241,28 @@ tab_go :: proc(app: ^App, t: ^Tab, path: string, history: bool = true) {
 	measure_forget_asked(app)
 	ui.line_edit_clear(&t.filter)
 	t.filter_open = false
+	if is_group_page(clean) {
+		if app.rename.active && app.rename.tab == t.id { rename_end(app) }
+		t.address_open = false
+		t.focus_due = .List
+		storage_select(t, "")
+		t.storage_details = false
+		t.storage_scroll = true
+		// No listing will arrive to replace the old selection or its cached metadata.
+		f := &t.folder
+		empty := Folder{sort = f.sort, show_hidden = f.show_hidden, group_tz = app.tz, ids_version = f.ids_version + 1}
+		folder_destroy(f)
+		f^ = empty
+		f.sel = -1
+		memory.free(t.share_root, context.allocator)
+		memory.free(t.share_uri, context.allocator)
+		memory.free(t.share_label, context.allocator)
+		t.share_root, t.share_uri, t.share_label = "", "", ""
+		t.space, t.has_space, t.in_archive = {}, false, false
+		t.resort_due = false
+		tab_load(app, t)
+		return
+	}
 	folder_set_filter(&t.folder, "")
 	// (the types' popup is the folder's: another folder shows every type)
 	t.folder.kinds = .All
@@ -233,6 +276,7 @@ tab_go :: proc(app: ^App, t: ^Tab, path: string, history: bool = true) {
 
 // Whether the tab has a parent folder to go up to (stops at a share's root, never escaping into gvfs's mount folder).
 tab_can_up :: proc(t: ^Tab) -> bool {
+	if is_group_page(t.path) { return false }
 	if t.share_root != "" && t.path == t.share_root { return false }
 	return fs.parent(t.path) != ""
 }
@@ -263,7 +307,9 @@ tab_forward :: proc(app: ^App, t: ^Tab) {
 @(private = "file")
 tab_return :: proc(app: ^App, t: ^Tab, to: Visit) {
 	tab_go(app, t, to.path, history = false)
-	if to.name != "" {
+	if is_group_page(t.path) {
+		storage_select(t, to.name)
+	} else if to.name != "" {
 		memory.free(t.reveal_name, context.allocator)
 		t.reveal_name = (strings.clone(to.name, context.allocator) or_else "")
 		t.reveal_scroll = to.scroll
@@ -295,9 +341,16 @@ Load_Job :: struct {
 // Asks the workers to read the tab's folder again.
 tab_load :: proc(app: ^App, t: ^Tab) {
 	t.serial += 1
-	t.loading = true
+	t.loading = !is_group_page(t.path)
 	t.reload_due = false   // (this read starts after the change: it sees it)
 	if t.walk != nil { intrinsics.atomic_store(&t.walk.cancel, true) }   // (a long walk the tab no longer waits for)
+	if !t.loading {
+		t.walk = nil
+		t.load_ms = 0
+		if t.path == THIS_PC { storage_refresh(app) }
+		if t.path == side_page(.Network) && !app.devices_searching { network_find(app) }
+		return
+	}
 	job := (memory.new(Load_Job, context.allocator) or_else nil)
 	job^ = {app = app, tab = t.id, serial = t.serial, path = (strings.clone(t.path, context.allocator) or_else ""), flat = t.flat}
 	// (the worker sorts and filters the listing as the tab will show it: load_done sets the same flat, tree and groups)
@@ -542,7 +595,7 @@ current_panel :: proc(app: ^App) -> ^Panel {
 
 tab_open :: proc(app: ^App, p: ^Panel, path: string, at: int = -1) {
 	// (a place that stands for a path: the tab opens on the home folder and goes there, once mounted for a share)
-	uri := is_uri(path)
+	uri := !is_group_page(path) && is_uri(path)
 	t := tab_new(app, uri ? app.home : path)
 	i := at < 0 ? p.tabs.count : min(at, p.tabs.count)
 	collections.insert(&p.tabs, i, t)
@@ -659,7 +712,7 @@ tab_back_quiet :: proc(t: ^Tab) {
 // The tree view on or off (off: the folders opened are closed).
 act_tree :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil { return }
+	if t == nil || is_group_page(t.path) { return }
 	t.tree = !t.tree
 	if !t.tree {
 		for p in collections.to_slice(&t.tree_open) { memory.free(p, context.allocator) }
@@ -696,7 +749,7 @@ tab_tree_is_open :: proc(t: ^Tab, rel: string) -> bool {
 // The rows grouped by `g` (again: no groups).
 tab_group :: proc(app: ^App, g: Group_By) {
 	t := current_tab(app)
-	if t == nil { return }
+	if t == nil || is_group_page(t.path) { return }
 	t.group = t.group == g ? .None : g
 	folder_set_group(&t.folder, t.group, i64(time.instant_to_unix_nanoseconds(time.instant_now())), app.tz)
 }

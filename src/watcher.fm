@@ -48,7 +48,7 @@ watcher_update :: proc(app: ^App) {
 	paths := collections.array_make(string, 8, context.temp_allocator)
 	for p in collections.to_slice(&app.panels) {
 		for t in collections.to_slice(&p.tabs) {
-			if !slice.contains(collections.to_slice(&paths), t.path) { collections.append(&paths, t.path) }
+			if !is_group_page(t.path) && !slice.contains(collections.to_slice(&paths), t.path) { collections.append(&paths, t.path) }
 		}
 	}
 	ps := collections.to_slice(&paths)

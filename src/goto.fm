@@ -292,7 +292,7 @@ goto_reading_text :: proc(read: int) -> string {
 // The folder GoTo searches below: the current tab's ("": none).
 goto_root :: proc(app: ^App) -> string {
 	t := current_tab(app)
-	return t != nil ? t.path : ""
+	return t != nil && !is_group_page(t.path) ? t.path : ""
 }
 
 // Goes to `path` in the current tab (a file's path, or one that is gone: the read, on a worker, goes to the folder that

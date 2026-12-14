@@ -1,35 +1,211 @@
 #+build linux
 #module fs
 
-// The volumes a person opens: the root and what is mounted under /media, /run/media and /mnt (removable drives,
-// shares). The bind mounts of a system (NixOS's impermanence, containers) are left out.
-
 #import "std:collections"
+#import "std:encoding/json"
+#import "std:memory"
+#import "std:os"
 #import "std:strings"
-fsx :: #import "trame:fsx"
 i18n :: #import "trame:i18n"
+process :: #import "trame:process"
 
 volumes :: proc(allocator: Allocator = context.allocator) -> []Volume {
-	out := collections.array_make(Volume, 4, allocator)
-	collections.append(&out, Volume{path = strings.clone("/", allocator) or_else "", label = strings.clone(i18n.tr("File system"), allocator) or_else ""})
-	data, ok := fsx.read_all("/proc/self/mountinfo", context.temp_allocator)
-	if !ok { return collections.to_slice(&out) }
-	text := string(data)
+	// Never ask lsblk for filesystem usage: it can stat a stalled mount.
+	result := process.run({"lsblk", "--json", "--bytes", "--tree", "--exclude", "7", "--output",
+		"PATH,KNAME,TYPE,SIZE,FSTYPE,LABEL,UUID,PARTLABEL,PARTTYPE,PTTYPE,MODEL,TRAN,MAJ:MIN,RM,RO"},
+		allocator = context.temp_allocator)
+	// procfs reports a file size of zero. Read the stream to EOF.
+	info := os.read_entire_file("/proc/self/mountinfo", context.temp_allocator) or_else nil
+	return volume_snapshot(result.ok ? result.stdout : "", string(info), allocator)
+}
+
+volume_mount :: proc(device, uuid: string, mount: bool, allocator: Allocator) -> (ok: bool, why: string) {
+	// A refresh or unplug can invalidate the menu while it is open.
+	for v in volumes(context.temp_allocator) {
+		if v.device != device || v.uuid != uuid || !(mount ? v.can_mount : v.can_unmount) { continue }
+		result := process.run({"udisksctl", mount ? "mount" : "unmount", "--block-device", v.device},
+			allocator = context.temp_allocator)
+		if result.ok { return true, "" }
+		return false, strings.clone(strings.trim_space(result.stderr), allocator) or_else ""
+	}
+	return false, strings.clone(i18n.tr("The volume changed. Refresh and try again."), allocator) or_else ""
+}
+
+@(private)
+Volume_Mount :: struct {
+	path, source, number, filesystem: string,
+	read_only, matched, subtree: bool,
+}
+
+@(private)
+volume_mounts :: proc(info: string) -> []Volume_Mount {
+	out := collections.array_make(Volume_Mount, 16, context.temp_allocator)
+	text := info
 	for line in strings.lines_iterator(&text) {
-		// id parent major:minor root mount-point options ... - type source super-options
+		// id parent major:minor root mount-point options [optional fields] - type source options
+		m: Volume_Mount
 		rest := line
-		field_idx := 0
-		mount_point := ""
+		index := 0
 		for field in strings.fields_iterator(&rest) {
-			if field_idx == 4 { mount_point = field; break }
-			field_idx += 1
+			switch index {
+			case 2: m.number = field
+			case 3: m.subtree = field != "/"
+			case 4: m.path = unescape_octal(field, context.temp_allocator)
+			case 5: m.read_only = field == "ro" || strings.has_prefix(field, "ro,")
+			case 6: if field != "-" { continue }
+			case 7: m.filesystem = field
+			case 8: m.source = unescape_octal(field, context.temp_allocator)
+			}
+			index += 1
+			if index == 9 { break }
 		}
-		if mount_point == "" { continue }
-		at := unescape_octal(mount_point, context.temp_allocator)
-		if !is_person_mount(at) { continue }
-		collections.append(&out, Volume{path = strings.clone(at, allocator) or_else "", label = strings.clone(base(at), allocator) or_else "", removable = true})
+		if m.source != "" {
+			collections.append(&out, m)
+		}
 	}
 	return collections.to_slice(&out)
+}
+
+@(private)
+mount_priority :: proc(path: string) -> int {
+	switch path {
+	case "": return 0
+	case "/": return 6
+	case "/boot", "/boot/efi", "/efi": return 5
+	case "/persist": return 4
+	case "/nix", "/home": return 3
+	}
+	return is_person_mount(path) ? 2 : 1
+}
+
+@(private)
+block_volume :: proc(disk, part: json.Value, mounts: []Volume_Mount) -> Volume {
+	fs := part
+	children := json.array(part, "children")
+	items := json.array_slice(&children)
+	if len(items) == 1 && json.text(items[0], "type") == "crypt" { fs = items[0] }
+	v := Volume{
+		device = json.text(part, "path"), disk_id = json.text(disk, "path"),
+		model = strings.trim_space(json.text(disk, "model")), transport = json.text(disk, "tran"),
+		size = json.integer(part, "size"), disk_size = json.integer(disk, "size"),
+		scheme = json.text(disk, "pttype"), partition_type = json.text(part, "parttype"),
+		filesystem = json.text(fs, "fstype"), uuid = json.text(fs, "uuid"),
+		encrypted = json.text(part, "fstype") == "crypto_LUKS" || json.text(fs, "type") == "crypt",
+		read_only = json.boolean(disk, "ro") || json.boolean(part, "ro") || json.boolean(fs, "ro"),
+		removable = json.boolean(disk, "rm") || json.text(disk, "tran") == "usb",
+		label = json.text(fs, "label"),
+	}
+	if v.label == "" { v.label = json.text(part, "partlabel") }
+	if v.label == "" { v.label = base(v.device) }
+
+	// Btrfs uses anonymous device numbers per subvolume. Its source names the backing device.
+	number := json.text(fs, "maj:min")
+	source := json.text(fs, "path")
+	kernel := json.text(fs, "kname")
+	count := 0
+	subtree := false
+	device_read_only := v.read_only
+	for &m in mounts {
+		if m.source != source && (number == "" || m.number != number) &&
+			(kernel == "" || !strings.has_prefix(m.source, "/dev/") || m.source[5:] != kernel) { continue }
+		m.matched = true
+		count += 1
+		if mount_priority(m.path) > mount_priority(v.path) {
+			v.path = m.path
+			subtree = m.subtree
+			v.read_only = device_read_only || m.read_only
+			if v.filesystem == "" { v.filesystem = m.filesystem }
+		}
+	}
+	// Only ordinary filesystems can go straight to udisksctl. Never target a container or system mount.
+	switch v.partition_type {
+	case "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "e3c9e316-0b5c-4db8-817d-f92df00215ae",
+		"de94bba4-06d1-4d40-a16a-bfd50179d6ac", "0xef":
+		// EFI, Microsoft reserved and Windows recovery partitions can have a filesystem signature.
+		return v
+	}
+	switch v.filesystem {
+	case "ext2", "ext3", "ext4", "vfat", "exfat", "ntfs", "ntfs3", "btrfs", "xfs", "f2fs", "udf", "iso9660":
+		if len(items) == 0 && len(mounts) > 0 && strings.has_prefix(v.device, "/dev/") {
+			v.can_mount = count == 0
+			v.can_unmount = count == 1 && !subtree && is_person_mount(v.path)
+		}
+	}
+	return v
+}
+
+@(private)
+volume_snapshot :: proc(blocks, info: string, allocator: Allocator) -> []Volume {
+	mounts := volume_mounts(info)
+	root := Volume{path = "/", device = "/", disk_id = "/", label = i18n.tr("File system")}
+	root_seen := false
+	for m in mounts {
+		if m.path == "/" {
+			if strings.has_prefix(m.source, "/dev/") { root.device = m.source; root.disk_id = m.source }
+			root.filesystem = m.filesystem
+			root.read_only = m.read_only
+			root_seen = true
+		}
+	}
+	tree, err := json.parse_string(blocks, allocator = context.temp_allocator)
+	if err.kind != .None { tree = {} }
+	disks := json.array(tree, "blockdevices")
+	rows := collections.array_make(Volume, 8, context.temp_allocator)
+	first_disk := ""
+	for disk in json.array_slice(&disks) {
+		id := json.text(disk, "path")
+		if json.text(disk, "type") != "disk" || !strings.has_prefix(id, "/dev/") ||
+			strings.has_prefix(id, "/dev/zram") || strings.has_prefix(id, "/dev/ram") ||
+			json.integer(disk, "size") <= 0 { continue }
+		children := json.array(disk, "children")
+		parts := json.array_slice(&children)
+		if len(parts) == 0 || json.text(parts[0], "type") != "part" { parts = []json.Value{disk} }
+		for part in parts {
+			v := block_volume(disk, part, mounts)
+			if v.device == "" { continue }
+			if !root_seen { v.can_mount = false; v.can_unmount = false }
+			if v.path == "/" {
+				root = v
+				first_disk = id
+				continue
+			}
+			if first_disk == "" && (v.path == "/boot" || v.path == "/persist") { first_disk = id }
+			collections.append(&rows, v)
+		}
+	}
+	// A network share or a machine without lsblk still has browsable mount points.
+	for m in mounts {
+		if m.matched || !is_person_mount(m.path) || strings.has_prefix(m.source, "/dev/loop") ||
+			strings.has_prefix(m.source, "/dev/zram") { continue }
+		duplicate := false
+		for other in mounts {
+			if other.number == m.number && (other.path == "/" ||
+				(is_person_mount(other.path) && other.path < m.path)) { duplicate = true; break }
+		}
+		if duplicate { continue }
+		collections.append(&rows, Volume{path = m.path, label = base(m.path), device = m.source,
+			disk_id = m.source, filesystem = m.filesystem, read_only = m.read_only, removable = true,
+			remote = !strings.has_prefix(m.source, "/dev/")})
+	}
+	all := collections.to_slice(&rows)
+	out := memory.make_slice(Volume, len(all) + 1, allocator) or_else nil
+	if len(out) == 0 { return nil }
+	out[0] = root
+	next := 1
+	for first in ([]bool{true, false}) {
+		for v in all {
+			if (v.disk_id == first_disk) != first { continue }
+			out[next] = v
+			next += 1
+		}
+	}
+	for &v in out {
+		for s in ([]^string{&v.path, &v.label, &v.device, &v.disk_id, &v.model, &v.transport,
+			&v.filesystem, &v.uuid, &v.partition_type, &v.scheme}) {
+			s^ = strings.clone(s^, allocator) or_else ""
+		}
+	}
+	return out
 }
 
 @(private = "file")

@@ -27,6 +27,7 @@ fs :: #import "fs"
 act_open :: proc(app: ^App) {
 	t := current_tab(app)
 	if t == nil { return }
+	if is_group_page(t.path) { act_volume_open(app); return }
 	targets := folder_targets(&t.folder)
 	folders := 0
 	for e in targets { if opens_as_folder(t, e^) { folders += 1 } }
@@ -65,6 +66,7 @@ open_entry :: proc(app: ^App, t: ^Tab, dir: string, e: fs.Entry) {
 act_open_new_tab :: proc(app: ^App) {
 	t := current_tab(app)
 	if t == nil { return }
+	if is_group_page(t.path) { storage_new_tab(app, t); return }
 	p := current_panel(app)
 	at := p.active
 	for e in folder_targets(&t.folder) {
@@ -78,6 +80,7 @@ act_open_new_tab :: proc(app: ^App) {
 act_open_other_panel :: proc(app: ^App) {
 	t := current_tab(app)
 	if t == nil { return }
+	if is_group_page(t.path) { storage_other_panel(app, t); return }
 	e := folder_cursor_entry(&t.folder)
 	if e == nil || e.kind != .Directory { return }
 	open_other_panel_at(app, fs.join(t.path, e.name, context.temp_allocator))
@@ -152,6 +155,7 @@ Launch :: struct {
 // Starts a program on a worker: the portal is asked, or a process spawned, and either may wait. A failure comes back
 // and is said. Headless (the tests), nothing starts: it is noted in `app.opened` at once, the worker runs all the same.
 launch :: proc(app: ^App, kind: Launch_Kind, path: string, id := "", name := "") {
+	if is_group_page(path) { return }
 	heap := os.heap_allocator()
 	if app.headless {
 		switch kind {
@@ -236,6 +240,11 @@ act_forward :: proc(app: ^App) { if t := current_tab(app); t != nil { tab_forwar
 act_home :: proc(app: ^App) { if t := current_tab(app); t != nil { tab_go(app, t, app.home) } }
 act_refresh :: proc(app: ^App) {
 	if t := current_tab(app); t != nil {
+		if is_group_page(t.path) {
+			places_load(app)
+			if t.path == side_page(.Network) && !app.devices_searching { network_find(app) }
+			return
+		}
 		app.inspector.refresh += 1
 		tab_load(app, t)
 	}
@@ -245,7 +254,7 @@ act_goto :: proc(app: ^App) { if t := current_tab(app); t != nil { address_open(
 
 act_filter :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil { return }
+	if t == nil || is_group_page(t.path) { return }
 	t.filter_open = true
 	ui.line_edit_select_all(&t.filter)
 	t.focus_due = .Filter
@@ -463,7 +472,7 @@ rename_commit :: proc(app: ^App, step := 0) {
 	r := &app.rename
 	if r.waiting != 0 { return }   // (the worker has the name typed: its answer decides)
 	t := find_tab(app, r.tab)
-	if t == nil { rename_end(app); return }
+	if t == nil || is_group_page(t.path) { rename_end(app); return }
 	f := &t.folder
 	// (the row Tab goes to, known before the read: the new name may sort elsewhere)
 	next := ""
@@ -616,7 +625,7 @@ rename_done :: proc(data: rawptr, word: u64) {
 		undo_push(app, .Rename, [][2]string{{a.from_path, a.to_path}})
 	}
 	t := find_tab(app, a.tab)
-	if t == nil {
+	if t == nil || is_group_page(t.path) {
 		if waits { rename_end(app) }
 		return
 	}
@@ -732,7 +741,7 @@ terminal_at :: proc(app: ^App, dir: string) { launch(app, .Terminal, dir) }
 
 act_copy_path :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil { return }
+	if t == nil || is_group_page(t.path) { return }
 	b := strings.builder_make(0, context.temp_allocator)
 	targets := folder_targets(&t.folder)
 	for e, i in targets {
@@ -760,7 +769,7 @@ act_toggle_sidebar :: proc(app: ^App) { view_toggle(app, SIDEBAR_VIEW) }
 
 @(private = "file")
 sort_by :: proc(app: ^App, key: fs.Sort_Key) {
-	if t := current_tab(app); t != nil {
+	if t := current_tab(app); t != nil && !is_group_page(t.path) {
 		folder_sort_by(&t.folder, key)
 		app.default_sort = t.folder.sort
 	}
@@ -855,7 +864,7 @@ Paste_Asked :: struct {
 // another program, slow or hung, and the window does not wait for it. The job starts when they come (paste_answer).
 @(private = "file")
 paste_to :: proc(app: ^App, t: ^Tab, dir: string) {
-	if read_only_here(app, t) { return }
+	if is_group_page(dir) || read_only_here(app, t) { return }
 	heap := os.heap_allocator()
 	memory.free(app.paste.dir, heap)   // (a paste asked again: the last one's answer is not waited for)
 	app.paste = {id = platform.clipboard_request(app.main.win, .Files), dir = (strings.clone(dir, heap) or_else "")}
@@ -887,7 +896,7 @@ to_other_panel :: proc(app: ^App, kind: Job_Kind) {
 	t := current_tab(app)
 	if t == nil || app.panels.count < 2 { say(app, i18n.tr("There is no other panel.")); return }
 	other := panel_tab(app.panels.data[(app.focus + 1) % app.panels.count])
-	if other == nil || other.path == t.path { return }
+	if other == nil || other.path == t.path || is_group_page(other.path) || is_group_page(t.path) { return }
 	job_add(app, kind, target_paths(t), other.path)
 }
 
@@ -962,6 +971,7 @@ act_jobs_cancel :: proc(app: ^App) {
 // Bookmarks and the lock
 
 bookmark_toggle :: proc(app: ^App, path: string) {
+	if is_group_page(path) { return }
 	heap := os.heap_allocator()
 	for p, i in collections.to_slice(&app.bookmarks) {
 		if p == path {
@@ -1013,7 +1023,7 @@ act_zoom_out :: proc(app: ^App) { if t := current_tab(app); t != nil { tab_set_z
 // the folder alone.
 act_flat :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil { return }
+	if t == nil || is_group_page(t.path) { return }
 	t.flat = !t.flat
 	tab_load(app, t)
 	if t.flat { t.focus_due = .Filter }
@@ -1022,11 +1032,11 @@ act_flat :: proc(app: ^App) {
 act_view_list :: proc(app: ^App) { if t := current_tab(app); t != nil { tab_set_zoom(app, t, 1) } }
 act_view_columns :: proc(app: ^App) { if t := current_tab(app); t != nil { tab_set_zoom(app, t, 2) } }
 
-act_types :: proc(app: ^App) { if t := current_tab(app); t != nil { types_menu_open(app, t) } }
-act_files_only :: proc(app: ^App) { if t := current_tab(app); t != nil { folder_set_kinds(&t.folder, .Files) } }
-act_folders_only :: proc(app: ^App) { if t := current_tab(app); t != nil { folder_set_kinds(&t.folder, .Folders) } }
+act_types :: proc(app: ^App) { if t := current_tab(app); t != nil && !is_group_page(t.path) { types_menu_open(app, t) } }
+act_files_only :: proc(app: ^App) { if t := current_tab(app); t != nil && !is_group_page(t.path) { folder_set_kinds(&t.folder, .Files) } }
+act_folders_only :: proc(app: ^App) { if t := current_tab(app); t != nil && !is_group_page(t.path) { folder_set_kinds(&t.folder, .Folders) } }
 act_every_type :: proc(app: ^App) {
-	if t := current_tab(app); t != nil {
+	if t := current_tab(app); t != nil && !is_group_page(t.path) {
 		folder_set_kinds(&t.folder, .All)
 		folder_all_types(&t.folder, true)
 	}
@@ -1082,6 +1092,7 @@ tab_pick :: proc(app: ^App, i: int) {
 // In an archive (a folder of one, or its top): what writes is refused at once, said (the read's answer: no stat on this
 // thread).
 read_only_here :: proc(app: ^App, t: ^Tab) -> bool {
+	if is_group_page(t.path) { return true }
 	if !t.in_archive { return false }
 	say(app, "{}", i18n.tr(fs.ERROR_TEXT[.Read_Only]))
 	return true

@@ -143,6 +143,7 @@ act_inspector :: proc(app: ^App) {
 // The properties of the item at the cursor: the inspector, opened if it is not (never closed: a second Properties keeps
 // it), shows them.
 act_properties :: proc(app: ^App) {
+	if t := current_tab(app); t != nil && is_group_page(t.path) { act_volume_properties(app); return }
 	if !inspector_shown(app) { ui.view_open(&app.views, INSPECTOR_VIEW, app) }
 }
 
@@ -372,6 +373,10 @@ inspector_build :: proc(app: ^App, t: ^Tab, em: f32) {
 			return
 		}
 		if e == nil {
+			if is_group_page(t.path) {
+				inspector_head(app, t.path, true, tab_title(app, t), "", em)
+				return
+			}
 			// (the folder itself in the head: the pane keeps its close button)
 			name := fs.base(t.path)
 			if name == "" { name = t.path }

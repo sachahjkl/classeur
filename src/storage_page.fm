@@ -1,0 +1,274 @@
+#module classeur
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:slice"
+#import "std:strings"
+i18n :: #import "trame:i18n"
+lucide :: #import "trame:lucide"
+platform :: #import "trame:platform"
+timefmt :: #import "trame:timefmt"
+ui :: #import "trame:ui"
+fs :: #import "fs"
+
+volume_icon :: proc(v: fs.Volume) -> string {
+	if v.encrypted { return v.path == "" ? lucide.LOCK_KEYHOLE : lucide.LOCK_KEYHOLE_OPEN }
+	if v.removable { return lucide.USB }
+	if v.path == "" { return lucide.DISC_3 }
+	return lucide.HARD_DRIVE
+}
+
+system_partition :: proc(v: fs.Volume) -> string {
+	switch v.partition_type {
+	case "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "0xef": return i18n.tr("EFI system partition")
+	case "e3c9e316-0b5c-4db8-817d-f92df00215ae": return i18n.tr("Microsoft reserved partition")
+	case "de94bba4-06d1-4d40-a16a-bfd50179d6ac": return i18n.tr("Windows recovery")
+	}
+	return ""
+}
+
+partition_kind :: proc(v: fs.Volume) -> string {
+	if name := system_partition(v); name != "" { return name }
+	switch v.partition_type {
+	case "0fc63daf-8483-4772-8e79-3d69d8477de4": return i18n.tr("Linux file system")
+	case "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7": return i18n.tr("Microsoft basic data")
+	}
+	return v.partition_type
+}
+
+volume_title :: proc(v: fs.Volume) -> string {
+	if v.path == "" {
+		if name := system_partition(v); name != "" { return name }
+	}
+	if v.path == "/" { return v.model != "" ? i18n.tr("System (/)") : v.label }
+	if v.path != "" && v.label == fs.base(v.device) { return v.path }
+	if v.label != "" { return v.label }
+	if v.partition_type != "" { return v.partition_type }
+	return v.device
+}
+
+volume_status :: proc(v: fs.Volume) -> string {
+	if v.path != "" { return v.path }
+	if v.encrypted { return i18n.tr("Locked") }
+	if v.filesystem == "" { return i18n.tr("No mount point") }
+	return i18n.tr("Not mounted")
+}
+
+@(private = "file")
+storage_keys :: proc(app: ^App, t: ^Tab, page: int) {
+	if current_tab(app) != t || !app.no_dialog || app.keys_at != .List || focus_in_view(app) || jobs_view_focused(app) ||
+	   slice.contains(collections.to_slice(&app.text_keys_before), ui.focus_key()) { return }
+	for key in ([6]platform.Key{.Up, .Down, .Home, .End, .Page_Up, .Page_Down}) {
+		if !ui.key_press(key) { continue }
+		to, ok := ui.item_move_target(key, storage_selected(app, t), len(app.volumes), 1, .Lines, page)
+		if ok {
+			storage_select(t, volume_id(app.volumes[to]))
+			t.storage_scroll = true
+		}
+	}
+	if t.storage_details && ui.key_press(.Escape) { t.storage_details = false }
+}
+
+@(private = "file")
+disk_heading :: proc(app: ^App, v: fs.Volume, i: int, em, height, width: f32) {
+	name := v.model != "" ? v.model : v.disk_id
+	if name == "" { name = i18n.tr("Storage") }
+	ui.next({width = ui.fill(), height = ui.px(height)})
+	if ui.row(.Center, {.Draw_Side_Bottom}, fmt.temp("###disk{}", i)) {
+		ui.spacer(ui.px(em))
+		glyph(app, v.removable ? lucide.USB : lucide.HARD_DRIVE, em * 1.8, ui.color("accent"))
+		ui.space(ui.ICON_GAP)
+		ui.next({width = ui.fill(), height = ui.pct(1), font_size = em * 1.08})
+		ui.label(fmt.temp("{}###model", ui.text_shown(name)))
+		if width > em * 38 && v.transport != "" {
+			ui.next({width = ui.text_size(em * 0.6), height = ui.pct(1), fg = ui.color("weak text")})
+			ui.label(fmt.temp("{}###bus", strings.to_upper(v.transport, context.temp_allocator) or_else v.transport))
+		}
+		if v.disk_size > 0 {
+			ui.next({width = ui.text_size(em * 0.5), height = ui.pct(1)})
+			ui.label(fmt.temp("{}###capacity", timefmt.size(v.disk_size)))
+		}
+		ui.spacer(ui.px(em))
+	}
+}
+
+@(private = "file")
+volume_line :: proc(app: ^App, t: ^Tab, i: int, selected: bool, em, height, width: f32) -> bool {
+	v := app.volumes[i]
+	sp := app.volume_space.data[i]
+	name := volume_title(v)
+	status := volume_status(v)
+	sub := v.filesystem != "" ? fmt.temp("{}  ·  {}", v.filesystem, status) : status
+	if v.read_only { sub = fmt.temp("{}  ·  {}", sub, i18n.tr("Read only")) }
+	flags := ui.Box_Flags{.Clickable, .Middle_Click, .Draw_Hot_Effects, .Hot_Within}
+	if selected { flags += {.Draw_Background} }
+	ui.next({width = ui.fill(), height = ui.px(height), radius = em * 0.35, bg = ui.color("border")})
+	sig: ui.Signal
+	info, open, mount := false, false, false
+	if ui.row(.Center, flags, fmt.temp("###partition{}", i)) {
+		b := ui.parent_box()
+		sig = ui.signal(b)
+		if v.path != "" {
+			drop_zone(app, b.rect, v.path)
+			if app.drop_hover == v.path { drop_mark(b) }
+		}
+		ui.spacer(ui.px(em * 1.25))
+		glyph(app, volume_icon(v), em * 1.6, v.path != "" ? ui.color("accent") : ui.color("weak text"))
+		ui.space(ui.SPACE_2)
+		ui.next({width = ui.fill(), height = ui.pct(1)})
+		if ui.column() {
+			ui.spacer(ui.fill())
+			ui.next({width = ui.fill(), height = ui.px(em * 1.45)})
+			ui.label(fmt.temp("{}###name", ui.text_shown(name)))
+			ui.next({width = ui.fill(), height = ui.px(em * 1.3), font_size = em * 0.88, fg = ui.color("weak text")})
+			ui.label(fmt.temp("{}###status", ui.text_shown(sub)))
+			ui.spacer(ui.fill())
+		}
+		if width > em * 23 {
+			ui.next({width = ui.px(min(width * 0.34, em * 22)), height = ui.pct(1)})
+			if ui.column() {
+				ui.spacer(ui.fill())
+				if sp.total > 0 {
+					used := clamp(1 - f32(f64(sp.free) / f64(sp.total)), 0, 1)
+					d := ui.frame_new(Bar_Draw)
+					d^ = {used, used > VOLUME_FULL_AT ? ui.color("bad text") : ui.color("accent"), ui.color("weak text") * {1,1,1,0.3}}
+					ui.next({width = ui.fill(), height = ui.px(max(3, em * 0.36))})
+					ui.custom("###usage", bar_draw, d)
+					ui.space(ui.SPACE_1)
+					ui.next({width = ui.fill(), height = ui.px(em * 1.35), font_size = em * 0.88})
+					ui.label(fmt.temp(i18n.tr("{} free of {}"), timefmt.size(sp.free), timefmt.size(sp.total)))
+				} else if v.size > 0 {
+					ui.next({width = ui.fill(), height = ui.px(em * 1.4), fg = ui.color("weak text")})
+					ui.label(timefmt.size(v.size))
+				}
+				ui.spacer(ui.fill())
+			}
+			ui.space(ui.SPACE_3)
+		}
+		if app.storage.busy != "" && app.storage.busy == v.device {
+			glyph(app, lucide.REFRESH_CW, em * 2)
+		} else if v.can_mount {
+			mount = icon_action(app, "mount", lucide.HARD_DRIVE_DOWNLOAD, i18n.tr("Mount"), em, app.storage.busy == "")
+		} else if v.path != "" {
+			open = icon_action(app, "open_volume", lucide.FOLDER_OPEN, i18n.tr("Open"), em)
+		} else { ui.spacer(ui.px(em * 2)) }
+		info = icon_action(app, "disk_info", lucide.INFO, i18n.tr("Properties"), em, true, selected && t.storage_details)
+		ui.space(ui.SPACE_2)
+	}
+	if sig.clicked || sig.double_clicked || sig.right_clicked || sig.middle_clicked || info || open || mount {
+		storage_select(t, volume_id(v))
+		if info || sig.right_clicked || (sig.clicked && v.path == "") {
+			t.storage_details = !selected || !t.storage_details || sig.right_clicked
+			t.storage_scroll = t.storage_details
+		}
+		if mount { act_volume_mount(app) }
+		if open || sig.double_clicked { act_volume_open(app); return t.path != THIS_PC }
+		if sig.middle_clicked { storage_new_tab(app, t); return true }
+	}
+	hover_tip(sig, name, sub)
+	return false
+}
+
+@(private = "file")
+storage_property :: proc(title, value: string, em: f32) {
+	if value == "" { return }
+	ui.next({width = ui.fill(), height = ui.px(em * 1.65)})
+	if ui.row(.Center) {
+		ui.spacer(ui.px(em * 1.4))
+		ui.next({width = ui.pct(0.30), height = ui.pct(1), fg = ui.color("weak text")})
+		ui.label(title)
+		ui.next({width = ui.fill(), height = ui.pct(1), flags = {.Selectable}})
+		ui.label(fmt.temp("{}###value", ui.text_shown(value)))
+		ui.space(ui.SPACE_2)
+	}
+}
+
+@(private = "file")
+storage_properties :: proc(app: ^App, t: ^Tab, i: int, em: f32) {
+	v := app.volumes[i]
+	sp := app.volume_space.data[i]
+	ui.next({width = ui.fill(), height = ui.children_sum()})
+	if ui.column(.Start, {.Draw_Side_Bottom}, "###disk_details") {
+		ui.space(ui.SPACE_2)
+		storage_property(i18n.tr("Disk"), v.disk_id, em)
+		storage_property(i18n.tr("Partition table"), v.scheme, em)
+		storage_property(i18n.tr("Device"), v.device, em)
+		storage_property(i18n.tr("Partition type"), partition_kind(v), em)
+		if v.size > 0 { storage_property(i18n.tr("Capacity"), timefmt.size(v.size), em) }
+		if sp.total > 0 {
+			storage_property(i18n.tr("Used space"), timefmt.size(max(0, sp.total - sp.free)), em)
+			storage_property(i18n.tr("Free space"), timefmt.size(sp.free), em)
+		}
+		storage_property(i18n.tr("File system"), v.filesystem, em)
+		storage_property(i18n.tr("Mount point"), v.path, em)
+		storage_property("UUID", v.uuid, em)
+		if v.encrypted { storage_property(i18n.tr("Encryption"), v.path == "" ? i18n.tr("Locked") : i18n.tr("Unlocked"), em) }
+		if v.read_only { storage_property(i18n.tr("Access"), i18n.tr("Read only"), em) }
+		ui.next({width = ui.fill(), height = ui.px(em * 3)})
+		if ui.row(.Center) {
+			ui.spacer(ui.px(em * 1.4))
+			if v.path != "" {
+				if ui.button("disk_open", i18n.tr("Open"), o = {intent = .Primary}).clicked { act_volume_open(app) }
+				ui.space(ui.SPACE_2)
+				if v.can_unmount && ui.button("disk_unmount", i18n.tr("Unmount"), o = {disabled = app.storage.busy != ""}).clicked { act_volume_unmount(app) }
+			} else if v.can_mount {
+				if ui.button("disk_mount", i18n.tr("Mount"), o = {intent = .Primary, disabled = app.storage.busy != ""}).clicked { act_volume_mount(app) }
+			}
+			ui.spacer(ui.fill())
+			if icon_action(app, "details_close", lucide.X, i18n.tr("Close"), em) { t.storage_details = false }
+			ui.space(ui.SPACE_2)
+		}
+	}
+}
+
+storage_page :: proc(app: ^App, t: ^Tab, em: f32) {
+	if t.path != THIS_PC { group_page(app, t, em); return }
+	index := &app.storage.index
+	count := index.rows.count
+	if count == 0 {
+		ui.next({width = ui.fill(), height = ui.fill(), text_align = .Center})
+		ui.label(app.storage.reading ? i18n.tr("Reading…") : i18n.tr("No disks found"))
+		return
+	}
+	ui.next({width = ui.fill(), height = ui.fill()})
+	if ui.scroll_y("###storage_scroll") {
+		scroll := ui.parent_box()
+		if t.focus_due == .List && current_tab(app) == t { ui.set_focus(scroll.key); t.focus_due = .None }
+		height := math.round(em * 4.1)
+		storage_keys(app, t, max(1, int(scroll.size.y / height) - 1))
+		chosen := storage_selected(app, t)
+		if chosen < 0 {
+			t.storage_details = false
+			storage_select(t, "")
+			chosen = 0
+		}
+		if t.storage_device == "" { storage_select(t, volume_id(app.volumes[chosen])) }
+		row := index.position.data[chosen]
+		if t.storage_scroll && scroll.size.y > 0 {
+			y := f32(row) * height
+			ui.view_reveal(scroll, y, y + min(scroll.size.y, height + (t.storage_details ? em * 19 : 0)))
+			t.storage_scroll = false
+		}
+		// The expanded details have a variable height. Keep their row in the layout.
+		first := clamp(int(scroll.view_off.y / height) - 1, 0, count - 1)
+		last := min(count, first + int(scroll.size.y / height) + 4)
+		if t.storage_details && first > row { first = max(row, first - 7) }
+		if t.storage_details && first > row {
+			ui.spacer(ui.px(f32(row + 1) * height))
+			storage_properties(app, t, chosen, em)
+			if first > row + 1 { ui.spacer(ui.px(f32(first - row - 1) * height)) }
+		} else if first > 0 { ui.spacer(ui.px(f32(first) * height)) }
+		for k in first ..< last {
+			entry := index.rows.data[k]
+			i := entry.volume
+			if entry.heading {
+				disk_heading(app, app.volumes[i], i, em, height, scroll.size.x)
+			} else {
+				if volume_line(app, t, i, i == chosen, em, height, scroll.size.x) { return }
+				if i == chosen && t.storage_details { storage_properties(app, t, i, em) }
+			}
+		}
+		if last < count { ui.spacer(ui.px(f32(count - last) * height)) }
+	}
+}

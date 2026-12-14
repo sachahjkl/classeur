@@ -80,7 +80,7 @@ deep_free :: proc(app: ^App) {
 
 deep_ensure_index :: proc(app: ^App, root: string) {
 	files := &app.palette.files
-	if root == "" || !filesearch.available() { return }
+	if root == "" || is_group_page(root) || !filesearch.available() { return }
 	if files.root == root && (files.opening || files.index != 0) { return }
 	deep_clear_matches(&app.deep)
 	ui.palette_files_root(files, &app.main.state, root, {
@@ -92,7 +92,7 @@ deep_ensure_index :: proc(app: ^App, root: string) {
 }
 
 deep_note_opened :: proc(app: ^App, path: string) {
-	if !app.headless { ui.palette_files_opened(&app.main.state, app.palette.files.index, path) }
+	if !app.headless && !is_group_page(path) { ui.palette_files_opened(&app.main.state, app.palette.files.index, path) }
 }
 
 deep_ready :: proc(app: ^App) -> bool {
@@ -101,7 +101,7 @@ deep_ready :: proc(app: ^App) -> bool {
 }
 
 deep_rows :: proc(app: ^App, root, query: string) -> (rows: []Deep_Row, reading: bool, read: int) {
-	if root == "" || query == "" { return }
+	if root == "" || is_group_page(root) || query == "" { return }
 	deep_ensure_index(app, root)
 	files := &app.palette.files
 	if files.opening { return nil, true, 0 }

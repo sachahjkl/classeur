@@ -189,6 +189,36 @@ fr Disposition
 en The layout that takes the place of the panels shown.
 fr La disposition qui remplace les panneaux affichés.
 
+en This PC
+fr Ce PC
+
+en Disk and partition properties
+fr Propriétés du disque et de la partition
+
+en Open volume
+fr Ouvrir le volume
+
+en Mount
+fr Monter
+
+en Unmount
+fr Démonter
+
+en New group
+fr Nouveau groupe
+
+en Rename group
+fr Renommer le groupe
+
+en Delete group
+fr Supprimer le groupe
+
+en Add folder to group
+fr Ajouter un dossier au groupe
+
+en Remove from group
+fr Retirer du groupe
+
 en Open
 fr Ouvrir
 
@@ -793,14 +823,17 @@ fr Corbeille
 en Recycle Bin
 fr Corbeille
 
+en The volume changed. Refresh and try again.
+fr Le volume a changé. Actualisez la liste et réessayez.
+
 en File system
 fr Système de fichiers
 
-en Removable drive
-fr Disque amovible
-
 en Network drive
 fr Lecteur réseau
+
+en Removable drive
+fr Disque amovible
 
 en Local disk
 fr Disque local
@@ -839,6 +872,84 @@ fr Rechercher un fichier ou un dossier, ou saisir un chemin
 
 en ↑ ↓ Choose   Tab Complete   Enter Open   Esc Close
 fr ↑ ↓ Choisir   Tab Compléter   Entrée Ouvrir   Échap Fermer
+
+en Searching…
+fr Recherche…
+
+en No device found
+fr Aucun appareil trouvé
+
+en No bookmarks
+fr Aucun favori
+
+en {}: bookmark a folder
+fr {} : ajouter un dossier aux favoris
+
+en No recent folders
+fr Aucun dossier récent
+
+en No places
+fr Aucun emplacement
+
+en Group not found
+fr Groupe introuvable
+
+en This group is empty
+fr Ce groupe est vide
+
+en This group no longer exists.
+fr Ce groupe n’existe plus.
+
+en Enter a group name.
+fr Saisissez un nom de groupe.
+
+en Use a single line for the group name.
+fr Saisissez le nom du groupe sur une seule ligne.
+
+en This group name is already in use.
+fr Ce nom de groupe est déjà utilisé.
+
+en Enter an absolute folder path.
+fr Saisissez le chemin absolu du dossier.
+
+en This folder is already in the group.
+fr Ce dossier fait déjà partie du groupe.
+
+en Open the section
+fr Déplier la section
+
+en Close the section
+fr Replier la section
+
+en Move up
+fr Monter d’un rang
+
+en Move down
+fr Descendre d’un rang
+
+en Add folder
+fr Ajouter un dossier
+
+en Open a custom group first.
+fr Ouvrez d’abord un groupe personnalisé.
+
+en Delete group {}?
+fr Supprimer le groupe « {} » ?
+
+en The folders and their contents stay in place.
+fr Les dossiers et leur contenu restent à leur emplacement.
+
+en Group name
+fr Nom du groupe
+
+en Create
+fr Créer
+
+en Absolute folder path
+fr Chemin absolu du dossier
+
+en Add
+fr Ajouter
 
 en First page
 fr Première page
@@ -1018,79 +1129,23 @@ fr+ {} archives ZIP créées.
 en {} again.
 fr {} : nouvelle tentative.
 
-en Copying {} and {} more to {}
-en+ Copying {} and {} more to {}
-fr Copie de {} et {} autre vers {}
-fr+ Copie de {} et {} autres vers {}
+en Moved to the trash
+fr Mis à la corbeille
 
-en Copying {} and {} more
-en+ Copying {} and {} more
-fr Copie de {} et {} autre
-fr+ Copie de {} et {} autres
+en Deleted
+fr Supprimé
 
-en Copying {} to {}
-fr Copie de {} vers {}
+en Restored
+fr Restauré
 
-en Copying {}
-fr Copie de {}
+en Extracted
+fr Extrait
 
-en Moving {} and {} more to {}
-en+ Moving {} and {} more to {}
-fr Déplacement de {} et {} autre vers {}
-fr+ Déplacement de {} et {} autres vers {}
+en Created ZIP archive
+fr Archive ZIP créée
 
-en Moving {} and {} more
-en+ Moving {} and {} more
-fr Déplacement de {} et {} autre
-fr+ Déplacement de {} et {} autres
-
-en Moving {} to {}
-fr Déplacement de {} vers {}
-
-en Moving {}
-fr Déplacement de {}
-
-en Moving to the trash {} and {} more
-en+ Moving to the trash {} and {} more
-fr Mise à la corbeille de {} et {} autre
-fr+ Mise à la corbeille de {} et {} autres
-
-en Moving to the trash {}
-fr Mise à la corbeille de {}
-
-en Deleting {} and {} more
-en+ Deleting {} and {} more
-fr Suppression de {} et {} autre
-fr+ Suppression de {} et {} autres
-
-en Deleting {}
-fr Suppression de {}
-
-en Putting back {} and {} more
-en+ Putting back {} and {} more
-fr Restauration de {} et {} autre
-fr+ Restauration de {} et {} autres
-
-en Putting back {}
-fr Restauration de {}
-
-en Extracting {} to {}
-fr Extraction de {} vers {}
-
-en Creating ZIP archive {}
-fr Création de l'archive ZIP {}
-
-en Testing ZIP archive {}
-fr Vérification de l’archive ZIP {}
-
-en No job yet
-fr Aucune tâche
-
-en Jobs: {}
-fr Tâches : {}
-
-en Background
-fr En arrière-plan
+en Tested ZIP archive
+fr Archive ZIP vérifiée
 
 en waiting
 fr en attente
@@ -1098,14 +1153,8 @@ fr en attente
 en counting…
 fr comptage…
 
-en {} of {}{}
-fr {} sur {}{}
-
-en asks
-fr attend une réponse
-
-en done
-fr terminée
+en Waiting for a decision
+fr En attente de votre choix
 
 en {} failed
 en+ {} failed
@@ -1116,6 +1165,17 @@ ctx a job's state
 en cancelled
 fr annulée
 
+en To {}
+fr Vers {}
+
+en {} of {}
+fr {} sur {}
+
+en +{} more
+en+ +{} more
+fr + {} autre
+fr+ + {} autres
+
 en Retry
 fr Réessayer
 
@@ -1124,11 +1184,17 @@ en+     and {} more
 fr     et {} autre
 fr+     et {} autres
 
-en The last {} of {}   Esc: to the background
-fr Les {} dernières sur {}   Échap : en arrière-plan
+en Operations
+fr Opérations
 
-en They run on in the background   Esc: hide
-fr Elles continuent en arrière-plan   Échap : masquer
+en Hide
+fr Masquer
+
+en No job yet
+fr Aucune tâche
+
+en Latest {} of {}
+fr {} dernières opérations sur {}
 
 en Layout {} saved again.
 fr Disposition {} mise à jour.
@@ -1396,14 +1462,11 @@ fr Réseau
 en Places
 fr Emplacements
 
-en {}: bookmark a folder
-fr {} : ajouter un dossier aux favoris
-
 en Filter…
 fr Filtrer…
 
-en Drag it, or right-click it, to move the section
-fr Faites-la glisser ou cliquez dessus avec le bouton droit pour déplacer la section
+en Open the page. Drag to move the section.
+fr Ouvrez la page. Faites glisser la section pour la déplacer.
 
 en Move to the top
 fr Déplacer tout en haut
@@ -1411,26 +1474,86 @@ fr Déplacer tout en haut
 en Move to the bottom
 fr Déplacer tout en bas
 
-en Close the section
-fr Replier la section
-
-en Open the section
-fr Déplier la section
-
 en {} free of {}
 fr {} disponibles sur {}
 
 en Click a section's heading first: its keys move that one.
 fr Cliquez d'abord sur le titre d'une section : les raccourcis déplacent cette section.
 
-en Searching…
-fr Recherche…
-
-en No device found
-fr Aucun appareil trouvé
-
 en Open {}
 fr Ouvrir {}
+
+en Cannot mount {}: {}
+fr Impossible de monter {} : {}
+
+en Cannot unmount {}: {}
+fr Impossible de démonter {} : {}
+
+en EFI system partition
+fr Partition système EFI
+
+en Microsoft reserved partition
+fr Partition réservée Microsoft
+
+en Windows recovery
+fr Récupération Windows
+
+en Linux file system
+fr Système de fichiers Linux
+
+en Microsoft basic data
+fr Données de base Microsoft
+
+en System (/)
+fr Système (/)
+
+en Locked
+fr Verrouillé
+
+en No mount point
+fr Aucun point de montage
+
+en Not mounted
+fr Non monté
+
+en Disk
+fr Disque
+
+en Partition table
+fr Table de partitions
+
+en Device
+fr Périphérique
+
+en Partition type
+fr Type de partition
+
+en Capacity
+fr Capacité
+
+en Used space
+fr Espace utilisé
+
+en Free space
+fr Espace libre
+
+en Mount point
+fr Point de montage
+
+en Encryption
+fr Chiffrement
+
+en Unlocked
+fr Déverrouillé
+
+en Access
+fr Accès
+
+en Close
+fr Fermer
+
+en No disks found
+fr Aucun disque détecté
 
 en Permissions
 fr Permissions

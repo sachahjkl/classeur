@@ -36,6 +36,8 @@ This file keeps, per layer, the decisions that the code does not explain. The pl
   Never skip a destination just because the previous attempt created it. Check conflicts again.
   Keep progress and cancellation available while the panel is closed. Retire completed rows on completion,
   rather than scanning history on every frame.
+  The operations menu keeps the first file name separate from the action and destination so a short width
+  can still show the file. Only a transfer in progress needs a progress bar. Completed operations use the past tense.
   The worker runs in queue order and posts completions in that order. The active jobs form the tail of
   the list. Only its first job can ask a question or make progress. Read that job directly.
 - **A name taken** asks (`src/dialogs.fm`): replace, skip, keep both ("name 2.ext"), the same for the next ones; the job
@@ -104,7 +106,7 @@ This file keeps, per layer, the decisions that the code does not explain. The pl
   - the tab strip uses the toolkit's tab face (`ui.tabs_over(.Folder, ...)`, `ui.tab_face`, `ui.tab_body`,
     `ui.tab_strip_start`, `ui.tab_line_draw`; `src/view.fm`, `src/view_panel.fm`, `src/tab_drag.fm`): fixed-width
     tabs, drags, drop zones and close buttons stay classeur's, while the Folder silhouette, concave feet, strip line,
-    hover fill and focused-panel top accent (`mark`) come from the toolkit. Refused: keeping a local `tab_paint` copy.
+    and hover fill come from the toolkit. Leave the top mark empty. Focus and selection change the surface, not its outline.
   - About Classeur (`Shift+F1`, `src/dialogs.fm`, `src/program_actions.fm`) uses `ui.about_modal`: the logo given
     once with `ui.set_logo` (the desktop icon's PNGs, also drawn by `ui.logo` in the title bar), version, toolkit version, licence, prioritized built-in "What's new" button (opening Settings >
     What's new), Website, Online release notes, Copy version, and Copy diagnostics (renderer adapter and theme from
@@ -163,6 +165,20 @@ This file keeps, per layer, the decisions that the code does not explain. The pl
   Keep the two workers and the 400-entry budget. Reuse completed work instead of increasing memory with folder size.
 - A cold cache still needs a first decode. Enable Trame's native JPEG decoder for progressive files and scaled
   decoding. A grid card does not need a full-resolution camera image.
+
+## Disks and partitions
+
+A mount is a place to browse, not a physical disk. The sidebar must show offline partitions too.
+Group the worker's snapshot by disk. Keep the system volume first within the first group so the
+keyboard still reaches it directly. A device without a path is never a folder or a drop target.
+Keep an unlocked encrypted filesystem with its partition. Do not list every bind mount as another disk.
+
+Use the disk's reported capacity for its heading. Partition size and filesystem capacity can differ.
+Only report free space from a mounted filesystem. Never infer free space from unmounted partitions.
+The properties view follows the stable device identity across refreshes, never a borrowed string or row index.
+Mounting is an explicit action through the system service. Discovery never changes the disk.
+Recheck both device path and filesystem UUID before the request. Linux can reuse a device path after unplugging a disk.
+The Nix package binds the two tools by absolute path. The file manager service has a minimal PATH, unlike a login shell.
 
 ## Known gaps
 

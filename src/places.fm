@@ -1,8 +1,6 @@
 #module classeur
 
-// The places of the sidebar: the person's folders (those that exist), then the volumes (fs.volumes). They are read on a
-// worker (a stat per folder, the mount table, statfs per volume, the shares): the sidebar keeps the list it has until
-// the new one comes.
+// A slow share must not hold back the local disks.
 
 #import "std:collections"
 #import "std:memory"
@@ -10,6 +8,7 @@
 #import "std:strings"
 i18n :: #import "trame:i18n"
 location :: #import "trame:location"
+lucide :: #import "trame:lucide"
 platform :: #import "trame:platform"
 tasks :: #import "trame:tasks"
 ui :: #import "trame:ui"
@@ -17,21 +16,22 @@ fs :: #import "fs"
 
 Place :: struct {
 	name, path: string,   // owned
+	icon: string,
 }
 
 @(private = "file")
-Known :: struct { folder: platform.Known_Folder, name: string }
+Known :: struct { folder: platform.Known_Folder, name, icon: string }
 
 // (a variable: i18n.later marks the names for the catalogue; tr as the worker names the places)
 @(private = "file")
 KNOWN := [7]Known{
-	{.Home, i18n.later("Home")},
-	{.Desktop, i18n.later("Desktop")},
-	{.Documents, i18n.later("Documents")},
-	{.Downloads, i18n.later("Downloads")},
-	{.Pictures, i18n.later("Pictures")},
-	{.Music, i18n.later("Music")},
-	{.Videos, i18n.later("Videos")},
+	{.Home, i18n.later("Home"), lucide.HOME},
+	{.Desktop, i18n.later("Desktop"), lucide.MONITOR},
+	{.Documents, i18n.later("Documents"), lucide.FILE_TEXT},
+	{.Downloads, i18n.later("Downloads"), lucide.DOWNLOAD},
+	{.Pictures, i18n.later("Pictures"), lucide.IMAGES},
+	{.Music, i18n.later("Music"), lucide.MUSIC},
+	{.Videos, i18n.later("Videos"), lucide.FILM},
 }
 
 // The places as a worker read them, on their way to the interface's thread.
@@ -41,13 +41,12 @@ Places_Read :: struct {
 	serial:  u64,
 	home:    string,   // owned
 	places:  collections.Array(Place),
-	volumes: []fs.Volume,
 	shares:  []location.Share,
-	space:   collections.Array(fs.Space),
 }
 
 // Asks a worker to read the places again.
 places_load :: proc(app: ^App) {
+	storage_refresh(app)
 	heap := os.heap_allocator()
 	app.places_asked += 1
 	app.places_language = i18n.version()
@@ -58,7 +57,6 @@ places_load :: proc(app: ^App) {
 		serial = app.places_asked,
 		home   = (strings.clone(app.home, heap) or_else ""),
 		places = collections.array_make(Place, 8, heap),
-		space  = collections.array_make(fs.Space, 4, heap),
 	}
 	tasks.add(&app.pool, places_run, r)
 }
@@ -76,18 +74,14 @@ places_run :: proc(data: rawptr) {
 			memory.free(path, heap)
 			continue
 		}
-		collections.append(&r.places, Place{name = (strings.clone(i18n.tr(k.name), heap) or_else ""), path = path})
+		collections.append(&r.places, Place{name = (strings.clone(i18n.tr(k.name), heap) or_else ""), path = path, icon = k.icon})
 	}
 	// the root of the system (File Pilot's This PC) and the trash, as the system has them
 	for sp in fs.system_places(context.temp_allocator) {
-		collections.append(&r.places, Place{name = (strings.clone(sp.name, heap) or_else ""), path = (strings.clone(sp.path, heap) or_else "")})
+		icon := fs.is_root(sp.path) ? lucide.HARD_DRIVE : lucide.TRASH_2
+		collections.append(&r.places, Place{name = (strings.clone(sp.name, heap) or_else ""), path = (strings.clone(sp.path, heap) or_else ""), icon = icon})
 	}
-	r.volumes = fs.volumes(heap)
 	r.shares = location.shares(heap)
-	for v in r.volumes {
-		sp, _ := fs.space(v.path)
-		collections.append(&r.space, sp)
-	}
 	if !ui.post(&r.app.main.state, places_done, r) { places_read_free(r) }
 }
 
@@ -101,9 +95,7 @@ places_done :: proc(data: rawptr, word: u64) {
 	if r.serial != app.places_asked { return }
 	places_free(app)
 	app.places, r.places = r.places, app.places
-	app.volumes, r.volumes = r.volumes, nil
 	app.shares, r.shares = r.shares, nil
-	app.volume_space, r.space = r.space, app.volume_space
 	app_frames(app)
 }
 
@@ -115,9 +107,7 @@ places_read_free :: proc(r: ^Places_Read) {
 		memory.free(p.path, heap)
 	}
 	collections.destroy(&r.places)
-	if r.volumes != nil { fs.volumes_destroy(r.volumes, heap) }
 	if r.shares != nil { location.shares_destroy(r.shares, heap) }
-	collections.destroy(&r.space)
 	memory.free(r.home, heap)
 	memory.free(r, heap)
 }
@@ -129,8 +119,6 @@ places_free :: proc(app: ^App) {
 		memory.free(p.path, heap)
 	}
 	collections.clear(&app.places)
-	if app.volumes != nil { fs.volumes_destroy(app.volumes, heap) }
-	app.volumes = nil
 	if app.shares != nil { location.shares_destroy(app.shares, heap) }
 	app.shares = nil
 }

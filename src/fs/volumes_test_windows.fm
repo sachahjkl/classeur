@@ -1,0 +1,55 @@
+#+build windows
+#module fs
+
+#import "std:collections"
+#import "std:os"
+#import "std:testing"
+win :: #import "std:sys/windows"
+
+@(test)
+test_windows_partition_snapshot :: proc(t: ^testing.T) {
+	rows := collections.array_make(Windows_Volume, 1, context.temp_allocator)
+	disk := Volume{disk_id = "PhysicalDrive7", disk_size = 10000, model = "SSD", transport = "NVMe"}
+	collections.append(&rows, logical_volume("Z:\\", "Z:\\", true))
+	collections.append(&rows, Windows_Volume{info = Volume{disk_id = "PhysicalDrive2", device = "other"}})
+	main := disk
+	main.device, main.path, main.filesystem = "system", "C:\\", "NTFS"
+	collections.append(&rows, Windows_Volume{info = main, number = 2})
+	partition := Windows_Partition{number = 2, length = 8000, style = 1}
+	partition.kind = win.GUID{0xebd0a0a2, 0xb9e5, 0x4433, {0x87, 0xc0, 0x68, 0xb6, 0xb7, 0x26, 0x99, 0xc7}}
+	disk_partition(&rows, disk, &partition)
+	partition.number, partition.length = 1, 1000
+	partition.id.Data1 = 0x1234
+	partition.attributes = 1 << 60
+	disk_partition(&rows, disk, &partition)
+	partition.number = 0
+	disk_partition(&rows, disk, &partition)
+
+	a := os.heap_allocator()
+	items := volume_snapshot(collections.to_slice(&rows), "c:\\", a)
+	defer volumes_destroy(items, a)
+	testing.expect(t, len(items) == 4)
+	if len(items) != 4 { return }
+	testing.expect(t, items[0].device == "system" && items[0].filesystem == "NTFS")
+	testing.expect(t, items[0].partition_type == "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7")
+	testing.expect(t, items[0].size == 8000 && items[0].disk_size == 10000)
+	testing.expect(t, items[1].disk_id == items[0].disk_id && items[1].path == "")
+	testing.expect(t, items[1].device == "00001234-0000-0000-0000-000000000000" && items[1].read_only)
+	testing.expect(t, items[1].scheme == "GPT" && !items[1].can_mount && !items[0].can_unmount)
+	testing.expect(t, raw_data(items[1].uuid) != raw_data(items[1].device))
+	testing.expect(t, raw_data(items[1].model) != raw_data(items[0].model))
+	testing.expect(t, items[2].path == "Z:\\" || items[3].path == "Z:\\")
+}
+
+@(test)
+test_windows_mbr_partition :: proc(t: ^testing.T) {
+	v := Volume{disk_id = "PhysicalDrive3"}
+	p := Windows_Partition{start = 1048576, length = 4096, number = 1}
+	p.kind.Data1 = 0x8007
+	partition_details(&v, &p)
+	testing.expect(t, v.scheme == "MBR" && v.partition_type == "0x07")
+	testing.expect(t, v.device == "PhysicalDrive3@1048576" && v.path == "")
+	data := transmute([]u8)string("---- SSD 1 \x00other")
+	testing.expect(t, disk_product(data, 4) == "SSD 1")
+	testing.expect(t, disk_product(data, 0xffffffff) == "")
+}

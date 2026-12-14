@@ -22,7 +22,7 @@ ui :: #import "trame:ui"
 // toolkit's standard ones (prefs_page.standard_register, docs/settings.md of trame): one name per concept. The
 // titles and descriptions shown are marked by i18n.later for the catalogue (a hidden one is never shown); a title is
 // the one its name gave, written out: one made from the name is in no catalogue.
-PREF_DEFS := [10]config.Def{
+PREF_DEFS := [11]config.Def{
 	{name = "appearance.inactive_opacity", title = i18n.later("Inactive opacity"), tags = {"dim", "panels", "focus"}, description = i18n.later("Dims the contents of the panels that do not have the keyboard, so that the one that has it stands out."), kind = .Float, default = {f = 0.8}, min = 0.3, max = 1, bounded = true},
 	{name = "files.show_extensions", title = i18n.later("Show extensions"), tags = {"suffix", "names"}, description = i18n.later("Shows the extensions of the files' names."), kind = .Bool, default = {b = true}},
 	{name = "files.show_hidden", title = i18n.later("Show hidden"), tags = {"dotfiles", "hidden"}, description = i18n.later("Shows the hidden files (their names start with a dot; on Windows, their attribute)."), kind = .Bool, default = {b = false}},
@@ -32,6 +32,7 @@ PREF_DEFS := [10]config.Def{
 	{name = "view.columns", description = "The columns of the details shown after the name, in their order.", kind = .String, default = {s = DETAIL_COLUMNS_DEFAULT}, hidden = true},
 	{name = "view.column_widths", description = "The widths of the details' columns the person changed (ems).", kind = .String, default = {s = ""}, hidden = true},
 	{name = "side.order", description = "The sidebar's sections in their order.", kind = .String, default = {s = "recents,bookmarks,storage,network,places"}, hidden = true},
+	{name = "side.groups", description = "Custom folder groups and their shortcuts.", kind = .String, default = {s = ""}, hidden = true},
 	{name = "open.single_click", title = i18n.later("Single click"), tags = {"click", "double click"}, description = i18n.later("Opens an item with one click instead of two."), kind = .Bool, default = {b = false}},
 }
 
@@ -44,13 +45,8 @@ CATALOGUES := [1]i18n.Catalog{{"fr", #load("../i18n/fr.txt", string)}}
 standard_defaults :: proc() -> prefs_page.Standard_Defaults {
 	d := prefs_page.STANDARD_DEFAULTS
 	d.theme, d.app_name = "Graphite", APP_TITLE
-	// (File Pilot's rows: a line under each, no stripes)
-	d.values = ROWS_DEFAULTS[:]
 	return d
 }
-
-@(rodata)
-ROWS_DEFAULTS := [1]prefs_page.Standard_Value{{prefs_page.ROWS_RULES_PREF, "true"}}
 
 // The values the program reads, copied out of the registry.
 Settings :: struct {
@@ -82,8 +78,10 @@ prefs_open :: proc(app: ^App, pref_args: []string = nil) {
 	if app.hub != nil {
 		for other in collections.to_slice(&app.hub.windows) {
 			if other.files.prefs != app.files.prefs { continue }
-			order := config.string_of(&other.prefs, "side.order")
-			if order != config.string_of(&app.prefs, "side.order") { config.set_string(&app.prefs, "side.order", order) }
+			for key in ([]string{"side.order", "side.groups"}) {
+				value := config.string_of(&other.prefs, key)
+				if value != config.string_of(&app.prefs, key) { config.set_string(&app.prefs, key, value) }
+			}
 			break
 		}
 	}
@@ -101,6 +99,7 @@ prefs_open :: proc(app: ^App, pref_args: []string = nil) {
 	// (the person's own themes, beside the preferences; none in the tests)
 	prefs_page.themes_file_init(&app.themes_file, app.files.themes, ui.THEMES[:])
 	emoji_apply(app)
+	groups_read(app, config.string_of(&app.prefs, "side.groups"))
 	settings_apply(app)
 	// (the toolkit's settings to the toolkit, now and at each change: the feel, the zoom, the density, the corners, the
 	// motion, the scrolling, the text's rendering, the font families, live; classeur's own monospace face is the

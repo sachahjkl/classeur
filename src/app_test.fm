@@ -1271,13 +1271,13 @@ test_tab_drag :: proc(t: ^testing.T) {
 	})
 }
 
-// No two commands share a key. The ZIP commands have no default keys.
+// Context actions can use the palette without a default shortcut.
 @(test)
 test_keys :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 		seen := collections.map_make(Shortcut, string, 0, context.temp_allocator)
 		for c in COMMANDS {
-			if !strings.has_prefix(c.id, "zip_") {
+			if c.id != "this_pc" && !strings.has_prefix(c.id, "volume_") && !strings.has_prefix(c.id, "group_") && !strings.has_prefix(c.id, "zip_") {
 				testing.expectf(t, len(c.keys) > 0 && c.keys[0].key != .None, "{} has a key", c.id)
 			}
 			for k in c.keys {
@@ -1810,7 +1810,9 @@ test_jobs_view :: proc(t: ^testing.T) {
 		#if SHOTS { session.save_png(s, "jobs.png") }
 		_ = os.write_entire_file(missing, transmute([]u8)string("now"))
 		first := app.jobs.list.data[0].attempt
-		session.click(s, "retry")
+		session.key(s, .Tab)
+		testing.expect(t, session.focused(s) == session.get(s, "retry"))
+		session.key(s, .Return)
 		wait_jobs(s)
 		testing.expect(t, fs.exists(fs.join(dir, "Documents/later.txt", context.temp_allocator)), "retried: copied")
 		testing.expect_value(t, app.jobs.list.count, 1)

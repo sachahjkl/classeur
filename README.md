@@ -51,8 +51,12 @@ Its site: [classeur.froment.software](https://classeur.froment.software/).
 - **Command palette** (Ctrl+K, or the "…" menu): every action found by typing, the last ones first, under their groups; resizable
   by its corner. **Settings** (Ctrl+,): a page per subject, searched, the themes as cards. The menus are searched by
   typing too, each line with its icon; "Open with", a terminal here (F4) or in the folder under the cursor (Shift+F4).
-- **The sidebar**: recent folders, bookmarks (Ctrl+D) put in order by a drag, the volumes and how full they are, the
-  places; each row has its menu, and the keyboard reaches it (F6).
+- **Sidebar groups**: click a heading to open its page. Middle-click to open a new tab.
+  Use the chevron to collapse the group. Select **New group** to collect folder shortcuts.
+  Removing a shortcut or its group keeps the files in place. Press F6 to reach the sidebar.
+- **This PC** groups partitions by disk. Select the information icon for the file system, capacity, mount point and identifiers.
+  Double-click a mounted volume to open it. On Linux, the Nix package supplies `lsblk` and `udisksctl`.
+  For other Linux packages, install both tools. To mount or unmount eligible partitions, enable the UDisks service.
 - **The trash** opens as a folder: put back what it holds, or empty it.
 - **The inspector** (Space): the picture with its own size, the text in its language's colours, the folder's rows to
   open, a summary of several items. For complete `.json` files up to 64 KiB, press F6 to focus the tree.

@@ -19,8 +19,8 @@ rendering (`rendering.*`), the updates (`update.auto`, `update.channel`, `update
 (`general.messages`, `general.language`) and your keys and aliases of the commands (`keys.custom`, `keys.aliases`: set
 from the command palette, Ctrl+Enter and Alt+Enter on a command) are the settings that every program of trame has.
 Its [docs/settings.md](https://github.com/sachahjkl/trame/blob/main/docs/settings.md) lists each with its default.
-Classeur's defaults: the theme `Graphite`, the text size 14 px, its own title bar (`window.system_title` off), and the
-rows with a thin line under each and no stripes (`appearance.rows.rules` on, `appearance.rows.zebra` off).
+Classeur uses the `Graphite` theme, 14 px text and its own title bar (`window.system_title` off).
+Row separators and stripes are off by default (`appearance.rows.rules`, `appearance.rows.zebra`).
 
 `appearance.theme` is `Graphite`, a theme of trame by its name (Midnight, Nord, Dracula, Gruvbox, Tokyo Night,
 Catppuccin, Rosé Pine, Kanagawa, One Dark, Solarized...), or one of your own: Settings > Appearance links to
@@ -48,6 +48,7 @@ Moving a sidebar section updates the other windows in the same instance. Classeu
 | `view.columns` | text | modified,type,folders,files,size | The columns of the details shown after the name, in their order (`modified`, `type`, `folders`, `files`, `size`). A right click on the header changes them. |
 | `view.column_widths` | text | empty | The widths of the details' columns that were resized, in ems (`size=8.0`). Dragging the line before a column's title changes them. |
 | `side.order` | text | recents,bookmarks,storage,network,places | The sidebar's sections in their order (`recents`, `bookmarks`, `storage`, `network`, `places`). A drag on a section's heading, or its menu, moves it. |
+| `side.groups` | text | empty | Custom groups, their order and folder shortcuts. Right-click a group to add the current folder. Removing a group keeps its folders. |
 | `open.single_click` | boolean | false | Opens an item with one click instead of two. |
 
 The session's tabs, panels, folders, bookmarks and recent folders are in

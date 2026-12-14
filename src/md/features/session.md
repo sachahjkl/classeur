@@ -15,6 +15,15 @@ The writer serializes the last user layer on shutdown. Stop it before destroying
 Each window writes a complete profile, so copy section moves to all windows using that file.
 A new window takes the live order before the first frame, even when the disk write is pending.
 
+## Group pages
+
+The tab path identifies a location. A group URI such as `computer:///` survives history, layouts and session restore
+without a file system path. Resolve the title when drawing so a rename or language change reaches every tab.
+Keep the selected device in the live tab only. Devices can change between sessions.
+
+Entering a group invalidates outstanding reads and clears the previous folder. Keeping its rows until the next
+read would leave file commands active forever: a group uses the window's places and never reads a folder.
+
 ## Decision: read on a worker
 
 The window opens at once with the start's panels: one panel, a tab for each folder of the command line, or one tab at

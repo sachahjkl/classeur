@@ -143,7 +143,7 @@ folders_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pale
 	al := ui.palette_answer_allocator(&job.answer)
 	text := strings.trim_space(q.query)
 	job.words, job.home = (strings.clone(text, al) or_else ""), (strings.clone(app.home, al) or_else "")
-	if q.prefix == .Paths && text != "" {
+	if q.prefix == .Paths && text != "" && !is_group_page(text) {
 		full := fs.looks_like_path(text) ? expand_home(app, text) : fs.join(fs.SEPARATOR_STRING, text, context.temp_allocator)
 		cut := len(full)
 		for cut > 0 && !fs.is_separator(full[cut - 1]) { cut -= 1 }

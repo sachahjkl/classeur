@@ -1,0 +1,272 @@
+#module classeur
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+i18n :: #import "trame:i18n"
+tasks :: #import "trame:tasks"
+ui :: #import "trame:ui"
+fs :: #import "fs"
+
+Storage :: struct {
+	index: Storage_Index,
+	reading, pending: bool,
+	busy: string,
+}
+
+Storage_Index :: struct {
+	by_device: collections.Map(string, int),
+	rows: collections.Array(Storage_Row),
+	position: collections.Array(int),
+	disks: int,
+}
+
+Storage_Row :: struct { volume: int, heading: bool }
+
+Storage_Read :: struct {
+	app: ^App,
+	index: Storage_Index,
+	volumes: []fs.Volume,
+	space: collections.Array(fs.Space),
+}
+
+volume_id :: proc(v: fs.Volume) -> string { return v.device != "" ? v.device : v.path }
+
+storage_index :: proc(volumes: []fs.Volume, a: Allocator) -> Storage_Index {
+	r := Storage_Index{
+		by_device = collections.map_make(string, int, len(volumes), a),
+		rows = collections.array_make(Storage_Row, len(volumes) * 2, a),
+		position = collections.array_make(int, len(volumes), a),
+	}
+	for v, i in volumes {
+		if i == 0 || volumes[i-1].disk_id != v.disk_id {
+			collections.append(&r.rows, Storage_Row{i, true})
+			r.disks += 1
+		}
+		collections.set(&r.by_device, volume_id(v), i)
+		collections.append(&r.position, r.rows.count)
+		collections.append(&r.rows, Storage_Row{i, false})
+	}
+	return r
+}
+
+storage_index_free :: proc(r: ^Storage_Index) {
+	collections.destroy(&r.by_device)
+	collections.destroy(&r.position)
+	collections.destroy(&r.rows)
+	r^ = {}
+}
+
+storage_free :: proc(app: ^App) {
+	storage_index_free(&app.storage.index)
+	if app.volumes != nil { fs.volumes_destroy(app.volumes, os.heap_allocator()) }
+	app.volumes = nil
+	memory.free(app.storage.busy, os.heap_allocator())
+}
+
+storage_refresh :: proc(app: ^App) {
+	if app.storage.reading { app.storage.pending = true; return }
+	a := os.heap_allocator()
+	r := memory.new(Storage_Read, a) or { return }
+	r^ = {app = app}
+	if !tasks.add(&app.pool, storage_run, r) { memory.free(r, a); return }
+	app.storage.reading = true
+	app.answers_due += 1
+}
+
+@(private = "file")
+storage_run :: proc(data: rawptr) {
+	r := (^Storage_Read)(data)
+	a := os.heap_allocator()
+	r.volumes = fs.volumes(a)
+	r.index = storage_index(r.volumes, a)
+	r.space = collections.array_make(fs.Space, len(r.volumes), a)
+	for v in r.volumes {
+		sp: fs.Space
+		if v.path != "" && !v.remote { sp, _ = fs.space(v.path) }
+		collections.append(&r.space, sp)
+	}
+	if !ui.post(&r.app.main.state, storage_done, r) { storage_read_free(r) }
+}
+
+@(private = "file")
+storage_read_free :: proc(r: ^Storage_Read) {
+	storage_index_free(&r.index)
+	if r.volumes != nil { fs.volumes_destroy(r.volumes, os.heap_allocator()) }
+	collections.destroy(&r.space)
+	memory.free(r, os.heap_allocator())
+}
+
+@(private = "file")
+storage_done :: proc(data: rawptr, word: u64) {
+	r := (^Storage_Read)(data)
+	app := r.app
+	app.answers_due -= 1
+	app.storage.reading = false
+	app.volumes, r.volumes = r.volumes, app.volumes
+	app.volume_space, r.space = r.space, app.volume_space
+	app.storage.index, r.index = r.index, app.storage.index
+	storage_read_free(r)
+	if app.storage.pending { app.storage.pending = false; storage_refresh(app) }
+	app_frames(app)
+}
+
+side_page :: proc(s: Side_Section) -> string {
+	switch s {
+	case .Storage: return THIS_PC
+	case .Places: return "group://places"
+	case .Recents: return "group://recents"
+	case .Bookmarks: return "group://bookmarks"
+	case .Network: return "group://network"
+	}
+	return ""
+}
+
+is_group_page :: proc(path: string) -> bool {
+	return path == THIS_PC || strings.has_prefix(path, "group://")
+}
+
+group_page_title :: proc(app: ^App, path: string) -> string {
+	if path == THIS_PC { return i18n.tr("This PC") }
+	for title, s in SECTION_TITLES { if side_page(s) == path { return i18n.tr(title) } }
+	name := custom_group_name(app, path)
+	return name != "" ? name : i18n.tr("Group not found")
+}
+
+storage_select :: proc(t: ^Tab, device: string) {
+	if t.storage_device == device { return }
+	a := os.heap_allocator()
+	copy := strings.clone(device, a) or_else ""
+	memory.free(t.storage_device, a)
+	t.storage_device = copy
+}
+
+storage_show :: proc(app: ^App, v: fs.Volume, new_tab: bool) {
+	p := current_panel(app)
+	if p == nil { return }
+	if new_tab { tab_open(app, p, THIS_PC, p.active + 1) }
+	t := panel_tab(p)
+	if t == nil { return }
+	if t.path != THIS_PC { tab_go(app, t, THIS_PC) }
+	storage_select(t, volume_id(v))
+	t.storage_details, t.storage_scroll = true, true
+}
+
+act_this_pc :: proc(app: ^App) {
+	if t := current_tab(app); t != nil { tab_go(app, t, THIS_PC) }
+}
+
+storage_selected :: proc(app: ^App, t: ^Tab) -> int {
+	if t == nil || t.path != THIS_PC || len(app.volumes) == 0 { return -1 }
+	if t.storage_device == "" { return 0 }
+	return collections.get(&app.storage.index.by_device, t.storage_device) or_else -1
+}
+
+act_volume_properties :: proc(app: ^App) {
+	t := current_tab(app)
+	if t == nil { return }
+	if t.path != THIS_PC {
+		if is_group_page(t.path) { group_page_properties(app, t); return }
+		found := -1
+		for v, i in app.volumes {
+			if v.path != "" && under_or_at(t.path, v.path) && (found < 0 || len(v.path) > len(app.volumes[found].path)) { found = i }
+		}
+		if found >= 0 { storage_show(app, app.volumes[found], false) } else { act_this_pc(app) }
+		return
+	}
+	t.storage_details = !t.storage_details
+	t.storage_scroll = true
+}
+
+act_volume_open :: proc(app: ^App) {
+	t := current_tab(app)
+	if t == nil { return }
+	if t.path != THIS_PC {
+		if is_group_page(t.path) { group_page_open(app, t) } else { act_this_pc(app) }
+		return
+	}
+	i := storage_selected(app, t)
+	if i < 0 { return }
+	v := app.volumes[i]
+	if v.path != "" { tab_go(app, t, v.path); return }
+	t.storage_details, t.storage_scroll = true, true
+}
+
+storage_new_tab :: proc(app: ^App, t: ^Tab) {
+	if t.path != THIS_PC { group_page_new_tab(app, t); return }
+	i := storage_selected(app, t)
+	if i < 0 || app.volumes[i].path == "" { return }
+	p := current_panel(app)
+	tab_open(app, p, app.volumes[i].path, p.active + 1)
+}
+
+storage_other_panel :: proc(app: ^App, t: ^Tab) {
+	if t.path != THIS_PC { group_page_other_panel(app, t); return }
+	i := storage_selected(app, t)
+	if i >= 0 && app.volumes[i].path != "" { open_other_panel_at(app, app.volumes[i].path) }
+}
+
+Mount_Request :: struct {
+	app: ^App,
+	device, uuid, why: string,
+	mount, ok: bool,
+}
+
+act_volume_mount :: proc(app: ^App) { storage_mount(app, true) }
+act_volume_unmount :: proc(app: ^App) { storage_mount(app, false) }
+
+storage_can_mount :: proc(app: ^App) -> bool {
+	i := storage_selected(app, current_tab(app))
+	return i >= 0 && app.volumes[i].can_mount && app.storage.busy == ""
+}
+
+storage_can_unmount :: proc(app: ^App) -> bool {
+	i := storage_selected(app, current_tab(app))
+	return i >= 0 && app.volumes[i].can_unmount && app.storage.busy == ""
+}
+
+@(private = "file")
+storage_mount :: proc(app: ^App, mount: bool) {
+	if app.headless || !(mount ? storage_can_mount(app) : storage_can_unmount(app)) { return }
+	v := app.volumes[storage_selected(app, current_tab(app))]
+	a := os.heap_allocator()
+	r := memory.new(Mount_Request, a) or { return }
+	r^ = {app = app, device = strings.clone(v.device, a) or_else "", uuid = strings.clone(v.uuid, a) or_else "", mount = mount}
+	if !tasks.add(&app.pool, mount_run, r) { mount_free(r); return }
+	app.storage.busy = strings.clone(v.device, a) or_else ""
+	app.answers_due += 1
+}
+
+@(private = "file")
+mount_run :: proc(data: rawptr) {
+	r := (^Mount_Request)(data)
+	r.ok, r.why = fs.volume_mount(r.device, r.uuid, r.mount, os.heap_allocator())
+	if !ui.post(&r.app.main.state, mount_done, r) { mount_free(r) }
+}
+
+@(private = "file")
+mount_free :: proc(r: ^Mount_Request) {
+	a := os.heap_allocator()
+	memory.free(r.device, a)
+	memory.free(r.uuid, a)
+	memory.free(r.why, a)
+	memory.free(r, a)
+}
+
+@(private = "file")
+mount_done :: proc(data: rawptr, word: u64) {
+	r := (^Mount_Request)(data)
+	defer mount_free(r)
+	app := r.app
+	app.answers_due -= 1
+	memory.free(app.storage.busy, os.heap_allocator())
+	app.storage.busy = ""
+	if !r.ok {
+		msg := r.mount ? i18n.tr("Cannot mount {}: {}") : i18n.tr("Cannot unmount {}: {}")
+		say(app, fmt.temp(msg, r.device, r.why))
+	}
+	storage_refresh(app)
+	app_frames(app)
+}

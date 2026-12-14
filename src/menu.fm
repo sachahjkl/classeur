@@ -75,6 +75,7 @@ shell_menu_ask :: proc(app: ^App, t: ^Tab, on_entry: bool) {
 }
 
 entry_menu_open :: proc(app: ^App, t: ^Tab, pos: ui.Vec2, from_keyboard: bool = false, on_entry: bool = true) {
+	if is_group_page(t.path) { return }
 	m := &app.menu
 	m.tab, m.on_entry = t.id, on_entry
 	m.open_with.on_chosen, m.open_with.user = open_with_chosen, app
@@ -115,7 +116,7 @@ entry_menu_build :: proc(app: ^App, em: f32) {
 @(private = "file")
 entry_menu_items :: proc(app: ^App, m: ^Entry_Menu) {
 	t := find_tab(app, m.tab)
-	if t == nil { ui.menu_close(); return }
+	if t == nil || is_group_page(t.path) { ui.menu_close(); return }
 	trash := shows_trash(t)
 	if m.on_entry {
 		e := folder_cursor_entry(&t.folder)
@@ -423,6 +424,12 @@ panel_menu_build :: proc(app: ^App, em: f32) {
 		menu_command(app, "options")
 		menu_command(app, "shortcuts")
 		ui.menu_separator()
+		if is_group_page(t.path) {
+			menu_command(app, "refresh")
+			menu_command(app, "goto_popup")
+			panel_split_commands(app)
+			return
+		}
 		menu_command(app, "new_folder")
 		menu_command(app, "new_file")
 		menu_command(app, "refresh")
@@ -445,11 +452,16 @@ panel_menu_build :: proc(app: ^App, em: f32) {
 			menu_command(app, "group_size", checked = g == .Size)
 		}
 		menu_command(app, "hidden", checked = app.show_hidden)
-		ui.menu_separator()
-		menu_command(app, "panel_split")
-		menu_command(app, "panel_split_below")
-		menu_command(app, "panel_close", enabled = app.panels.count > 1)
+		panel_split_commands(app)
 	}
+}
+
+@(private = "file")
+panel_split_commands :: proc(app: ^App) {
+	ui.menu_separator()
+	menu_command(app, "panel_split")
+	menu_command(app, "panel_split_below")
+	menu_command(app, "panel_close", enabled = app.panels.count > 1)
 }
 
 // The application chosen in the toolkit's chooser ("Choose an application…"): classeur's own start, as from the

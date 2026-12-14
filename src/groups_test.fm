@@ -1,0 +1,82 @@
+#module classeur
+
+#import "std:os"
+#import "std:testing"
+config :: #import "trame:config"
+session :: #import "trame:testkit/session"
+unwatched :: #import "trame:testkit/unwatched"
+fs :: #import "fs"
+
+@(test)
+test_group_dialogs :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {"keep.txt"})
+		s, app := start(t, {dir})
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		// The number of volumes must not push the button out of view.
+		app.side_open = {}
+		session.frames(s, 2)
+		session.click(s, "side_group_new")
+		if !testing.expect(t, app.groups.edit == .New) { return }
+		session.frames(s, 2)
+		session.type_text(s, "Projects")
+		session.key(s, .Return)
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.groups.list.count == 1 }, "new group")
+		path := "group://custom/1"
+		testing.expect_value(t, custom_group_name(app, path), "Projects")
+		tab := current_tab(app)
+		tab_go(app, tab, path)
+		session.wait_box(s, "group_add")
+		session.click(s, "group_add")
+		session.frames(s, 2)
+		session.type_text(s, dir)
+		session.key(s, .Return)
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return current_tab(app).storage_device != "" }, "selected shortcut")
+		testing.expect_value(t, tab.storage_device, dir)
+		act_group_forget(app)
+		testing.expect_value(t, len(custom_group_paths(app, path)), 0)
+		session.click(s, "group_remove")
+		session.wait_box(s, "confirm_act")
+		session.click(s, "confirm_act")
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.groups.list.count == 0 }, "group deleted")
+		testing.expect(t, fs.exists(fs.join(dir, "keep.txt", context.temp_allocator)))
+	})
+}
+
+@(test)
+test_group_profile :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {"Folder A/", "Folder B/"})
+		_, app := start(t, {dir})
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		a := fs.join(dir, "Folder A", context.temp_allocator)
+		b := fs.join(dir, "Folder B", context.temp_allocator)
+		path := "group://custom/1"
+		testing.expect(t, group_apply(app, .New, 0, "  ") != "")
+		testing.expect_value(t, group_apply(app, .New, 0, "  Work  "), "")
+		testing.expect(t, group_apply(app, .New, 0, "work") != "")
+		testing.expect(t, group_apply(app, .Add, 1, "relative") != "")
+		testing.expect_value(t, group_apply(app, .Add, 1, a), "")
+		testing.expect(t, group_apply(app, .Add, 1, fs.join(a, ".", context.temp_allocator)) != "")
+		testing.expect_value(t, group_apply(app, .Add, 1, b), "")
+		other := hub_open_window(app.hub, {folders = []string{dir}, headless = true}, show = false)
+		if !testing.expect(t, other != nil) { return }
+		paths := custom_group_paths(other, path)
+		if !testing.expect_value(t, len(paths), 2) { return }
+		testing.expect_value(t, paths[0], a)
+		testing.expect_value(t, paths[1], b)
+		testing.expect_value(t, group_apply(other, .Rename, 1, "Été : 1"), "")
+		testing.expect_value(t, custom_group_name(app, path), "Été : 1")
+		testing.expect_value(t, config.string_of(&app.prefs, "side.groups"), config.string_of(&other.prefs, "side.groups"))
+		testing.expect_value(t, group_apply(app, .Remove, 1, ""), "")
+		testing.expect_value(t, group_apply(other, .New, 0, "Work"), "")
+		testing.expect(t, group_apply(other, .Rename, 1, "Stale dialog") != "")
+		testing.expect_value(t, custom_group_name(app, path), "")
+		testing.expect_value(t, custom_group_name(app, "group://custom/2"), "Work")
+		testing.expect(t, fs.exists(a) && fs.exists(b))
+	})
+}

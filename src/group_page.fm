@@ -1,0 +1,276 @@
+#module classeur
+
+fmt :: #import "std:format"
+#import "std:collections"
+#import "std:math"
+#import "std:slice"
+#import "std:strings"
+i18n :: #import "trame:i18n"
+lucide :: #import "trame:lucide"
+platform :: #import "trame:platform"
+ui :: #import "trame:ui"
+fs :: #import "fs"
+
+// Borrow the sidebar's data. Only the cards in view need names, icons and boxes.
+@(private = "file")
+Group_Items :: struct {
+	paths:  []string,
+	places: []Place,
+	network: bool,
+	kind: Side_Row_Kind,
+	count: int,
+}
+
+@(private = "file")
+group_items :: proc(app: ^App, path: string) -> Group_Items {
+	g: Group_Items
+	switch path {
+	case side_page(.Places):
+		g.places = collections.to_slice(&app.places)
+		g.count = len(g.places)
+		return g
+	case side_page(.Network):
+		g.network = true
+		g.count = len(app.shares) + len(app.devices)
+		return g
+	case side_page(.Bookmarks):
+		g.paths, g.kind = collections.to_slice(&app.bookmarks), .Bookmark
+	case side_page(.Recents):
+		g.paths, g.kind = collections.to_slice(&app.recents), .Recent
+	case:
+		g.paths = custom_group_paths(app, path)
+	}
+	g.count = len(g.paths)
+	return g
+}
+
+@(private = "file")
+group_item :: proc(app: ^App, g: Group_Items, i: int) -> (path, name: string, device: ^fs.Network_Device) {
+	if g.network {
+		if i < len(app.shares) {
+			sh := app.shares[i]
+			return sh.path, sh.label, nil
+		}
+		device = &app.devices[i - len(app.shares)]
+		if device.services.count == 0 { return }
+		return device.services.data[0].uri, device.name, device
+	}
+	if len(g.places) > 0 { return g.places[i].path, g.places[i].name, nil }
+	path = g.paths[i]
+	return path, fs.base(path), nil
+}
+
+// An index can change when a bookmark moves or a worker replaces the network devices.
+@(private = "file")
+group_cursor :: proc(app: ^App, t: ^Tab, g: Group_Items) -> int {
+	if g.count == 0 { return -1 }
+	if t.storage_device == "" { return 0 }
+	if t.group_cursor >= 0 && t.group_cursor < g.count {
+		path, _, _ := group_item(app, g, t.group_cursor)
+		if path == t.storage_device { return t.group_cursor }
+	}
+	for i in 0 ..< g.count {
+		path, _, _ := group_item(app, g, i)
+		if path == t.storage_device { return i }
+	}
+	return -1
+}
+
+@(private = "file")
+group_target :: proc(app: ^App, t: ^Tab) -> string {
+	g := group_items(app, t.path)
+	i := group_cursor(app, t, g)
+	if i < 0 { return "" }
+	path, _, _ := group_item(app, g, i)
+	return path
+}
+
+group_page_open :: proc(app: ^App, t: ^Tab) {
+	if path := group_target(app, t); path != "" { tab_go(app, t, path) }
+}
+
+group_page_new_tab :: proc(app: ^App, t: ^Tab) {
+	if path := group_target(app, t); path != "" { tab_open(app, current_panel(app), path, current_panel(app).active + 1) }
+}
+
+group_page_other_panel :: proc(app: ^App, t: ^Tab) {
+	if path := group_target(app, t); path != "" { open_other_panel_at(app, path) }
+}
+
+group_page_properties :: proc(app: ^App, t: ^Tab) {
+	path := group_target(app, t)
+	if path != "" && !is_uri(path) && fs.parent(path) != path { folders_show(app, []string{"--properties", path}) }
+}
+
+@(private = "file")
+group_empty :: proc(app: ^App, t: ^Tab) {
+	e: ui.Empty_State
+	action := "goto_popup"
+	switch t.path {
+	case side_page(.Network):
+		if app.devices_searching {
+			_ = ui.empty_state("group_search", {icon = lucide.NETWORK, title = i18n.tr("Searching…")})
+			return
+		}
+		e.icon, e.title, action = lucide.NETWORK, i18n.tr("No device found"), "network_find"
+	case side_page(.Bookmarks):
+		e.icon, e.title = lucide.BOOKMARK, i18n.tr("No bookmarks")
+		e.note = fmt.temp(i18n.tr("{}: bookmark a folder"), command_keys(app, command_find("bookmark")))
+	case side_page(.Recents):
+		e.icon, e.title = lucide.HISTORY, i18n.tr("No recent folders")
+	case side_page(.Places):
+		e.icon, e.title, action = lucide.FOLDER, i18n.tr("No places"), "home"
+	case:
+		if custom_group_name(app, t.path) == "" {
+			e.icon, e.title, action = lucide.FOLDER, i18n.tr("Group not found"), "group_new"
+		} else {
+			_ = ui.empty_state("group_empty", {icon = lucide.FOLDER_OPEN, title = i18n.tr("This group is empty")})
+			return
+		}
+	}
+	c := command_find(action)
+	e.actions = {{text = i18n.tr(c.title), icon = c.icon, intent = .Primary}}
+	if ui.empty_state("group_empty", e) == 0 { c.run(app) }
+}
+
+@(private = "file")
+group_row :: proc(app: ^App, t: ^Tab, g: Group_Items, i: int, look: ^Row_Look, em, width, height: f32) -> bool {
+	path, name, device := group_item(app, g, i)
+	if path == "" { return false }
+	if name == "" { name = path }
+	grid := tab_mode(t) == .Grid
+	ui.next({width = ui.px(width), height = ui.px(height), axis = grid ? ui.Axis.Y : ui.Axis.X, cross = .Center, radius = 0})
+	b := ui.build_box({.Clickable, .Middle_Click, .Draw_Hot_Effects, .Hot_Within, .Clip}, fmt.temp("###group_card{}", i))
+	row_paint(b, look, false, t.group_cursor == i, !grid && i % 2 == 1)
+	sig := ui.signal(b)
+	if ui.parent(b) {
+		if grid {
+			entry := fs.Entry{name = name, kind = .Directory, size = -1}
+			card_body(app, t, &entry, false, look.focused, width, height, em, path)
+		} else {
+			ui.space(ui.SPACE_2)
+			if device != nil {
+				glyph(app, DEVICE_ICONS[fs.device_kind(device^)], em * 1.9)
+			} else {
+				path_icon(app, path, true, em * 1.9)
+			}
+			ui.space(ui.ICON_GAP)
+			ui.next({width = ui.fill(), height = ui.pct(1)})
+			ui.label(fmt.temp("{}###name", ui.text_shown(name)))
+			if tab_mode(t) == .Details && width > em * 24 && path != name {
+				ui.next({width = ui.pct(0.55), height = ui.pct(1), fg = ui.color("weak text")})
+				ui.label(fmt.temp("{}###path", ui.text_shown(home_path(app, path))))
+			}
+		}
+	}
+	if device == nil {
+		drop_zone(app, b.rect, path)
+		if app.drop_hover == path { drop_mark(b) }
+	}
+	hover_tip(sig, path)
+	if sig.pressed || sig.right_clicked || sig.middle_clicked {
+		t.group_cursor = i
+		storage_select(t, path)
+		keys_to(app, .List)
+	}
+	if sig.right_clicked {
+		if device != nil {
+			side_device_menu_open(app, device^)
+		} else if custom := group_by_path(app, t.path); custom != nil {
+			group_menu_open(app, custom.id, path)
+		} else {
+			side_row_menu_open(app, path, g.kind)
+		}
+	}
+	if sig.second_click { tab_go(app, t, path); return true }
+	if sig.middle_clicked { tab_open(app, current_panel(app), path, current_panel(app).active + 1); return true }
+	return false
+}
+
+group_page :: proc(app: ^App, t: ^Tab, em: f32) {
+	if strings.has_prefix(t.path, "group://custom/") && custom_group_name(app, t.path) != "" { custom_group_tools(app, t, em) }
+	g := group_items(app, t.path)
+	at := group_cursor(app, t, g)
+	if at < 0 || t.storage_device == "" || at != t.group_cursor {
+		t.group_cursor = max(at, 0)
+		path := ""
+		if g.count > 0 { path, _, _ = group_item(app, g, t.group_cursor) }
+		storage_select(t, path)
+		t.storage_scroll = true
+	}
+	if g.count == 0 { group_empty(app, t); return }
+	if g.network || g.kind == .Recent {
+		id := g.network ? "network_find" : "recents_clear"
+		c := command_find(id)
+		ui.next({width = ui.fill(), height = ui.px(em * TOOLBAR_EM)})
+		if ui.row(.Center) {
+			ui.space(ui.SPACE_2)
+			if g.network && app.devices_searching {
+				if ui.tags("weak") { ui.label(i18n.tr("Searching…")) }
+			}
+			ui.spacer(ui.fill())
+			if icon_action(app, id, c.icon, command_tip(app, id), em, !g.network || !app.devices_searching) {
+				c.run(app)
+				return
+			}
+			ui.space(ui.SPACE_2)
+		}
+	}
+	ui.next({width = ui.fill(), height = ui.fill()})
+	if ui.scroll_y("###group_scroll") {
+		scroll := ui.parent_box()
+		if t.focus_due == .List && current_tab(app) == t {
+			ui.set_focus(scroll.key)
+			t.focus_due = .None
+		}
+		z := ZOOMS[t.zoom]
+		grid := z.mode == .Grid
+		gap := grid ? math.round(em * CARD_GAP_EM) : f32(0)
+		room := max(em, scroll.size.x - ui.scale())
+		width := grid ? em * grid_card_em(t, z) : room
+		height := grid ? width * CARD_HEIGHT : ui.dense(em * ROW_EM)
+		step := height + gap
+		cols := max(1, int((room - gap) / (width + gap)))
+		if z.mode == .Columns {
+			cols = max(1, int(room / (em * COLUMN_EM)))
+			width = math.floor(room / f32(cols))
+		}
+		rows := (g.count + cols - 1) / cols
+		look := row_look(app, current_tab(app) == t, em)
+		if grid { look.line = {}; look.inset = 0 }
+		if current_tab(app) == t && app.no_dialog && app.keys_at == .List && !focus_in_view(app) && !jobs_view_focused(app) &&
+		   !slice.contains(collections.to_slice(&app.text_keys_before), ui.focus_key()) {
+			for key in ([8]platform.Key{.Left, .Right, .Up, .Down, .Home, .End, .Page_Up, .Page_Down}) {
+				if !ui.key_press(key) { continue }
+				to, ok := ui.item_move_target(key, t.group_cursor, g.count, cols, .Lines, int(scroll.size.y / step))
+				if !ok { continue }
+				t.group_cursor = to
+				path, _, _ := group_item(app, g, to)
+				storage_select(t, path)
+				t.storage_scroll = true
+			}
+		}
+		if t.storage_scroll {
+			top := f32(t.group_cursor / cols) * step
+			ui.view_reveal(scroll, top, top + step + gap)
+			t.storage_scroll = false
+		}
+		first := clamp(int(scroll.view_off.y / step) - 1, 0, rows - 1)
+		last := min(rows, first + int(scroll.size.y / step) + 4)
+		ui.spacer(ui.px(gap + f32(first) * step))
+		for row in first ..< last {
+			ui.next({width = ui.fill(), height = ui.px(height)})
+			if ui.row(.Center) {
+				ui.spacer(ui.px(gap))
+				for col in 0 ..< cols {
+					i := row * cols + col
+					if i >= g.count { break }
+					if col > 0 { ui.spacer(ui.px(gap)) }
+					if group_row(app, t, g, i, look, em, width, height) { return }
+				}
+			}
+			ui.spacer(ui.px(gap))
+		}
+		if last < rows { ui.spacer(ui.px(f32(rows - last) * step)) }
+	}
+}

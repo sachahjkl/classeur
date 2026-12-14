@@ -81,6 +81,7 @@ Manual builds run their own checks. The Linux package uses Debian for its glibc 
   files, the trash, undo, batch rename, thumbnails), what of the file view is the toolkit's; the known gaps
 - [features/keyboard.md](features/keyboard.md): the order in which a build reads the keys, the person's keys and
   aliases (the toolkit's keymap, classeur's ids), who has the keyboard, why F6 stays classeur's
+- [features/groups.md](features/groups.md): sidebar groups, their identities and folder shortcuts.
 - [features/session.md](features/session.md): the session and the layouts read on a worker at the start, the state
   machine of that read, why a late session does not replace what the person did, no write before the answer
 - [features/palette.md](features/palette.md): the command palette's sources (commands, moves, settings, `@` tabs, `/`

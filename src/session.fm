@@ -130,7 +130,9 @@ panels_open :: proc(app: ^App, text: string) -> bool {
 			zoom, _ := strconv.parse_int(parts[0])
 			key, _ := strconv.parse_int(parts[2])
 			// (a folder gone since: the read, on a worker, goes up to the nearest one still there)
+			active := panel.active
 			tab_open(app, panel, dir)
+			panel.active = active
 			t := panel.tabs.data[panel.tabs.count - 1]
 			t.zoom = clamp(zoom, 0, len(ZOOMS) - 1)
 			t.locked = parts[1] == "1"
