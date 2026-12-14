@@ -175,7 +175,7 @@ disk_details :: proc(h: win.HANDLE, disk: ^Volume) {
 	disk.removable = data[10] != 0
 	disk.model = disk_product(data[:size], (^u32)(&data[16])^)
 	bus := (^u32)(&data[28])^
-	buses := [?]string{"", "SCSI", "ATAPI", "ATA", "IEEE 1394", "SSA", "Fibre Channel", "USB", "RAID", "iSCSI", "SAS", "SATA", "SD", "MMC", "Virtual", "VHD", "Spaces", "NVMe", "SCM", "UFS", "NVMe-oF"}
+	buses := string.["", "SCSI", "ATAPI", "ATA", "IEEE 1394", "SSA", "Fibre Channel", "USB", "RAID", "iSCSI", "SAS", "SATA", "SD", "MMC", "Virtual", "VHD", "Spaces", "NVMe", "SCM", "UFS", "NVMe-oF"]
 	if int(bus) < len(buses) { disk.transport = buses[bus] }
 }
 
