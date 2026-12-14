@@ -36,19 +36,22 @@ test_tidy_keeps_shown :: proc(t: ^testing.T) {
 		// the thumbnails, in a cache of classeur's options: more cards built in this frame than are kept, none goes
 		// (answered at once, as failed: an entry waiting or asked is never dropped, so they would prove nothing)
 		c: ui.Thumb_Cache
-		ui.thumb_cache_init(&c, thumbs_options())
+		options := thumbs_options()
+		// Complete every visible request in one frame, regardless of the dispatch budget.
+		options.asks = THUMBS_KEPT + 20
+		ui.thumb_cache_init(&c, options)
 		defer ui.thumb_cache_destroy(&c)
-		no_ask :: proc(user: rawptr, path: string, side: int, ticket: u64) {}
-		for i in 0 ..< THUMBS_KEPT + 20 {
-			th := ui.thumb_cache_get(&c, fmt.temp("/test/{}|1|1", i), "/test")
-			th.state = .Failed
+		fail_ask :: proc(user: rawptr, path: string, side: int, ticket: u64) {
+			ui.thumb_cache_failed((^ui.Thumb_Cache)(user), ticket)
 		}
-		collections.clear(&c.waiting)
-		ui.thumb_cache_frame(&c, no_ask, nil)
+		for i in 0 ..< THUMBS_KEPT + 20 {
+			_ = ui.thumb_cache_get(&c, fmt.temp("/test/{}|1|1", i), "/test")
+		}
+		ui.thumb_cache_frame(&c, fail_ask, &c)
 		testing.expect_value(t, c.entries.count, THUMBS_KEPT + 20)
 		// none built for long: the oldest go, down to the budget
 		c.frame += 100
-		ui.thumb_cache_frame(&c, no_ask, nil)
+		ui.thumb_cache_frame(&c, fail_ask, &c)
 		testing.expect(t, c.entries.count <= THUMBS_KEPT, "the thumbnails not built for long go")
 		// one not used for long goes; those of this frame stay
 		app.frame += 100
