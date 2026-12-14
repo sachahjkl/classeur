@@ -1,10 +1,6 @@
 #module classeur
 
-// The jobs' view: a panel over the footer's jobs button that leaves the rest of the window working (the jobs run on their
-// own thread whatever is shown). It opens by itself once for a job still running after JOBS_VIEW_AFTER_MS; Background
-// (or Escape) sends it away, the footer's button (its progress) or Ctrl+Alt+J brings it back. Every job of the session,
-// the last first: what it does, how far, what failed; Cancel for one that runs, Retry for one that failed or was
-// cancelled (the same job again: a name taken asks again).
+// The footer's Jobs button and Ctrl+Alt+J open the operation history. The queue runs whether the menu is open or closed.
 
 #import "base:intrinsics"
 #import "std:collections"
@@ -16,14 +12,14 @@ ui :: #import "trame:ui"
 fs :: #import "fs"
 
 JOBS_VIEW_ROWS :: 8
-JOBS_VIEW_AFTER_MS :: 700
 JOBS_VIEW_ERRORS :: 3
+JOBS_PROGRESS_MS :: 100
 
 Jobs_View :: struct {
 	open:      bool,
 	focus_hide: bool,
 	anchor:    ui.Rect,   // the footer's jobs button, as last laid out (the panel stands over it)
-	shown_for: u64,       // the last job the panel opened by itself for (once per job)
+	feedback: Job_Feedback,
 }
 
 act_jobs :: proc(app: ^App) {
@@ -42,46 +38,18 @@ jobs_view_focused :: proc(app: ^App) -> bool {
 	return false
 }
 
-// Each frame: the panel opens by itself for a job that runs on (once per job; one sent to the background stays there).
-jobs_view_follow :: proc(app: ^App) {
-	v := &app.jobs_view
-	now := ui.now_ms()
-	job := job_front(app)
-	if job == nil { return }
-	job_progress(job)
-	job_rate_update(app, job, now)
-	if job.id <= v.shown_for { return }
-	if job.started_ms == 0 { job.started_ms = now }
-	if v.open {
-		v.shown_for = job.id
-	} else if now - job.started_ms >= JOBS_VIEW_AFTER_MS {
-		v.shown_for = job.id
-		v.open = true
-	} else {
-		ui.wake_within(&app.main.state, int(JOBS_VIEW_AFTER_MS - (now - job.started_ms)) + 1)
-	}
-}
-
-jobs_progress :: proc(app: ^App) -> (t: f32, running: bool) {
-	active := &app.jobs.operations.active
-	if active.count == 0 { return 0, false }
-	p := active.data[0].progress
-	if size, known := p.total.?; known && size > 0 { t = f32(f64(p.completed) / f64(size)) }
-	return t, true
-}
-
 // The same job again.
 job_retry :: proc(app: ^App, job: ^Job) {
 	retry := job_add(app, job.kind, job.sources, job.dest, targets = job.targets, previous = job)
 	if retry == nil { return }
 	retry.undoing, retry.redoing = job.undoing, job.redoing
-	say(app, i18n.tr("{} again."), i18n.tr(JOB_VERB[job.kind]))
 	jobs_tidy(app)
 }
 
-@(private = "file")
-job_view_verb :: proc(kind: Job_Kind, state: Job_State) -> string {
+job_view_verb :: proc(kind: Job_Kind, state: Job_State, outputs: int) -> string {
 	if state != .Done { return i18n.tr(JOB_VERB[kind]) }
+	// A conflict can end with every output skipped.
+	if outputs == 0 && (kind == .Extract || kind == .Compress) { return fmt.temp(job_done_text(kind, 0), 0) }
 	switch kind {
 	case .Copy:         return i18n.tr("Copied")
 	case .Move:         return i18n.tr("Moved")
@@ -95,7 +63,6 @@ job_view_verb :: proc(kind: Job_Kind, state: Job_State) -> string {
 	return ""
 }
 
-@(private = "file")
 job_view_icon :: proc(state: Job_State) -> (icon, color: string) {
 	switch state {
 	case .Waiting, .Counting: return lucide.HOURGLASS, "weak text"
@@ -132,7 +99,7 @@ Job_View_Row :: struct {
 
 @(private = "file")
 job_view_detail :: proc(row: Job_View_Row, destination: string) -> string {
-	detail := job_view_verb(row.job.kind, row.state)
+	detail := job_view_verb(row.job.kind, row.state, row.state == .Done ? row.job.done.count : 0)
 	status := ""
 	switch row.state {
 	case .Waiting:   status = i18n.tr("waiting")
@@ -225,7 +192,14 @@ job_view_row :: proc(app: ^App, row: Job_View_Row, action_height, line, bar, pad
 
 jobs_view_build :: proc(app: ^App, em: f32) {
 	v := &app.jobs_view
-	jobs_view_follow(app)
+	job := job_front(app)
+	if job != nil {
+		job_progress(job)
+		job_rate_update(app, job, ui.now_ms())
+		// The worker publishes counters without posting a frame for every update.
+		if intrinsics.atomic_load(&job.state) != .Asking { ui.wake_within(&app.main.state, JOBS_PROGRESS_MS) }
+	}
+	job_feedback_build(app, job, em)
 	if !v.open { return }
 	w := min(em * 32, app.window_px.x * 0.94)
 	list := collections.to_slice(&app.jobs.list)

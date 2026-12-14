@@ -43,7 +43,7 @@ LAYOUT_OPEN_ARGUMENTS := [1]config.Def{
 }
 
 // (not rodata: i18n.later marks the titles for the catalogue, a call the compiler does not fold)
-COMMANDS := [139]Command{
+COMMANDS := [140]Command{
 	{id = "this_pc", title = i18n.later("This PC"), icon = lucide.MONITOR_PC, tags = {"storage", "disks", "drives", "partitions", "volumes"}, run = act_this_pc},
 	{id = "volume_properties", title = i18n.later("Disk and partition properties"), icon = lucide.DATABASE_SEARCH, run = act_volume_properties},
 	{id = "volume_open", title = i18n.later("Open volume"), icon = lucide.HARD_DRIVE, run = act_volume_open},
@@ -99,10 +99,11 @@ COMMANDS := [139]Command{
 	{id = "zip_extract_to", title = i18n.later("Extract to…"), icon = lucide.FOLDER_SEARCH_2, tags = {"zip", "unpack"}, run = act_zip_extract_to, enabled = can_zip_extract},
 	{id = "zip_extract_here", title = i18n.later("Extract here"), icon = lucide.PACKAGE_OPEN, tags = {"zip", "unpack"}, run = act_zip_extract_here, enabled = can_zip_extract},
 	{id = "zip_extract_named", title = i18n.later("Extract to named folder"), icon = lucide.FOLDER_DOWN, tags = {"zip", "unpack"}, run = act_zip_extract_named, enabled = can_zip_extract},
-	{id = "zip_test", title = i18n.later("Test archive"), icon = lucide.FILE_CHECK_2, tags = {"zip", "verify"}, run = act_zip_test, enabled = can_zip_extract},
+	{id = "zip_test", title = i18n.later("Test archive"), icon = lucide.FILE_CHECK_2, tags = {"zip", "verify"}, run = act_zip_test, enabled = can_zip_test},
 	{id = "zip_compress", title = i18n.later("Add to archive…"), icon = lucide.FILE_ARCHIVE, tags = {"zip", "compress"}, run = act_zip_compress, enabled = can_zip_compress},
 	{id = "zip_compress_quick", title = i18n.later("Add to suggested ZIP"), icon = lucide.PACKAGE_PLUS, tags = {"zip", "compress"}, run = act_zip_compress_quick, enabled = can_zip_compress},
-	{id = "zip_advanced", title = i18n.later("Advanced compression…"), icon = lucide.SLIDERS_VERTICAL, tags = {"archive", "zip"}, run = act_zip_advanced, enabled = proc(app: ^App) -> bool { return archive_manager_available(app) && can_zip_compress(app) }},
+	{id = "zip_extract_all", title = i18n.later("Extract all…"), icon = lucide.FOLDER_ARCHIVE, tags = {"zip", "unpack"}, run = act_zip_extract_all, enabled = can_zip_extract_all},
+	{id = "zip_extract_selected", title = i18n.later("Extract selection…"), icon = lucide.FILE_OUTPUT, tags = {"zip", "unpack"}, run = act_zip_extract_selected, enabled = can_zip_extract_selected},
 	{id = "put_back", title = i18n.later("Put back"), icon = lucide.ARCHIVE_RESTORE, tags = {"restore", "items of the trash", "where they came from"}, keys = {{.R, {.Ctrl, .Alt}}}, run = act_put_back},
 	{id = "empty_trash", title = i18n.later("Empty trash"), icon = lucide.ARCHIVE, keys = {{.Delete, {.Ctrl, .Shift}}}, run = act_empty_trash},
 	{id = "undo", title = i18n.later("Undo"), icon = lucide.UNDO_2, tags = {"last change to files"}, keys = {{.Z, {.Ctrl}}}, run = act_undo},

@@ -1,11 +1,13 @@
 #module classeur
 
+#import "trame:tasks"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:os"
 #import "std:testing"
 session :: #import "trame:testkit/session"
 unwatched :: #import "trame:testkit/unwatched"
+ui :: #import "trame:ui"
 fs :: #import "fs"
 
 @(test)
@@ -62,5 +64,134 @@ test_jobs_menu_layout :: proc(t: ^testing.T) {
 		testing.expect(t, session.focused(s) == session.get(s, "cancel"))
 		session.key(s, .Escape)
 		testing.expect(t, !app.jobs_view.open)
+	})
+}
+
+@(test)
+test_job_feedback_instant :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {"Ivoire/", "Notes/"})
+		s, app := start(t, {dir}, size = {720, 440})
+		ui.set_animations(s.state, .Off)
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		dest := fs.join(dir, "Ivoire", context.temp_allocator)
+		source := fs.join(dir, "Notes", context.temp_allocator)
+		focus := session.focused(s)
+		job_add(app, .Move, {source}, dest)
+		session.frame(s)
+		card := session.get(s, "job_feedback")
+		footer := session.get(s, "footer")
+		// The panel never waits for the worker and the footer stays usable.
+		start := session.get(s, "status", card).text
+		testing.expect(t, start == "Moving" || start == "Moving: counting…")
+		testing.expect(t, card.rect.max.y <= footer.rect.min.y)
+		testing.expect(t, .Draw_Border not_in card.flags && card.transparency == 0)
+		testing.expect(t, session.focused(s) == focus)
+		testing.expect(t, !app.jobs_view.open)
+		wait_jobs(s)
+		_ = session.wait_text(s, "Moved")
+		testing.expect(t, fs.exists(fs.join(dest, "Notes", context.temp_allocator)))
+		#if SHOTS { session.save_png(s, "job-folder-done.png") }
+		session.advance(s, JOB_FEEDBACK_DONE_MS / 2)
+		testing.expect(t, session.find(s, "job_feedback") != nil)
+		session.wait_until(s, proc(s: ^session.Session) -> bool { return session.find(s, "job_feedback") == nil }, "the result expires")
+		testing.expect(t, !app.jobs_view.open)
+	})
+}
+
+@(test)
+test_job_feedback_burst :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {"Ivoire/", "Notes/"})
+		s, app := start(t, {dir})
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		dest := fs.join(dir, "Ivoire", context.temp_allocator)
+		missing := fs.join(dir, "missing.txt", context.temp_allocator)
+		source := fs.join(dir, "Notes", context.temp_allocator)
+		job_add(app, .Copy, {missing}, dest)
+		job_add(app, .Move, {source}, dest)
+		session.frame(s)
+		_ = session.get(s, "job_feedback")
+		testing.expect(t, session.find(s, "job_feedback", 1) == nil)
+		wait_jobs(s)
+		_ = session.wait_text(s, "Copying · 1 failed")
+		testing.expect(t, fs.exists(fs.join(dest, "Notes", context.temp_allocator)))
+		testing.expect(t, !app.jobs_view.open)
+		session.click(s, "job_feedback_jobs")
+		testing.expect(t, app.jobs_view.open)
+		_ = session.get(s, "retry")
+	})
+}
+
+@(test)
+test_job_feedback_progress :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {"Notes/"})
+		s, app := start(t, {dir}, size = {720, 440})
+		ui.set_animations(s.state, .On)
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		attempt, ok := tasks.operation_begin(&app.jobs.operations, 1, {kind = "file.copy", unit = "bytes"})
+		if !testing.expect(t, ok) { return }
+		job := Job{app = app, attempt = attempt, id = attempt.serial, kind = .Copy, state = .Running, bytes_total = 600, bytes_done = 240}
+		collections.append(&app.jobs.list, &job)
+		defer { app.jobs.list.count -= 1 }
+		job_feedback_begin(app, &job)
+		session.frame(s)
+		card := session.get(s, "job_feedback")
+		testing.expect(t, card.transparency > 0)
+		bar := session.get(s, "progress", card)
+		testing.expect(t, bar.a11y != nil && bar.a11y.numeric.? == 40)
+		session.advance(s, 800)
+		testing.expect(t, !app.jobs_view.open)
+		testing.expect(t, session.get(s, "job_feedback").transparency == 0)
+		#if SHOTS { session.save_png(s, "job-running.png") }
+		job.bytes_total, job.bytes_done, job.files_total, job.files_done = 0, 0, 4, 3
+		session.frame(s)
+		bar = session.get(s, "progress", session.get(s, "job_feedback"))
+		testing.expect(t, bar.a11y != nil && bar.a11y.numeric.? == 75)
+		job.files_total = 0
+		session.frame(s)
+		testing.expect(t, session.find(s, "progress", 0, session.get(s, "job_feedback")) == nil)
+		session.click(s, "job_feedback_jobs")
+		testing.expect(t, app.jobs_view.open && session.find(s, "job_feedback") == nil)
+		_ = session.get(s, "cancel")
+	})
+}
+
+@(test)
+test_job_feedback_zip :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {})
+		path := fs.join(dir, "Sample.zip", context.temp_allocator)
+		testing.expect_value(t, os.write_entire_file(path, stored_zip({{"inside.txt", "zip entry"}})), .None)
+		s, app := start(t, {dir}, size = {720, 440})
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		tab := current_tab(app)
+		point_at(t, tab, "Sample.zip")
+		sessions_open := app.panels.data[app.focus].tabs.count
+		session.key(s, .Return)
+		wait_read(s)
+		testing.expect(t, current_tab(app).in_archive)
+		act_zip_test(app)
+		session.frame(s)
+		card := session.get(s, "job_feedback")
+		testing.expect_value(t, session.get(s, "status", card).text, "Testing ZIP archive")
+		wait_jobs(s)
+		_ = session.wait_text(s, "Tested ZIP archive")
+		testing.expect(t, session.find_text(s, "Extract selection…") != nil || session.find_text(s, "Extract all…") != nil, "the ZIP toolbar stays visible beside Jobs")
+		testing.expect(t, current_tab(app).in_archive)
+		testing.expect_value(t, app.panels.data[app.focus].tabs.count, sessions_open)
+		#if SHOTS {
+			session.wait_idle(s)
+			session.save_png(s, "job-zip-done.png")
+		}
 	})
 }

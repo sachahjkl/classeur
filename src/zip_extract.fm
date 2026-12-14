@@ -11,17 +11,14 @@ fs :: #import "fs"
 ZIP_READ_LIMIT :: i64(1 << 31)
 
 @(private = "file")
-zip_read_entry :: proc(job: ^Job, idx: ^archive.Index, entry: archive.Entry, stage: string) -> bool {
+zip_read_entry :: proc(job: ^Job, idx: ^archive.Index, entry: archive.Entry, stage, name: string, dirs: ^collections.Map(string, bool)) -> bool {
 	arena := memory.growing_arena_make(os.page_allocator())
 	defer memory.destroy(&arena)
 	ctx := context
 	ctx.temp_allocator = memory.growing_arena_allocator(&arena)
 	context = ctx
 	if entry.dir {
-		if stage == "" { return true }
-		out := fs.join(stage, entry.name, context.temp_allocator)
-		if os.make_directory_all(out) != .None { job_error(job, entry.name, .Denied); return false }
-		return true
+		return stage == "" || zip_stage_dirs(job, stage, name, dirs)
 	}
 	data := archive.read(idx, entry.name, limit = ZIP_READ_LIMIT, allocator = context.temp_allocator) or err {
 		zip_archive_error(job, entry.name, err)
@@ -32,13 +29,28 @@ zip_read_entry :: proc(job: ^Job, idx: ^archive.Index, entry: archive.Entry, sta
 		intrinsics.atomic_add(&job.bytes_done, i64(len(data)))
 		return true
 	}
-	return zip_write_entry(job, entry.name, stage, data)
+	parent := name[:max(0, strings.last_index_byte(name, '/'))]
+	if !zip_stage_dirs(job, stage, parent, dirs) { return false }
+	return zip_write_entry(job, name, stage, data)
+}
+
+@(private = "file")
+zip_stage_dirs :: proc(job: ^Job, stage, name: string, dirs: ^collections.Map(string, bool)) -> bool {
+	for end in 1 ..= len(name) {
+		if end < len(name) && name[end] != '/' { continue }
+		part := name[:end]
+		if collections.has(dirs, part) { continue }
+		out := fs.join(stage, part, context.temp_allocator)
+		// Reuse only a directory created for the same ZIP path. Other spellings can alias it on disk.
+		if os.make_directory(out) != .None { job_error(job, part, .Denied); return false }
+		collections.set(dirs, part, true)
+	}
+	return true
 }
 
 @(private = "file")
 zip_write_entry :: proc(job: ^Job, name, stage: string, data: []u8) -> bool {
 	out := fs.join(stage, name, context.temp_allocator)
-	if os.make_directory_all(fs.parent(out)) != .None { job_error(job, name, .Denied); return false }
 	f := os.open(out, {.Write, .Create, .Excl}, os.Permissions_Default_File) or {
 		job_error(job, name, .Denied)
 		return false
@@ -53,6 +65,59 @@ zip_write_entry :: proc(job: ^Job, name, stage: string, data: []u8) -> bool {
 	}
 	if os.close(f) != .None { job_error(job, name, .Other); ok = false }
 	return ok
+}
+
+@(private = "file")
+zip_member_name :: proc(name: string) -> bool {
+	if name == "" || strings.has_suffix(name, "/") { return false }
+	rest := name
+	for part in strings.split_iterator(&rest, "/") {
+		if !zip_component(part) { return false }
+	}
+	return true
+}
+
+@(private = "file")
+zip_select_entries :: proc(job: ^Job, entries: []archive.Entry) -> (selected: []archive.Entry, offset: int, ok: bool) {
+	base := job.zip.base
+	prefix := ""
+	if base != "" {
+		if !zip_member_name(base) { zip_archive_error(job, base, .Unsafe_Name); return nil, 0, false }
+		prefix = strings.concatenate([]string{base, "/"}, context.temp_allocator) or_else ""
+		if prefix == "" { zip_archive_error(job, base, .Unreadable); return nil, 0, false }
+	}
+	members := collections.map_make(string, bool, len(job.zip.members), context.temp_allocator)
+	defer collections.destroy(&members)
+	for member in job.zip.members {
+		if cancelled(job) { return nil, 0, false }
+		if !zip_member_name(member) { zip_archive_error(job, member, .Unsafe_Name); return nil, 0, false }
+		if !strings.has_prefix(member, prefix) { zip_archive_error(job, member, .Not_Found); return nil, 0, false }
+		collections.set(&members, member, false)
+	}
+
+	kept := collections.array_make(archive.Entry, 0, context.temp_allocator)
+	for entry in entries {
+		if cancelled(job) { return nil, 0, false }
+		if !strings.has_prefix(entry.name, prefix) { continue }
+		matched := false
+		// A matching prefix at a component boundary also proves an implicit directory exists.
+		for end in len(prefix) + 1 ..= len(entry.name) {
+			if end < len(entry.name) && entry.name[end] != '/' { continue }
+			part := entry.name[:end]
+			if seen, requested := collections.get(&members, part); requested {
+				if !seen { collections.set(&members, part, true) }
+				matched = true
+			}
+		}
+		if matched { collections.append(&kept, entry) }
+	}
+	for member in job.zip.members {
+		if seen, _ := collections.get(&members, member); !seen {
+			zip_archive_error(job, member, .Not_Found)
+			return nil, 0, false
+		}
+	}
+	return collections.to_slice(&kept), len(prefix), true
 }
 
 zip_read_job :: proc(job: ^Job) {
@@ -77,14 +142,20 @@ zip_read_job :: proc(job: ^Job) {
 	}
 	defer archive.index_destroy(&idx)
 
-	total: i64
 	entries := collections.to_slice(&idx.entries)
 	for entry in entries {
 		if cancelled(job) { return }
-		name := entry.name
-		for part in strings.split_iterator(&name, "/") {
-			if !zip_component(part) { zip_archive_error(job, entry.name, .Unsafe_Name); return }
-		}
+		if !zip_member_name(entry.name) { zip_archive_error(job, entry.name, .Unsafe_Name); return }
+	}
+	offset := 0
+	if job.kind == .Extract && len(job.zip.members) > 0 {
+		ok: bool
+		entries, offset, ok = zip_select_entries(job, entries)
+		if !ok { return }
+	}
+	total: i64
+	for entry in entries {
+		if cancelled(job) { return }
 		if !entry.dir {
 			if entry.size < 0 || entry.size > ZIP_READ_LIMIT || entry.packed < 0 || entry.packed > ZIP_READ_LIMIT {
 				zip_archive_error(job, entry.name, .Too_Large)
@@ -97,33 +168,40 @@ zip_read_job :: proc(job: ^Job) {
 	intrinsics.atomic_store(&job.files_total, len(entries))
 	if cancelled(job) { return }
 	if job.kind == .Test_Archive {
-		_ = zip_read_entries(job, &idx, "")
+		_ = zip_verify_entries(job, &idx)
 		return
 	}
-	zip_extract(job, &idx, input)
+	zip_extract(job, &idx, entries, offset, input)
+}
+
+zip_verify_entries :: proc(job: ^Job, idx: ^archive.Index) -> bool {
+	return zip_read_entries(job, idx, collections.to_slice(&idx.entries), "", 0)
 }
 
 @(private = "file")
-zip_read_entries :: proc(job: ^Job, idx: ^archive.Index, stage: string) -> bool {
+zip_read_entries :: proc(job: ^Job, idx: ^archive.Index, entries: []archive.Entry, stage: string, offset: int) -> bool {
 	intrinsics.atomic_store(&job.state, Job_State.Running)
-	for entry in collections.to_slice(&idx.entries) {
+	dirs: collections.Map(string, bool)
+	if stage != "" { dirs = collections.map_make(string, bool, 64, context.temp_allocator) }
+	defer collections.destroy(&dirs)
+	for entry in entries {
 		if cancelled(job) { return false }
 		set_current(job, entry.name)
-		if !zip_read_entry(job, idx, entry, stage) { return false }
+		if !zip_read_entry(job, idx, entry, stage, entry.name[offset:], &dirs) { return false }
 		intrinsics.atomic_add(&job.files_done, 1)
 	}
 	return !cancelled(job)
 }
 
 @(private = "file")
-zip_extract :: proc(job: ^Job, idx: ^archive.Index, input: string) {
+zip_extract :: proc(job: ^Job, idx: ^archive.Index, entries: []archive.Entry, offset: int, input: string) {
 	to: Zip_Path
 	defer zip_path_close(&to)
 	if err := zip_path_open(&to, job.dest, create = true); err != .None { job_error(job, job.dest, err); return }
 	stage := zip_stage_open(to.path) or err { job_error(job, job.dest, err); return }
 	defer zip_stage_close(stage)
 
-	if !zip_read_entries(job, idx, stage.folder.path) { return }
+	if !zip_read_entries(job, idx, entries, stage.folder.path, offset) { return }
 	outputs := os.read_directory(stage.folder.path, context.temp_allocator) or { job_error(job, job.dest, .Denied); return }
 	for entry in outputs {
 		if !zip_publish(job, entry.fullpath, to.path, job.dest, entry.name, input) { return }

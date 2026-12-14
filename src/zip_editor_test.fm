@@ -1,0 +1,104 @@
+#module classeur
+
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+session :: #import "trame:testkit/session"
+unwatched :: #import "trame:testkit/unwatched"
+ui :: #import "trame:ui"
+fs :: #import "fs"
+
+@(test)
+test_zip_editor :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {"Exports/", "notes.txt", "report.txt"})
+		s, app := start(t, {dir}, size = {1100, 800})
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context = ctx
+		tab := current_tab(app)
+		point_at(t, tab, "notes.txt")
+		if !testing.expect(t, folder_cursor_to_name(&tab.folder, "report.txt")) { return }
+		folder_pick(&tab.folder, tab.folder.sel, {.Ctrl})
+		id := app.jobs.next_id
+
+		act_zip_compress(app)
+		_ = session.wait_box(s, "zip_name_field")
+		_ = session.wait_text(s, "2 selected items")
+		session.type_text(s, "bad/name")
+		session.key(s, .Return)
+		_ = session.wait_box(s, "zip_error")
+		_ = session.wait_text(s, "Enter a ZIP file name without a path.")
+		testing.expect_value(t, app.jobs.next_id, id)
+
+		session.key(s, .A, {.Ctrl})
+		session.type_text(s, "bundle")
+		testing.expect(t, session.find(s, "zip_error") == nil)
+		session.key(s, .Tab)
+		if browse := session.find(s, "zip_pick"); testing.expect(t, browse != nil) {
+			testing.expect_value(t, ui.focus_key_of(s.state), browse.key)
+		}
+		session.key(s, .Return)
+		_ = session.wait_box(s, "fb_cancel")
+		session.key(s, .Escape)
+		session.wait_until(s, proc(s: ^session.Session) -> bool { return !ui.file_dialog_shown(s.state) }, "the folder picker closed")
+		testing.expect_value(t, app.zip.dir, dir)
+		testing.expect_value(t, ui.line_edit_string(&app.zip.name), "bundle")
+
+		session.click(s, "zip_pick")
+		_ = session.wait_box(s, "fb_body")
+		picker := ui.file_dialog_picker(s.state)
+		testing.expect_value(t, ui.file_picker_folder(picker), dir)
+		session.wait_until(s, proc(s: ^session.Session) -> bool { return zip_editor_test_folder(s) != nil }, "the destination folder row")
+		session.click_at(s, session.center(session.acts_on(zip_editor_test_folder(s))))
+		session.click(s, "fb_act")
+		session.wait_until(s, proc(s: ^session.Session) -> bool { return !ui.file_dialog_shown(s.state) }, "the chosen folder")
+		testing.expect_value(t, app.zip.dir, fs.join(dir, "Exports", context.temp_allocator))
+		if label := session.find(s, "zip_folder_path"); testing.expect(t, label != nil) {
+			testing.expect(t, strings.has_suffix(label.text, "Exports"), "the destination name stays visible")
+		}
+
+		session.click_text(s, "Store")
+		session.click(s, "zip_verify")
+		testing.expect(t, app.zip.options.store && app.zip.options.verify)
+		#if SHOTS {
+			animations := ui.animations(s.state)
+			ui.set_animations(s.state, .Off)
+			session.frame(s)
+			session.save_png(s, "zip-editor.png")
+			ui.set_animations(s.state, animations)
+		}
+		session.key(s, .Return, {.Ctrl})
+		wait_view_answered(t, s, ZIP_NAME_VIEW)
+		wait_jobs(s)
+		testing.expect_value(t, app.jobs.next_id, id + 1)
+		path := fs.join(dir, "Exports/bundle.zip", context.temp_allocator)
+		testing.expect(t, fs.exists(fs.join(path, "notes.txt", context.temp_allocator)))
+		testing.expect(t, fs.exists(fs.join(path, "report.txt", context.temp_allocator)))
+		if testing.expect(t, app.jobs.list.count > 0) {
+			job := app.jobs.list.data[0]
+			testing.expect(t, job.zip.store && job.zip.verify)
+			testing.expect_value(t, job.errors.count, 0)
+		}
+
+		point_at(t, tab, "notes.txt")
+		act_zip_compress(app)
+		_ = session.wait_box(s, "zip_name_field")
+		testing.expect(t, !app.zip.options.store && !app.zip.options.verify)
+		session.key(s, .Escape)
+		wait_view_answered(t, s, ZIP_NAME_VIEW)
+		testing.expect_value(t, app.jobs.next_id, id + 1)
+
+		act_zip_compress_quick(app)
+		wait_jobs(s)
+		testing.expect_value(t, app.jobs.next_id, id + 2)
+		testing.expect(t, !ui.view_is_open(&app.views, ZIP_NAME_VIEW))
+		testing.expect(t, fs.exists(fs.join(dir, "notes.zip/notes.txt", context.temp_allocator)))
+	})
+}
+
+@(private = "file")
+zip_editor_test_folder :: proc(s: ^session.Session) -> ^ui.Box {
+	body := session.find(s, "fb_body")
+	return body != nil ? ui.box_find(s.state, "", "Exports", within = body) : nil
+}

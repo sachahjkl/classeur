@@ -354,8 +354,11 @@ fr Ajouter à l’archive…
 en Add to suggested ZIP
 fr Créer le ZIP proposé
 
-en Advanced compression…
-fr Compression avancée…
+en Extract all…
+fr Tout extraire…
+
+en Extract selection…
+fr Extraire la sélection…
 
 en Put back
 fr Restaurer
@@ -640,6 +643,9 @@ fr {} est déjà dans {}
 en There
 fr Existant
 
+en Copied
+fr Copié
+
 en Moved
 fr Déplacé
 
@@ -647,8 +653,11 @@ ctx the file coming, put back from the trash
 en Put back
 fr Restauré
 
-en Copied
-fr Copié
+en New archive
+fr Nouvelle archive
+
+en Extracted
+fr Extrait
 
 en Replace it, keep both (the new one numbered), or skip it.
 fr Remplacez-le, conservez les deux (le nouveau sera numéroté) ou ignorez-le.
@@ -1027,6 +1036,18 @@ fr Chemin JSON
 en Classeur in the terminal (on the PATH)
 fr Classeur dans le terminal (dans le PATH)
 
+en {} failed
+en+ {} failed
+fr {} en échec
+fr+ {} en échec
+
+ctx a job's state
+en cancelled
+fr annulée
+
+en {}: counting…
+fr {} : comptage…
+
 en Copying
 fr Copie
 
@@ -1062,9 +1083,6 @@ fr {} h restantes
 
 en {} h {} min left
 fr {} h {} min restantes
-
-en {}: counting…
-fr {} : comptage…
 
 en {} {} of {} · {}{}
 fr {} {} sur {} · {}{}
@@ -1132,9 +1150,6 @@ en+ {} ZIP archives created.
 fr {} archive ZIP créée.
 fr+ {} archives ZIP créées.
 
-en {} again.
-fr {} : nouvelle tentative.
-
 en Moved to the trash
 fr Mis à la corbeille
 
@@ -1143,9 +1158,6 @@ fr Supprimé
 
 en Restored
 fr Restauré
-
-en Extracted
-fr Extrait
 
 en Created ZIP archive
 fr Archive ZIP créée
@@ -1161,15 +1173,6 @@ fr comptage…
 
 en Waiting for a decision
 fr En attente de votre choix
-
-en {} failed
-en+ {} failed
-fr {} en échec
-fr+ {} en échec
-
-ctx a job's state
-en cancelled
-fr annulée
 
 en To {}
 fr Vers {}
@@ -1829,20 +1832,66 @@ fr Extraire
 en Choose a folder for extraction.
 fr Choisissez le dossier de destination.
 
-en Archive name
-fr Nom de l'archive
+en Choose the ZIP destination
+fr Choisir la destination du ZIP
+
+en Select folder
+fr Sélectionner le dossier
 
 en Compress to ZIP
 fr Compresser en ZIP
 
-en Compress
-fr Compresser
+en Archive name
+fr Nom de l'archive
+
+en Save in
+fr Enregistrer dans
+
+en Browse…
+fr Parcourir…
+
+en Compression
+fr Compression
+
+en Auto
+fr Auto
+
+en Store
+fr Sans compression
+
+en Compress files when it reduces their size.
+fr Compresser les fichiers si leur taille diminue.
+
+en Store files without compression.
+fr Enregistrer les fichiers sans les compresser.
+
+en Verify before publishing
+fr Vérifier l’archive avant de l’enregistrer
+
+en Create archive
+fr Créer l’archive
+
+en {} selected item
+en+ {} selected items
+fr {} élément sélectionné
+fr+ {} éléments sélectionnés
+
+en and {} more item
+en+ and {} more items
+fr et {} autre élément
+fr+ et {} autres éléments
 
 en Enter a ZIP file name without a path.
 fr Saisissez un nom de fichier ZIP sans chemin.
 
+en Choose a folder for the ZIP archive.
+fr Choisissez un dossier pour l’archive ZIP.
+
 en Choose a name that differs from the selected files.
 fr Choisissez un nom différent de ceux des fichiers sélectionnés.
+
+en Could not start compression.
+fr Impossible de lancer la compression.
 
 en not a ZIP archive
 fr ce fichier n'est pas une archive ZIP

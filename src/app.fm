@@ -595,7 +595,6 @@ app_open :: proc(o: Open_Options) -> ^App {
 	// (the desktop icon's own pictures: the title bar and About draw the same mark the system shows)
 	ui.set_logo(&app.main.state, [][]u8{ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[4].png})
 	pools_start(app)
-	archive_manager_discover(app)
 	zip_actions_start(app)
 	licence_open(app)
 	palette_start(app)
@@ -871,7 +870,6 @@ announce :: proc(app: ^App, kind: ui.Toast_Kind, format: string, args: ..any) {
 	if !app.headless { ui.announce(&app.announcer, kind, app.status) }
 }
 
-@(private = "file")
 status_keep :: proc(app: ^App, text: string) {
 	heap := os.heap_allocator()
 	memory.free(app.status, heap)

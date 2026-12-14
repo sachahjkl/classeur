@@ -1139,6 +1139,12 @@ Selection_Target :: struct { tab, serial, version: u64 }
 @(private = "file")
 selection_actions :: proc(app: ^App, t: ^Tab, em: f32) {
 	items := [4]ui.Command_Bar_Item{{"copy", 4}, {"cut", 2}, {"rename", 3}, {"select_none", 1}}
+	inside := zip_inside(t)
+	if inside {
+		items = {{"zip_extract_all", 4}, {"zip_extract_selected", 3}, {"zip_test", 2}, {"copy", 1}}
+		// Keep both buttons in place when the selection changes. Only the overflow priority changes.
+		if t.folder.selected.count > 0 { items[1].priority = 5 }
+	}
 	target := Selection_Target{t.id, t.serial, t.folder.version}
 	p := &app.palette
 	// A pointer release or menu choice still refers to the selection that was on screen at the press.
@@ -1147,7 +1153,7 @@ selection_actions :: proc(app: ^App, t: ^Tab, em: f32) {
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * FOOTER_EM))})
 	// commands_keys owns the shortcuts, including the filter's text-editing exceptions.
 	ev := ui.command_bar(&p.actions, "selection_actions", items[:], active = false)
-	if ev.id != "" && current_tab(app) == t && t.folder.selected.count > 1 && target == p.selection_target {
+	if ev.id != "" && current_tab(app) == t && (inside || t.folder.selected.count > 1) && target == p.selection_target {
 		_ = ui.command_run(&p.actions, ev.id)
 	}
 	if !menu && ui.active_key() == 0 { p.selection_target = target }
@@ -1164,25 +1170,20 @@ footer :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 			ui.next({width = ui.fill(), height = ui.pct(1), fg = ui.color("weak text"), text_pad = em * ui.SPACE_2})
 			ui.label(fmt.temp("{}###target", ui.text_shown(t.storage_device)))
 			if focused {
-				job_status(app, em)
 				zoom_pill(app, t, em)
 				ui.space(ui.SPACE_2)
 			}
 			return
 		}
-		_, running := jobs_progress(app)
-		available := focused && !running
+		actions := focused && (zip_inside(t) || f.selected.count > 1)
 		room := ui.parent_box().size.x
-		compact := available && f.selected.count > 1 && room < em * 48
+		compact := actions && room < em * 48
 		filter_width := compact ? clamp(room - em * 18, em * 9, em * FILTER_EM) : em * FILTER_EM
+		if compact && zip_inside(t) { filter_width = em * 9 }
 		filter_field(app, t, focused, em, filter_width)
 		cell_rule()
-		actions := available && f.selected.count > 1
 		if focused && !actions && ui.toolbar_menu_open("selection_actions") { ui.menu_close() }
-		// the cursor's item (its name, type and size) or what is selected; the job at work in its place
-		if focused && running {
-			ui.spacer(ui.fill())
-		} else if actions {
+		if actions {
 			selection_actions(app, t, em)
 		} else if ui.tags("weak") {
 			// (content: the cursor's name, type and size)
@@ -1190,15 +1191,9 @@ footer :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 			ui.label(fmt.temp("{}###item_info", footer_info(app, t)))
 		}
 		if focused {
-			job_status(app, em)
 			failed := 0
 			for job in collections.to_slice(&app.jobs.list) { if intrinsics.atomic_load(&job.state) == .Failed { failed += 1 } }
 			if app.jobs.list.count > 0 {
-				// (while jobs run: their progress beside the button that shows them)
-				if progress_t, running := jobs_progress(app); running {
-					ui.next({width = ui.text_size(em * 0.3), height = ui.pct(1)})
-					ui.label(fmt.temp("{}###jobs_pct", i18n.percent(f64(int(progress_t * 100)) / 100)))
-				}
 				if ui.tags("weak") {
 					jobs_tip := failed > 0 ? fmt.temp(i18n.tr(failed, "The jobs: {} failed ({})", "The jobs: {} failed ({})"), failed, command_keys(app, command_find("jobs"))) : command_tip(app, "jobs")
 					if icon_action(app, "jobs", lucide.LAYERS_2, jobs_tip, em, on = failed > 0, command = "jobs") { act_jobs(app) }
@@ -1213,7 +1208,7 @@ footer :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 				// (counted when the rows change: folder_refilter)
 				folders, files, folders_shown, files_shown := f.folders, f.files, f.folders_shown, f.files_shown
 				if t.walk != nil { stat(app, "walk", lucide.LOADER, fmt.temp("{}…", count_text(i64(tab_walked(t)))), i18n.tr("Entries read so far"), em) }
-				if f.selected.count > 0 {
+				if f.selected.count > 0 && !(compact && zip_inside(t)) {
 					bytes, _ := folder_selection_size(f)
 					sel_text := bytes > 0 ? fmt.temp("{} · {}", f.selected.count, timefmt.size(bytes)) : fmt.temp("{}", f.selected.count)
 					stat(app, "sel", lucide.LAYERS_2, sel_text, i18n.tr("Selected, and the size of their files"), em)

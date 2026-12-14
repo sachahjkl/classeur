@@ -85,7 +85,8 @@ zip_write_member :: proc(job: ^Job, w: ^archive.Zip_Writer, m: Zip_Member) -> bo
 	if cancelled(job) { return false }
 	mode: u32 = 0o644
 	if .Executable in m.info.flags { mode = 0o755 }
-	if e := archive.zip_add(w, m.name, data, mode = mode); e != .None {
+	compression := job.zip.store ? archive.Zip_Compression.Store : archive.Zip_Compression.Auto
+	if e := archive.zip_add(w, m.name, data, mode = mode, compression = compression); e != .None {
 		zip_archive_error(job, m.name, e)
 		return false
 	}
@@ -153,12 +154,21 @@ zip_compress :: proc(job: ^Job) {
 	}
 	total: i64
 	for m in collections.to_slice(&members) { if m.info.kind == .File { total += m.info.size } }
-	intrinsics.atomic_store(&job.bytes_total, total)
-	intrinsics.atomic_store(&job.files_total, members.count)
+	passes := job.zip.verify ? 2 : 1
+	intrinsics.atomic_store(&job.bytes_total, total * i64(passes))
+	intrinsics.atomic_store(&job.files_total, members.count * passes)
 	stage := zip_stage_open(dest.path) or err { job_error(job, job.dest, err); return }
 	defer zip_stage_close(stage)
 	draft := fs.join(stage.folder.path, "archive.zip", context.temp_allocator)
 	intrinsics.atomic_store(&job.state, Job_State.Running)
 	if !zip_write(job, draft, collections.to_slice(&members)) { return }
-	_ = zip_publish(job, draft, dest.path, dest_folder, name, "")
+	if job.zip.verify {
+		idx := archive.open_as(draft, .Zip, strict = true) or err {
+			zip_archive_error(job, name, err)
+			return
+		}
+		defer archive.index_destroy(&idx)
+		if !zip_verify_entries(job, &idx) { return }
+	}
+	if !cancelled(job) { _ = zip_publish(job, draft, dest.path, dest_folder, name, "") }
 }

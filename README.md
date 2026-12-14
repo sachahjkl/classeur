@@ -45,8 +45,11 @@ Its site: [classeur.froment.software](https://classeur.froment.software/).
 - **ZIP**: select one or more archives and right-click. Choose **Extract here** to unpack each ZIP beside its source.
   Choose **Extract to `*/`** for one folder per archive, or **Extract to…** for a shared folder.
   **Test archives** checks the contents without writing files. Double-click a ZIP to browse it.
-  To compress a selection, choose the suggested ZIP name or enter your own.
-  **Advanced compression…** opens File Roller on Linux or 7-Zip on Windows when installed.
+  In an open ZIP, use the bottom toolbar or right-click. **Extract all…** includes the entire archive.
+  **Extract selection…** preserves subfolders relative to the folder on screen.
+  To compress a selection, choose the suggested ZIP name or **Add to archive…**.
+  Choose the destination, automatic compression or storage without compression, and optional verification before saving.
+  The jobs menu shows progress and lets you cancel or retry an operation.
 - **Folder sizes**: what each folder holds all the way down, its folders, files and bytes, measured as you look.
 - **Command palette** (Ctrl+K, or the "…" menu): every action found by typing, the last ones first, under their groups; resizable
   by its corner. **Settings** (Ctrl+,): a page per subject, searched, the themes as cards. The menus are searched by

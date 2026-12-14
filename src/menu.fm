@@ -118,6 +118,12 @@ entry_menu_items :: proc(app: ^App, m: ^Entry_Menu) {
 	t := find_tab(app, m.tab)
 	if t == nil || is_group_page(t.path) { ui.menu_close(); return }
 	trash := shows_trash(t)
+	if zip_inside(t) {
+		if m.on_entry { menu_command(app, "zip_extract_selected") }
+		menu_command(app, "zip_extract_all")
+		menu_command(app, "zip_test")
+		ui.menu_separator()
+	}
 	if m.on_entry {
 		e := folder_cursor_entry(&t.folder)
 		folder := e != nil && e.kind == .Directory
@@ -207,7 +213,6 @@ zip_menu :: proc(app: ^App, t: ^Tab) {
 		if compress {
 			menu_command(app, "zip_compress")
 			menu_command(app, "zip_compress_quick", title = fmt.temp(i18n.tr("Add to “{}”"), ui.text_shown(zip_compress_name(t, single))))
-			if archive_manager_available(app) { menu_command(app, "zip_advanced") }
 		}
 	}
 }

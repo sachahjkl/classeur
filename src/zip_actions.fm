@@ -19,6 +19,8 @@ Zip_Actions :: struct {
 	dialog:      Zip_Dialog,
 	sources:     []string,
 	dir:         string,
+	options:     Zip_Options,
+	editor:      Zip_Editor,
 	name:        ui.Line_Edit,
 	trash_path:  string,
 	trash_ready: bool,
@@ -63,6 +65,8 @@ zip_dialog_clear :: proc(z: ^Zip_Actions) {
 	for path in z.sources { memory.free(path, heap) }
 	memory.free(z.sources, heap)
 	memory.free(z.dir, heap)
+	zip_options_free(z.options, heap)
+	z.options = {}
 	z.sources, z.dir, z.dialog = nil, "", .None
 }
 
@@ -205,11 +209,60 @@ act_zip_extract_named :: proc(app: ^App) {
 	zip_extract_batch_add(app, sources, dests)
 }
 
+zip_inside :: proc(t: ^Tab) -> bool {
+	return t != nil && t.in_archive && t.archive_len > 0 && t.archive_len <= len(t.path) &&
+		t.folder.loaded && t.folder.listing.path == t.path && t.folder.listing.error == .None &&
+		zip_extension(t.path[:t.archive_len])
+}
+
+can_zip_extract_all :: proc(app: ^App) -> bool {
+	t := current_tab(app)
+	return zip_inside(t) && app.zip.dialog == .None && zip_local_folder(&app.zip, t.path[:t.archive_len])
+}
+
+can_zip_extract_selected :: proc(app: ^App) -> bool {
+	if !can_zip_extract_all(app) { return false }
+	f := &current_tab(app).folder
+	return f.selected.count > 0 || folder_cursor_entry(f) != nil
+}
+
+can_zip_test :: proc(app: ^App) -> bool {
+	return can_zip_extract_all(app) || can_zip_extract(app)
+}
+
+act_zip_extract_all :: proc(app: ^App) {
+	if !can_zip_extract_all(app) { return }
+	t := current_tab(app)
+	zip_pick_destination(app, {t.path[:t.archive_len]}, {})
+}
+
+act_zip_extract_selected :: proc(app: ^App) {
+	if !can_zip_extract_selected(app) { return }
+	t := current_tab(app)
+	file := t.path[:t.archive_len]
+	base := ""
+	if len(t.path) > len(file) { base = strings.replace_all(t.path[len(file)+1:], "\\", "/", context.temp_allocator) or_else "" }
+	targets := folder_targets(&t.folder)
+	if len(targets) == 0 || t.folder.selected.count > len(targets) { return }
+	names := (memory.make_slice(string, len(targets), context.temp_allocator) or_else nil)
+	for e, i in targets {
+		path := entry_path(t, e)
+		if !strings.has_prefix(path, file) || len(path) <= len(file)+1 || !fs.is_separator(path[len(file)]) { return }
+		names[i] = strings.replace_all(path[len(file)+1:], "\\", "/", context.temp_allocator) or_else ""
+	}
+	zip_pick_destination(app, {file}, {base = base, members = names})
+}
+
 act_zip_extract_to :: proc(app: ^App) {
-	sources := zip_targets(app, current_tab(app), true)
+	zip_pick_destination(app, zip_targets(app, current_tab(app), true), {})
+}
+
+@(private = "file")
+zip_pick_destination :: proc(app: ^App, sources: []string, options: Zip_Options) {
 	if len(sources) == 0 { return }
 	z := &app.zip
 	zip_dialog_sources(z, sources, .Extract)
+	z.options = zip_options_clone(options, os.heap_allocator())
 	ui.file_dialog(&app.main.state, .Folder, {
 		owner = app.main.win, title = i18n.tr("Extract to…"), start_dir = fs.parent(sources[0]), act = i18n.tr("Extract"),
 	}, zip_folder_chosen, app)
@@ -226,12 +279,21 @@ zip_folder_chosen :: proc(result: platform.Dialog_Result, user: rawptr) {
 		say(app, i18n.tr("Choose a folder for extraction."))
 		return
 	}
+	if len(z.options.members) > 0 {
+		_ = job_add(app, .Extract, z.sources, result.paths[0], zip = z.options)
+		return
+	}
 	dests := (memory.make_slice(string, len(z.sources), context.temp_allocator) or_else nil)
 	for &dest in dests { dest = result.paths[0] }
 	zip_extract_batch_add(app, z.sources, dests)
 }
 
 act_zip_test :: proc(app: ^App) {
+	if can_zip_extract_all(app) {
+		t := current_tab(app)
+		_ = job_add(app, .Test_Archive, {t.path[:t.archive_len]})
+		return
+	}
 	for path in zip_targets(app, current_tab(app), true) {
 		_ = job_add(app, .Test_Archive, {path})
 	}
@@ -276,7 +338,9 @@ zip_compress_start :: proc(app: ^App, quick: bool) {
 	zip_dialog_sources(z, sources, .Compress)
 	z.dir = (strings.clone(dir, os.heap_allocator()) or_else "")
 	ui.line_edit_set(&z.name, fs.base(dest))
-	zip_name_prompt(z, i18n.tr("Archive name"))
+	ui.line_edit_select_all(&z.name)
+	z.editor = {focus_name = true}
+	zip_editor_open(app)
 }
 
 @(private = "file")
@@ -288,35 +352,73 @@ zip_dialog_sources :: proc(z: ^Zip_Actions, sources: []string, dialog: Zip_Dialo
 }
 
 @(private = "file")
-zip_name_prompt :: proc(z: ^Zip_Actions, note: string) {
-	ui.line_edit_select_all(&z.name)
-	ui.prompt_open(ZIP_NAME_VIEW, &z.name, {title = i18n.tr("Compress to ZIP"), note = note, act = i18n.tr("Compress")})
-	// A menu leaves focus on the list. The prompt takes focus when no box holds it.
-	ui.set_focus(0)
+zip_editor_folder_valid :: proc(z: ^Zip_Actions, dir: string) -> bool {
+	return zip_local_folder(z, dir) && zip_absolute(dir)
 }
 
 zip_name_follow :: proc(app: ^App) {
 	z := &app.zip
-	if z.dialog != .Compress { return }
-	switch ui.prompt_answer(ZIP_NAME_VIEW) {
-	case .None: return
-	case .Cancelled: zip_dialog_clear(z); return
-	case .Confirmed:
+	if z.dialog == .Compress && !z.editor.picking && !ui.view_is_open(&app.views, ZIP_NAME_VIEW) {
+		_, _ = ui.view_ended(&app.views, ZIP_NAME_VIEW)
+		zip_dialog_clear(z)
 	}
+}
+
+zip_editor_submit :: proc(app: ^App) -> bool {
+	z := &app.zip
+	if z.editor.picking { return false }
 	name := strings.trim_space(ui.line_edit_string(&z.name))
 	if !zip_name_valid(name) || zip_stem(name) == "" {
-		zip_name_prompt(z, i18n.tr("Enter a ZIP file name without a path."))
-		return
+		z.editor.error = .Name
+		return false
 	}
 	if !zip_extension(name) { name = strings.concatenate({name, ".zip"}, context.temp_allocator) or_else "" }
+	if !fs.zip_path_name_allowed(name) {
+		z.editor.error = .Name
+		return false
+	}
+	if !zip_editor_folder_valid(z, z.dir) {
+		z.editor.error = .Folder
+		return false
+	}
 	dest := fs.join(z.dir, name, context.temp_allocator)
 	key := fs.name_key(dest, context.temp_allocator)
 	for path in z.sources {
 		if fs.name_key(path, context.temp_allocator) == key {
-			zip_name_prompt(z, i18n.tr("Choose a name that differs from the selected files."))
-			return
+			z.editor.error = .Source
+			return false
 		}
 	}
-	_ = job_add(app, .Compress, z.sources, dest)
-	zip_dialog_clear(z)
+	// Only the job can check the final name on disk and resolve a conflict at publication.
+	if job_add(app, .Compress, z.sources, dest, zip = z.options) == nil {
+		z.editor.error = .Queue
+		return false
+	}
+	return true
+}
+
+zip_editor_pick_folder :: proc(app: ^App) {
+	z := &app.zip
+	if z.editor.picking { return }
+	z.editor.picking = true
+	ui.file_dialog(&app.main.state, .Folder, {
+		owner = app.main.win, title = i18n.tr("Choose the ZIP destination"), start_dir = z.dir, act = i18n.tr("Select folder"),
+	}, proc(result: platform.Dialog_Result, user: rawptr) {
+		app := (^App)(user)
+		z := &app.zip
+		z.editor.picking = false
+		if !ui.view_is_open(&app.views, ZIP_NAME_VIEW) || result.status == .Cancelled { return }
+		if result.status != .Chosen || len(result.paths) != 1 || !zip_editor_folder_valid(z, result.paths[0]) {
+			z.editor.error = .Folder
+			return
+		}
+		heap := os.heap_allocator()
+		if dir, ok := strings.clone(result.paths[0], heap); ok == .None {
+			memory.free(z.dir, heap)
+			z.dir = dir
+			if z.editor.error == .Folder || z.editor.error == .Source { z.editor.error = .None }
+		} else {
+			z.editor.error = .Folder
+		}
+	}, app)
 }

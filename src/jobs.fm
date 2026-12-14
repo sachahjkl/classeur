@@ -37,7 +37,31 @@ JOB_VERB := [Job_Kind]string{
 }
 
 
+Zip_Options :: struct {
+	members: []string,
+	base: string,
+	store: bool,
+	verify: bool,
+}
+
+zip_options_clone :: proc(options: Zip_Options, a: Allocator) -> Zip_Options {
+	result := options
+	result.base = (strings.clone(options.base, a) or_else "")
+	if len(options.members) > 0 {
+		result.members = (memory.make_slice(string, len(options.members), a) or_else nil)
+		for name, i in options.members { result.members[i] = (strings.clone(name, a) or_else "") }
+	}
+	return result
+}
+
+zip_options_free :: proc(options: Zip_Options, a: Allocator) {
+	for name in options.members { memory.free(name, a) }
+	memory.free(options.members, a)
+	memory.free(options.base, a)
+}
+
 Job :: struct {
+	zip: Zip_Options,
 	attempt: tasks.Attempt,
 	id:      u64,
 	kind:    Job_Kind,
@@ -71,7 +95,6 @@ Job :: struct {
 	answered:   sync.Sema,
 
 	ended_ms:   f64,          // the interface's clock when job_ended ran (0: not yet: the job is not freed before)
-	started_ms: f64,          // the interface's clock when the jobs' view first saw it
 
 	// the interface's: the speed, from bytes_done read every JOB_RATE_STEP_MS (job_rate_update)
 	rate:         f64,        // bytes per second, smoothed (0: not known)
@@ -125,7 +148,7 @@ jobs_stop :: proc(app: ^App) {
 }
 
 // A new job, queued. `sources` are cloned.
-job_add :: proc(app: ^App, kind: Job_Kind, sources: []string, dest: string = "", policy: Conflict = Conflict.Ask, targets: []string = nil, undoing: bool = false, previous: ^Job = nil, batch: ^Zip_Batch = nil) -> ^Job {
+job_add :: proc(app: ^App, kind: Job_Kind, sources: []string, dest: string = "", policy: Conflict = Conflict.Ask, targets: []string = nil, undoing: bool = false, previous: ^Job = nil, batch: ^Zip_Batch = nil, zip: Zip_Options = {}) -> ^Job {
 	j := &app.jobs
 	attempt: tasks.Attempt
 	ok: bool
@@ -143,6 +166,7 @@ job_add :: proc(app: ^App, kind: Job_Kind, sources: []string, dest: string = "",
 	if !ok { return nil }
 	job := (memory.new(Job, context.allocator) or_else nil)
 	job.attempt = attempt
+	job.zip = zip_options_clone(previous != nil ? previous.zip : zip, context.allocator)
 	job.id, job.kind, job.policy, job.app = attempt.serial, kind, policy, app
 	job.sources = (memory.make_slice(string, len(sources), context.allocator) or_else nil)
 	for s, i in sources { job.sources[i] = (strings.clone(s, context.allocator) or_else "") }
@@ -155,6 +179,7 @@ job_add :: proc(app: ^App, kind: Job_Kind, sources: []string, dest: string = "",
 		for s, i in targets { job.targets[i] = (strings.clone(s, context.allocator) or_else "") }
 	}
 	collections.append(&j.list, job)
+	job_feedback_begin(app, job)
 	sync.mutex_lock(&j.mutex)
 	collections.append(&j.queue, job)
 	sync.mutex_unlock(&j.mutex)
@@ -169,6 +194,7 @@ job_free :: proc(job: ^Job) {
 	zip_batch_release(job.zip_batch)
 	for s in job.targets { memory.free(s, context.allocator) }
 	memory.free(job.targets, context.allocator)
+	zip_options_free(job.zip, context.allocator)
 	for d in collections.to_slice(&job.done) {
 		memory.free(d[0], context.allocator)
 		memory.free(d[1], context.allocator)
@@ -605,7 +631,7 @@ job_asks :: proc(data: rawptr, word: u64) {
 	app_frames(job.app)
 }
 
-// A job ended: the folders it changed are read again, the status bar says what it did.
+// Refresh the folders the job changed and publish its result.
 @(private = "file")
 job_ended :: proc(data: rawptr, word: u64) {
 	job := (^Job)(data)
@@ -660,8 +686,9 @@ job_ended :: proc(data: rawptr, word: u64) {
 	}
 	job_progress(job)
 	outcome := st == .Done ? tasks.Operation_Phase.Succeeded : st == .Failed ? tasks.Operation_Phase.Failed : tasks.Operation_Phase.Cancelled
-	if tasks.operation_finish(&app.jobs.operations, job.attempt, outcome, said) && said != "" {
-		announce(app, st == .Done ? .Good : st == .Failed ? .Bad : .Info, "{}", said)
+	if tasks.operation_finish(&app.jobs.operations, job.attempt, outcome, said) {
+		status_keep(app, said)
+		job_feedback_finish(app, job, st)
 	}
 	job.ended_ms = ui.now_ms()
 	jobs_tidy(app)
@@ -669,7 +696,6 @@ job_ended :: proc(data: rawptr, word: u64) {
 }
 
 // What a job that ended well says: "{} items copied." (a whole sentence for each kind, its form for the count).
-@(private = "file")
 job_done_text :: proc(kind: Job_Kind, n: int) -> string {
 	switch kind {
 	case .Copy:    return i18n.tr(n, "{} item copied.", "{} items copied.")

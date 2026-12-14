@@ -77,6 +77,8 @@ Manual builds run their own checks. The Linux package uses Debian for its glibc 
 
 ## File Index
 
+- [features/zip.md](features/zip.md): ZIP navigation, member selection and queued operations.
+
 - [layers.md](layers.md): how the program grew layer by layer, and the decisions of each layer (jobs, the clipboard of
   files, the trash, undo, batch rename, thumbnails), what of the file view is the toolkit's; the known gaps
 - [features/keyboard.md](features/keyboard.md): the order in which a build reads the keys, the person's keys and

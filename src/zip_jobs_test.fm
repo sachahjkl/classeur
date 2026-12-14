@@ -26,6 +26,37 @@ zip_test_state :: proc(t: ^testing.T, job: ^Job, state: Job_State, loc := #calle
 }
 
 @(test)
+test_zip_jobs_store_and_verify :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+		dir := make_fixture(t, {"notes.txt"})
+		source := fs.join(dir, "notes.txt", context.temp_allocator)
+		text := "repeated repeated repeated repeated repeated repeated repeated repeated repeated repeated repeated repeated"
+		testing.expect_value(t, os.write_entire_file(source, transmute([]u8)text), .None)
+		s, app := start(t, {dir})
+		for i in 0 ..< 2 {
+			store := i == 1
+			dest := fs.join(dir, store ? "stored.zip" : "auto.zip", context.temp_allocator)
+			job := job_add(app, .Compress, {source}, dest, zip = {store = store, verify = true})
+			wait_jobs(s)
+			zip_test_state(t, job, .Done)
+			testing.expect_value(t, intrinsics.atomic_load(&job.files_done), 2)
+			testing.expect_value(t, intrinsics.atomic_load(&job.bytes_done), i64(2 * len(text)))
+			testing.expect_value(t, intrinsics.atomic_load(&job.bytes_total), i64(2 * len(text)))
+			idx, err := archive.open(dest)
+			if !testing.expect_value(t, err, .None) { return }
+			defer archive.index_destroy(&idx)
+			entry := archive.find(&idx, "notes.txt")
+			if !testing.expect(t, entry != nil) { return }
+			testing.expect_value(t, entry.method, u16(store ? 0 : 8))
+		}
+		skipped := job_add(app, .Compress, {source}, fs.join(dir, "stored.zip", context.temp_allocator), policy = .Skip)
+		wait_jobs(s)
+		zip_test_state(t, skipped, .Done)
+		_ = session.wait_text(s, "0 ZIP archives created.")
+	})
+}
+
+@(test)
 test_zip_jobs_round_trip :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 		dir := make_fixture(t, {"tree/nested/", "tree/nested/empty/", "tree/nested/report.txt", "notes.txt"})

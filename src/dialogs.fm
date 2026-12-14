@@ -172,7 +172,15 @@ conflict_view :: proc(view: ^ui.View, app: ^App) {
 		there, coming := job.ask_there, job.ask_coming
 		sync.mutex_unlock(&job.mutex)
 		conflict_file_line(app, i18n.tr("There"), there, coming, em, "###there")
-		conflict_file_line(app, job.kind == .Move ? i18n.tr("Moved") : job.kind == .Restore ? i18n.tr("the file coming, put back from the trash", "Put back") : i18n.tr("Copied"), coming, there, em, "###coming")
+		label := i18n.tr("Copied")
+		switch job.kind {
+		case .Move: label = i18n.tr("Moved")
+		case .Restore: label = i18n.tr("the file coming, put back from the trash", "Put back")
+		case .Compress: label = i18n.tr("New archive")
+		case .Extract: label = i18n.tr("Extracted")
+		case:
+		}
+		conflict_file_line(app, label, coming, there, em, "###coming")
 		ui.space(ui.LINE_GAP)
 		if ui.tags("weak") {
 			ui.next({width = ui.fill()})

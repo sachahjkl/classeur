@@ -149,7 +149,6 @@ act_undo :: proc(app: ^App) {
 		job := job_add(app, .Restore, in_trash, undoing = true)
 		job.redo_step = step
 	}
-	announce(app, .Good, "{}", undo_said(false, step.kind, n))
 }
 
 act_redo :: proc(app: ^App) {
@@ -182,7 +181,6 @@ act_redo :: proc(app: ^App) {
 		job := job_add(app, .Trash, befores)
 		job.redoing = true
 	}
-	announce(app, .Good, "{}", undo_said(true, step.kind, n))
 }
 
 // An undo or a redo of a rename, a new folder or a new file, on its way to the edits' worker and back.
