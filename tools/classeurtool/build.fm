@@ -47,7 +47,7 @@ classeur_build_commands :: proc() -> [3]toolbox.Command {
 		},
 		{
 			name = "test",
-			usage = "[names]: the headless unit tests of src, src/fs, and tools/classeurtool",
+			usage = "[names | --build-only]: run the headless tests of src, src/fs, and tools/classeurtool; --build-only skips running src tests",
 			run = test_cmd,
 		},
 		{
@@ -70,6 +70,15 @@ build_cmd :: proc(args: []string) -> cli.Exit {
 
 @(private = "file")
 test_cmd :: proc(args: []string) -> cli.Exit {
+	if len(args) == 1 && args[0] == "--build-only" {
+		return toolbox.ended(classeur_test(build_only = true))
+	}
+	for arg in args {
+		if strings.has_prefix(arg, "-") {
+			_ = os.write_standard_error("classeurtool test [names | --build-only]\n")
+			return .Usage
+		}
+	}
 	return toolbox.ended(classeur_test(args))
 }
 
@@ -107,7 +116,7 @@ want_pkg :: proc(only: []string, name, path: string) -> bool {
 	return false
 }
 
-classeur_test :: proc(only: []string = nil) -> bool {
+classeur_test :: proc(only: []string = nil, build_only := false) -> bool {
 	p := project()
 	if !classeur_prepare(p) { return false }
 	env := test_env()
@@ -141,6 +150,7 @@ classeur_test :: proc(only: []string = nil) -> bool {
 			link_fontconfig = !t.is_tool && target.OS == .Linux,
 		}
 		if !toolbox.formula_build_exe(opts, {echo = true}) { return false }
+		if build_only && t.pkg == "src" { continue }
 		if !toolbox.run({exe}, {echo = true, env = env}) { return false }
 	}
 	return true

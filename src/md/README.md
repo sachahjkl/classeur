@@ -64,6 +64,9 @@ the Windows runtime beside the tests. A writable copy can hide accidental writes
 - The tests open the real program headless; they wait for the answers with `wait_read` (`app.answers_due`), never for
   a delay.
 
+Trame checks each consumer on every push. Its fast check builds the application tests to catch API changes
+and runs the smaller file system and tool suites. Release checks still run the entire application suite.
+
 On a tag push, publication requires the master CI run for the same commit.
 Manual builds run their own checks. The Linux package uses Debian for its glibc baseline.
 

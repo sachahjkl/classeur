@@ -21,6 +21,7 @@ Every step is a command of `tools/classeurtool`, a list of the toolkit's `toolbo
 |---|---|
 | `build [release]` | the toolkit's text library when its sources changed (Linux); Windows: what the toolkit's build makes from the Project, the resource (icon, version, manifest) and `build/classeur.com` (the console launcher, which classeur embeds); then `build/classeur` |
 | `test [names]` | `src` (the whole program, no window of the system), `src/fs`, and `tools/classeurtool`; names given (`src`, `fs`, `classeurtool`): those packages alone |
+| `test --build-only` | Build the application tests without running them. Run the file system and tool tests. |
 | `check` | the changelog's fragments and the roadmap, the scopes, classeur's own checks (`target.OS` out of the interface), the French catalogue, the flake pin, `formula check` of the program for this system, for Windows (from Linux) or Linux `src/fs` (from Windows), and of the tool, the tests, a release build; Windows: `classeur.com version` gives classeur's output, `classeur.exe` has its icon |
 | `logo` | `assets/logo*.png`, `assets/classeur.ico` (the exe's icon) and `.project/image.png`, drawn by trame's `paint` |
 | `changelog new <type> <text> -subject:<subject>` / `check` / `preview` | the fragments of `changelog.d/` |
