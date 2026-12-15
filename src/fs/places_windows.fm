@@ -11,6 +11,6 @@ System_Place :: struct { name, path: string }
 
 system_places :: proc(allocator: Allocator = context.allocator) -> []System_Place {
 	out, _ := memory.make_slice(System_Place, 1, allocator)
-	out[0] = {i18n.tr("Recycle Bin"), RECYCLE_BIN}
+	out[0]  = {i18n.tr("Recycle Bin"), RECYCLE_BIN}
 	return out
 }

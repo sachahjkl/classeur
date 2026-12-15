@@ -13,7 +13,7 @@ ZIP_IO_CHUNK :: 1024 * 1024
 
 Zip_Member :: struct {
 	path, name: string,
-	info: fs.Info,
+	info:       fs.Info,
 }
 
 @(private = "file")
@@ -23,11 +23,13 @@ zip_collect :: proc(job: ^Job, members: ^collections.Array(Zip_Member), names: ^
 	disk := fs.join(folder, base, context.temp_allocator)
 	if zip_same_name(path, job.dest) || zip_same_entry(disk, output) { return true }
 	if job.zip.skip_hidden && strings.has_prefix(base, ".") { return true }
+
 	for mask in masks { if mask != "" && zip_mask_match(mask, base) { return true } }
+
 	info, found := fs.stat(disk)
 	if !found { job_error(job, path, .Not_Found); return false }
 	if job.zip.skip_hidden && .Hidden in info.flags { return true }
-	name := prefix == "" ? base : fmt.temp("{}/{}", prefix, base)
+	name := prefix == "" ?base: fmt.temp("{}/{}", prefix, base)
 	if !zip_component(base) || len(name) >= 0xFFFF {
 		zip_archive_error(job, name, .Unsafe_Name)
 		return false
@@ -40,11 +42,13 @@ zip_collect :: proc(job: ^Job, members: ^collections.Array(Zip_Member), names: ^
 		dir := zip_open_folder(disk) or err { job_error(job, path, err); return false }
 		defer _ = os.close(dir.file)
 		entries := os.read_directory(dir.path, context.temp_allocator) or { job_error(job, path, .Denied); return false }
-		before := members.count
+		before  := members.count
+
 		for e in entries {
 			if !zip_collect(job, members, names, masks, dir.path, fs.join(path, e.name, context.temp_allocator), name, output, false) { return false }
 		}
-		if name != "" && members.count == before { collections.append(members, {path, name, info}) }
+
+		if name != "" && members.count == before { collections.append(members, { path, name, info }) }
 	case .File:
 		if !zip_claim_name(names, name, false) { job_error(job, path, .Exists); return false }
 		if info.size < 0 || info.size > ZIP_READ_LIMIT {
@@ -75,7 +79,7 @@ zip_write_member :: proc(job: ^Job, w: ^archive.Zip_Writer, m: Zip_Member) -> bo
 	defer zip_path_close(&dir)
 	if e := zip_path_open(&dir, fs.parent(m.path)); e != .None { job_error(job, m.path, e); return false }
 	input := fs.join(dir.path, fs.base(m.path), context.temp_allocator)
-	file := fs.zip_open_file(input) or err { job_error(job, m.path, err); return false }
+	file  := fs.zip_open_file(input) or err { job_error(job, m.path, err); return false }
 	defer _ = os.close(file)
 	if size, err := os.file_size(file); err != .None || size != m.info.size {
 		job_error(job, m.path, .Other)
@@ -83,6 +87,7 @@ zip_write_member :: proc(job: ^Job, w: ^archive.Zip_Writer, m: Zip_Member) -> bo
 	}
 	data := (memory.make_slice(u8, int(m.info.size), context.temp_allocator) or_else nil)
 	if i64(len(data)) != m.info.size { zip_archive_error(job, m.name, .Too_Large); return false }
+
 	for at := 0; at < len(data); {
 		if cancelled(job) { return false }
 		n, e := os.read(file, data[at:min(at + ZIP_IO_CHUNK, len(data))])
@@ -90,6 +95,7 @@ zip_write_member :: proc(job: ^Job, w: ^archive.Zip_Writer, m: Zip_Member) -> bo
 		intrinsics.atomic_add(&job.bytes_done, i64(n))
 		at += n
 	}
+
 	if cancelled(job) { return false }
 	mode: u32 = 0o644
 	if .Executable in m.info.flags { mode = 0o755 }
@@ -107,6 +113,7 @@ zip_write :: proc(job: ^Job, path: string, members: []Zip_Member, original: ^arc
 		zip_archive_error(job, fs.base(job.dest), e)
 		return false
 	}
+
 	for entry in retained {
 		set_current(job, entry.name)
 		if cancelled(job) { _ = archive.zip_end(&w); return false }
@@ -118,6 +125,7 @@ zip_write :: proc(job: ^Job, path: string, members: []Zip_Member, original: ^arc
 		intrinsics.atomic_add(&job.bytes_done, entry.size)
 		intrinsics.atomic_add(&job.files_done, 1)
 	}
+
 	for member in members {
 		set_current(job, member.name)
 		if cancelled(job) || !zip_write_member(job, &w, member) {
@@ -126,11 +134,12 @@ zip_write :: proc(job: ^Job, path: string, members: []Zip_Member, original: ^arc
 		}
 		intrinsics.atomic_add(&job.files_done, 1)
 	}
+
 	// Trame writes classic ZIP fields, in which the maximum field value marks a ZIP64 extension.
 	if w.at >= 0xFFFFFFFF || w.central.count >= 0xFFFFFFFF || w.count >= 0xFFFF {
 		w.err = .Too_Large
 	}
-	err := archive.zip_end(&w, comment = original == nil ? job.zip.comment : original.zip_comment)
+	err := archive.zip_end(&w, comment = original == nil ?job.zip.comment: original.zip_comment)
 	if err != .None { zip_archive_error(job, fs.base(job.dest), err); return false }
 	return true
 }
@@ -145,11 +154,13 @@ zip_compress :: proc(job: ^Job) {
 	dest: Zip_Path
 	defer zip_path_close(&dest)
 	if err := zip_path_open(&dest, dest_folder); err != .None { job_error(job, job.dest, err); return }
-	output := fs.join(dest.path, name, context.temp_allocator)
+	output  := fs.join(dest.path, name, context.temp_allocator)
 	members := collections.array_make(Zip_Member, 0, context.temp_allocator)
-	names := collections.map_make(string, Zip_Name, len(job.sources), context.temp_allocator)
-	masks := strings.split(job.zip.exclude, ";", context.temp_allocator) or_else nil
+	names   := collections.map_make(string, Zip_Name, len(job.sources), context.temp_allocator)
+	masks   := strings.split(job.zip.exclude, ";", context.temp_allocator) or_else nil
+
 	for &mask in masks { mask = strings.trim_space(mask) }
+
 	for source in job.sources {
 		if cancelled(job) { return }
 		if !zip_absolute(source) || fs.is_root(source) || zip_same_name(source, job.dest) {
@@ -165,6 +176,7 @@ zip_compress :: proc(job: ^Job) {
 		}
 		if !zip_collect(job, &members, &names, masks, parent.path, source, "", output, true) { return }
 	}
+
 	if job.zip.update != .Create {
 		zip_update(job, dest.path, output, collections.to_slice(&members))
 		return
@@ -174,8 +186,10 @@ zip_compress :: proc(job: ^Job) {
 		return
 	}
 	total: i64
+
 	for m in collections.to_slice(&members) { if m.info.kind == .File { total += m.info.size } }
-	passes := job.zip.verify ? 2 : 1
+
+	passes := job.zip.verify ?2: 1
 	intrinsics.atomic_store(&job.bytes_total, total * i64(passes))
 	intrinsics.atomic_store(&job.files_total, members.count * passes)
 	stage := zip_stage_open(dest.path) or err { job_error(job, job.dest, err); return }

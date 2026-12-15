@@ -15,8 +15,8 @@ ui :: #import "trame:ui"
 fs :: #import "fs"
 
 Place :: struct {
-	name, path: string,   // owned
-	icon: string,
+	name, path: string, // owned
+	icon:       string,
 }
 
 @(private = "file")
@@ -24,7 +24,7 @@ Known :: struct { folder: platform.Known_Folder, name, icon: string }
 
 // (a variable: i18n.later marks the names for the catalogue; tr as the worker names the places)
 @(private = "file")
-KNOWN := [7]Known{
+KNOWN := [7]Known {
 	{.Home, i18n.later("Home"), lucide.HOME},
 	{.Desktop, i18n.later("Desktop"), lucide.MONITOR},
 	{.Documents, i18n.later("Documents"), lucide.FILE_TEXT},
@@ -37,20 +37,20 @@ KNOWN := [7]Known{
 // The places as a worker read them, on their way to the interface's thread.
 @(private = "file")
 Places_Read :: struct {
-	app:     ^App,
-	serial:  u64,
-	home:    string,   // owned
-	places:  collections.Array(Place),
-	shares:  []location.Share,
+	app:    ^App,
+	serial: u64,
+	home:   string, // owned
+	places: collections.Array(Place),
+	shares: []location.Share,
 }
 
 // Asks a worker to read the places again.
 places_load :: proc(app: ^App) {
 	storage_refresh(app)
 	heap := os.heap_allocator()
-	app.places_asked += 1
+	app.places_asked   += 1
 	app.places_language = i18n.version()
-	app.answers_due += 1
+	app.answers_due    += 1
 	r := (memory.new(Places_Read, heap) or_else nil)
 	r^ = {
 		app    = app,
@@ -63,24 +63,27 @@ places_load :: proc(app: ^App) {
 
 @(private = "file")
 places_run :: proc(data: rawptr) {
-	r := (^Places_Read)(data)
-	heap := os.heap_allocator()
+	r     := (^Places_Read)(data)
+	heap  := os.heap_allocator()
 	known := KNOWN
+
 	for k in known {
-		path := k.folder == .Home ? (strings.clone(r.home, heap) or_else "") : platform.known_folder_path(k.folder, heap)
+		path     := k.folder == .Home ? (strings.clone(r.home, heap) or_else ""): platform.known_folder_path(k.folder, heap)
 		info, ok := fs.stat(path)
 		// (a folder the system names but that is the home itself, or missing, is left out)
 		if path == "" || !ok || info.kind != .Directory || (k.folder != .Home && path == r.home) {
 			memory.free(path, heap)
 			continue
 		}
-		collections.append(&r.places, Place{name = (strings.clone(i18n.tr(k.name), heap) or_else ""), path = path, icon = k.icon})
+		collections.append(&r.places, Place {name = (strings.clone(i18n.tr(k.name), heap) or_else ""), path = path, icon = k.icon})
 	}
+
 	// the root of the system (File Pilot's This PC) and the trash, as the system has them
 	for sp in fs.system_places(context.temp_allocator) {
-		icon := fs.is_root(sp.path) ? lucide.HARD_DRIVE : lucide.TRASH_2
-		collections.append(&r.places, Place{name = (strings.clone(sp.name, heap) or_else ""), path = (strings.clone(sp.path, heap) or_else ""), icon = icon})
+		icon := fs.is_root(sp.path) ?lucide.HARD_DRIVE: lucide.TRASH_2
+		collections.append(&r.places, Place {name = (strings.clone(sp.name, heap) or_else ""), path = (strings.clone(sp.path, heap) or_else ""), icon = icon})
 	}
+
 	r.shares = location.shares(heap)
 	if !ui.post(&r.app.main.state, places_done, r) { places_read_free(r) }
 }
@@ -88,7 +91,7 @@ places_run :: proc(data: rawptr) {
 // On the interface's thread: the new places take the place of the old ones, when they are the last asked.
 @(private = "file")
 places_done :: proc(data: rawptr, word: u64) {
-	r := (^Places_Read)(data)
+	r   := (^Places_Read)(data)
 	app := r.app
 	defer places_read_free(r)
 	app.answers_due -= 1
@@ -102,10 +105,12 @@ places_done :: proc(data: rawptr, word: u64) {
 @(private = "file")
 places_read_free :: proc(r: ^Places_Read) {
 	heap := os.heap_allocator()
+
 	for p in collections.to_slice(&r.places) {
 		memory.free(p.name, heap)
 		memory.free(p.path, heap)
 	}
+
 	collections.destroy(&r.places)
 	if r.shares != nil { location.shares_destroy(r.shares, heap) }
 	memory.free(r.home, heap)
@@ -114,10 +119,12 @@ places_read_free :: proc(r: ^Places_Read) {
 
 places_free :: proc(app: ^App) {
 	heap := os.heap_allocator()
+
 	for p in collections.to_slice(&app.places) {
 		memory.free(p.name, heap)
 		memory.free(p.path, heap)
 	}
+
 	collections.clear(&app.places)
 	if app.shares != nil { location.shares_destroy(app.shares, heap) }
 	app.shares = nil

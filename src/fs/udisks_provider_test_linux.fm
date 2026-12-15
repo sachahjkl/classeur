@@ -7,7 +7,7 @@
 // Both machines have a volatile root. The last mount of cryptroot can be a single file.
 @(test)
 test_house_laptop_volumes :: proc(t: ^testing.T) {
-	objects := []UDisks_Object{
+	objects := []UDisks_Object {
 		{object = "clear", is_block = true, device = "/dev/dm-0", preferred = "/dev/mapper/cryptroot", backing = "crypt", filesystem = "btrfs", uuid = "inner"},
 		{object = "crypt", is_block = true, device = "/dev/nvme0n1p2", table = "disk", is_partition = true, size = 254985371648, encrypted = true, partition_name = "cryptroot"},
 		{object = "disk", is_block = true, device = "/dev/nvme0n1", drive = "kingston", size = 256060514304, scheme = "gpt"},
@@ -35,7 +35,7 @@ test_house_laptop_volumes :: proc(t: ^testing.T) {
 
 @(test)
 test_house_desktop_volumes :: proc(t: ^testing.T) {
-	objects := []UDisks_Object{
+	objects := []UDisks_Object {
 		{object = "pny", is_drive = true, model = "PNY 2TB SATA SSD"},
 		{object = "first", is_block = true, drive = "pny", device = "/dev/sda", size = 2000398934016},
 		{object = "reserved", is_block = true, is_partition = true, table = "first", device = "/dev/sda1", partition_name = "Microsoft reserved partition"},

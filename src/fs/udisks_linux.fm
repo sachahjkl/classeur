@@ -9,12 +9,12 @@
 
 @(private)
 UDisks_Object :: struct {
-	object, device, preferred, drive, table, backing: string,
+	object, device, preferred, drive, table, backing:         string,
 	model, transport, scheme, partition_type, partition_name: string,
 	filesystem, label, uuid, usage: string,
 	size: i64,
 	device_number: u64,
-	number: int,
+	number:        int,
 	read_only, removable, is_drive, is_block, is_partition, is_filesystem, encrypted, loop, ignore, mounted: bool,
 }
 
@@ -39,17 +39,19 @@ udisks_decode :: proc(msg: ^dbus.Message) -> []UDisks_Object {
 	// Strings borrow from the reply body, which the connection frees on close.
 	body := memory.make_slice(u8, len(msg.body_bytes), context.temp_allocator) or_else nil
 	copy(body, msg.body_bytes)
-	r := dbus.reader_make(body, msg.big)
+	r   := dbus.reader_make(body, msg.big)
 	end := udisks_array_end(&r, "{oa{sa{sv}}}")
 	if r.err || end != len(body) { return nil }
 
 	objects := collections.array_make(UDisks_Object, 0, context.temp_allocator)
+
 	for r.pos < end && !r.err {
 		dbus.r_align_entry(&r)
-		object := UDisks_Object{object = dbus.r_string(&r)}
+		object := UDisks_Object {object = dbus.r_string(&r)}
 		udisks_read_interfaces(&r, &object)
 		collections.append(&objects, object)
 	}
+
 	if r.err { return nil }
 	return collections.to_slice(&objects)
 }
@@ -71,20 +73,22 @@ udisks_read_interfaces :: proc(r: ^dbus.Reader, object: ^UDisks_Object) {
 	r.buf = body[:end]
 
 	drive_size, block_size, partition_size: u64
+
 	for r.pos < end && !r.err {
 		dbus.r_align_entry(r)
 		iface := dbus.r_string(r)
 		size: ^u64
 		switch iface {
-		case "org.freedesktop.UDisks2.Drive":          object.is_drive = true; size = &drive_size
-		case "org.freedesktop.UDisks2.Block":          object.is_block = true; size = &block_size
-		case "org.freedesktop.UDisks2.Partition":      object.is_partition = true; size = &partition_size
-		case "org.freedesktop.UDisks2.Filesystem":     object.is_filesystem = true
-		case "org.freedesktop.UDisks2.Encrypted":      object.encrypted = true
-		case "org.freedesktop.UDisks2.Loop":           object.loop = true
+		case "org.freedesktop.UDisks2.Drive": object.is_drive = true; size = &drive_size
+		case "org.freedesktop.UDisks2.Block": object.is_block = true; size = &block_size
+		case "org.freedesktop.UDisks2.Partition": object.is_partition = true; size = &partition_size
+		case "org.freedesktop.UDisks2.Filesystem": object.is_filesystem = true
+		case "org.freedesktop.UDisks2.Encrypted": object.encrypted = true
+		case "org.freedesktop.UDisks2.Loop": object.loop = true
 		}
 		udisks_read_properties(r, iface, object, size)
 	}
+
 	size := block_size
 	if partition_size != 0 { size = partition_size }
 	if drive_size != 0 { size = drive_size }
@@ -98,6 +102,7 @@ udisks_read_properties :: proc(r: ^dbus.Reader, iface: string, object: ^UDisks_O
 	body := r.buf
 	defer r.buf = body
 	r.buf = body[:end]
+
 	for r.pos < end && !r.err {
 		dbus.r_align_entry(r)
 		key := dbus.r_string(r)
@@ -116,32 +121,32 @@ udisks_read_property :: proc(r: ^dbus.Reader, iface, key, sig: string, object: ^
 	switch iface {
 	case "org.freedesktop.UDisks2.Drive":
 		switch key {
-		case "Model":          text = &object.model
-		case "ConnectionBus":  text = &object.transport
-		case "Removable":      flag = &object.removable
-		case "Size":           integer = size
+		case "Model": text = &object.model
+		case "ConnectionBus": text = &object.transport
+		case "Removable": flag = &object.removable
+		case "Size": integer = size
 		}
 	case "org.freedesktop.UDisks2.Block":
 		switch key {
-		case "Device":              text = &object.device; expected = "ay"
-		case "PreferredDevice":     text = &object.preferred; expected = "ay"
-		case "Drive":               text = &object.drive; expected = "o"
+		case "Device": text = &object.device; expected = "ay"
+		case "PreferredDevice": text = &object.preferred; expected = "ay"
+		case "Drive": text = &object.drive; expected = "o"
 		case "CryptoBackingDevice": text = &object.backing; expected = "o"
-		case "IdType":              text = &object.filesystem
-		case "IdLabel":             text = &object.label
-		case "IdUUID":              text = &object.uuid
-		case "IdUsage":             text = &object.usage
-		case "Size":                integer = size
-		case "DeviceNumber":        integer = &object.device_number
-		case "ReadOnly":            flag = &object.read_only
-		case "HintIgnore":          flag = &object.ignore
+		case "IdType": text = &object.filesystem
+		case "IdLabel": text = &object.label
+		case "IdUUID": text = &object.uuid
+		case "IdUsage": text = &object.usage
+		case "Size": integer = size
+		case "DeviceNumber": integer = &object.device_number
+		case "ReadOnly": flag = &object.read_only
+		case "HintIgnore": flag = &object.ignore
 		}
 	case "org.freedesktop.UDisks2.Partition":
 		switch key {
-		case "Table":  text = &object.table; expected = "o"
-		case "Type":   text = &object.partition_type
-		case "Name":   text = &object.partition_name
-		case "Size":   integer = size
+		case "Table": text = &object.table; expected = "o"
+		case "Type": text = &object.partition_type
+		case "Name": text = &object.partition_name
+		case "Size": integer = size
 		case "Number":
 			if sig != "u" { r.err = true; return }
 			object.number = int(dbus.r_u32(r))
@@ -155,11 +160,13 @@ udisks_read_property :: proc(r: ^dbus.Reader, iface, key, sig: string, object: ^
 			end := udisks_array_end(r, "ay")
 			if r.err { return }
 			object.mounted = r.pos < end
+
 			for r.pos < end && !r.err {
 				next := udisks_array_end(r, "y")
 				if next > end { r.err = true; return }
 				if !r.err { r.pos = next }
 			}
+
 			return
 		}
 	}
@@ -190,10 +197,12 @@ udisks_read_device :: proc(r: ^dbus.Reader) -> string {
 	end := udisks_array_end(r, "y")
 	if r.err { return "" }
 	bytes := r.buf[r.pos:end]
-	r.pos = end
+	r.pos  = end
+
 	for byte, i in bytes {
 		if byte == 0 { bytes = bytes[:i]; break }
 	}
+
 	device := string(bytes)
-	return strings.has_prefix(device, "/dev/") ? device : ""
+	return strings.has_prefix(device, "/dev/") ?device: ""
 }

@@ -12,8 +12,8 @@ ui :: #import "trame:ui"
 
 Band :: struct {
 	using band: ui.Item_Band,
-	tab:        u64,   // the tab whose list it runs in
-	frame:      u64,   // the last build of that list
+	tab:        u64, // the tab whose list it runs in
+	frame:      u64, // the last build of that list
 }
 
 // Ctrl and a press on a row: a band from there, its rows taken out of the selection when that row was in it. Called
@@ -38,18 +38,18 @@ band_free :: proc(b: ^Band) {
 // folder's menu. `pressed_row`: an item took the press; `pressed_empty`, `right_empty`: a press, a right click on an
 // empty part that is not the box itself (between the grid's cards); `layout`: where the items are (its list: the tab's,
 // when nil; a list's rows when it is all zero); `row_press`: a press on the empty part of a row (ui.item_band_row_press).
-band_update :: proc(app: ^App, t: ^Tab, pressed_row: bool, pressed_empty := false, right_empty := false, layout: ui.Item_Band_Layout = ui.Item_Band_Layout{}, row_press: ui.Item_Band_Press = ui.Item_Band_Press{}) {
-	f := &t.folder
+band_update :: proc(app: ^App, t: ^Tab, pressed_row: bool, pressed_empty := false, right_empty := false, layout: ui.Item_Band_Layout = ui.Item_Band_Layout {}, row_press: ui.Item_Band_Press = ui.Item_Band_Press {}) {
+	f   := &t.folder
 	box := band_box(t)
 	if box == nil { return }
-	b := &app.band
+	b   := &app.band
 	sig := ui.signal(box)
 	// (a right click on the empty part: the folder's menu, what makes and pastes)
 	if (sig.right_clicked || right_empty) && !pressed_row { entry_menu_open(app, t, ui.mouse_pos(), on_entry = false) }
 	// (one band for the window: while it runs in another tab, this one's list starts none and is left as it is)
 	if (b.active || b.pending) && b.tab != t.id {
 		if b.frame + 1 >= u64(app.frame) { return }
-		b.active, b.pending = false, false   // (its list is shown no more)
+		b.active, b.pending = false, false // (its list is shown no more)
 	}
 	lay := layout
 	if lay.vl == nil { lay.vl = &t.vl }
@@ -60,7 +60,7 @@ band_update :: proc(app: ^App, t: ^Tab, pressed_row: bool, pressed_empty := fals
 	band_bytes_end(b, &bytes)
 	if running || b.pending { b.tab, b.frame = t.id, u64(app.frame) }
 	if !running { return }
-	t.cols_cursor = f.sel   // (the rectangle moves the cursor: the columns scroll by the pointer, not to the cursor)
+	t.cols_cursor = f.sel // (the rectangle moves the cursor: the columns scroll by the pointer, not to the cursor)
 	app_frames(app)
 }
 
@@ -106,5 +106,5 @@ band_row_changed :: proc(user: rawptr, row: int, now_selected: bool) {
 	bb := (^Band_Bytes)(user)
 	if bb == nil || !bb.known { return }
 	f := bb.f
-	folder_selection_tally(f, int(f.shown.data[row]), now_selected ? 1 : -1)
+	folder_selection_tally(f, int(f.shown.data[row]), now_selected ?1: -1)
 }

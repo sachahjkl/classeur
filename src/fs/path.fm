@@ -25,22 +25,24 @@ is_separator :: proc(c: u8) -> bool {
 root_length :: proc(path: string) -> int {
 	#if target.OS == .Windows {
 		if len(path) >= 2 && path[1] == ':' {
-			return len(path) >= 3 && is_separator(path[2]) ? 3 : 2
+			return len(path) >= 3 && is_separator(path[2]) ?3: 2
 		}
 		if len(path) >= 2 && is_separator(path[0]) && is_separator(path[1]) {
 			// \\server\share\
 			n := 0
-			for i in 2 ..< len(path) {
+
+			for i in 2..<len(path) {
 				if is_separator(path[i]) {
 					n += 1
 					if n == 2 { return i + 1 }
 				}
 			}
+
 			return len(path)
 		}
 		return 0
 	} else {
-		return len(path) > 0 && path[0] == '/' ? 1 : 0
+		return len(path) > 0 && path[0] == '/' ?1: 0
 	}
 }
 
@@ -50,15 +52,16 @@ is_root :: proc(path: string) -> bool { return len(path) > 0 && root_length(path
 clean :: proc(path: string, allocator: Allocator = context.allocator) -> string {
 	p := strings.trim_space(path)
 	if p == "~" || strings.has_prefix(p, "~/") || strings.has_prefix(p, "~\\") {
-		p = strings.concatenate([]string{home(context.temp_allocator), p[1:]}, context.temp_allocator) or_else p
+		p = strings.concatenate([]string {home(context.temp_allocator), p[1:]}, context.temp_allocator) or_else p
 	}
 	#if target.OS == .Windows {
 		p, _ = strings.replace_all(p, "/", "\\", context.temp_allocator)
-		if len(p) == 2 && p[1] == ':' { p = strings.concatenate([]string{p, "\\"}, context.temp_allocator) or_else p }
+		if len(p) == 2 && p[1] == ':' { p = strings.concatenate([]string { p, "\\" }, context.temp_allocator) or_else p }
 	}
-	root := root_length(p)
+	root  := root_length(p)
 	parts := collections.array_make(string, 8, context.temp_allocator)
-	rest := p[root:]
+	rest  := p[root:]
+
 	for part in strings.split_iterator(&rest, SEPARATOR_STRING) {
 		switch part {
 		case "", ".":
@@ -68,12 +71,15 @@ clean :: proc(path: string, allocator: Allocator = context.allocator) -> string 
 			collections.append(&parts, part)
 		}
 	}
-	b := strings.builder_make(0, allocator)
+
+	b   := strings.builder_make(0, allocator)
 	_, _ = strings.builder_write_string(&b, p[:root])
+
 	for part, i in collections.to_slice(&parts) {
 		if i > 0 { _ = strings.builder_write_byte(&b, SEPARATOR) }
 		_, _ = strings.builder_write_string(&b, part)
 	}
+
 	return strings.to_string(&b)
 }
 
@@ -84,8 +90,8 @@ join :: proc(dir, name: string, allocator: Allocator = context.allocator) -> str
 		if strings.contains_rune(name, '/') { n, _ = strings.replace_all(name, "/", "\\", context.temp_allocator) }
 	}
 	if dir == "" { return strings.clone(n, allocator) or_else "" }
-	if is_separator(dir[len(dir) - 1]) { return strings.concatenate([]string{dir, n}, allocator) or_else "" }
-	return strings.concatenate([]string{dir, SEPARATOR_STRING, n}, allocator) or_else ""
+	if is_separator(dir[len(dir) - 1]) { return strings.concatenate([]string { dir, n }, allocator) or_else "" }
+	return strings.concatenate([]string {dir, SEPARATOR_STRING, n}, allocator) or_else ""
 }
 
 // The folder that holds `path` (a slice of it), "" for a root.
@@ -93,7 +99,9 @@ parent :: proc(path: string) -> string {
 	root := root_length(path)
 	if len(path) <= root { return "" }
 	i := len(path) - 1
+
 	for i >= root && !is_separator(path[i]) { i -= 1 }
+
 	if i < root { return path[:root] }
 	return path[:max(i, root)]
 }
@@ -103,7 +111,9 @@ base :: proc(path: string) -> string {
 	root := root_length(path)
 	if len(path) <= root { return path }
 	i := len(path) - 1
+
 	for i >= root && !is_separator(path[i]) { i -= 1 }
+
 	return path[i + 1:]
 }
 
@@ -121,16 +131,18 @@ Crumb :: struct {
 }
 
 crumbs :: proc(path: string, allocator: Allocator = context.temp_allocator) -> []Crumb {
-	out := collections.array_make(Crumb, 8, allocator)
+	out  := collections.array_make(Crumb, 8, allocator)
 	root := root_length(path)
-	if root > 0 { collections.append(&out, Crumb{name = path[:root], path = path[:root]}) }
+	if root > 0 { collections.append(&out, Crumb { name = path[:root], path = path[:root] }) }
 	start := root
-	for i in root ..= len(path) {
+
+	for i in root..=len(path) {
 		if i == len(path) || is_separator(path[i]) {
-			if i > start { collections.append(&out, Crumb{name = path[start:i], path = path[:i]}) }
+			if i > start { collections.append(&out, Crumb { name = path[start:i], path = path[:i] }) }
 			start = i + 1
 		}
 	}
+
 	return collections.to_slice(&out)
 }
 
@@ -151,7 +163,8 @@ numbered_name :: proc(name: string, n: int, allocator: Allocator = context.alloc
 // A name in `dir` that nothing has: `name`, else "name 2", "name 3"...
 free_name :: proc(dir, name: string, allocator: Allocator = context.allocator) -> string {
 	if !exists(join(dir, name, context.temp_allocator)) { return strings.clone(name, allocator) or_else "" }
-	for n := 2; ; n += 1 {
+
+	for n := 2;; n += 1 {
 		candidate := numbered_name(name, n, context.temp_allocator)
 		if !exists(join(dir, candidate, context.temp_allocator)) { return strings.clone(candidate, allocator) or_else "" }
 	}

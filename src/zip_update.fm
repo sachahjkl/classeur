@@ -7,8 +7,9 @@ fs :: #import "fs"
 
 @(private = "file")
 zip_update_plan :: proc(job: ^Job, original: ^archive.Index, members: []Zip_Member, incoming: ^collections.Array(Zip_Member), retained: ^collections.Array(archive.Entry)) -> bool {
-	names := collections.map_make(string, Zip_Name, original.entries.count + len(members), context.temp_allocator)
+	names   := collections.map_make(string, Zip_Name, original.entries.count + len(members), context.temp_allocator)
 	replace := collections.map_make(string, bool, len(members), context.temp_allocator)
+
 	for member in members {
 		if cancelled(job) { return false }
 		dir := member.info.kind == .Directory
@@ -21,6 +22,7 @@ zip_update_plan :: proc(job: ^Job, original: ^archive.Index, members: []Zip_Memb
 		if !zip_claim_name(&names, member.name, dir) { job_error(job, member.name, .Exists); return false }
 		collections.append(incoming, member)
 	}
+
 	for entry in collections.to_slice(&original.entries) {
 		if cancelled(job) { return false }
 		if !zip_member_name(entry.name) { zip_archive_error(job, entry.name, .Unsafe_Name); return false }
@@ -32,6 +34,7 @@ zip_update_plan :: proc(job: ^Job, original: ^archive.Index, members: []Zip_Memb
 		if !zip_claim_name(&names, entry.name, entry.dir) { job_error(job, entry.name, .Exists); return false }
 		collections.append(retained, entry)
 	}
+
 	if incoming.count + retained.count >= 0xFFFF {
 		zip_archive_error(job, fs.base(job.dest), .Too_Large)
 		return false
@@ -58,11 +61,15 @@ zip_update :: proc(job: ^Job, folder, output: string, members: []Zip_Member) {
 	retained := collections.array_make(archive.Entry, original.entries.count, context.temp_allocator)
 	if !zip_update_plan(job, &original, members, &incoming, &retained) { return }
 	total: i64
+
 	for entry in collections.to_slice(&original.entries) { total += entry.size }
+
 	files := original.entries.count
 	if incoming.count > 0 {
 		for entry in collections.to_slice(&retained) { total += 2 * entry.size }
+
 		for member in collections.to_slice(&incoming) { if member.info.kind == .File { total += 2 * member.info.size } }
+
 		files += 2 * (retained.count + incoming.count)
 	}
 	intrinsics.atomic_store(&job.bytes_total, total)

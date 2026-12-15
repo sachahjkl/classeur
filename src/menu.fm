@@ -18,32 +18,32 @@ MENU_WIDTH_EM :: 17
 
 // Standard Windows shell verbs already provided by classeur's own menu items.
 @(private = "file")
-SHELL_EXCLUDE_VERBS := [11]string{
+SHELL_EXCLUDE_VERBS := [11]string {
 	"open", "openas", "opennew", "explore", "cut", "copy", "paste", "link", "delete", "rename", "properties",
 }
 
 // The ids of the menus (the window's: each is open at most once)
-ENTRY_MENU       :: "classeur_entry_menu"
-HISTORY_MENU     :: "classeur_history_menu"
-PANEL_MENU       :: "classeur_panel_menu"
-TAB_MENU         :: "classeur_tab_menu"
-TABS_MENU        :: "classeur_tabs_menu"         // every tab of a panel (the chevron of a row too short for them)
-TYPES_MENU       :: "classeur_types_menu"
-RANKS_MENU       :: "classeur_ranks_menu"        // a column's filter: its dates or its sizes (rank_menu_open)
-LAYOUTS_MENU     :: "classeur_layouts_menu"
-SIDE_MENU        :: "classeur_side_menu"         // a heading's menu: Move up, Move down...
-SIDE_ROW_MENU    :: "classeur_side_row_menu"     // a row's menu: Open, Copy the path...
-SIDE_DEVICE_MENU :: "classeur_side_device_menu"  // a device's menu: each of its services
-COLUMNS_MENU     :: "classeur_columns_menu"
-ZOOM_SLIDER_MENU :: "classeur_zoom_slider"       // the zoom's slider over the footer
+ENTRY_MENU :: "classeur_entry_menu"
+HISTORY_MENU :: "classeur_history_menu"
+PANEL_MENU :: "classeur_panel_menu"
+TAB_MENU :: "classeur_tab_menu"
+TABS_MENU :: "classeur_tabs_menu" // every tab of a panel (the chevron of a row too short for them)
+TYPES_MENU :: "classeur_types_menu"
+RANKS_MENU :: "classeur_ranks_menu" // a column's filter: its dates or its sizes (rank_menu_open)
+LAYOUTS_MENU :: "classeur_layouts_menu"
+SIDE_MENU :: "classeur_side_menu" // a heading's menu: Move up, Move down...
+SIDE_ROW_MENU :: "classeur_side_row_menu" // a row's menu: Open, Copy the path...
+SIDE_DEVICE_MENU :: "classeur_side_device_menu" // a device's menu: each of its services
+COLUMNS_MENU :: "classeur_columns_menu"
+ZOOM_SLIDER_MENU :: "classeur_zoom_slider" // the zoom's slider over the footer
 
 Entry_Menu :: struct {
-	tab:           u64,
-	on_entry:      bool,              // opened on a row (else on the folder)
-	was_open:      bool,              // tracks close edge to release the held native shell session
-	open_with:     ui.Open_With,      // the file's applications and their icons, read on a chore when the menu opens
-	shell:         ui.Shell_Menu,     // asynchronous system shell context-menu widget (icons + STA/Linux worker)
-	shell_invoked: u32,               // tests: last system shell item id clicked before menu close cleared m.shell
+	tab:       u64,
+	on_entry:  bool, // opened on a row (else on the folder)
+	was_open:  bool, // tracks close edge to release the held native shell session
+	open_with: ui.Open_With, // the file's applications and their icons, read on a chore when the menu opens
+	shell:     ui.Shell_Menu, // asynchronous system shell context-menu widget (icons + STA/Linux worker)
+	shell_invoked: u32, // tests: last system shell item id clicked before menu close cleared m.shell
 }
 
 entry_menu_free :: proc(m: ^Entry_Menu) {
@@ -68,10 +68,10 @@ shell_menu_ask :: proc(app: ^App, t: ^Tab, on_entry: bool) {
 	if paths.count == 0 { return }
 	excluded := SHELL_EXCLUDE_VERBS
 	_ = ui.shell_menu_query(&m.shell, &app.main.state, {
-		paths         = collections.to_slice(&paths),
-		background    = !on_entry,
-		exclude_verbs = excluded[:],
-	})
+			paths         = collections.to_slice(&paths),
+			background    = !on_entry,
+			exclude_verbs = excluded[:],
+		})
 }
 
 entry_menu_open :: proc(app: ^App, t: ^Tab, pos: ui.Vec2, from_keyboard: bool = false, on_entry: bool = true) {
@@ -90,11 +90,11 @@ entry_menu_open :: proc(app: ^App, t: ^Tab, pos: ui.Vec2, from_keyboard: bool = 
 // it acts on: "Rename 3 items…").
 menu_command :: proc(app: ^App, id: string, enabled: bool = true, checked: bool = false, title: string = "") {
 	actions := &app.palette.actions
-	i := collections.get(&actions.index, id) or { return }
-	c := &COMMANDS[app.palette.order.data[i]]
-	state := actions.state(app, i)
+	i       := collections.get(&actions.index, id) or { return }
+	c       := &COMMANDS[app.palette.order.data[i]]
+	state   := actions.state(app, i)
 	if state.hidden { return }
-	text := title != "" ? fmt.temp("{}###{}", title, c.id) : i18n.tr(c.title)
+	text     := title != "" ?fmt.temp("{}###{}", title, c.id): i18n.tr(c.title)
 	disabled := !enabled || state.disabled || state.reason != ""
 	if ui.menu_item(text, command_keys(app, c), checked = checked || state.checked, icon = c.icon, disabled = disabled).clicked {
 		_ = ui.command_run(actions, id)
@@ -125,10 +125,10 @@ entry_menu_items :: proc(app: ^App, m: ^Entry_Menu) {
 		ui.menu_separator()
 	}
 	if m.on_entry {
-		e := folder_cursor_entry(&t.folder)
+		e      := folder_cursor_entry(&t.folder)
 		folder := e != nil && e.kind == .Directory
-		full := e != nil ? entry_path(t, e) : t.path
-		other := app.panels.count > 1
+		full   := e != nil ?entry_path(t, e): t.path
+		other  := app.panels.count > 1
 		menu_command(app, "open")
 		menu_command(app, "open_new_tab", enabled = folder)
 		menu_command(app, "open_other_panel", enabled = folder)
@@ -156,9 +156,9 @@ entry_menu_items :: proc(app: ^App, m: ^Entry_Menu) {
 		menu_command(app, "delete")
 		// (several: the batch rename, as F2 opens it)
 		n := t.folder.selected.count
-		menu_command(app, "rename", title = n > 1 ? fmt.temp(i18n.tr(n, "Rename {} item…", "Rename {} items…"), n) : "")
+		menu_command(app, "rename", title = n > 1 ?fmt.temp(i18n.tr(n, "Rename {} item…", "Rename {} items…"), n): "")
 		ui.menu_separator()
-		menu_command(app, "bookmark_folder", enabled = folder, title = folder && bookmarked(app, full) ? i18n.tr("Remove the bookmark") : i18n.tr("Bookmark this folder"))
+		menu_command(app, "bookmark_folder", enabled = folder, title = folder && bookmarked(app, full) ?i18n.tr("Remove the bookmark"): i18n.tr("Bookmark this folder"))
 		menu_command(app, "inspector", checked = inspector_shown(app))
 		ui.menu_separator()
 	} else {
@@ -205,9 +205,9 @@ zip_menu :: proc(app: ^App, t: ^Tab) {
 			if archives == 1 { menu_command(app, "zip_open") }
 			menu_command(app, "zip_extract_to")
 			menu_command(app, "zip_extract_here")
-			named := archives == 1 ? fmt.temp(i18n.tr("Extract to “{}/”"), ui.text_shown(zip_extract_folder_name(single.name))) : i18n.tr("Extract to */")
+			named := archives == 1 ?fmt.temp(i18n.tr("Extract to “{}/”"), ui.text_shown(zip_extract_folder_name(single.name))): i18n.tr("Extract to */")
 			menu_command(app, "zip_extract_named", title = named)
-			menu_command(app, "zip_test", title = archives > 1 ? i18n.tr("Test archives") : "")
+			menu_command(app, "zip_test", title = archives > 1 ?i18n.tr("Test archives"): "")
 			ui.menu_separator()
 		}
 		if compress {
@@ -222,11 +222,11 @@ zip_menu :: proc(app: ^App, t: ^Tab) {
 
 Panel_Menus :: struct {
 	history_tab:     u64,
-	tabs_tab:        u64,        // a tab of that panel: the one shown when it opened
+	tabs_tab:        u64, // a tab of that panel: the one shown when it opened
 	types_tab:       u64,
 	ranks_tab:       u64,
 	ranks_by:        Group_By,
-	rank_counts:     [8]int,     // the menu's counts, and what they were counted for
+	rank_counts:     [8]int, // the menu's counts, and what they were counted for
 	rank_counts_key: Rank_Counts_Key,
 }
 
@@ -234,8 +234,8 @@ Panel_Menus :: struct {
 // count, ticked when shown. It stays open while types are ticked.
 types_menu_open :: proc(app: ^App, t: ^Tab) {
 	m := &app.panel_menus
-	m.types_tab = t.id
-	t.folder.types_due = true   // (counted once as it opens, then kept while the rows stay the same)
+	m.types_tab        = t.id
+	t.folder.types_due = true // (counted once as it opens, then kept while the rows stay the same)
 	ui.menu_open(TYPES_MENU, ui.mouse_pos())
 }
 
@@ -256,11 +256,12 @@ types_menu_build :: proc(app: ^App, em: f32) {
 		if ui.menu_item(fmt.temp("{}###k2", i18n.tr("Folders only")), checked = f.kinds == .Folders, keep_open = true).clicked { folder_set_kinds(f, .Folders) }
 		ui.menu_separator()
 		types := folder_types_kept(f)
-		all := f.types_off.count == 0
+		all   := f.types_off.count == 0
 		if ui.menu_item(fmt.temp("{}###tall", i18n.tr("Every type")), checked = all, keep_open = true).clicked { folder_all_types(f, !all) }
+
 		for ty, i in types {
-			label := ty.ext == "" ? i18n.tr("No extension") : (strings.to_upper(ty.ext, context.temp_allocator) or_else ty.ext)
-			on := !collections.has(&f.types_off, ty.ext)
+			label := ty.ext == "" ?i18n.tr("No extension"): (strings.to_upper(ty.ext, context.temp_allocator) or_else ty.ext)
+			on    := !collections.has(&f.types_off, ty.ext)
 			if ui.menu_item(fmt.temp("{}###ty{}", label, i), fmt.temp("{}", ty.count), checked = on, keep_open = true).clicked {
 				folder_toggle_type(f, ty.ext)
 			}
@@ -282,7 +283,7 @@ rank_menu_open :: proc(app: ^App, t: ^Tab, by: Group_By, at: ui.Vec2) {
 
 // (not rodata: i18n.later marks them for the catalogue; tr where they are shown)
 @(private = "file")
-RANK_TITLES := [Group_By][8]string{
+RANK_TITLES := [Group_By][8]string {
 	.None = {},
 	.Type = {},
 	.Date = {i18n.later("Today"), i18n.later("Yesterday"), i18n.later("This week"), i18n.later("This month"), i18n.later("This year"), i18n.later("Older"), "", i18n.later("No date")},
@@ -295,17 +296,18 @@ rank_menu_build :: proc(app: ^App, em: f32) {
 	if ui.menu(RANKS_MENU) {
 		t := find_tab(app, m.ranks_tab)
 		if t == nil { ui.menu_close(); return }
-		f := &t.folder
-		by := m.ranks_by
-		off := by == .Date ? f.dates_off : f.sizes_off
+		f   := &t.folder
+		by  := m.ranks_by
+		off := by == .Date ?f.dates_off: f.sizes_off
 		// (the filter's "now", so that the counts and the rows agree; set when the menu opened)
 		now := f.filter_now
 		// the count of each group among the entries shown (not hidden), counted once per listing and "now": not at
 		// each frame the menu is open (a folder of 100 000 entries)
-		key := Rank_Counts_Key{t.id, by, rawptr(f.listing.entries.data), f.listing.entries.count, f.show_hidden, now}
+		key := Rank_Counts_Key {t.id, by, rawptr(f.listing.entries.data), f.listing.entries.count, f.show_hidden, now}
 		if m.rank_counts_key != key {
 			m.rank_counts_key = key
-			m.rank_counts = {}
+			m.rank_counts     = {}
+
 			for e in fs.entries_slice(&f.listing) {
 				if !f.show_hidden && (.Hidden in e.flags || .System in e.flags) { continue }
 				r, _ := group_rank(f, e, by, now)
@@ -313,9 +315,10 @@ rank_menu_build :: proc(app: ^App, em: f32) {
 			}
 		}
 		counts := m.rank_counts
-		every := fmt.temp("{}###rall", by == .Date ? i18n.tr("Every date") : i18n.tr("Every size"))
+		every  := fmt.temp("{}###rall", by == .Date ?i18n.tr("Every date"): i18n.tr("Every size"))
 		if ui.menu_item(every, checked = off == {}, keep_open = true).clicked { folder_all_ranks(f, by) }
 		ui.menu_separator()
+
 		for title, r in RANK_TITLES[by] {
 			if title == "" || counts[r] == 0 && !(r in off) { continue }
 			if ui.menu_item(fmt.temp("{}###r{}", i18n.tr(title), r), fmt.temp("{}", counts[r]), checked = !(r in off), keep_open = true).clicked {
@@ -357,7 +360,7 @@ tab_menu_build :: proc(app: ^App, em: f32) {
 tabs_menu_open :: proc(app: ^App, p: ^Panel) {
 	t := panel_tab(p)
 	if t == nil { return }
-	m := &app.panel_menus
+	m         := &app.panel_menus
 	m.tabs_tab = t.id
 	ui.menu_open(TABS_MENU, ui.mouse_pos())
 }
@@ -369,15 +372,20 @@ tabs_menu_build :: proc(app: ^App, em: f32) {
 		// (the panel is the one that holds the tab noted: closed meanwhile, there is none)
 		for p, pi in collections.to_slice(&app.panels) {
 			holds := false
+
 			for t in collections.to_slice(&p.tabs) { if t.id == m.tabs_tab { holds = true } }
+
 			if !holds { continue }
+
 			for t, i in collections.to_slice(&p.tabs) {
 				if ui.menu_item(fmt.temp("{}###tl{}", ui.text_shown(tab_title(app, t)), t.id), checked = i == p.active).clicked {
 					p.active, app.focus = i, pi
 				}
 			}
+
 			return
 		}
+
 		ui.menu_close()
 	}
 }
@@ -407,10 +415,12 @@ history_menu_build :: proc(app: ^App, em: f32) {
 	if ui.menu(HISTORY_MENU, em * MENU_WIDTH_EM) {
 		t := find_tab(app, m.history_tab)
 		if t == nil { ui.menu_close(); return }
+
 		// the last folder first
 		#reverse for v, i in collections.to_slice(&t.back) {
 			if ui.menu_item(fmt.temp("{}###h{}", ui.text_shown(home_path(app, v.path)), i)).clicked {
 				for t.back.count > i + 1 { tab_back_quiet(t) }
+
 				tab_back(app, t)
 			}
 		}

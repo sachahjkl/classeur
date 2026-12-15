@@ -6,6 +6,7 @@
 fmt :: #import "std:format"
 
 zip_root_allowed :: proc(root: string) -> bool { return root == "/" }
+
 zip_path_name_allowed :: proc(name: string) -> bool { return true }
 
 // Keep the directory open so each child path resolves from this directory, even if its old name changes.

@@ -18,7 +18,9 @@ fs :: #import "fs"
 box_under :: proc(b: ^ui.Box, name: string) -> ^ui.Box {
 	if b == nil { return nil }
 	if b.name == name { return b }
+
 	for c := b.first; c != nil; c = c.next { if r := box_under(c, name); r != nil { return r } }
+
 	return nil
 }
 
@@ -36,201 +38,204 @@ entry_named :: proc(f: ^Folder, name: string) -> fs.Entry {
 @(test)
 test_size_column_cells :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, {"Sub/", "tiny.txt"})
-		_ = os.write_entire_file(fs.join(dir, "large.bin", context.temp_allocator), (memory.make_slice(u8, 100_000, context.temp_allocator) or_else nil))
-		s, app := start(t, {dir})
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		tab := current_tab(app)
-		f := &tab.folder
-
-		// a file has no counts: its cells are empty
-		folders, files := entry_counts_text(app, tab, entry_named(f, "tiny.txt"))
-		testing.expect_value(t, folders, "")
-		testing.expect_value(t, files, "")
-		// a folder: its counts once measured (an empty one: 0 and 0)
-		session.wait_until(s, proc(s: ^session.Session) -> bool {
-			app := (^App)(s.user)
+			dir    := make_fixture(t, {"Sub/", "tiny.txt"})
+			_       = os.write_entire_file(fs.join(dir, "large.bin", context.temp_allocator), (memory.make_slice(u8, 100_000, context.temp_allocator) or_else nil))
+			s, app := start(t, {dir})
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
 			tab := current_tab(app)
-			_, ok := measure_of(app, tab, entry_named(&tab.folder, "Sub"))
-			return ok
-		}, "the folder measured")
-		folders, files = entry_counts_text(app, tab, entry_named(f, "Sub"))
-		testing.expect_value(t, folders, "0")
-		testing.expect_value(t, files, "0")
+			f   := &tab.folder
 
-		// a tiny file beside a large one: under 2 % of it, no bar (a stray dot); the large one has its bar
-		testing.expect_value(t, f.size_max, i64(100_000))
-		testing.expect(t, !size_bar_shown(entry_named(f, "tiny.txt").size, f.size_max), "no bar for a tiny file")
-		testing.expect(t, size_bar_shown(entry_named(f, "large.bin").size, f.size_max), "a bar for the largest")
-	})
+			// a file has no counts: its cells are empty
+			folders, files := entry_counts_text(app, tab, entry_named(f, "tiny.txt"))
+			testing.expect_value(t, folders, "")
+			testing.expect_value(t, files, "")
+			// a folder: its counts once measured (an empty one: 0 and 0)
+			session.wait_until(s, proc(s: ^session.Session) -> bool {
+					app   := (^App)(s.user)
+					tab   := current_tab(app)
+					_, ok := measure_of(app, tab, entry_named(&tab.folder, "Sub"))
+					return ok
+				}, "the folder measured")
+			folders, files = entry_counts_text(app, tab, entry_named(f, "Sub"))
+			testing.expect_value(t, folders, "0")
+			testing.expect_value(t, files, "0")
+
+			// a tiny file beside a large one: under 2 % of it, no bar (a stray dot); the large one has its bar
+			testing.expect_value(t, f.size_max, i64(100_000))
+			testing.expect(t, !size_bar_shown(entry_named(f, "tiny.txt").size, f.size_max), "no bar for a tiny file")
+			testing.expect(t, size_bar_shown(entry_named(f, "large.bin").size, f.size_max), "a bar for the largest")
+		})
 }
 
 @(test)
 test_cut_and_pasted :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, {"Dest/", "a.txt", "b.txt", "c.txt"})
-		s, app := start(t, {dir})
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		tab := current_tab(app)
-		f := &tab.folder
+			dir    := make_fixture(t, {"Dest/", "a.txt", "b.txt", "c.txt"})
+			s, app := start(t, {dir})
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			tab := current_tab(app)
+			f   := &tab.folder
 
-		// cut a.txt and b.txt: their rows are dimmed, c.txt is not
-		testing.expect(t, folder_cursor_to_name(f, "a.txt"))
-		folder_pick(f, f.sel)
-		testing.expect(t, folder_cursor_to_name(f, "b.txt"))
-		folder_pick(f, f.sel, {.Ctrl})
-		session.key(s, .X, {.Ctrl})
-		session.frames(s, 2)
-		testing.expect(t, row_is_cut(app, fs.join(dir, "a.txt", context.temp_allocator)), "a.txt cut")
-		testing.expect(t, row_is_cut(app, fs.join(dir, "b.txt", context.temp_allocator)), "b.txt cut")
-		testing.expect(t, !row_is_cut(app, fs.join(dir, "c.txt", context.temp_allocator)), "c.txt not cut")
-		dimmed := session.find(s, "cut", within = session.get(s, "list"))
-		testing.expect(t, dimmed != nil && dimmed.transparency == CUT_TRANSPARENCY, "a cut row's cells are dimmed")
-		testing.expect(t, session.find(s, "cut", 2, within = session.get(s, "list")) == nil, "two rows dimmed, not three")
+			// cut a.txt and b.txt: their rows are dimmed, c.txt is not
+			testing.expect(t, folder_cursor_to_name(f, "a.txt"))
+			folder_pick(f, f.sel)
+			testing.expect(t, folder_cursor_to_name(f, "b.txt"))
+			folder_pick(f, f.sel, {.Ctrl})
+			session.key(s, .X, {.Ctrl})
+			session.frames(s, 2)
+			testing.expect(t, row_is_cut(app, fs.join(dir, "a.txt", context.temp_allocator)), "a.txt cut")
+			testing.expect(t, row_is_cut(app, fs.join(dir, "b.txt", context.temp_allocator)), "b.txt cut")
+			testing.expect(t, !row_is_cut(app, fs.join(dir, "c.txt", context.temp_allocator)), "c.txt not cut")
+			dimmed := session.find(s, "cut", within = session.get(s, "list"))
+			testing.expect(t, dimmed != nil && dimmed.transparency == CUT_TRANSPARENCY, "a cut row's cells are dimmed")
+			testing.expect(t, session.find(s, "cut", 2, within = session.get(s, "list")) == nil, "two rows dimmed, not three")
 
-		// pasted in Dest: moved there, selected there, the cursor on the first; nothing is cut any more
-		testing.expect(t, folder_cursor_to_name(f, "Dest"))
-		folder_pick(f, f.sel)
-		session.key(s, .Return)
-		wait_read(s)
-		testing.expect_value(t, fs.base(tab.path), "Dest")
-		session.key(s, .V, {.Ctrl})
-		wait_jobs(s)
-		testing.expect(t, fs.exists(fs.join(dir, "Dest/a.txt", context.temp_allocator)), "a.txt moved")
-		testing.expect_value(t, app.cut.count, 0)
-		testing.expect_value(t, f.selected.count, 2)
-		testing.expect(t, folder_entry_selected(f, folder_find_name(f, "a.txt")), "a.txt selected")
-		testing.expect(t, folder_entry_selected(f, folder_find_name(f, "b.txt")), "b.txt selected")
-		testing.expect_value(t, folder_cursor_entry(f).name, "a.txt")
-		session.frames(s, 2)
-		testing.expect(t, session.find(s, "cut", within = session.get(s, "list")) == nil, "no row dimmed once pasted")
-	})
+			// pasted in Dest: moved there, selected there, the cursor on the first; nothing is cut any more
+			testing.expect(t, folder_cursor_to_name(f, "Dest"))
+			folder_pick(f, f.sel)
+			session.key(s, .Return)
+			wait_read(s)
+			testing.expect_value(t, fs.base(tab.path), "Dest")
+			session.key(s, .V, {.Ctrl})
+			wait_jobs(s)
+			testing.expect(t, fs.exists(fs.join(dir, "Dest/a.txt", context.temp_allocator)), "a.txt moved")
+			testing.expect_value(t, app.cut.count, 0)
+			testing.expect_value(t, f.selected.count, 2)
+			testing.expect(t, folder_entry_selected(f, folder_find_name(f, "a.txt")), "a.txt selected")
+			testing.expect(t, folder_entry_selected(f, folder_find_name(f, "b.txt")), "b.txt selected")
+			testing.expect_value(t, folder_cursor_entry(f).name, "a.txt")
+			session.frames(s, 2)
+			testing.expect(t, session.find(s, "cut", within = session.get(s, "list")) == nil, "no row dimmed once pasted")
+		})
 }
 
 @(test)
 test_selection_actions :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, {"a.txt", "b.txt", "c.txt"})
-		s, app := start(t, {dir}, size = {1600, 700}, home = dir)
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		tab := current_tab(app)
-		f := &tab.folder
-		height := session.get(s, "list").size.y
-		testing.expect(t, session.find(s, "selection_actions") == nil)
-		session.key(s, .A, {.Ctrl})
-		for mode in ([]ui.Theme_Mode{.Dark, .Light}) {
-			if mode == .Light { app.settings.theme = "Midnight" }   // The default theme has only a dark version.
-			app.settings.mode = mode
-			session.frames(s, 3)
-			testing.expect_value(t, app.theme_shown.light, mode == .Light)
-			testing.expect_value(t, session.get(s, "list").size.y, height)
-			footer := session.get(s, "footer")
-			bar := session.get(s, "selection_actions")
-			for id in ([]string{"copy", "cut", "rename", "select_none"}) {
-				b := session.get(s, id, within = bar)
-				label := session.get(s, "t", within = b)
-				testing.expectf(t, ui.contrast(label.text_color, footer.bg) >= 4.5, "{} reads against the footer", id)
-			}
-			#if SHOTS { session.save_png(s, mode == .Light ? "wide-light.png" : "wide.png") }
-		}
+			dir    := make_fixture(t, {"a.txt", "b.txt", "c.txt"})
+			s, app := start(t, {dir}, size = {1600, 700}, home = dir)
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			tab    := current_tab(app)
+			f      := &tab.folder
+			height := session.get(s, "list").size.y
+			testing.expect(t, session.find(s, "selection_actions") == nil)
+			session.key(s, .A, {.Ctrl})
 
-		// A replacement selection of the same size must not receive the old press.
-		folder_pick(f, 2, {.Ctrl})
-		session.frames(s, 2)
-		at := session.center(session.get(s, "select_none"))
-		session.press(s, at)
-		folder_pick(f, 0, {.Ctrl})
-		folder_pick(f, 2, {.Ctrl})
-		session.release(s, at)
-		testing.expect_value(t, f.selected.count, 2)
-		session.click(s, "select_none")
-		testing.expect_value(t, f.selected.count, 0)
-		session.key(s, .A, {.Ctrl})
-		session.key(s, .F, {.Ctrl})
-		session.key(s, .X, {.Ctrl})
-		testing.expect_value(t, app.cut.count, 0)
-		session.key(s, .Escape)
-		session.resize(s, {560, 600})
-		f.flat = true
-		session.frames(s, 4)
-		more := session.get(s, "toolbar_more", within = session.get(s, "selection_actions"))
-		testing.expect(t, more.size.x > 0 && more.rect.min.x >= session.get(s, "filterbox").rect.max.x && more.rect.max.x <= session.get(s, "stats").rect.min.x, "the menu fits before the counts")
-		session.click_at(s, session.center(more))
-		session.frames(s, 2)
-		row := session.get(s, "mi_2_rename")
-		testing.expect(t, .Disabled in row.flags && row.a11y != nil && row.a11y.description == rename_reason(app) && row.a11y.description != "")
-		testing.expect(t, !ui.command_run(&app.palette.actions, "rename"), "the command set refuses a stale rename")
-		f.flat = false
-		#if SHOTS { session.save_png(s, "narrow.png") }
-		session.key(s, .End)
-		session.key(s, .Return)
-		testing.expect_value(t, f.selected.count, 0)
-		session.key(s, .A, {.Ctrl})
-		session.key(s, .F2)
-		testing.expect(t, ui.view_is_open(&app.views, BATCH_VIEW), "the folded shortcut still opens batch rename")
-	})
+			for mode in ([]ui.Theme_Mode { .Dark, .Light }) {
+				if mode == .Light { app.settings.theme = "Midnight" } // The default theme has only a dark version.
+				app.settings.mode = mode
+				session.frames(s, 3)
+				testing.expect_value(t, app.theme_shown.light, mode == .Light)
+				testing.expect_value(t, session.get(s, "list").size.y, height)
+				footer := session.get(s, "footer")
+				bar    := session.get(s, "selection_actions")
+
+				for id in ([]string { "copy", "cut", "rename", "select_none" }) {
+					b     := session.get(s, id, within = bar)
+					label := session.get(s, "t", within = b)
+					testing.expectf(t, ui.contrast(label.text_color, footer.bg) >= 4.5, "{} reads against the footer", id)
+				}
+
+				#if SHOTS { session.save_png(s, mode == .Light ?"wide-light.png": "wide.png") }
+			}
+
+			// A replacement selection of the same size must not receive the old press.
+			folder_pick(f, 2, {.Ctrl})
+			session.frames(s, 2)
+			at := session.center(session.get(s, "select_none"))
+			session.press(s, at)
+			folder_pick(f, 0, {.Ctrl})
+			folder_pick(f, 2, {.Ctrl})
+			session.release(s, at)
+			testing.expect_value(t, f.selected.count, 2)
+			session.click(s, "select_none")
+			testing.expect_value(t, f.selected.count, 0)
+			session.key(s, .A, {.Ctrl})
+			session.key(s, .F, {.Ctrl})
+			session.key(s, .X, {.Ctrl})
+			testing.expect_value(t, app.cut.count, 0)
+			session.key(s, .Escape)
+			session.resize(s, {560, 600})
+			f.flat = true
+			session.frames(s, 4)
+			more := session.get(s, "toolbar_more", within = session.get(s, "selection_actions"))
+			testing.expect(t, more.size.x > 0 && more.rect.min.x >= session.get(s, "filterbox").rect.max.x && more.rect.max.x <= session.get(s, "stats").rect.min.x, "the menu fits before the counts")
+			session.click_at(s, session.center(more))
+			session.frames(s, 2)
+			row := session.get(s, "mi_2_rename")
+			testing.expect(t, .Disabled in row.flags && row.a11y != nil && row.a11y.description == rename_reason(app) && row.a11y.description != "")
+			testing.expect(t, !ui.command_run(&app.palette.actions, "rename"), "the command set refuses a stale rename")
+			f.flat = false
+			#if SHOTS { session.save_png(s, "narrow.png") }
+			session.key(s, .End)
+			session.key(s, .Return)
+			testing.expect_value(t, f.selected.count, 0)
+			session.key(s, .A, {.Ctrl})
+			session.key(s, .F2)
+			testing.expect(t, ui.view_is_open(&app.views, BATCH_VIEW), "the folded shortcut still opens batch rename")
+		})
 }
 
 @(test)
 test_footer_counts :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, {"a1.txt", "a2.txt", "a3.txt", "b1.md", "b2.md", "b3.md", "b4.md"})
-		s, app := start(t, {dir})
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		tab := current_tab(app)
+			dir    := make_fixture(t, {"a1.txt", "a2.txt", "a3.txt", "b1.md", "b2.md", "b3.md", "b4.md"})
+			s, app := start(t, {dir})
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			tab := current_tab(app)
 
-		// nothing filtered: the count alone
-		testing.expect_value(t, stat_text(s, "fil"), "7")
-		// a filter hides rows: shown of all
-		session.key(s, .F, {.Ctrl})
-		session.type_text(s, "a")
-		session.frames(s, 2)
-		testing.expect_value(t, tab.folder.shown.count, 3)
-		testing.expect_value(t, stat_text(s, "fil"), "3/7")
-		session.key(s, .Escape)
-		session.frames(s, 2)
-		testing.expect_value(t, stat_text(s, "fil"), "7")
+			// nothing filtered: the count alone
+			testing.expect_value(t, stat_text(s, "fil"), "7")
+			// a filter hides rows: shown of all
+			session.key(s, .F, {.Ctrl})
+			session.type_text(s, "a")
+			session.frames(s, 2)
+			testing.expect_value(t, tab.folder.shown.count, 3)
+			testing.expect_value(t, stat_text(s, "fil"), "3/7")
+			session.key(s, .Escape)
+			session.frames(s, 2)
+			testing.expect_value(t, stat_text(s, "fil"), "7")
 
-		// the cursor's item, then nothing when three are selected
-		session.key(s, .Home)
-		session.frames(s, 2)
-		info := ui.box_text(session.find(s, "item_info"))
-		testing.expectf(t, strings.has_prefix(info, "a1.txt · "), "the cursor's item: {:q}", info)
-		session.key(s, .Down, {.Shift}, repeat = 2)
-		session.frames(s, 2)
-		testing.expect_value(t, tab.folder.selected.count, 3)
-		// (three: the selection's count says it, not the left part again)
-		info_box := session.find(s, "item_info")
-		testing.expect(t, info_box == nil || ui.box_text(info_box) == "", "three selected: no item described")
-	})
+			// the cursor's item, then nothing when three are selected
+			session.key(s, .Home)
+			session.frames(s, 2)
+			info := ui.box_text(session.find(s, "item_info"))
+			testing.expectf(t, strings.has_prefix(info, "a1.txt · "), "the cursor's item: {:q}", info)
+			session.key(s, .Down, {.Shift}, repeat = 2)
+			session.frames(s, 2)
+			testing.expect_value(t, tab.folder.selected.count, 3)
+			// (three: the selection's count says it, not the left part again)
+			info_box := session.find(s, "item_info")
+			testing.expect(t, info_box == nil || ui.box_text(info_box) == "", "three selected: no item described")
+		})
 }
 
 @(test)
 test_card_long_name :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		long :: "a very long name of a report that goes on and on for many words before it comes to its end at last.txt"
-		dir := make_fixture(t, {long})
-		s, app := start(t, {dir}, size = {1100, 700})
-		tab := current_tab(app)
-		session.key(s, .N2, {.Ctrl})
-		testing.expect_value(t, tab_mode(tab), View_Mode.Grid)
-		session.advance(s, 1000)   // (the cards grow to their size)
-		label := box_under(session.find(s, "item0"), "n")
-		if !testing.expect(t, label != nil, "the card's name") { return }
-		text := ui.box_text(label)
-		// on two lines at most (wrapped), cut in its middle: its end and its extension kept
-		testing.expect(t, .Text_Wrap in label.flags, "the name wraps")
-		testing.expectf(t, strings.contains(text, "…"), "cut: {:q}", text)
-		testing.expectf(t, strings.has_suffix(text, "ast.txt"), "its end kept: {:q}", text)
-		testing.expectf(t, strings.has_prefix(text, "a very long"), "its start kept: {:q}", text)
-		testing.expectf(t, label.rect.max.y - label.rect.min.y > label.font_size * 2, "room for two lines: {:.1f} > {:.1f}", label.rect.max.y - label.rect.min.y, label.font_size * 2)
-	})
+			long :: "a very long name of a report that goes on and on for many words before it comes to its end at last.txt"
+			dir    := make_fixture(t, {long})
+			s, app := start(t, {dir}, size = {1100, 700})
+			tab    := current_tab(app)
+			session.key(s, .N2, {.Ctrl})
+			testing.expect_value(t, tab_mode(tab), View_Mode.Grid)
+			session.advance(s, 1000) // (the cards grow to their size)
+			label := box_under(session.find(s, "item0"), "n")
+			if !testing.expect(t, label != nil, "the card's name") { return }
+			text := ui.box_text(label)
+			// on two lines at most (wrapped), cut in its middle: its end and its extension kept
+			testing.expect(t, .Text_Wrap in label.flags, "the name wraps")
+			testing.expectf(t, strings.contains(text, "…"), "cut: {:q}", text)
+			testing.expectf(t, strings.has_suffix(text, "ast.txt"), "its end kept: {:q}", text)
+			testing.expectf(t, strings.has_prefix(text, "a very long"), "its start kept: {:q}", text)
+			testing.expectf(t, label.rect.max.y - label.rect.min.y > label.font_size * 2, "room for two lines: {:.1f} > {:.1f}", label.rect.max.y - label.rect.min.y, label.font_size * 2)
+		})
 }

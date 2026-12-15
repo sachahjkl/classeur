@@ -18,20 +18,24 @@ timefmt :: #import "trame:timefmt"
 ui :: #import "trame:ui"
 fs :: #import "fs"
 
-CONFLICT_WIDTH_EM :: 38   // its four choices on one line
+CONFLICT_WIDTH_EM :: 38 // its four choices on one line
 
 Confirm :: struct {
-	paths:   collections.Array(string),   // owned: what Delete for good deletes
-	names:   collections.Array(string),   // owned: each one as the question names it
-	trash:   bool,                        // they are every item of the trash: emptied
-	records: bool,                        // they are items of the trash: each one's record goes with it
+	paths:   collections.Array(string), // owned: what Delete for good deletes
+	names:   collections.Array(string), // owned: each one as the question names it
+	trash:   bool, // they are every item of the trash: emptied
+	records: bool, // they are items of the trash: each one's record goes with it
 }
 
 confirm_free :: proc(c: ^Confirm) {
 	heap := os.heap_allocator()
+
 	for p in collections.to_slice(&c.paths) { memory.free(p, heap) }
+
 	collections.destroy(&c.paths)
+
 	for n in collections.to_slice(&c.names) { memory.free(n, heap) }
+
 	collections.destroy(&c.names)
 	c^ = {}
 }
@@ -40,28 +44,34 @@ confirm_free :: proc(c: ^Confirm) {
 // is named by its original name, not by its $R file's).
 confirm_delete :: proc(app: ^App, paths: []string, trash := false, names: []string = nil, records := false) {
 	heap := os.heap_allocator()
-	c := &app.confirm
+	c    := &app.confirm
 	if c.paths.allocator.procedure == nil { c.paths = collections.array_make(string, 0, heap) }
 	if c.names.allocator.procedure == nil { c.names = collections.array_make(string, 0, heap) }
+
 	for p in collections.to_slice(&c.paths) { memory.free(p, heap) }
+
 	collections.clear(&c.paths)
+
 	for n in collections.to_slice(&c.names) { memory.free(n, heap) }
+
 	collections.clear(&c.names)
+
 	for p, i in paths {
 		collections.append(&c.paths, (strings.clone(p, heap) or_else ""))
-		collections.append(&c.names, (strings.clone(names != nil && i < len(names) ? names[i] : fs.base(p), heap) or_else ""))
+		collections.append(&c.names, (strings.clone(names != nil && i < len(names) ?names[i]: fs.base(p), heap) or_else ""))
 	}
+
 	c.trash, c.records = trash, trash || records
 	n := c.paths.count
 	if n == 0 { return }
 	// the toolkit's question: what is deleted named, Enter cancels
 	shown := collections.to_slice(&c.names)
-	title := n == 1 ? fmt.temp(i18n.tr("Delete {} for good?"), shown[0]) : fmt.temp(i18n.tr(n, "Delete {} item for good?", "Delete {} items for good?"), n)
-	note := n == 1 ? i18n.tr("It does not go to the trash: this cannot be undone.") : i18n.tr("They do not go to the trash: this cannot be undone.")
-	act := i18n.tr("Delete")
+	title := n == 1 ?fmt.temp(i18n.tr("Delete {} for good?"), shown[0]): fmt.temp(i18n.tr(n, "Delete {} item for good?", "Delete {} items for good?"), n)
+	note  := n == 1 ?i18n.tr("It does not go to the trash: this cannot be undone."): i18n.tr("They do not go to the trash: this cannot be undone.")
+	act   := i18n.tr("Delete")
 	if c.trash {
 		title, act = i18n.tr("Empty the trash?"), i18n.tr("Empty the trash")
-		note = n == 1 ? i18n.tr("Its item is deleted for good: this cannot be undone.") : fmt.temp(i18n.tr(n, "Its {} item is deleted for good: this cannot be undone.", "Its {} items are deleted for good: this cannot be undone."), n)
+		note       = n == 1 ?i18n.tr("Its item is deleted for good: this cannot be undone."): fmt.temp(i18n.tr(n, "Its {} item is deleted for good: this cannot be undone.", "Its {} items are deleted for good: this cannot be undone."), n)
 	}
 	ui.confirm_open(CONFIRM_DELETE_VIEW, {title = title, note = note, lines = shown, act = act})
 }
@@ -78,10 +88,10 @@ dialogs_build :: proc(app: ^App) {
 
 @(private = "file")
 about_diagnostics :: proc(app: ^App) -> string {
-	b := strings.builder_make(0, context.temp_allocator)
+	b  := strings.builder_make(0, context.temp_allocator)
 	ai := render.adapter_info(&app.shared.r)
 	if ai.name != "" || ai.api != "" {
-		_, _ = fmt.write(&b, "Renderer: {} ({}){}", ai.name, ai.api, ai.software ? ", software" : "")
+		_, _ = fmt.write(&b, "Renderer: {} ({}){}", ai.name, ai.api, ai.software ?", software": "")
 	}
 	if app.settings.theme != "" {
 		if strings.builder_len(&b) > 0 { _ = strings.builder_write_byte(&b, '\n') }
@@ -96,17 +106,17 @@ about_diagnostics :: proc(app: ^App) -> string {
 about_build :: proc(app: ^App) {
 	if !app.about_open { return }
 	ui.about_modal("classeur_about", &app.about_open, {
-		name         = APP_TITLE,
-		version      = APP_VERSION,
-		licence      = "MIT",
-		copyright    = "© 2026 Froment Software",
-		on_whats_new = proc(user: rawptr) { options_show((^App)(user), prefs_page.CHANGELOG_PAGE) },
-		website_url  = SITE_URL,
-		releases_url = REPOSITORY_URL + "/releases",
-		diagnostics  = about_diagnostics(app),
-		on_link      = proc(url: string, user: rawptr) { launch((^App)(user), .Open, url) },
-		user         = app,
-	})
+			name         = APP_TITLE,
+			version      = APP_VERSION,
+			licence      = "MIT",
+			copyright    = "© 2026 Froment Software",
+			on_whats_new = proc(user: rawptr) { options_show((^App)(user), prefs_page.CHANGELOG_PAGE) },
+			website_url  = SITE_URL,
+			releases_url = REPOSITORY_URL + "/releases",
+			diagnostics  = about_diagnostics(app),
+			on_link      = proc(url: string, user: rawptr) { launch((^App)(user), .Open, url) },
+			user         = app,
+		})
 }
 
 // The answer of the question before deleting for good.
@@ -119,7 +129,9 @@ confirm_follow :: proc(app: ^App) {
 		// item's, with no disk read)
 		if c.records {
 			records := collections.array_make(string, 0, context.temp_allocator)
+
 			for p in collections.to_slice(&c.paths) { if r := fs.trash_record(p); r != "" { collections.append(&records, r) } }
+
 			if records.count > 0 { job_add(app, .Delete, collections.to_slice(&records)) }
 		}
 	}
@@ -132,21 +144,21 @@ Conflict_View :: struct {
 }
 
 conflict_register :: proc(app: ^App) {
-	ui.view_register(&app.views, CONFLICT_VIEW, conflict_view, ui.View_Options{title = i18n.later("A name is taken"), icon = lucide.FILES, icon_font = app.icons,
-		panel = {size_em = {CONFLICT_WIDTH_EM, 0}},
-		dialog = {width_em = CONFLICT_WIDTH_EM}})
+	ui.view_register(&app.views, CONFLICT_VIEW, conflict_view, ui.View_Options {title = i18n.later("A name is taken"), icon = lucide.FILES, icon_font = app.icons,
+			panel = {size_em = {CONFLICT_WIDTH_EM, 0}},
+			dialog = {width_em = CONFLICT_WIDTH_EM}})
 }
 
 // The view is open while a job asks (the program opens and closes it, whatever the person does). Closed by the person
 // (Escape, its close cross): the file is skipped.
 @(private = "file")
 conflict_follow :: proc(app: ^App) {
-	vs := &app.views
-	v := &app.conflict
+	vs  := &app.views
+	v   := &app.conflict
 	job := job_asking(app)
 	if code, ok := ui.view_ended(vs, CONFLICT_VIEW); ok {
 		if code == ui.VIEW_CANCELLED && job != nil && job.id == v.job && !job.cancel { job_answer(job, .Skip, v.all) }
-		return   // (asked again from the next frame, once the job has taken the answer)
+		return // (asked again from the next frame, once the job has taken the answer)
 	}
 	if job == nil {
 		ui.view_close(vs, CONFLICT_VIEW)
@@ -160,10 +172,10 @@ conflict_follow :: proc(app: ^App) {
 // loses nothing). The answer goes to the job at once.
 @(private = "file")
 conflict_view :: proc(view: ^ui.View, app: ^App) {
-	v := &app.conflict
+	v   := &app.conflict
 	job := job_asking(app)
 	if job == nil || job.id != v.job { return }
-	em := ui.font_size()
+	em     := ui.font_size()
 	answer := Conflict.Ask
 	ui.view_title(view, fmt.temp(i18n.tr("{} is already in {}"), ui.text_shown(fs.base(job.ask_name)), ui.text_shown(fs.base(fs.parent(job.ask_name)))))
 	if ui.dialog_body("body") {
@@ -192,15 +204,15 @@ conflict_view :: proc(view: ^ui.View, app: ^App) {
 	}
 	cancel := false
 	if ui.dialog_buttons("buttons") {
-		bw :: proc(em: f32) { ui.next({width = ui.text_size(em * 1.2), height = ui.px(ui.dense(em * 2.2))}) }
+		bw :: proc(em: f32) { ui.next({ width = ui.text_size(em * 1.2), height = ui.px(ui.dense(em * 2.2)) }) }
 		bw(em)
 		if ui.button("cancel", i18n.tr("Cancel the job")).clicked { cancel = true }
 		bw(em)
 		if ui.button("skip", i18n.tr("Skip")).clicked { answer = .Skip }
 		bw(em)
-		if ui.button("both", i18n.tr("Keep both (Enter)"), o = {intent = .Primary}).clicked || ui.key_press(.Return) { answer = .Keep_Both }
+		if ui.button("both", i18n.tr("Keep both (Enter)"), o = { intent = .Primary }).clicked || ui.key_press(.Return) { answer = .Keep_Both }
 		bw(em)
-		if ui.button("replace", i18n.tr("Replace"), o = {intent = .Danger}).clicked { answer = .Replace }
+		if ui.button("replace", i18n.tr("Replace"), o = { intent = .Danger }).clicked { answer = .Replace }
 	}
 	// (the job cancelled: its question ends with it; Conflict.Ask is the answer's code)
 	if cancel {
@@ -216,12 +228,12 @@ conflict_view :: proc(view: ^ui.View, app: ^App) {
 // the newer of the two.
 @(private = "file")
 conflict_file_line :: proc(app: ^App, word: string, f, other: fs.Info, em: f32, id: string) {
-	what := f.kind == .Directory ? i18n.tr("Folder") : timefmt.size(f.size)
+	what := f.kind == .Directory ?i18n.tr("Folder"): timefmt.size(f.size)
 	text := what
 	if date := date_text(app, f.mtime); date != "" { text = fmt.temp("{} · {}", what, date) }
 	ui.next({width = ui.fill(), height = ui.px(em * 1.5)})
 	if ui.row(.Center, id = id) {
-		ui.next({width = ui.text_size(0, 0), height = ui.pct(1), flags = {.Selectable}})   // (content: its size and date)
+		ui.next({width = ui.text_size(0, 0), height = ui.pct(1), flags = {.Selectable}}) // (content: its size and date)
 		ui.label(fmt.temp("{}: {}###file", word, text))
 		if other.mtime != 0 && f.mtime > other.mtime {
 			ui.space(ui.SPACE_1)

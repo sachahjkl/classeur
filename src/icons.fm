@@ -34,8 +34,8 @@ Sys_Icon :: struct {
 @(private = "file")
 Icon_Job :: struct {
 	app:    ^App,
-	key:    string,   // owned: the cache's key
-	path:   string,   // owned
+	key:    string, // owned: the cache's key
+	path:   string, // owned
 	folder: bool,
 	px:     int,
 	icon:   desktop.File_Icon,
@@ -49,12 +49,15 @@ Icon_Job :: struct {
 icon_key :: proc(app: ^App, path: string, folder: bool, px: int) -> string {
 	if folder {
 		special := path == app.home || fs.is_root(path)
+
 		for p in collections.to_slice(&app.places) { if p.path == path { special = true } }
+
 		for v in app.volumes { if v.path == path { special = true } }
-		return special ? fmt.temp("dir:{}@{}", path, px) : fmt.temp("dir@{}", px)
+
+		return special ?fmt.temp("dir:{}@{}", path, px): fmt.temp("dir@{}", px)
 	}
-	heap := os.heap_allocator()
-	name := fs.base(path)
+	heap       := os.heap_allocator()
+	name       := fs.base(path)
 	key, known := collections.get(&app.icon_keys, name)
 	if !known {
 		// (the toolkit's key may read the system's type database: asked on a worker, "" until it answers)
@@ -78,14 +81,14 @@ ICON_OWN :: "file:"
 @(private = "file")
 Icon_Key_Job :: struct {
 	app:  ^App,
-	name: string,   // owned
-	path: string,   // owned
-	key:  string,   // owned: the toolkit's answer
+	name: string, // owned
+	path: string, // owned
+	key:  string, // owned: the toolkit's answer
 }
 
 @(private = "file")
 icon_key_run :: proc(data: rawptr) {
-	job := (^Icon_Key_Job)(data)
+	job    := (^Icon_Key_Job)(data)
 	job.key = desktop.file_icon_key(job.path, false, os.heap_allocator())
 	if !ui.post(&job.app.main.state, icon_key_done, job) { icon_key_job_free(job) }
 }
@@ -103,11 +106,11 @@ icon_key_job_free :: proc(job: ^Icon_Key_Job) {
 icon_key_done :: proc(data: rawptr, word: u64) {
 	job := (^Icon_Key_Job)(data)
 	defer icon_key_job_free(job)
-	app := job.app
+	app  := job.app
 	heap := os.heap_allocator()
 	// (still asked: the keys may have been let go meanwhile)
 	if k := collections.get_ptr(&app.icon_keys, job.name); k != nil && k^ == "" {
-		k^ = strings.has_prefix(job.key, ICON_OWN) ? (strings.clone(ICON_OWN, heap) or_else "") : (strings.clone(job.key, heap) or_else "")
+		k^ = strings.has_prefix(job.key, ICON_OWN) ? (strings.clone(ICON_OWN, heap) or_else ""): (strings.clone(job.key, heap) or_else "")
 		app_frames(app)
 	}
 }
@@ -116,21 +119,24 @@ ICON_KEYS_KEPT :: 20000
 
 icon_keys_free :: proc(app: ^App) {
 	heap := os.heap_allocator()
+
 	for entry in app.icon_keys.entries {
 		if entry.state == .Occupied {
 			memory.free(entry.key, heap)
 			memory.free(entry.value, heap)
 		}
 	}
+
 	collections.clear(&app.icon_keys)
 }
 
 // The sizes the pictures are made at: a size asked is the next one up, drawn smaller. A zoom that moves smoothly asks
 // every size on its way: made at these alone, a step reuses the pictures of the last and asks a few new ones.
-ICON_SIZES := [11]int{16, 20, 24, 32, 40, 48, 64, 96, 128, 192, 256}
+ICON_SIZES := [11]int {16, 20, 24, 32, 40, 48, 64, 96, 128, 192, 256}
 
 icon_size_for :: proc(px: int) -> int {
 	for s in ICON_SIZES { if s >= px { return s } }
+
 	return ICON_SIZES[len(ICON_SIZES) - 1]
 }
 
@@ -138,8 +144,8 @@ icon_size_for :: proc(px: int) -> int {
 // meanwhile the picture of another size made already stands in (`ready` false then): no box goes blank as the zoom moves.
 sys_icon :: proc(app: ^App, path: string, folder: bool, px: int) -> (ic: ^Sys_Icon, ready: bool, failed: bool) {
 	made := icon_size_for(px)
-	key := icon_key(app, path, folder, made)
-	if key == "" { return nil, false, false }   // (its key asked: no picture for a frame or two)
+	key  := icon_key(app, path, folder, made)
+	if key == "" { return nil, false, false } // (its key asked: no picture for a frame or two)
 	if c := collections.get_ptr(&app.icons_cache, key); c != nil {
 		c.used = app.frame
 		if c.state == .Ready { return c, true, false }
@@ -147,7 +153,7 @@ sys_icon :: proc(app: ^App, path: string, folder: bool, px: int) -> (ic: ^Sys_Ic
 		return stand, false, c.state == .Failed || other_failed
 	}
 	heap := os.heap_allocator()
-	collections.set(&app.icons_cache, (strings.clone(key, heap) or_else ""), Sys_Icon{state = .Asked, used = app.frame})
+	collections.set(&app.icons_cache, (strings.clone(key, heap) or_else ""), Sys_Icon {state = .Asked, used = app.frame})
 	job := (memory.new(Icon_Job, heap) or_else nil)
 	job^ = {app = app, key = (strings.clone(key, heap) or_else ""), path = (strings.clone(path, heap) or_else ""), folder = folder, px = made}
 	tasks.add(&app.thumb_pool, icon_run, job)
@@ -161,6 +167,7 @@ icon_stand_in :: proc(app: ^App, key: string, made: int) -> (best: ^Sys_Icon, fa
 	at := strings.last_index_byte(key, '@')
 	if at < 0 { return }
 	best_gap := max(int)
+
 	for s in ICON_SIZES {
 		if s == made { continue }
 		c := collections.get_ptr(&app.icons_cache, fmt.temp("{}@{}", key[:at], s))
@@ -170,6 +177,7 @@ icon_stand_in :: proc(app: ^App, key: string, made: int) -> (best: ^Sys_Icon, fa
 		if c.state != .Ready { continue }
 		if gap := abs(s - made); gap < best_gap { best, best_gap = c, gap }
 	}
+
 	if best != nil { best.used = app.frame }
 	return
 }
@@ -195,13 +203,13 @@ icon_done :: proc(data: rawptr, word: u64) {
 	job := (^Icon_Job)(data)
 	defer icon_free(job)
 	app := job.app
-	ic := collections.get_ptr(&app.icons_cache, job.key)
+	ic  := collections.get_ptr(&app.icons_cache, job.key)
 	if ic == nil { return }
 	if !job.ok || job.icon.size.x <= 0 {
 		ic.state = .Failed
 		return
 	}
-	r := &app.shared.r
+	r     := &app.shared.r
 	ic.tex = render.create_texture_rgba(r, job.icon.size.x, job.icon.size.y)
 	render.update_texture_rgba(r, ic.tex, 0, 0, job.icon.size.x, job.icon.size.y, job.icon.rgba)
 	ic.size, ic.state = job.icon.size, .Ready
@@ -213,15 +221,20 @@ icons_tidy :: proc(app: ^App) {
 	if app.icons_cache.count <= ICONS_KEPT { return }
 	Old :: struct { key: string, used: u64 }
 	all := collections.array_make(Old, app.icons_cache.count, context.temp_allocator)
+
 	for entry in app.icons_cache.entries {
 		if entry.state == .Occupied && entry.value.state != .Asked {
-			collections.append(&all, Old{entry.key, entry.value.used})
+			collections.append(&all, Old {entry.key, entry.value.used})
 		}
 	}
+
 	limit := app.frame
+
 	for o in collections.to_slice(&all) { limit = min(limit, o.used) }
-	cut := limit + (app.frame - limit) / 4
+
+	cut  := limit + (app.frame - limit) / 4
 	heap := os.heap_allocator()
+
 	for o in collections.to_slice(&all) {
 		if o.used > cut || o.used == app.frame { continue }
 		key, ic, _ := collections.remove_kv(&app.icons_cache, o.key)
@@ -232,12 +245,14 @@ icons_tidy :: proc(app: ^App) {
 
 icons_free :: proc(app: ^App) {
 	heap := os.heap_allocator()
+
 	for entry in app.icons_cache.entries {
 		if entry.state == .Occupied {
 			if entry.value.state == .Ready { render.destroy_texture(&app.shared.r, entry.value.tex) }
 			memory.free(entry.key, heap)
 		}
 	}
+
 	collections.destroy(&app.icons_cache)
 	icon_keys_free(app)
 	collections.destroy(&app.icon_keys)
@@ -253,41 +268,41 @@ Icon_Draw :: struct {
 // The picture centred in its box, `px` pixels on its longer side, on whole pixels (made at that size: sharp).
 @(private = "file")
 icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
-	d := (^Icon_Draw)(user)
-	r := b.rect
+	d     := (^Icon_Draw)(user)
+	r     := b.rect
 	scale := d.px / max(d.size.x, d.size.y)
-	sz := d.size * (abs(scale - 1) < 0.001 ? 1 : scale)
-	sz = {math.round(sz.x), math.round(sz.y)}
-	at := (r.min + r.max - sz) * 0.5
-	at = {math.round(at.x), math.round(at.y)}
+	sz    := d.size * (abs(scale - 1) < 0.001 ?1: scale)
+	sz     = {math.round(sz.x), math.round(sz.y)}
+	at    := (r.min + r.max - sz) * 0.5
+	at     = {math.round(at.x), math.round(at.y)}
 	draw.image(dc, d.tex, {at, at + sz})
 }
 
 // The system's icon of `path` in a box `width` wide (a square of about 80 % of it, in whole pixels).
 path_icon :: proc(app: ^App, path: string, folder: bool, width: f32, on_selection: bool = false) {
-	if is_group_page(path) { glyph(app, path == THIS_PC ? lucide.MONITOR : lucide.LAYERS_2, width); return }
+	if is_group_page(path) { glyph(app, path == THIS_PC ?lucide.MONITOR: lucide.LAYERS_2, width); return }
 	px := max(16, int(math.round(width * 0.8)))
 	ui.next({width = ui.px(width), height = ui.pct(1)})
 	ic, ready, failed := sys_icon(app, path, folder, px)
 	if ic != nil {
 		// (made at its size: never larger than the theme drew it; a stand-in at another size: scaled to fit)
 		side := f32(max(ic.size.x, ic.size.y))
-		d := ui.frame_new(Icon_Draw)
-		d^ = {ic.tex, {f32(ic.size.x), f32(ic.size.y)}, ready ? min(f32(px), side) : f32(px)}
+		d    := ui.frame_new(Icon_Draw)
+		d^    = {ic.tex, {f32(ic.size.x), f32(ic.size.y)}, ready ?min(f32(px), side): f32(px)}
 		ui.custom("###icon", icon_draw, d)
 	} else if failed {
 		// (no picture of the system's: no icon theme, a type it does not know): Lucide's folder or file
 		ink := ui.color("weak text")
 		if on_selection {
 			// The selection is translucent. Its colour alone gives the wrong contrast.
-			fill := selection_color(app)
+			fill   := selection_color(app)
 			ground := draw.mix(draw.hex(surfaces(app).list), fill, fill.a)
-			ink = ui.readable(ui.color("text"), ground, 3)
+			ink     = ui.readable(ui.color("text"), ground, 3)
 		}
 		ui.next_merge({font = app.icons, text_align = .Center, font_size = math.round(width * 0.62), fg = ink})
-		ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###icon", folder ? lucide.FOLDER : lucide.FILE))
+		ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###icon", folder ?lucide.FOLDER: lucide.FILE))
 	} else {
-		ui.build_box({}, "###icon")   // (the first time it is asked: an instant)
+		ui.build_box({}, "###icon") // (the first time it is asked: an instant)
 	}
 }
 

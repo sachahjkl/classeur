@@ -6,7 +6,7 @@
 
 update :: #import "trame:update"
 
-PRODUCT :: update.Product{
+PRODUCT :: update.Product {
 	name         = "classeur",
 	sign_context = "classeur-update-v1\n",
 	public_key   = "vkMGa5whMb_TgTOILT9yn5cHAbqIs5rLQkeflWyu3R8",

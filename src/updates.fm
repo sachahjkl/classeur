@@ -13,11 +13,11 @@ update :: #import "trame:update"
 classeur_update :: #import "update"
 
 updates_start :: proc(app: ^App) {
-	if app.headless { return }   // (the tests reach no network)
+	if app.headless { return } // (the tests reach no network)
 	prefs_page.updates_start(&app.updates, {
-		product = classeur_update.PRODUCT, repository = "sachahjkl/classeur", version = APP_VERSION,
-		prefs = &app.prefs, install = &app.install, state = &app.main.state, window = app.main.win,
-	})
+			product = classeur_update.PRODUCT, repository = "sachahjkl/classeur", version = APP_VERSION,
+			prefs = &app.prefs, install = &app.install, state = &app.main.state, window = app.main.win,
+		})
 }
 
 updates_stop :: proc(app: ^App) { prefs_page.updates_stop(&app.updates) }
@@ -26,7 +26,7 @@ updates_stop :: proc(app: ^App) { prefs_page.updates_stop(&app.updates) }
 // restart); the status line says only what the badge cannot (update.notice).
 updates_follow :: proc(app: ^App) {
 	if changed, st := prefs_page.updates_follow(&app.updates); changed {
-		app_frames(app)   // (the badge shows the new phase)
+		app_frames(app) // (the badge shows the new phase)
 		if words, _ := update.notice(st); words != "" { say(app, "{}", words) }
 	}
 }

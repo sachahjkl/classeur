@@ -9,23 +9,23 @@ win :: #import "std:sys/windows"
 @(test)
 test_windows_partition_snapshot :: proc(t: ^testing.T) {
 	rows := collections.array_make(Windows_Volume, 1, context.temp_allocator)
-	disk := Volume{disk_id = "PhysicalDrive7", disk_size = 10000, model = "SSD", transport = "NVMe"}
+	disk := Volume {disk_id = "PhysicalDrive7", disk_size = 10000, model = "SSD", transport = "NVMe"}
 	collections.append(&rows, logical_volume("Z:\\", "Z:\\", true))
-	collections.append(&rows, Windows_Volume{info = Volume{disk_id = "PhysicalDrive2", device = "other"}})
+	collections.append(&rows, Windows_Volume {info = Volume {disk_id = "PhysicalDrive2", device = "other"}})
 	main := disk
 	main.device, main.path, main.filesystem = "system", "C:\\", "NTFS"
-	collections.append(&rows, Windows_Volume{info = main, number = 2})
-	partition := Windows_Partition{number = 2, length = 8000, style = 1}
-	partition.kind = win.GUID{0xebd0a0a2, 0xb9e5, 0x4433, {0x87, 0xc0, 0x68, 0xb6, 0xb7, 0x26, 0x99, 0xc7}}
+	collections.append(&rows, Windows_Volume {info = main, number = 2})
+	partition     := Windows_Partition {number = 2, length = 8000, style = 1}
+	partition.kind = win.GUID {0xebd0a0a2, 0xb9e5, 0x4433, {0x87, 0xc0, 0x68, 0xb6, 0xb7, 0x26, 0x99, 0xc7}}
 	disk_partition(&rows, disk, &partition)
 	partition.number, partition.length = 1, 1000
-	partition.id.Data1 = 0x1234
+	partition.id.Data1   = 0x1234
 	partition.attributes = 1 << 60
 	disk_partition(&rows, disk, &partition)
 	partition.number = 0
 	disk_partition(&rows, disk, &partition)
 
-	a := os.heap_allocator()
+	a     := os.heap_allocator()
 	items := volume_snapshot(collections.to_slice(&rows), "c:\\", a)
 	defer volumes_destroy(items, a)
 	testing.expect(t, len(items) == 4)
@@ -43,13 +43,13 @@ test_windows_partition_snapshot :: proc(t: ^testing.T) {
 
 @(test)
 test_windows_mbr_partition :: proc(t: ^testing.T) {
-	v := Volume{disk_id = "PhysicalDrive3"}
-	p := Windows_Partition{start = 1048576, length = 4096, number = 1}
+	v := Volume {disk_id = "PhysicalDrive3"}
+	p := Windows_Partition {start = 1048576, length = 4096, number = 1}
 	p.kind.Data1 = 0x8007
 	partition_details(&v, &p)
 	testing.expect(t, v.scheme == "MBR" && v.partition_type == "0x07")
 	testing.expect(t, v.device == "PhysicalDrive3@1048576" && v.path == "")
-	data := transmute([]u8)string("---- SSD 1 \x00other")
+	data := transmute([]u8) string("---- SSD 1 \x00other")
 	testing.expect(t, disk_product(data, 4) == "SSD 1")
 	testing.expect(t, disk_product(data, 0xffffffff) == "")
 }

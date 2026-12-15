@@ -7,7 +7,7 @@
 
 @(test)
 test_volume_root_and_fallback :: proc(t: ^testing.T) {
-	blocks := []Block_Volume{
+	blocks := []Block_Volume {
 		{volume = {device = "/dev/sda", disk_id = "/dev/sda", filesystem = "exfat", removable = true}, source = "/dev/sda", target = "external", mounted = true},
 		{volume = {device = "/dev/sdb1", disk_id = "/dev/sdb", filesystem = "vfat"}, source = "/dev/sdb1", target = "boot"},
 		{volume = {device = "/dev/sdb2", disk_id = "/dev/sdb", filesystem = "btrfs"}, source = "/dev/sdb2", target = "system", mounted = true},
@@ -29,31 +29,32 @@ test_volume_root_and_fallback :: proc(t: ^testing.T) {
 	testing.expect(t, !fallback[1].can_unmount)
 	unknown := volume_snapshot(blocks, "", a)
 	defer volumes_destroy(unknown, a)
+
 	for item in unknown { testing.expect(t, !item.can_mount && !item.can_unmount) }
 }
 
 @(test)
 test_mount_provider :: proc(t: ^testing.T) {
-	provider := Volume_Provider{
+	provider := Volume_Provider {
 		read = proc() -> []Block_Volume {
 			items := collections.array_make(Block_Volume, 2, context.temp_allocator)
-			collections.append(&items, Block_Volume{
-				volume = {device = "/dev/example", filesystem = "ext4", uuid = "current"},
-				source = "/dev/example", target = "opaque",
-			})
-			collections.append(&items, Block_Volume{
-				volume = {device = "/dev/hidden", filesystem = "ext4", uuid = "hidden"},
-				source = "/dev/hidden", target = "hidden", mounted = true,
-			})
+			collections.append(&items, Block_Volume {
+					volume = {device = "/dev/example", filesystem = "ext4", uuid = "current"},
+					source = "/dev/example", target = "opaque",
+				})
+			collections.append(&items, Block_Volume {
+					volume = {device = "/dev/hidden", filesystem = "ext4", uuid = "hidden"},
+					source = "/dev/hidden", target = "hidden", mounted = true,
+				})
 			return collections.to_slice(&items)
 		},
 		change = proc(target: string, mount: bool, allocator: Allocator) -> (ok: bool, why: string) {
-			return true, target == "opaque" ? (mount ? "mounted" : "unmounted") : "wrong target"
+			return true, target == "opaque" ? (mount ?"mounted": "unmounted"): "wrong target"
 		},
 	}
 	root := "1 0 0:36 / / rw - tmpfs tmpfs rw"
 	info := "1 0 0:36 / / rw - tmpfs tmpfs rw\n2 1 8:0 / /mnt/external rw - ext4 /dev/example rw"
-	a := context.temp_allocator
+	a    := context.temp_allocator
 	ok, result := change_mount(provider, root, "/dev/example", "current", true, a)
 	testing.expect(t, ok && result == "mounted")
 	ok, result = change_mount(provider, info, "/dev/example", "current", false, a)

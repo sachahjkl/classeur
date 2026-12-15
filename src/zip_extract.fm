@@ -36,7 +36,7 @@ zip_read_entry :: proc(job: ^Job, idx: ^archive.Index, entry: archive.Entry, sta
 
 @(private = "file")
 zip_stage_dirs :: proc(job: ^Job, stage, name: string, dirs: ^collections.Map(string, bool)) -> bool {
-	for end in 1 ..= len(name) {
+	for end in 1..=len(name) {
 		if end < len(name) && name[end] != '/' { continue }
 		part := name[:end]
 		if collections.has(dirs, part) { continue }
@@ -45,17 +45,19 @@ zip_stage_dirs :: proc(job: ^Job, stage, name: string, dirs: ^collections.Map(st
 		if os.make_directory(out) != .None { job_error(job, part, .Denied); return false }
 		collections.set(dirs, part, true)
 	}
+
 	return true
 }
 
 @(private = "file")
 zip_write_entry :: proc(job: ^Job, name, stage: string, data: []u8) -> bool {
 	out := fs.join(stage, name, context.temp_allocator)
-	f := os.open(out, {.Write, .Create, .Excl}, os.Permissions_Default_File) or {
+	f := os.open(out, { .Write, .Create, .Excl }, os.Permissions_Default_File) or {
 		job_error(job, name, .Denied)
 		return false
 	}
 	ok := true
+
 	for at := 0; at < len(data); {
 		if cancelled(job) { ok = false; break }
 		n, e := os.write(f, data[at:min(at + ZIP_IO_CHUNK, len(data))])
@@ -63,6 +65,7 @@ zip_write_entry :: proc(job: ^Job, name, stage: string, data: []u8) -> bool {
 		intrinsics.atomic_add(&job.bytes_done, i64(n))
 		at += n
 	}
+
 	if os.close(f) != .None { job_error(job, name, .Other); ok = false }
 	return ok
 }
@@ -70,23 +73,26 @@ zip_write_entry :: proc(job: ^Job, name, stage: string, data: []u8) -> bool {
 zip_member_name :: proc(name: string) -> bool {
 	if name == "" || strings.has_suffix(name, "/") { return false }
 	rest := name
+
 	for part in strings.split_iterator(&rest, "/") {
 		if !zip_component(part) { return false }
 	}
+
 	return true
 }
 
 @(private = "file")
 zip_select_entries :: proc(job: ^Job, entries: []archive.Entry) -> (selected: []archive.Entry, offset: int, ok: bool) {
-	base := job.zip.base
+	base   := job.zip.base
 	prefix := ""
 	if base != "" {
 		if !zip_member_name(base) { zip_archive_error(job, base, .Unsafe_Name); return nil, 0, false }
-		prefix = strings.concatenate([]string{base, "/"}, context.temp_allocator) or_else ""
+		prefix = strings.concatenate([]string {base, "/"}, context.temp_allocator) or_else ""
 		if prefix == "" { zip_archive_error(job, base, .Unreadable); return nil, 0, false }
 	}
 	members := collections.map_make(string, bool, len(job.zip.members), context.temp_allocator)
 	defer collections.destroy(&members)
+
 	for member in job.zip.members {
 		if cancelled(job) { return nil, 0, false }
 		if !zip_member_name(member) { zip_archive_error(job, member, .Unsafe_Name); return nil, 0, false }
@@ -95,12 +101,14 @@ zip_select_entries :: proc(job: ^Job, entries: []archive.Entry) -> (selected: []
 	}
 
 	kept := collections.array_make(archive.Entry, 0, context.temp_allocator)
+
 	for entry in entries {
 		if cancelled(job) { return nil, 0, false }
 		if !strings.has_prefix(entry.name, prefix) { continue }
 		matched := false
+
 		// A matching prefix at a component boundary also proves an implicit directory exists.
-		for end in len(prefix) + 1 ..= len(entry.name) {
+		for end in len(prefix) + 1..=len(entry.name) {
 			if end < len(entry.name) && entry.name[end] != '/' { continue }
 			part := entry.name[:end]
 			if seen, requested := collections.get(&members, part); requested {
@@ -108,14 +116,17 @@ zip_select_entries :: proc(job: ^Job, entries: []archive.Entry) -> (selected: []
 				matched = true
 			}
 		}
+
 		if matched { collections.append(&kept, entry) }
 	}
+
 	for member in job.zip.members {
 		if seen, _ := collections.get(&members, member); !seen {
 			zip_archive_error(job, member, .Not_Found)
 			return nil, 0, false
 		}
 	}
+
 	return collections.to_slice(&kept), len(prefix), true
 }
 
@@ -133,7 +144,7 @@ zip_read_job :: proc(job: ^Job) {
 	defer zip_path_close(&from)
 	if err := zip_path_open(&from, fs.parent(source)); err != .None { job_error(job, source, err); return }
 	input := fs.join(from.path, fs.base(source), context.temp_allocator)
-	file := fs.zip_open_file(input) or err { job_error(job, source, err); return }
+	file  := fs.zip_open_file(input) or err { job_error(job, source, err); return }
 	defer _ = os.close(file)
 	idx := archive.open_as(fs.zip_guard_path(file, input), .Zip, strict = true) or err {
 		zip_archive_error(job, fs.base(source), err)
@@ -142,10 +153,12 @@ zip_read_job :: proc(job: ^Job) {
 	defer archive.index_destroy(&idx)
 
 	entries := collections.to_slice(&idx.entries)
+
 	for entry in entries {
 		if cancelled(job) { return }
 		if !zip_member_name(entry.name) { zip_archive_error(job, entry.name, .Unsafe_Name); return }
 	}
+
 	offset := 0
 	if job.kind == .Extract && len(job.zip.members) > 0 {
 		ok: bool
@@ -153,6 +166,7 @@ zip_read_job :: proc(job: ^Job) {
 		if !ok { return }
 	}
 	total: i64
+
 	for entry in entries {
 		if cancelled(job) { return }
 		if !entry.dir {
@@ -163,6 +177,7 @@ zip_read_job :: proc(job: ^Job) {
 			total += entry.size
 		}
 	}
+
 	intrinsics.atomic_store(&job.bytes_total, total)
 	intrinsics.atomic_store(&job.files_total, len(entries))
 	if cancelled(job) { return }
@@ -183,12 +198,14 @@ zip_read_entries :: proc(job: ^Job, idx: ^archive.Index, entries: []archive.Entr
 	dirs: collections.Map(string, bool)
 	if stage != "" { dirs = collections.map_make(string, bool, 64, context.temp_allocator) }
 	defer collections.destroy(&dirs)
+
 	for entry in entries {
 		if cancelled(job) { return false }
 		set_current(job, entry.name)
 		if !zip_read_entry(job, idx, entry, stage, entry.name[offset:], &dirs) { return false }
 		intrinsics.atomic_add(&job.files_done, 1)
 	}
+
 	return !cancelled(job)
 }
 
@@ -202,6 +219,7 @@ zip_extract :: proc(job: ^Job, idx: ^archive.Index, entries: []archive.Entry, of
 
 	if !zip_read_entries(job, idx, entries, stage.folder.path, offset) { return }
 	outputs := os.read_directory(stage.folder.path, context.temp_allocator) or { job_error(job, job.dest, .Denied); return }
+
 	for entry in outputs {
 		if !zip_publish(job, entry.fullpath, to.path, job.dest, entry.name, input) { return }
 	}

@@ -19,7 +19,7 @@ ARCHIVES_KEPT :: 8
 
 @(private = "file")
 Kept :: struct {
-	path:  string,   // owned
+	path:  string, // owned
 	mtime: i64,
 	size:  i64,
 	idx:   archive.Index,
@@ -39,11 +39,13 @@ is_archive_name :: proc(name: string) -> bool {
 	ends :: proc(s, suffix: string) -> bool {
 		if len(s) < len(suffix) { return false }
 		tail := s[len(s) - len(suffix):]
-		for i in 0 ..< len(suffix) {
+
+		for i in 0..<len(suffix) {
 			c := tail[i]
 			if c >= 'A' && c <= 'Z' { c += 'a' - 'A' }
 			if c != suffix[i] { return false }
 		}
+
 		return true
 	}
 	return ends(name, ".zip") || ends(name, ".tar") || ends(name, ".tar.gz") || ends(name, ".tgz")
@@ -59,10 +61,13 @@ archive_split :: proc(path: string) -> (file, inner: string, ok: bool) {
 		info, found := stat_native(head)
 		if !found || info.kind != .File { continue }
 		rest := path[i + 1:]
+
 		for len(rest) > 0 && is_separator(rest[0]) { rest = rest[1:] }
+
 		inner_name, _ := strings.replace_all(rest, "\\", "/", context.temp_allocator)
 		return head, inner_name, true
 	}
+
 	return
 }
 
@@ -83,7 +88,8 @@ with_index :: proc(file: string, body: proc(idx: ^archive.Index, user: rawptr) -
 	heap := os.heap_allocator()
 	if archives.kept.allocator.procedure == nil { archives.kept.allocator = heap }
 	archives.tick += 1
-	kept_slice := collections.to_slice(&archives.kept)
+	kept_slice    := collections.to_slice(&archives.kept)
+
 	for &k in kept_slice {
 		if k.path != file { continue }
 		if k.mtime == info.mtime && k.size == info.size {
@@ -97,16 +103,19 @@ with_index :: proc(file: string, body: proc(idx: ^archive.Index, user: rawptr) -
 		k.idx, k.mtime, k.size, k.used = idx, info.mtime, info.size, archives.tick
 		return body(&k.idx, user)
 	}
+
 	idx, err := archive.open(file, heap)
-	if err != .None { return err == .Unreadable ? .Denied : .Other }
+	if err != .None { return err == .Unreadable ? .Denied: .Other }
 	if archives.kept.count >= ARCHIVES_KEPT {
 		oldest := 0
+
 		for k, i in kept_slice { if k.used < kept_slice[oldest].used { oldest = i } }
+
 		memory.free(kept_slice[oldest].path, heap)
 		archive.index_destroy(&kept_slice[oldest].idx)
 		collections.unordered_remove(&archives.kept, oldest)
 	}
-	collections.append(&archives.kept, Kept{path = strings.clone(file, heap) or_else "", mtime = info.mtime, size = info.size, idx = idx, used = archives.tick})
+	collections.append(&archives.kept, Kept {path = strings.clone(file, heap) or_else "", mtime = info.mtime, size = info.size, idx = idx, used = archives.tick})
 	kept_slice = collections.to_slice(&archives.kept)
 	return body(&kept_slice[len(kept_slice) - 1].idx, user)
 }
@@ -116,69 +125,75 @@ archive_list :: proc(l: ^Listing, path, file, inner: string) -> Error {
 	listing_reset(l)
 	l.path = keep_name(l, path)
 	Ask :: struct { l: ^Listing, inner: string, found: bool }
-	ask := Ask{l = l, inner = inner}
+	ask := Ask {l = l, inner = inner}
 	err := with_index(file, proc(idx: ^archive.Index, user: rawptr) -> Error {
-		a := (^Ask)(user)
-		if a.inner != "" {
-			e := archive.find(idx, a.inner)
-			// (a folder it names only through its files is a folder too)
-			is_dir := e != nil && e.dir
-			if e == nil {
-				prefix := strings.concatenate([]string{a.inner, "/"}, context.temp_allocator) or_else ""
-				for x in collections.to_slice(&idx.entries) { if strings.has_prefix(x.name, prefix) { is_dir = true; break } }
-				if !is_dir { return .Not_Found }
+			a := (^Ask)(user)
+			if a.inner != "" {
+				e := archive.find(idx, a.inner)
+				// (a folder it names only through its files is a folder too)
+				is_dir := e != nil && e.dir
+				if e == nil {
+					prefix := strings.concatenate([]string {a.inner, "/"}, context.temp_allocator) or_else ""
+
+					for x in collections.to_slice(&idx.entries) { if strings.has_prefix(x.name, prefix) { is_dir = true; break } }
+
+					if !is_dir { return .Not_Found }
+				}
+				if !is_dir { return .Not_A_Folder }
 			}
-			if !is_dir { return .Not_A_Folder }
-		}
-		list := collections.array_make(archive.Entry, 16, context.temp_allocator)
-		archive.children(idx, a.inner, &list)
-		for x in collections.to_slice(&list) {
-			name := x.name
-			if slash := strings.last_index_byte(name, '/'); slash >= 0 { name = name[slash + 1:] }
-			if name == "" || name == "." || name == ".." || strings.index_byte(name, '\\') >= 0 { continue }   // (no way out of its folder)
-			listing_append_entry(a.l, Entry{name = keep_name(a.l, name), kind = x.dir ? .Directory : .File, size = x.dir ? -1 : x.size, mtime = x.mtime})
-		}
-		return .None
-	}, &ask)
+			list := collections.array_make(archive.Entry, 16, context.temp_allocator)
+			archive.children(idx, a.inner, &list)
+
+			for x in collections.to_slice(&list) {
+				name := x.name
+				if slash := strings.last_index_byte(name, '/'); slash >= 0 { name = name[slash + 1:] }
+				if name == "" || name == "." || name == ".." || strings.index_byte(name, '\\') >= 0 { continue } // (no way out of its folder)
+				listing_append_entry(a.l, Entry {name = keep_name(a.l, name), kind = x.dir ? .Directory: .File, size = x.dir ? - 1: x.size, mtime = x.mtime})
+			}
+
+			return .None
+		}, &ask)
 	l.error = err
 	return err
 }
 
 // What a path in an archive is.
 archive_stat :: proc(file, inner: string) -> (info: Info, ok: bool) {
-	if inner == "" { return Info{kind = .Directory, size = -1}, true }
+	if inner == "" { return Info { kind = .Directory, size = -1 }, true }
 	Ask :: struct { inner: string, info: Info, ok: bool }
-	ask := Ask{inner = inner}
+	ask := Ask {inner = inner}
 	_ = with_index(file, proc(idx: ^archive.Index, user: rawptr) -> Error {
-		a := (^Ask)(user)
-		if e := archive.find(idx, a.inner); e != nil {
-			a.info = Info{kind = e.dir ? .Directory : .File, size = e.dir ? -1 : e.size, mtime = e.mtime}
-			a.ok = true
+			a := (^Ask)(user)
+			if e := archive.find(idx, a.inner); e != nil {
+				a.info = Info {kind = e.dir ? .Directory: .File, size = e.dir ? - 1: e.size, mtime = e.mtime}
+				a.ok   = true
+				return .None
+			}
+			prefix := strings.concatenate([]string {a.inner, "/"}, context.temp_allocator) or_else ""
+
+			for x in collections.to_slice(&idx.entries) {
+				if strings.has_prefix(x.name, prefix) { a.info, a.ok = Info { kind = .Directory, size = -1 }, true; break }
+			}
+
 			return .None
-		}
-		prefix := strings.concatenate([]string{a.inner, "/"}, context.temp_allocator) or_else ""
-		for x in collections.to_slice(&idx.entries) {
-			if strings.has_prefix(x.name, prefix) { a.info, a.ok = Info{kind = .Directory, size = -1}, true; break }
-		}
-		return .None
-	}, &ask)
+		}, &ask)
 	return ask.info, ask.ok
 }
 
 // A file of an archive taken out to `to`.
 archive_copy :: proc(file, inner, to: string) -> Error {
 	Ask :: struct { inner, to: string }
-	ask := Ask{inner, to}
+	ask := Ask {inner, to}
 	return with_index(file, proc(idx: ^archive.Index, user: rawptr) -> Error {
-		a := (^Ask)(user)
-		switch archive.extract(idx, a.inner, a.to) {
-		case .None:          return .None
-		case .Not_Found:     return .Not_Found
-		case .Unreadable:    return .Denied
-		case .Not_An_Archive, .Bad_Data, .Unsupported, .Too_Large, .Unsafe_Name: return .Other
-		}
-		return .Other
-	}, &ask)
+			a := (^Ask)(user)
+			switch archive.extract(idx, a.inner, a.to) {
+			case .None: return .None
+			case .Not_Found: return .Not_Found
+			case .Unreadable: return .Denied
+			case .Not_An_Archive, .Bad_Data, .Unsupported, .Too_Large, .Unsafe_Name: return .Other
+			}
+			return .Other
+		}, &ask)
 }
 
 // Where the files opened out of archives go: the person's runtime folder (the toolkit's platform.user_dir(.Runtime):
@@ -202,9 +217,9 @@ archive_take_out :: proc(path: string) -> string {
 	// (the person's alone: made readable by them only, and a folder of another's at that name is not used)
 	_ = os.make_directory_all(root)
 	if !os.is_dir(root) { return "" }
-	joined := strings.concatenate([]string{file, "\x00", inner}, context.temp_allocator) or_else ""
-	key := fmt.temp("{:016x}", hash.fnv64a(transmute([]u8)joined))
-	out := join(join(root, key, context.temp_allocator), base(inner), context.temp_allocator)
+	joined := strings.concatenate([]string {file, "\x00", inner}, context.temp_allocator) or_else ""
+	key    := fmt.temp("{:016x}", hash.fnv64a(transmute([]u8) joined))
+	out    := join(join(root, key, context.temp_allocator), base(inner), context.temp_allocator)
 	if archive_copy(file, inner, out) != .None { return "" }
 	return out
 }

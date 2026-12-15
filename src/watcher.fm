@@ -16,15 +16,15 @@ Folder_Watch :: struct {
 	watch:  fsx.Watch,
 	thread: ^thread.Thread,
 	on:     bool,
-	given:  collections.Array(string),   // owned: what the watcher was given last (the interface's copy)
+	given:  collections.Array(string), // owned: what the watcher was given last (the interface's copy)
 	app:    ^App,
 }
 
 watcher_start :: proc(app: ^App) {
-	w := &app.watch
+	w    := &app.watch
 	w.app = app
 	if !fsx.watch_open(&w.watch) { return }
-	w.on = true
+	w.on     = true
 	w.thread = thread.create_and_start_with_data(w, watcher_work)
 }
 
@@ -36,7 +36,9 @@ watcher_stop :: proc(app: ^App) {
 		thread.destroy(w.thread)
 		fsx.watch_close(&w.watch)
 	}
+
 	for p in collections.to_slice(&w.given) { memory.free(p, context.allocator) }
+
 	collections.destroy(&w.given)
 	w^ = {}
 }
@@ -46,31 +48,40 @@ watcher_update :: proc(app: ^App) {
 	w := &app.watch
 	if !w.on { return }
 	paths := collections.array_make(string, 8, context.temp_allocator)
+
 	for p in collections.to_slice(&app.panels) {
 		for t in collections.to_slice(&p.tabs) {
 			if !is_group_page(t.path) && !slice.contains(collections.to_slice(&paths), t.path) { collections.append(&paths, t.path) }
 		}
 	}
+
 	ps := collections.to_slice(&paths)
 	slice.sort(ps)
 	if slice.equal(ps, collections.to_slice(&w.given)) { return }
+
 	for p in collections.to_slice(&w.given) { memory.free(p, context.allocator) }
+
 	collections.clear(&w.given)
+
 	for p in ps { collections.append(&w.given, (strings.clone(p, context.allocator) or_else "")) }
+
 	fsx.watch_set(&w.watch, ps)
 }
 
 @(private = "file")
 watcher_work :: proc(data: rawptr) {
 	w := (^Folder_Watch)(data)
+
 	for {
 		changed, closed := fsx.watch_wait(&w.watch)
 		if closed { return }
+
 		for p in changed {
 			c := (memory.new(Changed, context.allocator) or_else nil)
 			c^ = {app = w.app, path = (strings.clone(p, context.allocator) or_else "")}
 			if !ui.post(&w.app.main.state, folder_changed, c) { changed_free(c) }
 		}
+
 		memory.free_all(context.temp_allocator)
 	}
 }
@@ -78,7 +89,7 @@ watcher_work :: proc(data: rawptr) {
 @(private = "file")
 Changed :: struct {
 	app:  ^App,
-	path: string,   // owned
+	path: string, // owned
 }
 
 @(private = "file")
@@ -92,6 +103,7 @@ changed_free :: proc(c: ^Changed) {
 folder_changed :: proc(data: rawptr, word: u64) {
 	c := (^Changed)(data)
 	defer changed_free(c)
+
 	for p in collections.to_slice(&c.app.panels) {
 		for t in collections.to_slice(&p.tabs) {
 			if t.path != c.path { continue }

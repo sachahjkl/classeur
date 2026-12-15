@@ -10,150 +10,153 @@ fs :: #import "fs"
 @(private = "file")
 zip_subset_state :: proc(t: ^testing.T, job: ^Job, state: Job_State, loc := #caller_location) {
 	if !testing.expect(t, job != nil, loc = loc) { return }
-	why := job.errors.count > 0 ? job.errors.data[0] : ""
+	why := job.errors.count > 0 ?job.errors.data[0]: ""
 	testing.expectf(t, intrinsics.atomic_load(&job.state) == state, "expected {}, got {} ({})", state, job.state, why, loc = loc)
 }
 
 @(test)
 test_zip_subset_relative :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, {})
-		path := fs.join(dir, "entries.zip", context.temp_allocator)
-		out := fs.join(dir, "out", context.temp_allocator)
-		w: archive.Zip_Writer
-		if !testing.expect_value(t, archive.zip_begin(&w, path), .None) { return }
-		// The folder "view/tree" is implicit. The empty child has its own entry.
-		testing.expect_value(t, archive.zip_add(&w, "view/tree/nested/value.txt", []u8{'a', 'b'}), .None)
-		testing.expect_value(t, archive.zip_add_directory(&w, "view/tree/empty"), .None)
-		testing.expect_value(t, archive.zip_add(&w, "view/one.txt", []u8{'c'}), .None)
-		testing.expect_value(t, archive.zip_add(&w, "view/treehouse/other.txt", []u8{'d'}), .None)
-		testing.expect_value(t, archive.zip_add(&w, "other.txt", []u8{'e'}), .None)
-		if !testing.expect_value(t, archive.zip_end(&w), .None) { return }
+			dir  := make_fixture(t, {})
+			path := fs.join(dir, "entries.zip", context.temp_allocator)
+			out  := fs.join(dir, "out", context.temp_allocator)
+			w: archive.Zip_Writer
+			if !testing.expect_value(t, archive.zip_begin(&w, path), .None) { return }
+			// The folder "view/tree" is implicit. The empty child has its own entry.
+			testing.expect_value(t, archive.zip_add(&w, "view/tree/nested/value.txt", []u8 {'a', 'b'}), .None)
+			testing.expect_value(t, archive.zip_add_directory(&w, "view/tree/empty"), .None)
+			testing.expect_value(t, archive.zip_add(&w, "view/one.txt", []u8 {'c'}), .None)
+			testing.expect_value(t, archive.zip_add(&w, "view/treehouse/other.txt", []u8 {'d'}), .None)
+			testing.expect_value(t, archive.zip_add(&w, "other.txt", []u8 {'e'}), .None)
+			if !testing.expect_value(t, archive.zip_end(&w), .None) { return }
 
-		s, app := start(t, {dir})
-		job := job_add(app, .Extract, {path}, out, zip = {
-			base = "view",
-			members = {"view/tree", "view/tree/nested/value.txt", "view/one.txt", "view/tree"},
+			s, app := start(t, {dir})
+			job := job_add(app, .Extract, {path}, out, zip = {
+					base    = "view",
+					members = {"view/tree", "view/tree/nested/value.txt", "view/one.txt", "view/tree"},
+				})
+			wait_jobs(s)
+			zip_subset_state(t, job, .Done)
+			data, err := os.read_entire_file(fs.join(out, "tree/nested/value.txt", context.temp_allocator), context.temp_allocator)
+			testing.expect_value(t, err, .None)
+			testing.expect_value(t, string(data), "ab")
+			data, err = os.read_entire_file(fs.join(out, "one.txt", context.temp_allocator), context.temp_allocator)
+			testing.expect_value(t, err, .None)
+			testing.expect_value(t, string(data), "c")
+			empty, found := fs.stat(fs.join(out, "tree/empty", context.temp_allocator))
+			testing.expect(t, found && empty.kind == .Directory)
+			omitted := []string {"view", "treehouse", "other.txt"}
+
+			for name in omitted {
+				testing.expect(t, !fs.exists(fs.join(out, name, context.temp_allocator)), name)
+			}
+
+			testing.expect_value(t, intrinsics.atomic_load(&job.files_total), 3)
+			testing.expect_value(t, intrinsics.atomic_load(&job.files_done), 3)
+			testing.expect_value(t, intrinsics.atomic_load(&job.bytes_total), i64(3))
+			testing.expect_value(t, intrinsics.atomic_load(&job.bytes_done), i64(3))
+
+			full  := fs.join(dir, "full", context.temp_allocator)
+			whole := job_add(app, .Extract, {path}, full, zip = {base = "view"})
+			wait_jobs(s)
+			zip_subset_state(t, whole, .Done)
+			testing.expect(t, fs.exists(fs.join(full, "view/treehouse/other.txt", context.temp_allocator)))
+			testing.expect(t, fs.exists(fs.join(full, "other.txt", context.temp_allocator)))
 		})
-		wait_jobs(s)
-		zip_subset_state(t, job, .Done)
-		data, err := os.read_entire_file(fs.join(out, "tree/nested/value.txt", context.temp_allocator), context.temp_allocator)
-		testing.expect_value(t, err, .None)
-		testing.expect_value(t, string(data), "ab")
-		data, err = os.read_entire_file(fs.join(out, "one.txt", context.temp_allocator), context.temp_allocator)
-		testing.expect_value(t, err, .None)
-		testing.expect_value(t, string(data), "c")
-		empty, found := fs.stat(fs.join(out, "tree/empty", context.temp_allocator))
-		testing.expect(t, found && empty.kind == .Directory)
-		omitted := []string{"view", "treehouse", "other.txt"}
-		for name in omitted {
-			testing.expect(t, !fs.exists(fs.join(out, name, context.temp_allocator)), name)
-		}
-		testing.expect_value(t, intrinsics.atomic_load(&job.files_total), 3)
-		testing.expect_value(t, intrinsics.atomic_load(&job.files_done), 3)
-		testing.expect_value(t, intrinsics.atomic_load(&job.bytes_total), i64(3))
-		testing.expect_value(t, intrinsics.atomic_load(&job.bytes_done), i64(3))
-
-		full := fs.join(dir, "full", context.temp_allocator)
-		whole := job_add(app, .Extract, {path}, full, zip = {base = "view"})
-		wait_jobs(s)
-		zip_subset_state(t, whole, .Done)
-		testing.expect(t, fs.exists(fs.join(full, "view/treehouse/other.txt", context.temp_allocator)))
-		testing.expect(t, fs.exists(fs.join(full, "other.txt", context.temp_allocator)))
-	})
 }
 
 @(test)
 test_zip_subset_refuses_invalid_members :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, {})
-		path := fs.join(dir, "entries.zip", context.temp_allocator)
-		out := fs.join(dir, "out", context.temp_allocator)
-		w: archive.Zip_Writer
-		if !testing.expect_value(t, archive.zip_begin(&w, path), .None) { return }
-		testing.expect_value(t, archive.zip_add(&w, "view/valid.txt", []u8{'v'}), .None)
-		testing.expect_value(t, archive.zip_add(&w, "viewer/valid.txt", []u8{'w'}), .None)
-		if !testing.expect_value(t, archive.zip_end(&w), .None) { return }
+			dir  := make_fixture(t, {})
+			path := fs.join(dir, "entries.zip", context.temp_allocator)
+			out  := fs.join(dir, "out", context.temp_allocator)
+			w: archive.Zip_Writer
+			if !testing.expect_value(t, archive.zip_begin(&w, path), .None) { return }
+			testing.expect_value(t, archive.zip_add(&w, "view/valid.txt", []u8 {'v'}), .None)
+			testing.expect_value(t, archive.zip_add(&w, "viewer/valid.txt", []u8 {'w'}), .None)
+			if !testing.expect_value(t, archive.zip_end(&w), .None) { return }
 
-		s, app := start(t, {dir})
-		invalid := []string{"view/missing", "viewer/valid.txt", "view/../valid.txt", "view/valid.txt/"}
-		for member in invalid {
-			job := job_add(app, .Extract, {path}, out, zip = {base = "view", members = {"view/valid.txt", member}})
+			s, app  := start(t, {dir})
+			invalid := []string {"view/missing", "viewer/valid.txt", "view/../valid.txt", "view/valid.txt/"}
+
+			for member in invalid {
+				job := job_add(app, .Extract, {path}, out, zip = {base = "view", members = {"view/valid.txt", member}})
+				wait_jobs(s)
+				zip_subset_state(t, job, .Failed)
+				testing.expect(t, !fs.exists(out), "the destination is untouched")
+			}
+
+			stale := job_add(app, .Extract, {path}, out, zip = {base = "view", members = {"view/missing"}})
 			wait_jobs(s)
-			zip_subset_state(t, job, .Failed)
-			testing.expect(t, !fs.exists(out), "the destination is untouched")
-		}
-
-		stale := job_add(app, .Extract, {path}, out, zip = {base = "view", members = {"view/missing"}})
-		wait_jobs(s)
-		zip_subset_state(t, stale, .Failed)
-		if !testing.expect_value(t, archive.zip_begin(&w, path), .None) { return }
-		testing.expect_value(t, archive.zip_add_directory(&w, "view/missing"), .None)
-		testing.expect_value(t, archive.zip_add(&w, "view/valid.txt", []u8{'v'}), .None)
-		if !testing.expect_value(t, archive.zip_end(&w), .None) { return }
-		job_retry(app, stale)
-		retry := job_front(app)
-		wait_jobs(s)
-		zip_subset_state(t, retry, .Done)
-		empty, found := fs.stat(fs.join(out, "missing", context.temp_allocator))
-		testing.expect(t, found && empty.kind == .Directory)
-		testing.expect(t, !fs.exists(fs.join(out, "valid.txt", context.temp_allocator)))
-	})
+			zip_subset_state(t, stale, .Failed)
+			if !testing.expect_value(t, archive.zip_begin(&w, path), .None) { return }
+			testing.expect_value(t, archive.zip_add_directory(&w, "view/missing"), .None)
+			testing.expect_value(t, archive.zip_add(&w, "view/valid.txt", []u8 {'v'}), .None)
+			if !testing.expect_value(t, archive.zip_end(&w), .None) { return }
+			job_retry(app, stale)
+			retry := job_front(app)
+			wait_jobs(s)
+			zip_subset_state(t, retry, .Done)
+			empty, found := fs.stat(fs.join(out, "missing", context.temp_allocator))
+			testing.expect(t, found && empty.kind == .Directory)
+			testing.expect(t, !fs.exists(fs.join(out, "valid.txt", context.temp_allocator)))
+		})
 }
 
 @(test)
 test_zip_subset_keeps_conflicts_and_full_test :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, {"out/", "out/value.txt"})
-		path := fs.join(dir, "entries.zip", context.temp_allocator)
-		out := fs.join(dir, "out", context.temp_allocator)
-		w: archive.Zip_Writer
-		if !testing.expect_value(t, archive.zip_begin(&w, path), .None) { return }
-		testing.expect_value(t, archive.zip_add(&w, "value.txt", []u8{'v'}), .None)
-		offset := w.at
-		testing.expect_value(t, archive.zip_add(&w, "damaged.txt", []u8{'d'}), .None)
-		if !testing.expect_value(t, archive.zip_end(&w), .None) { return }
-		file, open_err := os.open(path, {.Write})
-		if !testing.expect_value(t, open_err, .None) { return }
-		// Change the data only. The strict index still opens, but verification fails.
-		_, write_err := os.write_at(file, []u8{'x'}, offset + 30 + i64(len("damaged.txt")))
-		_ = os.close(file)
-		if !testing.expect_value(t, write_err, .None) { return }
+			dir  := make_fixture(t, {"out/", "out/value.txt"})
+			path := fs.join(dir, "entries.zip", context.temp_allocator)
+			out  := fs.join(dir, "out", context.temp_allocator)
+			w: archive.Zip_Writer
+			if !testing.expect_value(t, archive.zip_begin(&w, path), .None) { return }
+			testing.expect_value(t, archive.zip_add(&w, "value.txt", []u8 {'v'}), .None)
+			offset := w.at
+			testing.expect_value(t, archive.zip_add(&w, "damaged.txt", []u8 {'d'}), .None)
+			if !testing.expect_value(t, archive.zip_end(&w), .None) { return }
+			file, open_err := os.open(path, {.Write})
+			if !testing.expect_value(t, open_err, .None) { return }
+			// Change the data only. The strict index still opens, but verification fails.
+			_, write_err := os.write_at(file, []u8 {'x'}, offset + 30 + i64(len("damaged.txt")))
+			_ = os.close(file)
+			if !testing.expect_value(t, write_err, .None) { return }
 
-		s, app := start(t, {dir})
-		test := job_add(app, .Test_Archive, {path}, zip = {members = {"value.txt"}})
-		extract := job_add(app, .Extract, {path}, out, policy = .Keep_Both, zip = {members = {"value.txt"}})
-		wait_jobs(s)
-		zip_subset_state(t, test, .Failed)
-		zip_subset_state(t, extract, .Done)
-		data, err := os.read_entire_file(fs.join(out, "value 2.txt", context.temp_allocator), context.temp_allocator)
-		testing.expect_value(t, err, .None)
-		testing.expect_value(t, string(data), "v")
-		data, err = os.read_entire_file(fs.join(out, "value.txt", context.temp_allocator), context.temp_allocator)
-		testing.expect_value(t, err, .None)
-		testing.expect_value(t, string(data), "the file out/value.txt\n")
-		testing.expect(t, !fs.exists(fs.join(out, "damaged.txt", context.temp_allocator)))
-	})
+			s, app  := start(t, {dir})
+			test    := job_add(app, .Test_Archive, {path}, zip = {members = {"value.txt"}})
+			extract := job_add(app, .Extract, {path}, out, policy = .Keep_Both, zip = {members = {"value.txt"}})
+			wait_jobs(s)
+			zip_subset_state(t, test, .Failed)
+			zip_subset_state(t, extract, .Done)
+			data, err := os.read_entire_file(fs.join(out, "value 2.txt", context.temp_allocator), context.temp_allocator)
+			testing.expect_value(t, err, .None)
+			testing.expect_value(t, string(data), "v")
+			data, err = os.read_entire_file(fs.join(out, "value.txt", context.temp_allocator), context.temp_allocator)
+			testing.expect_value(t, err, .None)
+			testing.expect_value(t, string(data), "the file out/value.txt\n")
+			testing.expect(t, !fs.exists(fs.join(out, "damaged.txt", context.temp_allocator)))
+		})
 }
 
 @(test)
 test_zip_subset_directory_alias :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, {"probe/Tree/"})
-		path := fs.join(dir, "entries.zip", context.temp_allocator)
-		out := fs.join(dir, "out", context.temp_allocator)
-		aliases := fs.exists(fs.join(dir, "probe/tree", context.temp_allocator))
-		w: archive.Zip_Writer
-		if !testing.expect_value(t, archive.zip_begin(&w, path), .None) { return }
-		testing.expect_value(t, archive.zip_add(&w, "base/Tree/one.txt", []u8{'a'}), .None)
-		testing.expect_value(t, archive.zip_add(&w, "base/tree/two.txt", []u8{'b'}), .None)
-		if !testing.expect_value(t, archive.zip_end(&w), .None) { return }
+			dir     := make_fixture(t, {"probe/Tree/"})
+			path    := fs.join(dir, "entries.zip", context.temp_allocator)
+			out     := fs.join(dir, "out", context.temp_allocator)
+			aliases := fs.exists(fs.join(dir, "probe/tree", context.temp_allocator))
+			w: archive.Zip_Writer
+			if !testing.expect_value(t, archive.zip_begin(&w, path), .None) { return }
+			testing.expect_value(t, archive.zip_add(&w, "base/Tree/one.txt", []u8 {'a'}), .None)
+			testing.expect_value(t, archive.zip_add(&w, "base/tree/two.txt", []u8 {'b'}), .None)
+			if !testing.expect_value(t, archive.zip_end(&w), .None) { return }
 
-		s, app := start(t, {dir})
-		job := job_add(app, .Extract, {path}, out, zip = {base = "base", members = {"base/Tree", "base/tree"}})
-		wait_jobs(s)
-		zip_subset_state(t, job, aliases ? .Failed : .Done)
-		testing.expect_value(t, fs.exists(fs.join(out, "Tree/one.txt", context.temp_allocator)), !aliases)
-		testing.expect_value(t, fs.exists(fs.join(out, "tree/two.txt", context.temp_allocator)), !aliases)
-	})
+			s, app := start(t, {dir})
+			job    := job_add(app, .Extract, {path}, out, zip = {base = "base", members = {"base/Tree", "base/tree"}})
+			wait_jobs(s)
+			zip_subset_state(t, job, aliases ? .Failed: .Done)
+			testing.expect_value(t, fs.exists(fs.join(out, "Tree/one.txt", context.temp_allocator)), !aliases)
+			testing.expect_value(t, fs.exists(fs.join(out, "tree/two.txt", context.temp_allocator)), !aliases)
+		})
 }

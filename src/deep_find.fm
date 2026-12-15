@@ -28,31 +28,33 @@ DEEP_HEADLESS_WAIT_MS :: 5000
 
 // One row of an answer: the path relative to the index's root, and the letters matched in it.
 Deep_Row :: struct {
-	path:   string,           // owned (heap)
+	path:   string, // owned (heap)
 	kind:   fs.Kind,
 	ranges: []ui.Fuzzy_Range, // owned (heap)
 	score:  int,
 }
 
 Deep_Search :: struct {
-	reading:       bool,                        // initial scan still running
-	read:          int,                         // entries scanned so far
-	serial:        u64,                         // monotonic serial of search requests (stale answers are dropped)
-	in_flight:     bool,
-	last_match_ms: f64,                         // ui.now_ms() of the last search while scanning
-	asked:         string,                      // owned (heap): last query sent
+	reading:   bool, // initial scan still running
+	read:      int, // entries scanned so far
+	serial:    u64, // monotonic serial of search requests (stale answers are dropped)
+	in_flight: bool,
+	last_match_ms: f64, // ui.now_ms() of the last search while scanning
+	asked:         string, // owned (heap): last query sent
 	asked_hidden:  bool,
-	rows:          collections.Array(Deep_Row), // owned (heap): last answer
-	rows_for:      string,                      // owned (heap): query that `rows` answers
+	rows:     collections.Array(Deep_Row), // owned (heap): last answer
+	rows_for: string, // owned (heap): query that `rows` answers
 }
 
 @(private = "file")
 deep_rows_free :: proc(rows: ^collections.Array(Deep_Row)) {
 	heap := os.heap_allocator()
+
 	for r in collections.to_slice(rows) {
 		memory.free(r.path, heap)
 		memory.free(r.ranges, heap)
 	}
+
 	collections.clear(rows)
 }
 
@@ -84,11 +86,11 @@ deep_ensure_index :: proc(app: ^App, root: string) {
 	if files.root == root && (files.opening || files.index != 0) { return }
 	deep_clear_matches(&app.deep)
 	ui.palette_files_root(files, &app.main.state, root, {
-		frecency_dir = app.headless ? "" : ui.palette_files_frecency_dir(),
-		watch = !app.headless,
-		allow_home = true,
-		wait_ms = app.headless ? DEEP_HEADLESS_WAIT_MS : DEEP_OPEN_WAIT_MS,
-	})
+			frecency_dir = app.headless ?"": ui.palette_files_frecency_dir(),
+			watch        = !app.headless,
+			allow_home   = true,
+			wait_ms      = app.headless ?DEEP_HEADLESS_WAIT_MS: DEEP_OPEN_WAIT_MS,
+		})
 }
 
 deep_note_opened :: proc(app: ^App, path: string) {
@@ -107,8 +109,8 @@ deep_rows :: proc(app: ^App, root, query: string) -> (rows: []Deep_Row, reading:
 	if files.opening { return nil, true, 0 }
 	if files.index == 0 { return }
 
-	d := &app.deep
-	now := ui.now_ms()
+	d     := &app.deep
+	now   := ui.now_ms()
 	stale := query != d.asked || app.show_hidden != d.asked_hidden
 	if !d.in_flight && (stale || d.reading && now - d.last_match_ms >= DEEP_POLL_MS) {
 		deep_match_ask(app, query, now)
@@ -147,18 +149,18 @@ deep_match_free :: proc(m: ^Deep_Match) {
 
 @(private = "file")
 deep_match_ask :: proc(app: ^App, query: string, now: f64) {
-	d := &app.deep
+	d    := &app.deep
 	heap := os.heap_allocator()
 	if d.asked_hidden != app.show_hidden {
 		memory.free(d.rows_for, heap)
 		d.rows_for = ""
 	}
 	memory.free(d.asked, heap)
-	d.asked = (strings.clone(query, heap) or_else "")
-	d.asked_hidden = app.show_hidden
+	d.asked         = (strings.clone(query, heap) or_else "")
+	d.asked_hidden  = app.show_hidden
 	d.last_match_ms = now
-	d.serial += 1
-	d.in_flight = true
+	d.serial       += 1
+	d.in_flight     = true
 	m := (memory.new(Deep_Match, heap) or_else nil)
 	m^ = {
 		app    = app,
@@ -179,9 +181,11 @@ deep_match_ask :: proc(app: ^App, query: string, now: f64) {
 @(private = "file")
 deep_hidden :: proc(rel: string) -> bool {
 	if strings.has_prefix(rel, ".") { return true }
-	for i in 0 ..< len(rel) - 1 {
+
+	for i in 0..<len(rel) - 1 {
 		if fs.is_separator(rel[i]) && rel[i + 1] == '.' { return true }
 	}
+
 	return false
 }
 
@@ -189,14 +193,17 @@ deep_hidden :: proc(rel: string) -> bool {
 deep_ranges :: proc(query, rel: string, hit_ranges: []filesearch.Match_Range, by_path: bool, allocator: Allocator) -> []ui.Fuzzy_Range {
 	if len(hit_ranges) > 0 {
 		out := (memory.make_slice(ui.Fuzzy_Range, len(hit_ranges), allocator) or_else nil)
-		for r, i in hit_ranges { out[i] = {r[0], r[1]} }
+
+		for r, i in hit_ranges { out[i] = { r[0], r[1] } }
+
 		return out
 	}
-	hay := by_path ? rel : fs.base(rel)
+	hay := by_path ?rel: fs.base(rel)
 	_, ranges, ok := ui.fuzzy_score(query, hay, allocator)
 	if !ok { return nil }
 	if !by_path {
 		at := len(rel) - len(hay)
+
 		for &r in ranges { r[0] += at; r[1] += at }
 	}
 	return ranges
@@ -204,25 +211,27 @@ deep_ranges :: proc(query, rel: string, hit_ranges: []filesearch.Match_Range, by
 
 @(private = "file")
 deep_match_run :: proc(data: rawptr) {
-	m := (^Deep_Match)(data)
-	heap := os.heap_allocator()
-	query := strings.trim_space(m.query)
+	m       := (^Deep_Match)(data)
+	heap    := os.heap_allocator()
+	query   := strings.trim_space(m.query)
 	by_path := false
-	for i in 0 ..< len(query) { if fs.is_separator(query[i]) { by_path = true; break } }
+
+	for i in 0..<len(query) { if fs.is_separator(query[i]) { by_path = true; break } }
+
 	show_hidden := m.hidden || strings.has_prefix(query, ".")
 
-	st := filesearch.state(m.idx)
+	st        := filesearch.state(m.idx)
 	m.scanning = st.scanning
-	m.scanned = st.scanned
+	m.scanned  = st.scanned
 
 	// Exact relative path that exists comes first, even before the initial scan reaches it.
 	exact := ""
 	if by_path {
 		rel := strings.trim_right(query, "/\\")
 		if info, ok := fs.stat(fs.join(m.root, rel, context.temp_allocator)); ok {
-			exact = fs.clean(rel, context.temp_allocator)
+			exact         = fs.clean(rel, context.temp_allocator)
 			_, ranges, _ := ui.fuzzy_score(query, exact, heap)
-			collections.append(&m.rows, Deep_Row{path = (strings.clone(exact, heap) or_else ""), kind = info.kind, ranges = ranges, score = max(int)})
+			collections.append(&m.rows, Deep_Row {path = (strings.clone(exact, heap) or_else ""), kind = info.kind, ranges = ranges, score = max(int)})
 		}
 	}
 
@@ -230,18 +239,19 @@ deep_match_run :: proc(data: rawptr) {
 		page, err := filesearch.search(m.idx, query, {limit = DEEP_ROWS * DEEP_SEARCH_OVERFETCH, dirs = true}, context.temp_allocator)
 		if err == .None {
 			defer filesearch.page_destroy(&page, context.temp_allocator)
+
 			for hit in page.hits {
 				if m.rows.count >= DEEP_ROWS { break }
 				if !show_hidden && deep_hidden(hit.path) { continue }
 				if exact != "" && fs.clean(hit.path, context.temp_allocator) == exact { continue }
-				ranges := deep_ranges(query, hit.path, hit.ranges, by_path, heap)
-				kind: fs.Kind = hit.dir ? .Directory : .File
-				collections.append(&m.rows, Deep_Row{
-					path   = (strings.clone(hit.path, heap) or_else ""),
-					kind   = kind,
-					ranges = ranges,
-					score  = int(hit.score),
-				})
+				ranges       := deep_ranges(query, hit.path, hit.ranges, by_path, heap)
+				kind: fs.Kind = hit.dir ? .Directory: .File
+				collections.append(&m.rows, Deep_Row {
+						path   = (strings.clone(hit.path, heap) or_else ""),
+						kind   = kind,
+						ranges = ranges,
+						score  = int(hit.score),
+					})
 			}
 		}
 	}
@@ -250,15 +260,15 @@ deep_match_run :: proc(data: rawptr) {
 
 @(private = "file")
 deep_match_done :: proc(data: rawptr, word: u64) {
-	m := (^Deep_Match)(data)
+	m   := (^Deep_Match)(data)
 	app := m.app
-	d := &app.deep
+	d   := &app.deep
 	defer deep_match_free(m)
 	if m.serial != d.serial { return }
-	heap := os.heap_allocator()
+	heap       := os.heap_allocator()
 	d.in_flight = false
-	d.reading = m.scanning
-	d.read = m.scanned
+	d.reading   = m.scanning
+	d.read      = m.scanned
 	deep_rows_free(&d.rows)
 	d.rows, m.rows = m.rows, d.rows
 	memory.free(d.rows_for, heap)

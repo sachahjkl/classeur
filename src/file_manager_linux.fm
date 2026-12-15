@@ -37,9 +37,10 @@ manager_call :: proc(_: rawptr, c: ^dbus.Conn, msg: ^dbus.Message) -> bool {
 	case "ShowFolders":
 	case: return false
 	}
-	r := dbus.msg_reader(msg)
-	end := dbus.r_array_begin(&r, "s")
+	r     := dbus.msg_reader(msg)
+	end   := dbus.r_array_begin(&r, "s")
 	first := args.count
+
 	for !r.err && r.pos < end {
 		uri := dbus.read_string(&r)
 		if !strings.has_prefix(uri, "file:///") && !strings.has_prefix(uri, "file://localhost/") { r.err = true; break }
@@ -47,6 +48,7 @@ manager_call :: proc(_: rawptr, c: ^dbus.Conn, msg: ^dbus.Message) -> bool {
 		if len(paths) != 1 || strings.index_byte(paths[0], 0) >= 0 { r.err = true; break }
 		collections.append(&args, paths[0])
 	}
+
 	if r.pos != end { r.err = true }
 	_ = dbus.read_string(&r) // StartupId is not a Wayland activation token.
 	if r.err || args.count == first || r.pos != len(r.buf) {
@@ -64,26 +66,28 @@ Poll_Fd :: struct { fd: i32, events, revents: i16 }
 libc_manager :: #foreign "system:c"
 @(default_calling_convention = "c", private)
 #foreign libc_manager {
-	@(link_name="poll") manager_poll :: proc(fds: rawptr, nfds: uint, timeout: i32) -> i32 ---
+	@(link_name = "poll") manager_poll :: proc(fds: rawptr, nfds: uint, timeout: i32) -> i32 ---
 }
 
 // This process owns no window. The desktop starts it before other file managers.
 file_manager_service :: proc() -> cli.Exit {
-	heap := os.heap_allocator()
+	heap    := os.heap_allocator()
 	scratch := memory.growing_arena_make(heap)
 	defer memory.destroy(&scratch)
-	context = Context{allocator = heap, temp_allocator = memory.allocator(&scratch)}
-	c := dbus.connect_bus(.Session, heap)
+	context = Context {allocator = heap, temp_allocator = memory.allocator(&scratch)}
+	c      := dbus.connect_bus(.Session, heap)
 	if c == nil { return .Failed }
 	defer dbus.conn_close(c)
 	dbus.export_object(c, "/org/freedesktop/FileManager1", manager_call, nil)
 	if !dbus.request_name(c, MANAGER, 6) { return .Failed } // Replace a willing owner; never queue.
-	fd := Poll_Fd{fd = dbus.conn_fd(c), events = 1}
+	fd := Poll_Fd {fd = dbus.conn_fd(c), events = 1}
+
 	for dbus.conn_alive(c) {
 		dbus.dispatch(c)
 		memory.clear(&scratch)
 		if !dbus.conn_alive(c) { break }
 		_ = manager_poll(&fd, 1, -1)
 	}
+
 	return .Done
 }

@@ -18,14 +18,14 @@ Command :: struct {
 	id:      string,
 	title:   string,
 	icon:    string,
-	tags:    []string,   // words the palette finds it by that its title does not say (a short title keeps its old words here)
-	keys:    []Shortcut,   // its chords, any number (the first is the one shown)
-	in_text: bool,   // its keys work while a text field has the keyboard (they have Ctrl or Alt, or are function keys)
+	tags:    []string, // words the palette finds it by that its title does not say (a short title keeps its old words here)
+	keys:    []Shortcut, // its chords, any number (the first is the one shown)
+	in_text: bool, // its keys work while a text field has the keyboard (they have Ctrl or Alt, or are function keys)
 	// .Window: the window's (the palette, the keys, the settings, quit): its keys work in every page, whatever has the
 	// keyboard, over a dialog too (window_keys); it is in_text too
 	scope:   ui.Command_Scope,
 	run:     proc(app: ^App),
-	enabled: proc(app: ^App) -> bool,   // nil: always; else, when it says false, its keys do nothing and the palette hides it
+	enabled: proc(app: ^App) -> bool, // nil: always; else, when it says false, its keys do nothing and the palette hides it
 	// what it asks before it acts, when the palette runs it (ui.Command.arguments): the palette shows their form and
 	// `run_with` gets the values, in their order, as config.value_text writes them. Its keys still run `run`, which asks
 	// the same values in a dialog of its own
@@ -35,15 +35,15 @@ Command :: struct {
 
 // The arguments of the commands that take some (the palette module layout choices gives the layouts' names). (Not rodata:
 // i18n.later marks the words for the catalogue.)
-LAYOUT_SAVE_ARGUMENTS := [1]config.Def{
+LAYOUT_SAVE_ARGUMENTS := [1]config.Def {
 	{name = "name", title = i18n.later("Name"), description = i18n.later("The layout's name. Empty: the next free one."), kind = .String, default = {s = ""}},
 }
-LAYOUT_OPEN_ARGUMENTS := [1]config.Def{
+LAYOUT_OPEN_ARGUMENTS := [1]config.Def {
 	{name = "layout", title = i18n.later("Layout"), description = i18n.later("The layout that takes the place of the panels shown."), kind = .String, default = {s = ""}},
 }
 
 // (not rodata: i18n.later marks the titles for the catalogue, a call the compiler does not fold)
-COMMANDS := [140]Command{
+COMMANDS := [140]Command {
 	{id = "this_pc", title = i18n.later("This PC"), icon = lucide.MONITOR_PC, tags = {"storage", "disks", "drives", "partitions", "volumes"}, run = act_this_pc},
 	{id = "volume_properties", title = i18n.later("Disk and partition properties"), icon = lucide.DATABASE_SEARCH, run = act_volume_properties},
 	{id = "volume_open", title = i18n.later("Open volume"), icon = lucide.HARD_DRIVE, run = act_volume_open},
@@ -154,15 +154,15 @@ COMMANDS := [140]Command{
 	{id = "every_type", title = i18n.later("Show every type"), icon = lucide.FILES, tags = {"again"}, keys = {{.A, {.Ctrl, .Alt}}}, in_text = true, run = act_every_type},
 	{id = "copy_name", title = i18n.later("Copy name"), icon = lucide.TEXT_QUOTE, keys = {{.C, {.Ctrl, .Alt}}}, in_text = true, run = act_copy_name},
 	{id = "open_folder", title = i18n.later("Go to its folder"), icon = lucide.CORNER_LEFT_UP, tags = {"item's own folder", "in a search"}, keys = {{.O, {.Alt}}}, in_text = true, run = act_open_folder},
-	{id = "tab_1", title = i18n.later("Tab 1"), icon = lucide.HASH, keys = {{.N1, {.Alt}}}, in_text = true, run = proc(app: ^App) { tab_pick(app, 0) }},
-	{id = "tab_2", title = i18n.later("Tab 2"), icon = lucide.HASH, keys = {{.N2, {.Alt}}}, in_text = true, run = proc(app: ^App) { tab_pick(app, 1) }},
-	{id = "tab_3", title = i18n.later("Tab 3"), icon = lucide.HASH, keys = {{.N3, {.Alt}}}, in_text = true, run = proc(app: ^App) { tab_pick(app, 2) }},
-	{id = "tab_4", title = i18n.later("Tab 4"), icon = lucide.HASH, keys = {{.N4, {.Alt}}}, in_text = true, run = proc(app: ^App) { tab_pick(app, 3) }},
-	{id = "tab_5", title = i18n.later("Tab 5"), icon = lucide.HASH, keys = {{.N5, {.Alt}}}, in_text = true, run = proc(app: ^App) { tab_pick(app, 4) }},
-	{id = "tab_6", title = i18n.later("Tab 6"), icon = lucide.HASH, keys = {{.N6, {.Alt}}}, in_text = true, run = proc(app: ^App) { tab_pick(app, 5) }},
-	{id = "tab_7", title = i18n.later("Tab 7"), icon = lucide.HASH, keys = {{.N7, {.Alt}}}, in_text = true, run = proc(app: ^App) { tab_pick(app, 6) }},
-	{id = "tab_8", title = i18n.later("Tab 8"), icon = lucide.HASH, keys = {{.N8, {.Alt}}}, in_text = true, run = proc(app: ^App) { tab_pick(app, 7) }},
-	{id = "tab_last", title = i18n.later("Last tab"), icon = lucide.HASH, keys = {{.N9, {.Alt}}}, in_text = true, run = proc(app: ^App) { tab_pick(app, -1) }},
+	{ id = "tab_1", title = i18n.later("Tab 1"), icon = lucide.HASH, keys = { { .N1, { .Alt } } }, in_text = true, run = proc(app: ^App) { tab_pick(app, 0) } },
+	{ id = "tab_2", title = i18n.later("Tab 2"), icon = lucide.HASH, keys = { { .N2, { .Alt } } }, in_text = true, run = proc(app: ^App) { tab_pick(app, 1) } },
+	{ id = "tab_3", title = i18n.later("Tab 3"), icon = lucide.HASH, keys = { { .N3, { .Alt } } }, in_text = true, run = proc(app: ^App) { tab_pick(app, 2) } },
+	{ id = "tab_4", title = i18n.later("Tab 4"), icon = lucide.HASH, keys = { { .N4, { .Alt } } }, in_text = true, run = proc(app: ^App) { tab_pick(app, 3) } },
+	{ id = "tab_5", title = i18n.later("Tab 5"), icon = lucide.HASH, keys = { { .N5, { .Alt } } }, in_text = true, run = proc(app: ^App) { tab_pick(app, 4) } },
+	{ id = "tab_6", title = i18n.later("Tab 6"), icon = lucide.HASH, keys = { { .N6, { .Alt } } }, in_text = true, run = proc(app: ^App) { tab_pick(app, 5) } },
+	{ id = "tab_7", title = i18n.later("Tab 7"), icon = lucide.HASH, keys = { { .N7, { .Alt } } }, in_text = true, run = proc(app: ^App) { tab_pick(app, 6) } },
+	{ id = "tab_8", title = i18n.later("Tab 8"), icon = lucide.HASH, keys = { { .N8, { .Alt } } }, in_text = true, run = proc(app: ^App) { tab_pick(app, 7) } },
+	{ id = "tab_last", title = i18n.later("Last tab"), icon = lucide.HASH, keys = { { .N9, { .Alt } } }, in_text = true, run = proc(app: ^App) { tab_pick(app, -1) } },
 
 	// The program itself: the palette's Program group
 	{id = "app_quit", title = i18n.later("Quit"), icon = lucide.POWER, tags = {"exit", "close", "leave"}, keys = {{.Q, {.Ctrl}}}, in_text = true, scope = .Window, run = act_app_quit},
@@ -197,7 +197,7 @@ COMMANDS := [140]Command{
 // the keymap's (the person's keys over the own ones).
 commands_make :: proc(out: []ui.Command) {
 	for c, i in COMMANDS {
-		out[i] = ui.Command{
+		out[i] = ui.Command {
 			id = c.id, label = c.title, group = COMMAND_GROUPS[command_group(c.id)], keys = c.keys, icon = c.icon,
 			tags = c.tags, scope = c.scope, arguments = c.arguments,
 		}
@@ -233,5 +233,6 @@ commands_keys :: proc(app: ^App, typing, elsewhere: bool) {
 
 command_find :: proc(id: string) -> ^Command {
 	for &c in COMMANDS { if c.id == id { return &c } }
+
 	return nil
 }

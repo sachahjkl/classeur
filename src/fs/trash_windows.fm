@@ -45,23 +45,26 @@ list_trash :: proc(l: ^Listing, path: string) -> (e: Error, done: bool) {
 }
 
 // What a tab of the Recycle Bin is called (its path says nothing to a person); "": not the Recycle Bin.
-trash_title :: proc(path: string) -> string { return path == RECYCLE_BIN ? i18n.tr("Recycle Bin") : "" }
+trash_title :: proc(path: string) -> string { return path == RECYCLE_BIN ?i18n.tr("Recycle Bin"): "" }
 
 // Every item of the person's Recycle Bins, named by its original name, dated when it was deleted. A name is made
 // unique as a folder's are ("a 2.txt" for a second "a.txt"): the rows, the selection and the cursor go by names.
 @(private = "file")
 recycle_list :: proc(l: ^Listing) {
 	taken := collections.map_make(string, bool, 32, context.temp_allocator)
+
 	for bin in recycle_bins() {
 		items: Listing
 		defer listing_destroy(&items)
 		if list_native(&items, bin) != .None { continue }
 		// (each $R item by its id: the listing already holds its kind, size and flags, no call per item)
 		entries := collections.to_slice(&items.entries)
-		by_id := collections.map_make(string, int, len(entries), context.temp_allocator)
+		by_id   := collections.map_make(string, int, len(entries), context.temp_allocator)
+
 		for it, i in entries {
 			if strings.has_prefix(it.name, "$R") { _ = collections.set(&by_id, name_key(it.name[2:], context.temp_allocator), i) }
 		}
+
 		for it in entries {
 			if !strings.has_prefix(it.name, "$I") { continue }
 			// (a record whose item is gone shows nothing: Explorer shows none either)
@@ -73,17 +76,19 @@ recycle_list :: proc(l: ^Listing) {
 			if !ok { continue }
 			item := entries[i]
 			name := base(r.from)
-			for n := 2; ; n += 1 {
+
+			for n := 2;; n += 1 {
 				_, exists_taken := collections.get(&taken, name_key(name, context.temp_allocator))
 				if !exists_taken { break }
 				name = numbered_name(base(r.from), n, context.temp_allocator)
 			}
-			_ = collections.set(&taken, name_key(name, context.temp_allocator), true)
-			e := item
-			e.name = keep_name(l, name)
+
+			_       = collections.set(&taken, name_key(name, context.temp_allocator), true)
+			e      := item
+			e.name  = keep_name(l, name)
 			e.mtime = r.at
 			listing_append_entry(l, e)
-			listing_append_trashed(l, Trashed{item = keep_name(l, join(bin, item.name, context.temp_allocator)), from = keep_name(l, parent(r.from))})
+			listing_append_trashed(l, Trashed {item = keep_name(l, join(bin, item.name, context.temp_allocator)), from = keep_name(l, parent(r.from))})
 		}
 	}
 }
@@ -96,13 +101,15 @@ recycle_bins :: proc() -> []string {
 	sid := user_sid()
 	if sid == "" { return collections.to_slice(&out) }
 	mask := GetLogicalDrives()
-	for i in 0 ..< 26 {
+
+	for i in 0..<26 {
 		if mask & (1 << uint(i)) == 0 { continue }
 		root := fmt.temp("{:c}:\\", rune('A' + i))
 		kind := GetDriveTypeW(trame_base.utf8_to_wstring(root, context.temp_allocator))
 		if kind != DRIVE_FIXED && kind != DRIVE_REMOVABLE { continue }
-		collections.append(&out, strings.concatenate([]string{root, "$Recycle.Bin\\", sid}, context.temp_allocator) or_else "")
+		collections.append(&out, strings.concatenate([]string {root, "$Recycle.Bin\\", sid}, context.temp_allocator) or_else "")
 	}
+
 	return collections.to_slice(&out)
 }
 
@@ -112,7 +119,7 @@ user_sid :: proc() -> string {
 	token: win.HANDLE
 	if !bool(win.OpenProcessToken(win.GetCurrentProcess(), win.TOKEN_QUERY, &token)) { return "" }
 	defer _ = win.CloseHandle(token)
-	buf: [128]u64   // (a TOKEN_USER and its SID, aligned)
+	buf: [128]u64 // (a TOKEN_USER and its SID, aligned)
 	n: win.DWORD
 	if !bool(win.GetTokenInformation(token, .TokenUser, &buf[0], win.DWORD(size_of(buf)), &n)) { return "" }
 	SID_AND_ATTRIBUTES :: struct { Sid: rawptr, Attributes: win.DWORD }

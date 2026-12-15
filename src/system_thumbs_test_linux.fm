@@ -19,7 +19,7 @@ ui :: #import "trame:ui"
 fs :: #import "fs"
 
 @(private = "file")
-SYSTEM_THUMBS_ENV :: [3]string{"XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_CACHE_HOME"}
+SYSTEM_THUMBS_ENV :: [3]string {"XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_CACHE_HOME"}
 
 // The PNG files a folder of the cache holds (not the temporary ones, whose names start with a dot).
 @(private = "file")
@@ -27,138 +27,151 @@ cached_count :: proc(dir: string) -> int {
 	entries, err := os.read_directory(dir, context.temp_allocator)
 	if err != .None { return 0 }
 	n := 0
+
 	for e in entries { if strings.has_suffix(e.name, ".png") && !strings.has_prefix(e.name, ".") { n += 1 } }
+
 	return n
 }
 
 @(private = "file")
 cp_on_path :: proc() -> bool {
 	parts, _ := strings.split(os.get_env("PATH", context.temp_allocator), ":", context.temp_allocator)
+
 	for d in parts {
 		if d == "" { continue }
-		p := strings.concatenate([]string{d, "/cp"}, context.temp_allocator) or_else ""
+		p := strings.concatenate([]string {d, "/cp"}, context.temp_allocator) or_else ""
 		if os.exists(p) && !os.is_dir(p) { return true }
 	}
+
 	return false
 }
 
 @(test)
 test_system_thumbnails :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		if !cp_on_path() {
-			log.info("cp is not on the PATH: the system's thumbnails are not checked")
-			return
-		}
-		files := [5]string{"report 2.pdf", "report 10.pdf", "notes.txt", "photo.avif", "scan.tiff"}
-		dir := make_fixture(t, files[:])
-		// Only PDF and TIFF have a thumbnailer. Both use a red page as their output.
-		data := fs.join(dir, ".xdg/data", context.temp_allocator)
-		cache := fs.join(dir, ".xdg/cache", context.temp_allocator)
-		_ = os.make_directory_all(fs.join(data, "mime", context.temp_allocator))
-		_ = os.make_directory_all(fs.join(data, "thumbnailers", context.temp_allocator))
-		_ = os.make_directory_all(cache)
-		w, h := 300, 400
-		px := (memory.make_slice(u8, w * h * 4, context.temp_allocator) or_else nil)
-		for i := 0; i < len(px); i += 4 { px[i], px[i + 3] = 255, 255 }
-		page := fs.join(dir, ".xdg/page.png", context.temp_allocator)
-		testing.expect(t, os.write_entire_file(page, png.encode(px, w, h, .Fast, context.temp_allocator)) == .None)
-		globs := "50:application/pdf:*.pdf\n50:image/avif:*.avif\n50:image/tiff:*.tiff\n"
-		testing.expect(t, os.write_entire_file(fs.join(data, "mime/globs2", context.temp_allocator), transmute([]u8)globs) == .None)
-		exec := strings.concatenate([]string{"cp ", desktop.escape_value(desktop.quote_exec_argument(page)), " %o"}, context.temp_allocator) or_else ""
-		thumb_entry := strings.concatenate([]string{"[Thumbnailer Entry]\nTryExec=cp\nExec=", exec, "\nMimeType=application/pdf;image/tiff;\n"}, context.temp_allocator) or_else ""
-		testing.expect(t, os.write_entire_file(fs.join(data, "thumbnailers/page.thumbnailer", context.temp_allocator), transmute([]u8)thumb_entry) == .None)
-		env := SYSTEM_THUMBS_ENV
-		before: [3]string
-		had: [3]bool
-		for name, i in env { before[i], had[i] = os.lookup_env(name, os.heap_allocator()) }
-		defer {
-			for name, i in env {
-				if had[i] { _ = os.set_env(name, before[i]) } else { _ = os.unset_env(name) }
-				memory.free(before[i], os.heap_allocator())
+			if !cp_on_path() {
+				log.info("cp is not on the PATH: the system's thumbnails are not checked")
+				return
 			}
-		}
-		_ = os.set_env("XDG_DATA_HOME", data)
-		// (the test's folder first, the system's after it: the graphics drivers' files are found there, the renderer needs
-		// them; replaced, the window opened with no adapter and every later test with it)
-		dirs := os.get_env("XDG_DATA_DIRS", context.temp_allocator)
-		if dirs == "" { dirs = "/usr/local/share:/usr/share" }
-		_ = os.set_env("XDG_DATA_DIRS", strings.concatenate([]string{data, ":", dirs}, context.temp_allocator) or_else "")
-		_ = os.set_env("XDG_CACHE_HOME", cache)
+			files := [5]string {"report 2.pdf", "report 10.pdf", "notes.txt", "photo.avif", "scan.tiff"}
+			dir   := make_fixture(t, files[:])
+			// Only PDF and TIFF have a thumbnailer. Both use a red page as their output.
+			data  := fs.join(dir, ".xdg/data", context.temp_allocator)
+			cache := fs.join(dir, ".xdg/cache", context.temp_allocator)
+			_      = os.make_directory_all(fs.join(data, "mime", context.temp_allocator))
+			_      = os.make_directory_all(fs.join(data, "thumbnailers", context.temp_allocator))
+			_      = os.make_directory_all(cache)
+			w, h  := 300, 400
+			px    := (memory.make_slice(u8, w * h * 4, context.temp_allocator) or_else nil)
 
-		s, app := start(t, {dir})
-		// Once the renderer has its driver, exclude thumbnailers from the host.
-		_ = os.set_env("XDG_DATA_DIRS", data)
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		app.system_thumbs = true   // (off headless: this test gives its own cache)
-		tab := current_tab(app)
+			for i := 0; i < len(px); i += 4 { px[i], px[i + 3] = 255, 255 }
 
-		// the inspector: the PDF's first page, as a picture, said so under it
-		point_at(t, tab, "report 2.pdf")
-		session.key(s, .Space)
-		testing.expect(t, inspector_shown(app), "the inspector is open")
-		session.wait_until(s, proc(s: ^session.Session) -> bool { return (^App)(s.user).inspector.ready }, "the inspector")
-		session.frames(s, 2)
-		testing.expect_value(t, app.inspector.kind, Inspect_Kind.Picture)
-		testing.expect_value(t, app.inspector.size, [2]int{300, 400})
-		testing.expect(t, session.find(s, "insp_pic") != nil, "the picture is shown")
-		testing.expect(t, session.find_text(s, "First page") != nil, "said to be the first page")
-		testing.expect(t, session.find_text(s, "No preview") == nil, "not the text of no preview")
-		testing.expect_value(t, cached_count(fs.join(cache, "thumbnails/xx-large", context.temp_allocator)), 1)
+			page := fs.join(dir, ".xdg/page.png", context.temp_allocator)
+			testing.expect(t, os.write_entire_file(page, png.encode(px, w, h, .Fast, context.temp_allocator)) == .None)
+			globs := "50:application/pdf:*.pdf\n50:image/avif:*.avif\n50:image/tiff:*.tiff\n"
+			testing.expect(t, os.write_entire_file(fs.join(data, "mime/globs2", context.temp_allocator), transmute([]u8) globs) == .None)
+			exec        := strings.concatenate([]string {"cp ", desktop.escape_value(desktop.quote_exec_argument(page)), " %o"}, context.temp_allocator) or_else ""
+			thumb_entry := strings.concatenate([]string {"[Thumbnailer Entry]\nTryExec=cp\nExec=", exec, "\nMimeType=application/pdf;image/tiff;\n"}, context.temp_allocator) or_else ""
+			testing.expect(t, os.write_entire_file(fs.join(data, "thumbnailers/page.thumbnailer", context.temp_allocator), transmute([]u8) thumb_entry) == .None)
+			env := SYSTEM_THUMBS_ENV
+			before: [3]string
+			had: [3]bool
 
-		point_at(t, tab, "photo.avif")
-		session.wait_until(s, proc(s: ^session.Session) -> bool {
-			insp := &(^App)(s.user).inspector
-			return insp.ready && fs.base(insp.path) == "photo.avif"
-		}, "the AVIF without a thumbnailer")
-		session.frame(s)
-		testing.expect_value(t, app.inspector.kind, Inspect_Kind.Other)
-		testing.expect(t, session.find_text(s, "No thumbnailer installed for image/avif.") != nil)
+			for name, i in env { before[i], had[i] = os.lookup_env(name, os.heap_allocator()) }
 
-		point_at(t, tab, "scan.tiff")
-		session.wait_until(s, proc(s: ^session.Session) -> bool {
-			insp := &(^App)(s.user).inspector
-			return insp.ready && fs.base(insp.path) == "scan.tiff"
-		}, "the TIFF with a thumbnailer")
-		session.frame(s)
-		testing.expect_value(t, app.inspector.kind, Inspect_Kind.Picture)
-		testing.expect_value(t, app.inspector.size, [2]int{300, 400})
-		testing.expect_value(t, app.inspector.pixels, [2]int{})
-		testing.expect(t, session.find(s, "insp_pic") != nil)
-		testing.expect(t, session.find_text(s, "No thumbnailer") == nil)
-		session.key(s, .Space)
-		testing.expect(t, !inspector_shown(app), "the inspector is closed")
-
-		// the grid: each PDF's card has its page (made at 256 pixels: the large folder), a text file has none
-		session.key(s, .N2, {.Ctrl})
-		testing.expect_value(t, tab_mode(tab), View_Mode.Grid)
-		session.wait_until(s, proc(s: ^session.Session) -> bool {
-			app := (^App)(s.user)
-			if app.thumbs.entries.count == 0 { return false }
-			for _me in app.thumbs.entries.entries {
-				if _me.state != .Occupied { continue }
-				th := _me.value
-				if th.state == .Waiting || th.state == .Asked { return false }
+			defer {
+				for name, i in env {
+					if had[i] { _ = os.set_env(name, before[i]) } else { _ = os.unset_env(name) }
+					memory.free(before[i], os.heap_allocator())
+				}
 			}
-			return true
-		}, "the thumbnails")
-		state_of :: proc(app: ^App, tab: ^Tab, name: string) -> (ui.Thumb, bool) {
-			for e in fs.entries_slice(&tab.folder.listing) {
-				if e.name != name { continue }
-				th, found := collections.get(&app.thumbs.entries, ui.thumb_key(fs.join(tab.path, name, context.temp_allocator), e.size, e.mtime))
-				if !found { return {}, false }
-				return th^, true
+			_ = os.set_env("XDG_DATA_HOME", data)
+			// (the test's folder first, the system's after it: the graphics drivers' files are found there, the renderer needs
+			// them; replaced, the window opened with no adapter and every later test with it)
+			dirs := os.get_env("XDG_DATA_DIRS", context.temp_allocator)
+			if dirs == "" { dirs = "/usr/local/share:/usr/share" }
+			_ = os.set_env("XDG_DATA_DIRS", strings.concatenate([]string {data, ":", dirs}, context.temp_allocator) or_else "")
+			_ = os.set_env("XDG_CACHE_HOME", cache)
+
+			s, app := start(t, {dir})
+			// Once the renderer has its driver, exclude thumbnailers from the host.
+			_    = os.set_env("XDG_DATA_DIRS", data)
+			ctx := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			app.system_thumbs = true // (off headless: this test gives its own cache)
+			tab := current_tab(app)
+
+			// the inspector: the PDF's first page, as a picture, said so under it
+			point_at(t, tab, "report 2.pdf")
+			session.key(s, .Space)
+			testing.expect(t, inspector_shown(app), "the inspector is open")
+			session.wait_until(s, proc(s: ^session.Session) -> bool { return (^App)(s.user).inspector.ready }, "the inspector")
+			session.frames(s, 2)
+			testing.expect_value(t, app.inspector.kind, Inspect_Kind.Picture)
+			testing.expect_value(t, app.inspector.size, [2]int {300, 400})
+			testing.expect(t, session.find(s, "insp_pic") != nil, "the picture is shown")
+			testing.expect(t, session.find_text(s, "First page") != nil, "said to be the first page")
+			testing.expect(t, session.find_text(s, "No preview") == nil, "not the text of no preview")
+			testing.expect_value(t, cached_count(fs.join(cache, "thumbnails/xx-large", context.temp_allocator)), 1)
+
+			point_at(t, tab, "photo.avif")
+			session.wait_until(s, proc(s: ^session.Session) -> bool {
+					insp := &(^App)(s.user).inspector
+					return insp.ready && fs.base(insp.path) == "photo.avif"
+				}, "the AVIF without a thumbnailer")
+			session.frame(s)
+			testing.expect_value(t, app.inspector.kind, Inspect_Kind.Other)
+			testing.expect(t, session.find_text(s, "No thumbnailer installed for image/avif.") != nil)
+
+			point_at(t, tab, "scan.tiff")
+			session.wait_until(s, proc(s: ^session.Session) -> bool {
+					insp := &(^App)(s.user).inspector
+					return insp.ready && fs.base(insp.path) == "scan.tiff"
+				}, "the TIFF with a thumbnailer")
+			session.frame(s)
+			testing.expect_value(t, app.inspector.kind, Inspect_Kind.Picture)
+			testing.expect_value(t, app.inspector.size, [2]int {300, 400})
+			testing.expect_value(t, app.inspector.pixels, [2]int {})
+			testing.expect(t, session.find(s, "insp_pic") != nil)
+			testing.expect(t, session.find_text(s, "No thumbnailer") == nil)
+			session.key(s, .Space)
+			testing.expect(t, !inspector_shown(app), "the inspector is closed")
+
+			// the grid: each PDF's card has its page (made at 256 pixels: the large folder), a text file has none
+			session.key(s, .N2, {.Ctrl})
+			testing.expect_value(t, tab_mode(tab), View_Mode.Grid)
+			session.wait_until(s, proc(s: ^session.Session) -> bool {
+					app := (^App)(s.user)
+					if app.thumbs.entries.count == 0 { return false }
+
+					for _me in app.thumbs.entries.entries {
+						if _me.state != .Occupied { continue }
+						th := _me.value
+						if th.state == .Waiting || th.state == .Asked { return false }
+					}
+
+					return true
+				}, "the thumbnails")
+			state_of :: proc(app: ^App, tab: ^Tab, name: string) -> (ui.Thumb, bool) {
+				for e in fs.entries_slice(&tab.folder.listing) {
+					if e.name != name { continue }
+					th, found := collections.get(&app.thumbs.entries, ui.thumb_key(fs.join(tab.path, name, context.temp_allocator), e.size, e.mtime))
+					if !found { return {}, false }
+					return th^, true
+				}
+
+				return {}, false
 			}
-			return {}, false
-		}
-		for name in ([]string{"report 2.pdf", "report 10.pdf"}) {
-			th, asked := state_of(app, tab, name)
-			testing.expectf(t, asked && th.state == .Ready, "{} has its thumbnail: {}", name, int(th.state))
-			testing.expect_value(t, th.size, [2]int{192, 256})
-		}
-		th, asked := state_of(app, tab, "notes.txt")
-		testing.expect(t, asked && th.state == .Failed, "a text file has no thumbnail: its card keeps its icon")
-		testing.expect_value(t, cached_count(fs.join(cache, "thumbnails/large", context.temp_allocator)), 1)   // report 2.pdf and scan.tiff came from xx-large
-	})
+
+			for name in ([]string { "report 2.pdf", "report 10.pdf" }) {
+				th, asked := state_of(app, tab, name)
+				testing.expectf(t, asked && th.state == .Ready, "{} has its thumbnail: {}", name, int(th.state))
+				testing.expect_value(t, th.size, [2]int {192, 256})
+			}
+
+			th, asked := state_of(app, tab, "notes.txt")
+			testing.expect(t, asked && th.state == .Failed, "a text file has no thumbnail: its card keeps its icon")
+			testing.expect_value(t, cached_count(fs.join(cache, "thumbnails/large", context.temp_allocator)), 1) // report 2.pdf and scan.tiff came from xx-large
+		})
 }

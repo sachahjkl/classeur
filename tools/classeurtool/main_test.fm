@@ -7,6 +7,7 @@
 @(test)
 the_commands_have_names_of_their_own :: proc(t: ^testing.T) {
 	seen := collections.map_make(string, bool, 24, context.temp_allocator)
+
 	for c in commands() {
 		_, dup := collections.get(&seen, c.name)
 		testing.expectf(t, !dup, "{} twice", c.name)

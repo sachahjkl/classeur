@@ -18,27 +18,27 @@ prefs_page :: #import "trame:prefs_page"
 ui :: #import "trame:ui"
 
 Palette :: struct {
-	pal:       ui.Command_Palette,           // the toolkit's: its field, its sources, its usage memory, its recorder
-	settings:  prefs_page.Palette_Settings,  // the settings source
-	tabs:      ui.Palette_Source,            // `@`
-	folders:   ui.Palette_Source,            // `/` (absolute paths, recents, bookmarks, places)
-	files:     ui.Palette_Files,             // `/` (trame:filesearch under the current folder)
-	tabs_sig:  u64,                          // what the tabs source's items were made from (tabs_poll)
-	folders_cache: Folders_Cache,            // the last folder the folders source listed
-	sheet:     ui.Shortcuts_Sheet,           // the sheet of the keys (F1)
+	pal:      ui.Command_Palette, // the toolkit's: its field, its sources, its usage memory, its recorder
+	settings: prefs_page.Palette_Settings, // the settings source
+	tabs:     ui.Palette_Source, // `@`
+	folders:  ui.Palette_Source, // `/` (absolute paths, recents, bookmarks, places)
+	files:    ui.Palette_Files, // `/` (trame:filesearch under the current folder)
+	tabs_sig: u64, // what the tabs source's items were made from (tabs_poll)
+	folders_cache: Folders_Cache, // the last folder the folders source listed
+	sheet:         ui.Shortcuts_Sheet, // the sheet of the keys (F1)
 
 	// the sheet's table: app.commands by group (Tab 1 to Last tab included)
 	sheet_table: collections.Array(ui.Command),
 	// the commands source's table: the sheet's but Tab 1 to Last tab (the tabs source lists the tabs themselves)
-	table:       collections.Array(ui.Command),
-	order:       collections.Array(int),   // table index -> COMMANDS index
-	actions:     ui.Command_Set(App),
+	table:   collections.Array(ui.Command),
+	order:   collections.Array(int), // table index -> COMMANDS index
+	actions: ui.Command_Set(App),
 	selection_target: Selection_Target,
-	rename_reason: string,
-	made:        bool,
-	enabled:     u64,
-	gated:       collections.Array(int),   // the commands that have an `enabled` (read each frame: few)
-	layout_names: collections.Array(string),   // Open layout's choices while its form is open (layout_choices; the strings not owned)
+	rename_reason:    string,
+	made:         bool,
+	enabled:      u64,
+	gated:        collections.Array(int), // the commands that have an `enabled` (read each frame: few)
+	layout_names: collections.Array(string), // Open layout's choices while its form is open (layout_choices; the strings not owned)
 }
 
 // (the toolkit's palette is destroyed before the window: app_close)
@@ -59,9 +59,12 @@ palette_free :: proc(p: ^Palette) {
 palette_start :: proc(app: ^App) {
 	p := &app.palette
 	ui.palette_memory_open(&p.pal, &app.main.state, app.files.palette_choices)
+
 	for c, i in COMMANDS { if c.enabled != nil { collections.append(&p.gated, i) } }
+
 	assert(p.gated.count <= 64, "Palette.enabled holds a bit per gated command")
-	for g in 0 ..< len(COMMAND_GROUPS) {
+
+	for g in 0..<len(COMMAND_GROUPS) {
 		for c, i in COMMANDS {
 			if command_group(c.id) != g { continue }
 			collections.append(&p.sheet_table, app.commands[i])
@@ -70,11 +73,12 @@ palette_start :: proc(app: ^App) {
 			collections.append(&p.order, i)
 		}
 	}
+
 	p.actions = {
 		app = app,
 		state = proc(app: ^App, i: int) -> ui.Command_State {
 			c := &COMMANDS[app.palette.order.data[i]]
-			if c.id == "rename" { return {reason = rename_reason(app)} }
+			if c.id == "rename" { return { reason = rename_reason(app) } }
 			return {disabled = c.enabled != nil && !c.enabled(app)}
 		},
 		run = proc(app: ^App, i: int) { COMMANDS[app.palette.order.data[i]].run(app) },
@@ -87,12 +91,12 @@ palette_start :: proc(app: ^App) {
 	assert(len(errors) == 0)
 	// (the settings' page options read when the source needs them: the updater, the themes shown, as they are then)
 	prefs_page.palette_settings_add(&p.pal, &p.settings, &app.prefs, &app.options.page, proc(user: rawptr) -> prefs_page.Page_Options {
-		return options_page((^App)(user))
-	}, proc(user: rawptr) {
-		// (the setting chosen is already alone on its page: prefs_page.show)
-		app := (^App)(user)
-		ui.view_open(&app.views, OPTIONS_VIEW, app)
-	}, app)
+			return options_page((^App)(user))
+		}, proc(user: rawptr) {
+			// (the setting chosen is already alone on its page: prefs_page.show)
+			app := (^App)(user)
+			ui.view_open(&app.views, OPTIONS_VIEW, app)
+		}, app)
 	palette_sources_add(app)
 }
 
@@ -103,7 +107,7 @@ palette_open :: proc(app: ^App, typed: string = "") {
 
 // The groups of the commands, in the palette's order, and the group of each (by its id). (Not rodata: i18n.later marks
 // them for the catalogue; tr where they are shown.)
-COMMAND_GROUPS := [7]string{i18n.later("Go"), i18n.later("Tabs and panels"), i18n.later("Files"), i18n.later("Selection"), i18n.later("View"), i18n.later("Find"), i18n.later("Program")}
+COMMAND_GROUPS := [7]string {i18n.later("Go"), i18n.later("Tabs and panels"), i18n.later("Files"), i18n.later("Selection"), i18n.later("View"), i18n.later("Find"), i18n.later("Program")}
 
 command_group :: proc(id: string) -> int {
 	has :: strings.has_prefix
@@ -136,7 +140,9 @@ tab_pick_command :: proc(id: string) -> bool {
 palette_disabled_keep :: proc(app: ^App) {
 	p := &app.palette
 	enabled: u64
+
 	for c, bit in collections.to_slice(&p.gated) { if COMMANDS[c].enabled(app) { enabled |= 1 << u64(bit) } }
+
 	reason := rename_reason(app)
 	if p.made && enabled == p.enabled && reason == p.rename_reason { return }
 	p.made, p.enabled, p.rename_reason = true, enabled, reason
@@ -212,7 +218,7 @@ palette_row_command :: proc(app: ^App, k: int) -> int {
 	src, id, ok := ui.palette_row(&p.pal, k)
 	if !ok || src != &p.pal.commands.source { return -1 }
 	c := command_find(id)
-	return c != nil ? command_index(c) : -1
+	return c != nil ?command_index(c): -1
 }
 
 // The command of the palette's first row (the tests, once its ranking came).

@@ -22,11 +22,12 @@ udisks_read :: proc() -> []Block_Volume {
 // The object manager does not promise that a drive precedes its partitions or cleartext devices.
 @(private)
 udisks_blocks :: proc(objects: []UDisks_Object) -> []Block_Volume {
-	a := context.temp_allocator
-	by_path := collections.map_make(string, int, len(objects), a)
+	a        := context.temp_allocator
+	by_path  := collections.map_make(string, int, len(objects), a)
 	unlocked := collections.map_make(string, int, 4, a)
-	disks := collections.array_make(int, 4, a)
+	disks    := collections.array_make(int, 4, a)
 	partitions := collections.array_make(int, 8, a)
+
 	for o, i in objects {
 		if o.object == "" { continue }
 		collections.set(&by_path, o.object, i)
@@ -39,27 +40,32 @@ udisks_blocks :: proc(objects: []UDisks_Object) -> []Block_Volume {
 			collections.append(&disks, i)
 		}
 	}
+
 	rows := collections.array_make(Block_Volume, len(objects), a)
+
 	for i in collections.to_slice(&disks) {
-		disk := objects[i]
+		disk        := objects[i]
 		drive_index := collections.get(&by_path, disk.drive) or_else -1
 		if drive_index < 0 || !objects[drive_index].is_drive { continue }
 		drive := objects[drive_index]
 		first := rows.count
+
 		for j in collections.to_slice(&partitions) {
 			part := objects[j]
 			if part.table != disk.object { continue }
 			inner := collections.get(&unlocked, part.object) or_else j
 			collections.append(&rows, udisks_block(drive, disk, part, objects[inner]))
 		}
+
 		if rows.count == first {
 			inner := collections.get(&unlocked, disk.object) or_else i
 			collections.append(&rows, udisks_block(drive, disk, disk, objects[inner]))
 		}
 		slice.sort_by(collections.to_slice(&rows)[first:], proc(a, b: Block_Volume) -> bool {
-			return name_compare(a.volume.device, b.volume.device) < 0
-		})
+				return name_compare(a.volume.device, b.volume.device) < 0
+			})
 	}
+
 	return collections.to_slice(&rows)
 }
 
@@ -67,7 +73,7 @@ udisks_blocks :: proc(objects: []UDisks_Object) -> []Block_Volume {
 udisks_block :: proc(drive, disk, part, content: UDisks_Object) -> Block_Volume {
 	transport := drive.transport
 	if transport == "" && strings.has_prefix(disk.device, "/dev/nvme") { transport = "nvme" }
-	v := Volume{
+	v := Volume {
 		device = part.device, disk_id = disk.device, model = strings.trim_space(drive.model),
 		transport = transport, size = part.size, disk_size = disk.size,
 		scheme = disk.scheme, partition_type = part.partition_type,
@@ -75,14 +81,14 @@ udisks_block :: proc(drive, disk, part, content: UDisks_Object) -> Block_Volume 
 		encrypted = part.encrypted || part.object != content.object || part.usage == "crypto",
 		read_only = disk.read_only || part.read_only || content.read_only,
 		removable = drive.removable || transport == "usb",
-		label = content.label != "" ? content.label : part.partition_name,
+		label     = content.label != "" ?content.label: part.partition_name,
 	}
-	b := Block_Volume{volume = v, source = content.device, alias = content.preferred, mounted = content.mounted}
+	b := Block_Volume {volume = v, source = content.device, alias = content.preferred, mounted = content.mounted}
 	// Linux dev_t splits the minor number around the low twelve bits of the major number.
 	n := content.device_number
 	if n != 0 {
-		major := ((n >> 8) & 0xfff) | ((n >> 32) & 0xfffff000)
-		minor := (n & 0xff) | ((n >> 12) & 0xffffff00)
+		major   := ((n >> 8) & 0xfff) | ((n >> 32) & 0xfffff000)
+		minor   := (n & 0xff) | ((n >> 12) & 0xffffff00)
 		b.number = fmt.temp("{}:{}", major, minor)
 	}
 	if content.is_filesystem && !content.ignore && !v.encrypted { b.target = content.object }
@@ -94,17 +100,17 @@ udisks_change :: proc(target: string, mount: bool, allocator: Allocator) -> (ok:
 	bus := dbus.connect_bus(.System, os.heap_allocator())
 	if bus == nil { return false, strings.clone(i18n.tr("Cannot connect to the system bus."), allocator) or_else "" }
 	defer dbus.conn_close(bus)
-	options := dbus.body_writer()
+	options     := dbus.body_writer()
 	start, data := dbus.arg_dict_begin(&options)
 	dbus.arg_dict_end(&options, start, data)
 	// Authorization can require a password dialog. Let the system service handle it.
 	reply, received := dbus.call(bus, "org.freedesktop.UDisks2", target, "org.freedesktop.UDisks2.Filesystem",
-		mount ? "Mount" : "Unmount", "a{sv}", collections.to_slice(&options.buf), timeout_ms = 120000, interactive = true)
+		mount ?"Mount": "Unmount", "a{sv}", collections.to_slice(&options.buf), timeout_ms = 120000, interactive = true)
 	if received && reply.type == .Method_Return { return true, "" }
 	reason := reply.error_name
 	if reply.type == .Error && reply.signature == "s" {
 		reader := dbus.msg_reader(&reply)
-		reason = dbus.r_string(&reader)
+		reason  = dbus.r_string(&reader)
 	}
 	if reason == "" { reason = i18n.tr("The storage service did not respond.") }
 	return false, strings.clone(reason, allocator) or_else ""

@@ -13,104 +13,104 @@ fs :: #import "fs"
 @(test)
 test_empty_folder_state :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, []string{"Empty/"})
-		s, app := start(t, []string{fs.join(dir, "Empty", context.temp_allocator)})
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		testing.expect(t, session.find_text(s, "This folder is empty") != nil, "said")
-		session.click(s, "empty_action0")
-		wait_read(s)
-		testing.expect(t, fs.exists(fs.join(dir, "Empty/New folder", context.temp_allocator)), "New folder made one")
-		_ = app
-	})
+			dir    := make_fixture(t, []string {"Empty/"})
+			s, app := start(t, []string {fs.join(dir, "Empty", context.temp_allocator)})
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			testing.expect(t, session.find_text(s, "This folder is empty") != nil, "said")
+			session.click(s, "empty_action0")
+			wait_read(s)
+			testing.expect(t, fs.exists(fs.join(dir, "Empty/New folder", context.temp_allocator)), "New folder made one")
+			_ = app
+		})
 }
 
 // A filter that leaves no row: said with its letters, and its button clears it.
 @(test)
 test_filter_empty_state :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		files := FIXTURE
-		dir := make_fixture(t, files[:])
-		s, app := start(t, []string{dir})
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		tab := current_tab(app)
-		session.type_text(s, "zzq")
-		session.frames(s, 2)
-		testing.expect_value(t, tab.folder.shown.count, 0)
-		testing.expect(t, session.find_text(s, "No name matches") != nil, "said")
-		session.click(s, "empty_action0")
-		session.frames(s, 2)
-		testing.expect_value(t, ui.line_edit_string(&tab.filter), "")
-		testing.expect(t, tab.folder.shown.count > 0, "every row again")
-	})
+			files  := FIXTURE
+			dir    := make_fixture(t, files[:])
+			s, app := start(t, []string {dir})
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			tab := current_tab(app)
+			session.type_text(s, "zzq")
+			session.frames(s, 2)
+			testing.expect_value(t, tab.folder.shown.count, 0)
+			testing.expect(t, session.find_text(s, "No name matches") != nil, "said")
+			session.click(s, "empty_action0")
+			session.frames(s, 2)
+			testing.expect_value(t, ui.line_edit_string(&tab.filter), "")
+			testing.expect(t, tab.folder.shown.count > 0, "every row again")
+		})
 }
 
 // Only hidden files: said, and its button shows them.
 @(test)
 test_hidden_empty_state :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, []string{".hidden"})
-		s, app := start(t, []string{dir})
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		testing.expect(t, session.find_text(s, "Only hidden files are here") != nil, "said")
-		session.click(s, "empty_action0")
-		session.frames(s, 2)
-		testing.expect_value(t, current_tab(app).folder.shown.count, 1)
-	})
+			dir    := make_fixture(t, []string {".hidden"})
+			s, app := start(t, []string {dir})
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			testing.expect(t, session.find_text(s, "Only hidden files are here") != nil, "said")
+			session.click(s, "empty_action0")
+			session.frames(s, 2)
+			testing.expect_value(t, current_tab(app).folder.shown.count, 1)
+		})
 }
 
 // A desktop keyboard sends the shortcut and its printable character in the same frame.
 @(test)
 test_space_after_file_click :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, []string{"notes.txt"})
-		s, app := start(t, []string{dir})
-		session.wait_text(s, "notes.txt")
-		session.click_at(s, session.center(session.find_text(s, "notes.txt")))
-		space :: proc(s: ^session.Session) {
-			session.event(s, {kind = .Key_Press, key = .Space})
-			session.event(s, {kind = .Text, text = ' '})
-			session.event(s, {kind = .Key_Release, key = .Space})
-			session.frames(s, 2)
-		}
-		space(s)
-		testing.expect(t, session.find(s, "inspector") != nil, "one press shows the preview")
-		if !inspector_shown(app) { return }
-		session.wait_box(s, "insp_text")
-		testing.expect(t, !current_tab(app).filter_open, "Space does not start filtering")
-		space(s)
-		testing.expect(t, session.find(s, "inspector") == nil, "one more press closes the preview")
-	})
+			dir    := make_fixture(t, []string {"notes.txt"})
+			s, app := start(t, []string {dir})
+			session.wait_text(s, "notes.txt")
+			session.click_at(s, session.center(session.find_text(s, "notes.txt")))
+			space :: proc(s: ^session.Session) {
+				session.event(s, {kind = .Key_Press, key = .Space})
+				session.event(s, {kind = .Text, text = ' '})
+				session.event(s, {kind = .Key_Release, key = .Space})
+				session.frames(s, 2)
+			}
+			space(s)
+			testing.expect(t, session.find(s, "inspector") != nil, "one press shows the preview")
+			if !inspector_shown(app) { return }
+			session.wait_box(s, "insp_text")
+			testing.expect(t, !current_tab(app).filter_open, "Space does not start filtering")
+			space(s)
+			testing.expect(t, session.find(s, "inspector") == nil, "one more press closes the preview")
+		})
 }
 
 // Space in the empty filter opens the inspector, as in the list, and types nothing; in a filter with letters it is a space.
 @(test)
 test_space_in_empty_filter :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		files := FIXTURE
-		dir := make_fixture(t, files[:])
-		s, app := start(t, []string{dir})
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		tab := current_tab(app)
-		session.key(s, .F, {.Ctrl})
-		session.frames(s, 2)
-		testing.expect(t, !inspector_shown(app))
-		session.type_text(s, " ")
-		session.frames(s, 2)
-		testing.expect_value(t, ui.line_edit_string(&tab.filter), "")
-		testing.expect(t, inspector_shown(app), "Space: the inspector")
-		session.type_text(s, " ")
-		session.frames(s, 2)
-		testing.expect(t, !inspector_shown(app), "Space again: closed")
-		session.type_text(s, "re p")
-		session.frames(s, 2)
-		testing.expect_value(t, ui.line_edit_string(&tab.filter), "re p")
-	})
+			files  := FIXTURE
+			dir    := make_fixture(t, files[:])
+			s, app := start(t, []string {dir})
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			tab := current_tab(app)
+			session.key(s, .F, {.Ctrl})
+			session.frames(s, 2)
+			testing.expect(t, !inspector_shown(app))
+			session.type_text(s, " ")
+			session.frames(s, 2)
+			testing.expect_value(t, ui.line_edit_string(&tab.filter), "")
+			testing.expect(t, inspector_shown(app), "Space: the inspector")
+			session.type_text(s, " ")
+			session.frames(s, 2)
+			testing.expect(t, !inspector_shown(app), "Space again: closed")
+			session.type_text(s, "re p")
+			session.frames(s, 2)
+			testing.expect_value(t, ui.line_edit_string(&tab.filter), "re p")
+		})
 }

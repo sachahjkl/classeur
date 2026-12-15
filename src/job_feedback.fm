@@ -38,7 +38,7 @@ job_feedback_finish :: proc(app: ^App, job: ^Job, state: Job_State) {
 	f := &app.jobs_view.feedback
 	// A later success in the same burst must not hide a failure.
 	if result, ok := f.result.?; ok && result.state == .Failed && state != .Failed { return }
-	f.result = Job_Feedback_Result{job.kind, state, state == .Done ? job.done.count : job.errors.count, job.zip.update}
+	f.result = Job_Feedback_Result {job.kind, state, state == .Done ?job.done.count: job.errors.count, job.zip.update}
 }
 
 @(private = "file")
@@ -53,22 +53,22 @@ job_feedback_progress :: proc(job: ^Job) -> (progress: f32, measured: bool) {
 job_feedback_build :: proc(app: ^App, job: ^Job, em: f32) -> bool {
 	f := &app.jobs_view.feedback
 	if !f.active { return false }
-	now := ui.now_ms()
+	now   := ui.now_ms()
 	state := Job_State.Waiting
 	if job != nil { state = intrinsics.atomic_load(&job.state) }
 	// The conflict question owns its space and input. The open Jobs menu already shows the operation.
 	if !app.no_dialog || state == .Asking { return false }
 	if f.start_until == 0 { f.start_until = now + JOB_FEEDBACK_START_MS }
-	kind := f.kind
+	kind   := f.kind
 	update := Zip_Update.Create
-	count := 0
+	count  := 0
 	if job != nil {
 		kind, update = job.kind, job.zip.update
 		if state == .Done || state == .Failed || state == .Cancelled { state = .Waiting }
 	} else if result, ok := f.result.?; ok && now >= f.start_until {
 		kind, state, count, update = result.kind, result.state, result.count, result.update
 		if f.end_until == 0 {
-			f.end_until = now + (state == .Failed ? JOB_FEEDBACK_FAILED_MS : JOB_FEEDBACK_DONE_MS)
+			f.end_until = now + (state == .Failed ?JOB_FEEDBACK_FAILED_MS: JOB_FEEDBACK_DONE_MS)
 		}
 	}
 	deadline := f.end_until
@@ -79,17 +79,17 @@ job_feedback_build :: proc(app: ^App, job: ^Job, em: f32) -> bool {
 		if ending { f^ = {} }
 		return false
 	}
-	key := ui.key_from_string(ui.parent_box().key, "###job_feedback_motion")
-	visibility := ui.tween(key, ending ? 0 : 1, ending ? 170 : 150, .Out, 0)
+	key        := ui.key_from_string(ui.parent_box().key, "###job_feedback_motion")
+	visibility := ui.tween(key, ending ?0: 1, ending ?170: 150, .Out, 0)
 	if ending && visibility == 0 { f^ = {}; return false }
-	terminal := f.end_until != 0
-	change := ui.tween(ui.key_from_string(key, "result"), terminal ? 1 : 0, terminal ? 150 : 0, .Out, 0)
-	text_fade := terminal ? (1 - change) * 0.4 : 0
+	terminal  := f.end_until != 0
+	change    := ui.tween(ui.key_from_string(key, "result"), terminal ?1: 0, terminal ?150: 0, .Out, 0)
+	text_fade := terminal ? (1 - change) * 0.4: 0
 	progress: f32
 	measured: bool
 	if state == .Running { progress, measured = job_feedback_progress(job) }
 	icon, color := job_view_icon(state)
-	title := job_view_verb(kind, state, count, update)
+	title       := job_view_verb(kind, state, count, update)
 	switch state {
 	case .Failed:
 		title = fmt.temp("{} · {}", title, fmt.temp(i18n.tr(count, "{} failed", "{} failed"), count))
@@ -101,14 +101,14 @@ job_feedback_build :: proc(app: ^App, job: ^Job, em: f32) -> bool {
 		if measured { title = fmt.temp("{}  {}", title, i18n.percent(f64(int(progress * 100)) / 100)) }
 	case .Waiting, .Asking, .Done:
 	}
-	alpha := ending ? visibility : 0.7 + 0.3 * visibility
+	alpha     := ending ?visibility: 0.7 + 0.3 * visibility
 	font_size := em * 0.92
-	width := min(ui.text_width(ui.top_style().font, font_size, title) + em * 2.45, em * 15)
-	bar := measured ? max(2, ui.dense(em * 0.14)) : 0
+	width     := min(ui.text_width(ui.top_style().font, font_size, title) + em * 2.45, em * 15)
+	bar       := measured ?max(2, ui.dense(em * 0.14)): 0
 	sig: ui.Signal
 	ui.a11y({role = .Button, name = command_tip(app, "jobs")})
 	ui.next({width = ui.px(width), height = ui.pct(1), transparency = 1 - alpha})
-	if ui.column(.Start, {.Clickable, .Draw_Hot_Effects, .Clip}, "###job_feedback") {
+	if ui.column(.Start, { .Clickable, .Draw_Hot_Effects, .Clip }, "###job_feedback") {
 		cell := ui.parent_box()
 		app.jobs_view.anchor = cell.rect
 		sig = ui.signal(cell)

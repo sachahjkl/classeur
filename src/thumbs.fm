@@ -18,8 +18,8 @@ ui :: #import "trame:ui"
 fs :: #import "fs"
 
 THUMB_THREADS :: 2
-THUMB_PX      :: 256
-THUMBS_KEPT   :: 400
+THUMB_PX :: 256
+THUMBS_KEPT :: 400
 
 // The cache's options: THUMBS_KEPT thumbnails of THUMB_PX at most, the count the limit (the bytes of that many full
 // thumbnails), as many asks out as the pool has threads.
@@ -32,10 +32,10 @@ thumbs_options :: proc() -> ui.Thumb_Options {
 Thumb_Job :: struct {
 	app:    ^App,
 	ticket: u64,
-	path:   string,   // owned
+	path:   string, // owned
 	side:   int,
-	system: bool,     // the system's thumbnails may be asked (app.system_thumbs when it was made)
-	rgba:   []u8,     // owned: the answer (nil: none)
+	system: bool, // the system's thumbnails may be asked (app.system_thumbs when it was made)
+	rgba:   []u8, // owned: the answer (nil: none)
 	size:   [2]int,
 }
 
@@ -54,7 +54,7 @@ thumbs_free :: proc(app: ^App) { ui.thumb_cache_destroy(&app.thumbs) }
 @(private = "file")
 thumb_ask :: proc(user: rawptr, path: string, side: int, ticket: u64) {
 	app := (^App)(user)
-	a := os.heap_allocator()
+	a   := os.heap_allocator()
 	job := (memory.new(Thumb_Job, a) or_else nil)
 	job^ = {app = app, ticket = ticket, path = (strings.clone(path, a) or_else ""), side = side, system = app.system_thumbs}
 	if !tasks.add(&app.thumb_pool, thumb_run, job) { thumb_free(job) }
@@ -65,7 +65,7 @@ thumb_run :: proc(data: rawptr) {
 	job := (^Thumb_Job)(data)
 	defer if !ui.post(&job.app.main.state, thumb_done, job) { thumb_free(job) }
 	t, ok := ui.file_thumbnail_make(job.path, job.side, job.system, os.heap_allocator())
-	if ok { job.rgba, job.size = t.rgba, {t.width, t.height} }
+	if ok { job.rgba, job.size = t.rgba, { t.width, t.height } }
 }
 
 @(private = "file")

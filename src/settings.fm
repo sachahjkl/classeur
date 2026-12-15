@@ -15,14 +15,14 @@ platform :: #import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
 ui :: #import "trame:ui"
 
-@(private = "file") DATE_FORMAT_CHOICES := [3]string{"ISO", "relative", "day month year"}
-@(private = "file") DATE_FORMAT_LABELS := [3]string{i18n.later("ISO"), i18n.later("Relative"), i18n.later("Day month year")}
+@(private = "file") DATE_FORMAT_CHOICES := [3]string {"ISO", "relative", "day month year"}
+@(private = "file") DATE_FORMAT_LABELS := [3]string {i18n.later("ISO"), i18n.later("Relative"), i18n.later("Day month year")}
 
 // classeur's own preferences. The look, the text, the scrolling, the hand's feel, the updates and the desktop are the
 // toolkit's standard ones (prefs_page.standard_register, docs/settings.md of trame): one name per concept. The
 // titles and descriptions shown are marked by i18n.later for the catalogue (a hidden one is never shown); a title is
 // the one its name gave, written out: one made from the name is in no catalogue.
-PREF_DEFS := [11]config.Def{
+PREF_DEFS := [11]config.Def {
 	{name = "appearance.inactive_opacity", title = i18n.later("Inactive opacity"), tags = {"dim", "panels", "focus"}, description = i18n.later("Dims the contents of the panels that do not have the keyboard, so that the one that has it stands out."), kind = .Float, default = {f = 0.8}, min = 0.3, max = 1, bounded = true},
 	{name = "files.show_extensions", title = i18n.later("Show extensions"), tags = {"suffix", "names"}, description = i18n.later("Shows the extensions of the files' names."), kind = .Bool, default = {b = true}},
 	{name = "files.show_hidden", title = i18n.later("Show hidden"), tags = {"dotfiles", "hidden"}, description = i18n.later("Shows the hidden files (their names start with a dot; on Windows, their attribute)."), kind = .Bool, default = {b = false}},
@@ -37,7 +37,7 @@ PREF_DEFS := [11]config.Def{
 }
 
 // classeur's texts in other languages (docs/i18n.md of trame), embedded: `classeurtool i18n fr` writes them.
-CATALOGUES := [1]i18n.Catalog{{"fr", #load("../i18n/fr.txt", string)}}
+CATALOGUES := [1]i18n.Catalog {{"fr", #load("../i18n/fr.txt", string)}}
 
 // classeur's identity in the standard settings: its theme and its name. The rest is the toolkit's, as in its other
 // programs (prefs_page.STANDARD_DEFAULTS).
@@ -50,14 +50,14 @@ standard_defaults :: proc() -> prefs_page.Standard_Defaults {
 
 // The values the program reads, copied out of the registry.
 Settings :: struct {
-	compact:          bool,     // appearance.density below 1 (the Density command's two steps)
-	animations:       string,   // "system", "on", "off" (in the registry)
-	system_title:     bool,   // the system draws the title bar (the tabs under it, no window buttons of classeur's)
-	theme:            string,   // in the registry (valid until the next change)
-	mode:             ui.Theme_Mode,
-	finish:           ui.Finish,
-	glow:             f32,
-	rows:             prefs_page.Rows_Look,   // appearance.rows.zebra, rules (the toolkit's)
+	compact:      bool, // appearance.density below 1 (the Density command's two steps)
+	animations:   string, // "system", "on", "off" (in the registry)
+	system_title: bool, // the system draws the title bar (the tabs under it, no window buttons of classeur's)
+	theme:        string, // in the registry (valid until the next change)
+	mode:         ui.Theme_Mode,
+	finish:       ui.Finish,
+	glow:         f32,
+	rows:         prefs_page.Rows_Look, // appearance.rows.zebra, rules (the toolkit's)
 	inactive_opacity: f32,
 	font_size:        f32,
 	show_extensions:  bool,
@@ -71,17 +71,21 @@ Settings :: struct {
 prefs_open :: proc(app: ^App, pref_args: []string = nil) {
 	// (the toolkit's standard preferences first: their descriptions live in prefs_words, as long as the registry)
 	app.prefs_words = memory.growing_arena_make(os.page_allocator())
-	defs := [1][]config.Def{PREF_DEFS[:]}
+	defs := [1][]config.Def {PREF_DEFS[:]}
 	_, pref_problems := prefs_page.prefs_open(&app.prefs, app.files, prefs_page.STANDARD_ALL + {.Rows}, standard_defaults(), defs[:], pref_args, memory.allocator(&app.prefs_words))
+
 	for p in collections.to_slice(&pref_problems) { log.warn(p) }
+
 	// A move in another window can still be queued on the profile writer.
 	if app.hub != nil {
 		for other in collections.to_slice(&app.hub.windows) {
 			if other.files.prefs != app.files.prefs { continue }
-			for key in ([]string{"side.order", "side.groups"}) {
+
+			for key in ([]string { "side.order", "side.groups" }) {
 				value := config.string_of(&other.prefs, key)
 				if value != config.string_of(&app.prefs, key) { config.set_string(&app.prefs, key, value) }
 			}
+
 			break
 		}
 	}
@@ -104,7 +108,7 @@ prefs_open :: proc(app: ^App, pref_args: []string = nil) {
 	// (the toolkit's settings to the toolkit, now and at each change: the feel, the zoom, the density, the corners, the
 	// motion, the scrolling, the text's rendering, the font families, live; classeur's own monospace face is the
 	// monospace setting's Default; the person's keys and aliases, keys.custom and keys.aliases, into the keymap and back)
-	prefs_page.standard_watch(&app.standard, &app.prefs, &app.main.state, {renderer = &app.shared.r, fonts = &app.shared.fonts, partial_redraw = &app.main.partial_redraw, pacer = &app.main.pacer, faces = ui.Text_Faces{.Interface = 0, .Mono = app.mono, .Prose = 0}, keymap = &app.keymap})
+	prefs_page.standard_watch(&app.standard, &app.prefs, &app.main.state, {renderer = &app.shared.r, fonts = &app.shared.fonts, partial_redraw = &app.main.partial_redraw, pacer = &app.main.pacer, faces = ui.Text_Faces {.Interface = 0, .Mono = app.mono, .Prose = 0}, keymap = &app.keymap})
 	if app.files.prefs != "" { config.user_writer_start(&app.prefs_writer, &app.prefs, app.files.prefs) }
 }
 
@@ -118,7 +122,7 @@ prefs_close :: proc(app: ^App) {
 // The emoji file the person named, read at the start. (The families are the toolkit's: standard_watch.)
 @(private = "file")
 emoji_apply :: proc(app: ^App) {
-	if app.headless { return }   // (the tests' fonts are compiled in)
+	if app.headless { return } // (the tests' fonts are compiled in)
 	if path := config.string_of(&app.prefs, prefs_page.EMOJI_FONT_PREF); path != "" { font.set_emoji_source(&app.shared.fonts, path) }
 }
 
@@ -133,31 +137,32 @@ prefs_tidy :: proc(app: ^App) {
 
 // The values where the program reads them, the program changed to follow them.
 settings_apply :: proc(app: ^App) {
-	p := &app.prefs
-	s := &app.settings
+	p        := &app.prefs
+	s        := &app.settings
 	s.compact = config.float_of(p, "appearance.density") < 1
-	s.animations = config.string_of(p, "appearance.animations")
+	s.animations   = config.string_of(p, "appearance.animations")
 	s.system_title = config.bool_of(p, prefs_page.SYSTEM_TITLE_PREF)
 	if !app.headless { platform.set_integrated_title(app.main.win, !s.system_title) }
-	look := prefs_page.appearance_read(p, context.temp_allocator)
-	s.theme = config.string_of(p, prefs_page.THEME_PREF)   // (the registry's: valid until the next change)
+	look   := prefs_page.appearance_read(p, context.temp_allocator)
+	s.theme = config.string_of(p, prefs_page.THEME_PREF) // (the registry's: valid until the next change)
 	s.mode, s.finish, s.glow, s.font_size = look.mode, look.finish, look.glow, look.font_size
 	s.rows = prefs_page.rows_look(p)
 	s.inactive_opacity = f32(config.float_of(p, "appearance.inactive_opacity"))
-	s.show_extensions = config.bool_of(p, "files.show_extensions")
+	s.show_extensions  = config.bool_of(p, "files.show_extensions")
 	switch config.string_of(p, "files.date_format") {
-	case "relative":       s.date_format = .Relative
+	case "relative": s.date_format = .Relative
 	case "day month year": s.date_format = .Day_Month_Year
-	case:                  s.date_format = .ISO
+	case: s.date_format = .ISO
 	}
-	s.measure_folders = config.bool_of(p, "files.measure_folders")
-	s.single_click = config.bool_of(p, "open.single_click")
+	s.measure_folders  = config.bool_of(p, "files.measure_folders")
+	s.single_click     = config.bool_of(p, "open.single_click")
 	app.announcer.mode = prefs_page.announce_mode(p)
 	columns_read(app, config.string_of(p, "view.columns"), config.string_of(p, "view.column_widths"))
 	side_order_read(app, config.string_of(p, "side.order"))
 	hidden := config.bool_of(p, "files.show_hidden")
 	if hidden != app.show_hidden {
 		app.show_hidden = hidden
+
 		for q in collections.to_slice(&app.panels) {
 			for t in collections.to_slice(&q.tabs) { folder_set_show_hidden(&t.folder, hidden) }
 		}
@@ -165,9 +170,10 @@ settings_apply :: proc(app: ^App) {
 	mixed := !config.bool_of(p, "files.folders_first")
 	if mixed != app.default_sort.mixed {
 		app.default_sort.mixed = mixed
+
 		for q in collections.to_slice(&app.panels) {
 			for t in collections.to_slice(&q.tabs) {
-				sort := t.folder.sort
+				sort      := t.folder.sort
 				sort.mixed = mixed
 				folder_set_sort(&t.folder, sort)
 			}

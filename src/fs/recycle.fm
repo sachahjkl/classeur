@@ -14,19 +14,19 @@
 #import "std:text/utf16"
 
 Recycle_Record :: struct {
-	from: string,   // the item's path before
+	from: string, // the item's path before
 	size: i64,
-	at:   i64,      // when it was deleted, ns since 1970 UTC
+	at:   i64, // when it was deleted, ns since 1970 UTC
 }
 
 @(private = "file")
-FILETIME_1970 :: 116_444_736_000_000_000   // 1970-01-01 in 100 ns since 1601-01-01
+FILETIME_1970 :: 116_444_736_000_000_000 // 1970-01-01 in 100 ns since 1601-01-01
 
 // A $I record's content read; ok = false: not one (another version, cut short, no path).
 recycle_record_parse :: proc(data: []u8, allocator: Allocator = context.temp_allocator) -> (r: Recycle_Record, ok: bool) {
 	if len(data) < 28 { return }
 	r.size = i64(le(data, 8, 8))
-	r.at = (i64(le(data, 16, 8)) - FILETIME_1970) * 100
+	r.at   = (i64(le(data, 16, 8)) - FILETIME_1970) * 100
 	units: []u8
 	switch le(data, 0, 8) {
 	case 1:
@@ -40,6 +40,7 @@ recycle_record_parse :: proc(data: []u8, allocator: Allocator = context.temp_all
 		return
 	}
 	b := strings.builder_make(0, allocator)
+
 	for i := 0; i + 1 < len(units); i += 2 {
 		u0 := u16(units[i]) | u16(units[i + 1]) << 8
 		if u0 == 0 { break }
@@ -53,6 +54,7 @@ recycle_record_parse :: proc(data: []u8, allocator: Allocator = context.temp_all
 		}
 		_, _ = strings.builder_write_rune(&b, rune(cp))
 	}
+
 	r.from = strings.to_string(&b)
 	return r, r.from != ""
 }
@@ -61,16 +63,18 @@ recycle_record_parse :: proc(data: []u8, allocator: Allocator = context.temp_all
 recycle_record_bytes :: proc(from: string, size, at: i64, allocator: Allocator = context.temp_allocator) -> []u8 {
 	w, err := utf16.encode_alloc(from, context.temp_allocator)
 	if err != .None { return nil }
-	units := len(w)   // encode_alloc includes the terminating zero.
+	units  := len(w) // encode_alloc includes the terminating zero.
 	out, _ := memory.make_slice(u8, 28 + units * 2, allocator)
 	put_le(out, 0, 8, 2)
 	put_le(out, 8, 8, u64(size))
 	put_le(out, 16, 8, u64(at / 100 + FILETIME_1970))
 	put_le(out, 24, 4, u64(units))
-	for k in 0 ..< units {
+
+	for k in 0..<units {
 		out[28 + 2 * k] = u8(w[k])
 		out[29 + 2 * k] = u8(w[k] >> 8)
 	}
+
 	return out
 }
 
@@ -78,11 +82,13 @@ recycle_record_bytes :: proc(from: string, size, at: i64, allocator: Allocator =
 @(private = "file")
 le :: proc(b: []u8, at, n: int) -> u64 {
 	v: u64
-	for k in 0 ..< n { v |= u64(b[at + k]) << (8 * u32(k)) }
+
+	for k in 0..<n { v |= u64(b[at + k]) << (8 * u32(k)) }
+
 	return v
 }
 
 @(private = "file")
 put_le :: proc(b: []u8, at, n: int, v: u64) {
-	for k in 0 ..< n { b[at + k] = u8(v >> (8 * u32(k))) }
+	for k in 0..<n { b[at + k] = u8(v >> (8 * u32(k))) }
 }

@@ -14,15 +14,15 @@ ui :: #import "trame:ui"
 TYPE_NAMES_KEPT :: 4000
 
 Type_Name :: struct {
-	name:  string,   // owned; "": the system has none
-	known: bool,     // false: asked of a worker, not come yet
+	name:  string, // owned; "": the system has none
+	known: bool, // false: asked of a worker, not come yet
 }
 
 @(private = "file")
 Type_Name_Job :: struct {
 	app:  ^App,
-	ext:  string,   // owned: the cache's key
-	name: string,   // owned: the system's answer
+	ext:  string, // owned: the cache's key
+	name: string, // owned: the system's answer
 }
 
 // The system's name of the type of the extension `ext` (without its dot); "" while it is asked, or when the system has
@@ -30,17 +30,17 @@ Type_Name_Job :: struct {
 type_name :: proc(app: ^App, ext: string) -> string {
 	if t, ok := collections.get(&app.type_names, ext); ok { return t.name }
 	if app.type_names.count > TYPE_NAMES_KEPT { type_names_free(app) }
-	collections.set(&app.type_names, (strings.clone(ext, context.allocator) or_else ""), Type_Name{})
+	collections.set(&app.type_names, (strings.clone(ext, context.allocator) or_else ""), Type_Name {})
 	job := (memory.new(Type_Name_Job, context.allocator) or_else nil)
 	job^ = {app = app, ext = (strings.clone(ext, context.allocator) or_else "")}
-	tasks.add(&app.thumb_pool, type_name_run, job, {urgent = true})   // (a tiny read: not after the pictures' decodes)
+	tasks.add(&app.thumb_pool, type_name_run, job, {urgent = true}) // (a tiny read: not after the pictures' decodes)
 	return ""
 }
 
 @(private = "file")
 type_name_run :: proc(data: rawptr) {
-	job := (^Type_Name_Job)(data)
-	job.name = desktop.type_name(strings.concatenate([]string{"a.", job.ext}, context.temp_allocator) or_else "")
+	job     := (^Type_Name_Job)(data)
+	job.name = desktop.type_name(strings.concatenate([]string {"a.", job.ext}, context.temp_allocator) or_else "")
 	if !ui.post(&job.app.main.state, type_name_done, job) { type_name_job_free(job) }
 }
 
@@ -56,10 +56,10 @@ type_name_done :: proc(data: rawptr, word: u64) {
 	job := (^Type_Name_Job)(data)
 	defer type_name_job_free(job)
 	app := job.app
-	t := collections.get_ptr(&app.type_names, job.ext)
-	if t == nil { return }   // (the names were let go meanwhile)
+	t   := collections.get_ptr(&app.type_names, job.ext)
+	if t == nil { return } // (the names were let go meanwhile)
 	memory.free(t.name, context.allocator)
-	t^ = {name = job.name, known = true}
+	t^       = {name = job.name, known = true}
 	job.name = ""
 	app_frames(app)
 }
@@ -70,5 +70,6 @@ type_names_free :: proc(app: ^App) {
 		memory.free(entry.key, context.allocator)
 		memory.free(entry.value.name, context.allocator)
 	}
+
 	collections.clear(&app.type_names)
 }

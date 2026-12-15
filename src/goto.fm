@@ -31,11 +31,11 @@ Goto :: struct {
 	scroll:    int,
 	focus_due: bool,
 	mouse:     [2]f32,
-	dir:       string,                      // owned: the folder whose folders `names` holds ("": none read)
-	names:     collections.Array(string),   // owned: its folders
-	files:     collections.Array(string),   // owned: its other entries (a path typed in full goes there, not to a folder like it)
-	moved:     bool,                        // the person chose a row (Up, Down, the pointer): Enter goes there
-	asked:     string,                      // owned: the folder asked last (its answer alone is taken)
+	dir:       string, // owned: the folder whose folders `names` holds ("": none read)
+	names:     collections.Array(string), // owned: its folders
+	files:     collections.Array(string), // owned: its other entries (a path typed in full goes there, not to a folder like it)
+	moved:     bool, // the person chose a row (Up, Down, the pointer): Enter goes there
+	asked:     string, // owned: the folder asked last (its answer alone is taken)
 }
 
 goto_free :: proc(g: ^Goto) {
@@ -43,9 +43,13 @@ goto_free :: proc(g: ^Goto) {
 	ui.line_edit_destroy(&g.field)
 	memory.free(g.dir, heap)
 	memory.free(g.asked, heap)
+
 	for n in collections.to_slice(&g.names) { memory.free(n, heap) }
+
 	collections.destroy(&g.names)
+
 	for n in collections.to_slice(&g.files) { memory.free(n, heap) }
+
 	collections.destroy(&g.files)
 	g^ = {}
 }
@@ -74,15 +78,15 @@ GOTO_TOP :: 0.12
 
 goto_register :: proc(app: ^App) {
 	// (no header: its field is its top, as the palette's)
-	ui.view_register(&app.views, GOTO_VIEW, goto_view, ui.View_Options{title = i18n.later("Go to"), icon = lucide.FOLDER_SEARCH, icon_font = app.icons,
-		panel = {size_em = {GOTO_WIDTH_EM, 0}},
-		dialog = {no_header = true, top = GOTO_TOP, width_em = GOTO_WIDTH_EM}})
+	ui.view_register(&app.views, GOTO_VIEW, goto_view, ui.View_Options {title = i18n.later("Go to"), icon = lucide.FOLDER_SEARCH, icon_font = app.icons,
+			panel = {size_em = {GOTO_WIDTH_EM, 0}},
+			dialog = {no_header = true, top = GOTO_TOP, width_em = GOTO_WIDTH_EM}})
 }
 
 Goto_Row :: struct {
 	path:   string,
-	label:  string,     // what the row shows (the fuzzy ranges are on it)
-	kind:   string,     // "Recent", "Bookmark", "Place", "Folder", "File" (in the person's language: only shown)
+	label:  string, // what the row shows (the fuzzy ranges are on it)
+	kind:   string, // "Recent", "Bookmark", "Place", "Folder", "File" (in the person's language: only shown)
 	icon:   string,
 	score:  int,
 	ranges: []ui.Fuzzy_Range,
@@ -105,7 +109,7 @@ Goto_Rows :: struct {
 
 // "~/x" with the home folder in full (GoTo's, the palette's folders).
 expand_home :: proc(app: ^App, s: string) -> string {
-	if s == "~" { return strings.concatenate([]string{app.home, fs.SEPARATOR_STRING}, context.temp_allocator) or_else app.home }   // (its folders)
+	if s == "~" { return strings.concatenate([]string { app.home, fs.SEPARATOR_STRING }, context.temp_allocator) or_else app.home } // (its folders)
 	if strings.has_prefix(s, "~/") || strings.has_prefix(s, "~\\") { return fs.join(app.home, s[2:], context.temp_allocator) }
 	return s
 }
@@ -126,7 +130,7 @@ goto_ask :: proc(app: ^App, dir: string) {
 	heap := os.heap_allocator()
 	memory.free(g.asked, heap)
 	g.asked = (strings.clone(dir, heap) or_else "")
-	job := (memory.new(Goto_Read, heap) or_else nil)
+	job    := (memory.new(Goto_Read, heap) or_else nil)
 	job^ = {
 		app   = app,
 		dir   = (strings.clone(dir, heap) or_else ""),
@@ -134,26 +138,30 @@ goto_ask :: proc(app: ^App, dir: string) {
 		files = collections.array_make(string, 8, heap),
 	}
 	tasks.add(&app.pool, proc(data: rawptr) {
-		job := (^Goto_Read)(data)
-		heap := os.heap_allocator()
-		l: fs.Listing
-		defer fs.listing_destroy(&l)
-		if fs.list(&l, job.dir) == .None {
-			for e in fs.entries_slice(&l) {
-				collections.append(e.kind == .Directory ? &job.names : &job.files, (strings.clone(e.name, heap) or_else ""))
+			job  := (^Goto_Read)(data)
+			heap := os.heap_allocator()
+			l: fs.Listing
+			defer fs.listing_destroy(&l)
+			if fs.list(&l, job.dir) == .None {
+				for e in fs.entries_slice(&l) {
+					collections.append(e.kind == .Directory ? & job.names: &job.files, (strings.clone(e.name, heap) or_else ""))
+				}
 			}
-		}
-		if !ui.post(&job.app.main.state, goto_read_done, job) { goto_read_free(job) }
-	}, job)
+			if !ui.post(&job.app.main.state, goto_read_done, job) { goto_read_free(job) }
+		}, job)
 }
 
 @(private = "file")
 goto_read_free :: proc(job: ^Goto_Read) {
 	heap := os.heap_allocator()
 	memory.free(job.dir, heap)
+
 	for n in collections.to_slice(&job.names) { memory.free(n, heap) }
+
 	collections.destroy(&job.names)
+
 	for n in collections.to_slice(&job.files) { memory.free(n, heap) }
+
 	collections.destroy(&job.files)
 	memory.free(job, heap)
 }
@@ -161,16 +169,20 @@ goto_read_free :: proc(job: ^Goto_Read) {
 @(private = "file")
 goto_read_done :: proc(data: rawptr, word: u64) {
 	job := (^Goto_Read)(data)
-	g := &job.app.goto
+	g   := &job.app.goto
 	if job.dir != g.asked {
 		goto_read_free(job)
 		return
 	}
 	heap := os.heap_allocator()
 	memory.free(g.dir, heap)
+
 	for n in collections.to_slice(&g.names) { memory.free(n, heap) }
+
 	collections.destroy(&g.names)
+
 	for n in collections.to_slice(&g.files) { memory.free(n, heap) }
+
 	collections.destroy(&g.files)
 	g.dir, g.names, g.files = job.dir, job.names, job.files
 	slice.sort_by(collections.to_slice(&g.names), proc(a, b: string) -> bool { return fs.name_compare(a, b) < 0 })
@@ -183,15 +195,17 @@ goto_read_done :: proc(data: rawptr, word: u64) {
 // entries, or the places its letters find, then the deep search's rows. A frame goes through the places (a few dozen)
 // and the rows of the last answers, never through a folder's entries.
 goto_rows :: proc(app: ^App, root, text: string) -> (out: Goto_Rows) {
-	if is_uri(text) { return }   // (a URI goes to tab_go as typed: do not search the local folder for its letters)
-	g := &app.goto
+	if is_uri(text) { return } // (a URI goes to tab_go as typed: do not search the local folder for its letters)
+	g    := &app.goto
 	rows := collections.array_make(Goto_Row, 0, context.temp_allocator)
 	if fs.looks_like_path(text) {
 		full := expand_home(app, text)
 		// the folder named so far, and the letters after it
 		cut := len(full)
+
 		for cut > 0 && !fs.is_separator(full[cut - 1]) { cut -= 1 }
-		dir := cut > 0 ? fs.clean(full[:cut], context.temp_allocator) : full
+
+		dir  := cut > 0 ?fs.clean(full[:cut], context.temp_allocator): full
 		rest := full[cut:]
 		goto_ask(app, dir)
 		if g.dir == dir {
@@ -201,9 +215,11 @@ goto_rows :: proc(app: ^App, root, text: string) -> (out: Goto_Rows) {
 				if !ok { return }
 				// (a folder before a file of the same letters: a path goes on through folders)
 				if folder { score += 1 }
-				collections.append(rows, Goto_Row{fs.join(dir, name, context.temp_allocator), name, folder ? i18n.tr("Folder") : i18n.tr("File"), folder ? lucide.FOLDER : lucide.FILE, score, ranges, folder})
+				collections.append(rows, Goto_Row {fs.join(dir, name, context.temp_allocator), name, folder ?i18n.tr("Folder"): i18n.tr("File"), folder ?lucide.FOLDER: lucide.FILE, score, ranges, folder})
 			}
+
 			for n in collections.to_slice(&g.names) { add(&rows, app, dir, rest, n, true) }
+
 			for n in collections.to_slice(&g.files) { add(&rows, app, dir, rest, n, false) }
 		}
 		slice.stable_sort_by(collections.to_slice(&rows), proc(a, b: Goto_Row) -> bool { return a.score > b.score })
@@ -211,7 +227,7 @@ goto_rows :: proc(app: ^App, root, text: string) -> (out: Goto_Rows) {
 		return
 	}
 	query := strings.trim_space(text)
-	seen := collections.map_make(string, bool, 16, context.temp_allocator)
+	seen  := collections.map_make(string, bool, 16, context.temp_allocator)
 	// Keep place scores (ui.fuzzy_score) separate from deep_rows (fff-search): never compare two different score scales.
 	// Order when typing: exact relative path, places matching their own folder name, deep_rows (fff order), then places
 	// matching only scattered letters in their full path.
@@ -222,7 +238,7 @@ goto_rows :: proc(app: ^App, root, text: string) -> (out: Goto_Rows) {
 		label := home_path(app, path)
 		if query == "" {
 			collections.set(seen, path, true)
-			collections.append(named, Goto_Row{path, label, kind, icon, 0, nil, true})
+			collections.append(named, Goto_Row {path, label, kind, icon, 0, nil, true})
 			return
 		}
 		score, ranges, ok := ui.fuzzy_score(query, label)
@@ -231,15 +247,19 @@ goto_rows :: proc(app: ^App, root, text: string) -> (out: Goto_Rows) {
 		base := fs.base(path)
 		if base != "" {
 			if name_score, _, name_ok := ui.fuzzy_score(query, base); name_ok {
-				collections.append(named, Goto_Row{path, label, kind, icon, name_score, ranges, true})
+				collections.append(named, Goto_Row {path, label, kind, icon, name_score, ranges, true})
 				return
 			}
 		}
-		collections.append(scattered, Goto_Row{path, label, kind, icon, score, ranges, true})
+		collections.append(scattered, Goto_Row {path, label, kind, icon, score, ranges, true})
 	}
+
 	for p in collections.to_slice(&app.recents) { add_place(&place_named, &place_path, &seen, app, query, p, i18n.tr("Recent"), lucide.HISTORY) }
+
 	for p in collections.to_slice(&app.bookmarks) { add_place(&place_named, &place_path, &seen, app, query, p, i18n.tr("Bookmark"), lucide.BOOKMARK) }
+
 	for p in collections.to_slice(&app.places) { add_place(&place_named, &place_path, &seen, app, query, p.path, i18n.tr("Place"), lucide.HOME) }
+
 	if query != "" {
 		slice.stable_sort_by(collections.to_slice(&place_named), proc(a, b: Goto_Row) -> bool { return a.score > b.score })
 		slice.stable_sort_by(collections.to_slice(&place_path), proc(a, b: Goto_Row) -> bool { return a.score > b.score })
@@ -251,25 +271,29 @@ goto_rows :: proc(app: ^App, root, text: string) -> (out: Goto_Rows) {
 	// 1. Exact relative path hit (when present, always first in deep).
 	deep_start := 0
 	if len(deep) > 0 && deep[0].score == max(int) {
-		r := deep[0]
-		path := fs.join(root, r.path, context.temp_allocator)
+		r      := deep[0]
+		path   := fs.join(root, r.path, context.temp_allocator)
 		folder := r.kind == .Directory
-		collections.append(&rows, Goto_Row{path, r.path, folder ? i18n.tr("Folder") : i18n.tr("File"), folder ? lucide.FOLDER : lucide.FILE, r.score, r.ranges, folder})
+		collections.append(&rows, Goto_Row {path, r.path, folder ?i18n.tr("Folder"): i18n.tr("File"), folder ?lucide.FOLDER: lucide.FILE, r.score, r.ranges, folder})
 		collections.set(&seen, path, true)
 		deep_start = 1
 	}
+
 	// 2. Places/recents/bookmarks whose own folder name matches (or all of them when query is empty).
 	for r in collections.to_slice(&place_named) { collections.append(&rows, r) }
+
 	// 3. Deep search matches below the current folder, in fff-search's ranked order.
 	for r in deep[deep_start:] {
 		path := fs.join(root, r.path, context.temp_allocator)
 		if collections.has(&seen, path) { continue }
 		collections.set(&seen, path, true)
 		folder := r.kind == .Directory
-		collections.append(&rows, Goto_Row{path, r.path, folder ? i18n.tr("Folder") : i18n.tr("File"), folder ? lucide.FOLDER : lucide.FILE, r.score, r.ranges, folder})
+		collections.append(&rows, Goto_Row {path, r.path, folder ?i18n.tr("Folder"): i18n.tr("File"), folder ?lucide.FOLDER: lucide.FILE, r.score, r.ranges, folder})
 	}
+
 	// 4. Places/recents/bookmarks matching only scattered letters along their full path.
 	for r in collections.to_slice(&place_path) { collections.append(&rows, r) }
+
 	out.rows = collections.to_slice(&rows)
 	return
 }
@@ -277,9 +301,9 @@ goto_rows :: proc(app: ^App, root, text: string) -> (out: Goto_Rows) {
 // What GoTo and the path field say when no row has the letters.
 goto_none_text :: proc(text: string, found: Goto_Rows) -> string {
 	switch {
-	case is_uri(text):             return i18n.tr("Enter goes to this location.")
+	case is_uri(text): return i18n.tr("Enter goes to this location.")
 	case fs.looks_like_path(text): return i18n.tr("Nothing there has these letters. Enter goes to the path typed.")
-	case found.reading:            return i18n.tr("Searching below this folder…")
+	case found.reading: return i18n.tr("Searching below this folder…")
 	}
 	return i18n.tr("Nothing below this folder has these letters.")
 }
@@ -292,7 +316,7 @@ goto_reading_text :: proc(read: int) -> string {
 // The folder GoTo searches below: the current tab's ("": none).
 goto_root :: proc(app: ^App) -> string {
 	t := current_tab(app)
-	return t != nil && !is_group_page(t.path) ? t.path : ""
+	return t != nil && !is_group_page(t.path) ?t.path: ""
 }
 
 // Goes to `path` in the current tab (a file's path, or one that is gone: the read, on a worker, goes to the folder that
@@ -315,11 +339,16 @@ typed_is_whole :: proc(app: ^App, text: string) -> bool {
 	full := expand_home(app, text)
 	if len(full) > 0 && fs.is_separator(full[len(full) - 1]) { return true }
 	cut := len(full)
+
 	for cut > 0 && !fs.is_separator(full[cut - 1]) { cut -= 1 }
+
 	rest := full[cut:]
 	if g.dir != fs.clean(full[:cut], context.temp_allocator) { return false }
+
 	for n in collections.to_slice(&g.names) { if n == rest { return true } }
+
 	for n in collections.to_slice(&g.files) { if n == rest { return true } }
+
 	return false
 }
 
@@ -327,18 +356,18 @@ typed_is_whole :: proc(app: ^App, text: string) -> bool {
 // (floating, docked, in a window) as wide as its room.
 @(private = "file")
 goto_view :: proc(v: ^ui.View, app: ^App) {
-	g := &app.goto
-	em := ui.font_size()
-	pw := v.presentation == .Dialog ? min(em * GOTO_WIDTH_EM, app.room * ui.scale() * 0.92) : ui.view_room(v).x
-	text := ui.line_edit_string(&g.field)
-	root := goto_root(app)
-	found := goto_rows(app, root, text)
-	rows := found.rows
-	n := len(rows)
-	mouse := ui.mouse_pos()
-	moved := abs(mouse.x - g.mouse.x) + abs(mouse.y - g.mouse.y) > 0.5
+	g      := &app.goto
+	em     := ui.font_size()
+	pw     := v.presentation == .Dialog ?min(em * GOTO_WIDTH_EM, app.room * ui.scale() * 0.92): ui.view_room(v).x
+	text   := ui.line_edit_string(&g.field)
+	root   := goto_root(app)
+	found  := goto_rows(app, root, text)
+	rows   := found.rows
+	n      := len(rows)
+	mouse  := ui.mouse_pos()
+	moved  := abs(mouse.x - g.mouse.x) + abs(mouse.y - g.mouse.y) > 0.5
 	g.mouse = mouse
-	go_to := ""
+	go_to  := ""
 
 	{
 		// (its keys read in its view: a dialog holds them; floating or docked, they are its own while it has the focus)
@@ -357,7 +386,7 @@ goto_view :: proc(v: ^ui.View, app: ^App) {
 				g.sel, g.scroll, g.moved = 0, 0, false
 			}
 		}
-		if ui.style({width = ui.px(pw)}) {
+		if ui.style({ width = ui.px(pw) }) {
 			ui.next({width = ui.px(pw), height = ui.px(ui.dense(em * 3.2))})
 			if ui.row(.Center, id = "###goto_head") {
 				ui.space(ui.SPACE_3)
@@ -365,18 +394,18 @@ goto_view :: proc(v: ^ui.View, app: ^App) {
 				input_key := ui.key_from_string(ui.parent_box().key, "###goto_input")
 				ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.3))})
 				res: ui.Edit_Result
-				if ui.tags("bare") { res = ui.line_edit("###goto_input", &g.field, {placeholder = i18n.tr("Search files and folders or enter a path"), clearable = true}) }
+				if ui.tags("bare") { res = ui.line_edit("###goto_input", &g.field, { placeholder = i18n.tr("Search files and folders or enter a path"), clearable = true }) }
 				if res.changed { g.sel, g.scroll, g.moved = 0, 0, false }
 				if res.cancelled { ui.view_end(v, ui.VIEW_CANCELLED) }
 				if res.committed {
 					// (the path as typed when it is whole, else the row chosen, else the path typed as it is: from the
 					// current folder when it is not absolute)
 					switch {
-					case is_uri(text) && !g.moved:              go_to = text   // (a URI goes as typed: tab_go reads it)
+					case is_uri(text) && !g.moved: go_to = text // (a URI goes as typed: tab_go reads it)
 					case typed_is_whole(app, text) && !g.moved: go_to = expand_home(app, text)
-					case n > 0:                                 go_to = rows[g.sel].path
-					case fs.looks_like_path(text):              go_to = expand_home(app, text)
-					case root != "" && text != "":              go_to = fs.join(root, text, context.temp_allocator)
+					case n > 0: go_to = rows[g.sel].path
+					case fs.looks_like_path(text): go_to = expand_home(app, text)
+					case root != "" && text != "": go_to = fs.join(root, text, context.temp_allocator)
 					}
 				}
 				// (in its first build, unseen: a dialog measured before it shows keeps the focus its builds gave, and the
@@ -387,14 +416,14 @@ goto_view :: proc(v: ^ui.View, app: ^App) {
 			ui.hline(ui.px(pw))
 			ui.next({width = ui.px(pw), height = ui.children_sum()})
 			if ui.column(.Center, id = "###goto_rows") {
-				for vi in 0 ..< min(n, GOTO_ROWS) {
-					at := g.scroll + vi
-					r := rows[at]
+				for vi in 0..<min(n, GOTO_ROWS) {
+					at       := g.scroll + vi
+					r        := rows[at]
 					selected := at == g.sel
 					if selected { ui.push_tags("selected") }
 					ui.next({width = ui.px(pw), height = ui.px(ui.dense(em * 2.2)), radius = 0})
-					flags := ui.Box_Flags{.Clickable, .Draw_Hot_Effects}
-					if selected { flags += {.Draw_Background} }
+					flags := ui.Box_Flags {.Clickable, .Draw_Hot_Effects}
+					if selected { flags += { .Draw_Background } }
 					sig: ui.Signal
 					if ui.row(.Center, flags, fmt.temp("###goto_row{}", vi)) {
 						sig = ui.signal(ui.parent_box())

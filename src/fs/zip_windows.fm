@@ -13,15 +13,19 @@ zip_root_allowed :: proc(root: string) -> bool {
 		return c >= 'a' && c <= 'z' && is_separator(root[2])
 	}
 	if !is_separator(root[0]) || !is_separator(root[1]) || root[2] == '?' || root[2] == '.' { return false }
-	for i in 3 ..< len(root) - 1 { if is_separator(root[i]) { return true } }
+
+	for i in 3..<len(root) - 1 { if is_separator(root[i]) { return true } }
+
 	return false
 }
 
 zip_path_name_allowed :: proc(name: string) -> bool {
 	if strings.has_suffix(name, ".") || strings.has_suffix(name, " ") { return false }
-	for b in transmute([]u8)name {
+
+	for b in transmute([]u8) name {
 		if b < 32 || b == ':' || b == '<' || b == '>' || b == '"' || b == '|' || b == '?' || b == '*' { return false }
 	}
+
 	stem := name
 	if dot := strings.index_byte(stem, '.'); dot >= 0 { stem = stem[:dot] }
 	stem = ascii.lower(strings.trim_right(stem, " "), context.temp_allocator) or_else ""
@@ -41,15 +45,15 @@ zip_guard_path :: proc(file: os.File, path: string) -> string { return path }
 
 @(private = "file")
 zip_open_entry :: proc(path: string, directory: bool) -> (os.File, Error) {
-	access := directory ? win.FILE_READ_ATTRIBUTES : win.GENERIC_READ
-	share := directory ? win.FILE_SHARE_READ | win.FILE_SHARE_WRITE : win.FILE_SHARE_READ
-	flags := win.FILE_FLAG_BACKUP_SEMANTICS | win.FILE_FLAG_OPEN_REPARSE_POINT
-	h := win.CreateFileW(wide(path), access, share, nil, win.OPEN_EXISTING, flags, nil)
+	access := directory ?win.FILE_READ_ATTRIBUTES: win.GENERIC_READ
+	share  := directory ?win.FILE_SHARE_READ | win.FILE_SHARE_WRITE: win.FILE_SHARE_READ
+	flags  := win.FILE_FLAG_BACKUP_SEMANTICS | win.FILE_FLAG_OPEN_REPARSE_POINT
+	h      := win.CreateFileW(wide(path), access, share, nil, win.OPEN_EXISTING, flags, nil)
 	if h == win.INVALID_HANDLE_VALUE { return {}, op_error(win.GetLastError()) }
 	info: win.BY_HANDLE_FILE_INFORMATION
 	if !bool(win.GetFileInformationByHandle(h, &info)) ||
-	   info.dwFileAttributes & win.FILE_ATTRIBUTE_REPARSE_POINT != 0 ||
-	   (info.dwFileAttributes & win.FILE_ATTRIBUTE_DIRECTORY != 0) != directory {
+	info.dwFileAttributes & win.FILE_ATTRIBUTE_REPARSE_POINT != 0 ||
+	(info.dwFileAttributes & win.FILE_ATTRIBUTE_DIRECTORY != 0) != directory {
 		_ = win.CloseHandle(h)
 		return {}, .Denied
 	}
@@ -57,6 +61,7 @@ zip_open_entry :: proc(path: string, directory: bool) -> (os.File, Error) {
 }
 
 zip_open_directory :: proc(path: string) -> (os.File, Error) { return zip_open_entry(path, true) }
+
 zip_open_file :: proc(path: string) -> (os.File, Error) { return zip_open_entry(path, false) }
 
 zip_make_stage :: proc(path: string) -> Error { return make_folder_native(path) }

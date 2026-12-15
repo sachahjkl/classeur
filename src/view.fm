@@ -21,7 +21,7 @@ fs :: #import "fs"
 // Heights in ems.
 TOP_EM :: 2.6
 // A tab's width, at most and at least, in ems.
-TAB_EM     :: 14
+TAB_EM :: 14
 TAB_MIN_EM :: 5
 // What a row of tabs holds after them: the new tab's button, the gap before it and the room around it, in ems.
 TAB_ROW_END_EM :: 2 + ui.TOOL_GAP + 0.5
@@ -31,8 +31,8 @@ TAB_STRIP_LEAD_EM :: 0.8
 TAB_LIST_EM :: 2
 
 view_build :: proc(h: ^host.Host, size: host.Vec2) {
-	app := (^App)(h.user)
-	em := ui.font_size()
+	app     := (^App)(h.user)
+	em      := ui.font_size()
 	app.room = size.x / max(ui.scale(), 0.01)
 	app.window_px_last, app.window_px = app.window_px, size
 	app.frame += 1
@@ -128,14 +128,14 @@ glyph :: proc(app: ^App, g: string, width: f32, fg: Maybe(ui.Color) = nil) {
 // fields): CONTROL_RADIUS_EM at appearance.rounding's default, as the rows' pill, square at 0. Fixed_Radius: the toolkit
 // would scale it by the rounding a second time, and square a corner this small at the default.
 CONTROL_RADIUS_EM :: 0.15
-control_look :: proc(em: f32) -> ui.Style_Mod { return {radius = em * CONTROL_RADIUS_EM * corner_k(), flags = {.Fixed_Radius}} }
+control_look :: proc(em: f32) -> ui.Style_Mod { return { radius = em * CONTROL_RADIUS_EM * corner_k(), flags = { .Fixed_Radius } } }
 
 // A small flat button with a Lucide icon; its tooltip says what it does. `on`: lit in the accent (a toggle that is on).
 // `command`: the id of the command its click runs, and acts on what that command acts on (the palette's Shift+Enter on
 // the command comes to this button); "": it runs none.
 icon_action :: proc(app: ^App, id, g, tip: string, em: f32, enabled: bool = true, on: bool = false, command: string = "") -> bool {
 	side := em * 2.0
-	ui.next({width = ui.px(side), height = ui.px(side), text_pad = 0, fg = on ? ui.color("accent") : nil})
+	ui.next({width = ui.px(side), height = ui.px(side), text_pad = 0, fg = on ?ui.color("accent"): nil})
 	ui.next_merge(control_look(em))
 	sig := ui.button(id, icon = g, o = {tip = tip, icon_font = app.icons, disabled = !enabled})
 	if command != "" { ui.act_command(sig.box, command) }
@@ -180,11 +180,11 @@ command_keys :: proc(app: ^App, c: ^Command) -> string {
 
 @(private = "file")
 build_top :: proc(app: ^App, em: f32) {
-	if ui.tabs_over(.Folder, {ground = draw.hex(surfaces(app).list), edge = draw.hex(surfaces(app).edge)}) {
+	if ui.tabs_over(.Folder, { ground = draw.hex(surfaces(app).list), edge = draw.hex(surfaces(app).edge) }) {
 		ui.next({width = ui.fill(), height = ui.px(ui.dense(em * TOP_EM)), bg = draw.hex(surfaces(app).top)})
 		ui.push_tags("bar")
 		defer ui.pop_tags()
-		if ui.title_bar("###titlebar", {.Draw_Background}) {
+		if ui.title_bar("###titlebar", { .Draw_Background }) {
 			// its bottom line, the whole width: ui.tab_face rises out of it as one shape with the panel below
 			bar := ui.parent_box()
 			bar.custom, bar.custom_user = ui.tab_line_draw, ui.tab_strip_look({})
@@ -194,10 +194,12 @@ build_top :: proc(app: ^App, em: f32) {
 			// tabs move with their panels in the same frame (only a handle dragged is a frame behind). (each region starts on
 			// the column of the line at the left of its panel: the shown tab's left line is that line going up, not a second
 			// one beside it)
-			line := max(1, ui.scale())
+			line   := max(1, ui.scale())
 			panels := collections.to_slice(&app.panels)
-			cols := 0
+			cols   := 0
+
 			for p in panels { if !p.below { cols += 1 } }
+
 			c := app.content_rect
 			left, right: f32
 			if c.max.x > c.min.x {
@@ -205,27 +207,31 @@ build_top :: proc(app: ^App, em: f32) {
 			}
 			// (the head holds the logo and the sidebar's button while the sidebar is wide enough; over its folded rail only
 			// the button, which unfolds it: both drawn in the rail's width ran over each other and over the first tab)
-			toggle_w := em * (2.0 + ui.SPACE_1 + ui.SPACE_2)
+			toggle_w  := em * (2.0 + ui.SPACE_1 + ui.SPACE_2)
 			with_logo := left - line >= toggle_w + em * (1.8 + ui.SPACE_2)
-			head := max(left - line, toggle_w)
-			col_w := (app.window_px.x - left - right - f32(max(cols - 1, 0)) * line) / f32(max(cols, 1))
+			head      := max(left - line, toggle_w)
+			col_w     := (app.window_px.x - left - right - f32(max(cols - 1, 0)) * line) / f32(max(cols, 1))
 			ui.next({width = ui.px(head), height = ui.pct(1)})
 			if ui.row(.Center, {}, "###head") {
 				ui.space(ui.SPACE_2)
 				if with_logo { ui.logo("logo", em * 1.8) }
 				ui.spacer(ui.fill())
-				if icon_action(app, "sidebar", sidebar_shown(app) ? lucide.PANEL_LEFT : lucide.PANEL_RIGHT, command_tip(app, "sidebar"), em, command = "sidebar") { act_toggle_sidebar(app) }
+				if icon_action(app, "sidebar", sidebar_shown(app) ?lucide.PANEL_LEFT: lucide.PANEL_RIGHT, command_tip(app, "sidebar"), em, command = "sidebar") { act_toggle_sidebar(app) }
 				ui.space(ui.SPACE_1)
 			}
+
 			// (a column's top panel has its tabs here; a panel below another has them at its own top: panel_build)
 			for p, i in panels {
 				if p.below { continue }
 				last := true
+
 				for q in panels[i + 1:] { if !q.below { last = false; break } }
+
 				// (the last region ends at the window's buttons: what is left of the bar)
-				w: ui.Size = last ? ui.fill() : ui.px(col_w + line)
+				w: ui.Size = last ?ui.fill(): ui.px(col_w + line)
 				tab_region(app, p, i, w, col_w, em)
 			}
+
 			// (an update to install, coming, or in place: a button before the window's own; nothing otherwise)
 			if app.updates.updater != nil {
 				ui.next({height = ui.px(ui.dense(em * 1.9))})
@@ -244,21 +250,21 @@ tab_radius :: proc(em: f32) -> f32 { return em * TAB_RADIUS_EM * ui.rounding(ui.
 // toolkit's Folder face. More tabs than the row holds at TAB_MIN_EM scroll on the toolkit's strip (its
 // arrows, the wheel), the shown one brought into view, and a chevron lists them.
 tab_region :: proc(app: ^App, p: ^Panel, index: int, width: ui.Size, room: f32, em: f32) {
-	if ui.tabs_over(.Folder, {ground = draw.hex(surfaces(app).list), edge = draw.hex(surfaces(app).edge)}) {
+	if ui.tabs_over(.Folder, { ground = draw.hex(surfaces(app).list), edge = draw.hex(surfaces(app).edge) }) {
 		focused := index == app.focus
-		id := fmt.temp("###tabs{}", index)
+		id      := fmt.temp("###tabs{}", index)
 		// the tabs' room: the row's as laid out last time, less the new tab's button and the Folder strip lead
 		// (the last panel's row ends at the window's buttons, short of the panel's width)
 		avail := room - em * (4.5 + TAB_STRIP_LEAD_EM)
 		if pb := ui.prev_box(id); pb != nil && pb.size.x > 0 { avail = pb.size.x - em * (TAB_ROW_END_EM + TAB_STRIP_LEAD_EM) }
 		ui.next({width = width, height = ui.pct(1)})
-		if ui.row(.Center, {.Clip}, id) {
-			slot := tab_ghost_slot(app, index)
-			d := &app.tab_drag
+		if ui.row(.Center, { .Clip }, id) {
+			slot      := tab_ghost_slot(app, index)
+			d         := &app.tab_drag
 			returning := app.tab_coming && app.hub != nil && app.hub.drag_source == app
-			source := (d.active || returning) && d.panel_now == index ? d.index : -1
-			incoming := slot >= 0 && source < 0
-			n := p.tabs.count + (incoming ? 1 : 0)
+			source    := (d.active || returning) && d.panel_now == index ?d.index: -1
+			incoming  := slot >= 0 && source < 0
+			n         := p.tabs.count + (incoming ?1: 0)
 			// (too many even at their least width: the list's button takes its room from theirs)
 			over := room > 0 && n > 0 && avail < f32(n) * em * TAB_MIN_EM
 			if over { avail -= em * TAB_LIST_EM }
@@ -268,20 +274,21 @@ tab_region :: proc(app: ^App, p: ^Panel, index: int, width: ui.Size, room: f32, 
 			// scrolling with arrows and leaving the Folder bottom line showing under the arrows (Strip_Options.edge)
 			ui.next({height = ui.pct(1), axis = .X, cross = .End})
 			close := -1
-			if ui.strip("###tab_view", {edge = max(1, ui.scale())}) {
+			if ui.strip("###tab_view", { edge = max(1, ui.scale()) }) {
 				view := ui.parent_box()
 				ui.tab_strip_start()
 				start := f32(0)
+
 				for t, i in collections.to_slice(&p.tabs) {
-					on := i == p.active
+					on      := i == p.active
 					carried := app.hub != nil && app.hub.drag_source == app && app.hub.drag_tab == t.id
-					lifted := carried || (d.active && d.tab == t.id)
+					lifted  := carried || (d.active && d.tab == t.id)
 					ui.next({width = ui.px(tab_w), height = ui.pct(1)})
 					tab := ui.build_box({.Clickable, .Hot_Within, .Middle_Click}, fmt.temp("###tab{}", t.id))
 					ui.tab_face(tab, on, {})
 					if on { ui.strip_reveal(tab) }
 					// (a tab scrolled out of the row takes no drop where it lies, over what is beside the row)
-					part := ui.Rect{{max(tab.rect.min.x, view.rect.min.x), tab.rect.min.y}, {min(tab.rect.max.x, view.rect.max.x), tab.rect.max.y}}
+					part := ui.Rect {{max(tab.rect.min.x, view.rect.min.x), tab.rect.min.y}, {min(tab.rect.max.x, view.rect.max.x), tab.rect.max.y}}
 					if part.max.x > part.min.x { drop_zone(app, part, t.path) }
 					if app.drop_hover == t.path && !on { drop_mark(tab) }
 					sig := ui.signal(tab)
@@ -301,7 +308,7 @@ tab_region :: proc(app: ^App, p: ^Panel, index: int, width: ui.Size, room: f32, 
 							if !incoming && !lifted && (on || ui.hot_within(tab.key)) {
 								ui.next({width = ui.px(em * 1.6), height = ui.px(em * 1.6), font = app.icons, font_size = em * 0.85, text_pad = 0})
 								ui.next_merge(control_look(em))
-								if ui.button("close", icon = lucide.X, o = {icon_font = app.icons}).clicked { close = i }
+								if ui.button("close", icon = lucide.X, o = { icon_font = app.icons }).clicked { close = i }
 							} else if !incoming {
 								ui.spacer(ui.px(em * 1.6))
 							}
@@ -314,17 +321,17 @@ tab_region :: proc(app: ^App, p: ^Panel, index: int, width: ui.Size, room: f32, 
 					if i == 0 { start = tab.rel_pos.x }
 					base_rect.min.x = view.rect.min.x + tab.rel_pos.x - view.view_off.x
 					base_rect.max.x = base_rect.min.x + tab.size.x
-					collections.append(&app.tab_rects, Tab_Rect{index, i, base_rect})
+					collections.append(&app.tab_rects, Tab_Rect {index, i, base_rect})
 					tab_drag_signal(app, index, i, sig)
-					if !sig.dragging && !d.active && !carried && !app.tab_coming { hover_tip(sig, home_path(app, t.path), t.locked ? i18n.tr("Locked: folders open in a new tab") : "") }
+					if !sig.dragging && !d.active && !carried && !app.tab_coming { hover_tip(sig, home_path(app, t.path), t.locked ?i18n.tr("Locked: folders open in a new tab"): "") }
 					if carried && slot < 0 {
 						tab.transparency = 0.65
 					} else if d.active || app.tab_coming {
 						if i == source {
-							tab.transparency = slot < 0 ? 0.65 : 1
+							tab.transparency = slot < 0 ?0.65: 1
 						} else {
-							shift := slot < 0 ? f32(0) : ui.tab_gap_shift(i, source, slot, tab_w)
-							x := ui.anim(ui.key_from_string(tab.key, "gap"), shift, ui.REORDER_ANIM_RATE, 0)
+							shift := slot < 0 ?f32(0): ui.tab_gap_shift(i, source, slot, tab_w)
+							x     := ui.anim(ui.key_from_string(tab.key, "gap"), shift, ui.REORDER_ANIM_RATE, 0)
 							ui.strip_nudge(tab, {x, 0})
 						}
 					}
@@ -334,9 +341,10 @@ tab_region :: proc(app: ^App, p: ^Panel, index: int, width: ui.Size, room: f32, 
 						tab_menu_open(app)
 					}
 				}
+
 				if incoming { ui.spacer(ui.px(tab_w)) }
 				if slot >= 0 {
-					gap := source >= 0 && slot > source ? slot - 1 : slot
+					gap := source >= 0 && slot > source ?slot - 1: slot
 					tab_insert_mark(app, start + f32(gap) * tab_w, tab_w, em)
 				}
 			}
@@ -346,7 +354,7 @@ tab_region :: proc(app: ^App, p: ^Panel, index: int, width: ui.Size, room: f32, 
 			}
 			ui.space(ui.TOOL_GAP)
 			// (New tab acts on the panel with the keyboard: its button is that panel's)
-			if icon_action(app, fmt.temp("newtab{}", index), lucide.PLUS, command_tip(app, "tab_new"), em, command = focused ? "tab_new" : "") {
+			if icon_action(app, fmt.temp("newtab{}", index), lucide.PLUS, command_tip(app, "tab_new"), em, command = focused ?"tab_new": "") {
 				app.focus = index
 				act_tab_new(app)
 			}
@@ -364,16 +372,19 @@ build_body :: proc(app: ^App, em: f32) {
 	// the panels in columns: a column a panel and the ones below it; a line between two columns, and between two panels
 	// of a column
 	_ = collections.resize(&app.panel_rects, app.panels.count)
+
 	for i := 0; i < app.panels.count; {
 		end := i + 1
+
 		for end < app.panels.count && app.panels.data[end].below { end += 1 }
+
 		if i > 0 {
 			ui.next({width = ui.px(max(1, scale)), height = ui.fill(), bg = ui.color("border")})
 			ui.build_box({.Draw_Background}, fmt.temp("###panel_sep{}", i))
 		}
 		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 		if ui.column(.Start, {}, fmt.temp("###panel_col{}", i)) {
-			for k in i ..< end {
+			for k in i..<end {
 				if k > i {
 					ui.next({width = ui.fill(), height = ui.px(max(1, scale)), bg = ui.color("border")})
 					ui.build_box({.Draw_Background}, fmt.temp("###panel_hsep{}", k))
@@ -400,13 +411,14 @@ list_keys :: proc(app: ^App) {
 	grid := tab_mode(t) >= .Columns
 	// the item each key takes the cursor to is the toolkit's (item_move_target): by rows of the list (one item a line),
 	// by rows of cards (the grid's cards a line), down a column of the columns view (its names a column)
-	flow := tab_mode(t) == .Columns ? ui.Item_Flow.Columns : ui.Item_Flow.Lines
-	per := tab_row_items(t)
+	flow := tab_mode(t) == .Columns ?ui.Item_Flow.Columns: ui.Item_Flow.Lines
+	per  := tab_row_items(t)
 	page := max(t.vl.page_rows - 1, 1)
-	keys := [8]platform.Key{.Down, .Up, .Right, .Left, .Page_Down, .Page_Up, .Home, .End}
+	keys := [8]platform.Key {.Down, .Up, .Right, .Left, .Page_Down, .Page_Up, .Home, .End}
+
 	// what the move does to the selection is the toolkit's (item_selection_move): alone, the row alone; Shift, the range;
 	// Ctrl+Shift, the range added; Ctrl, the cursor alone.
-	for mods in ([4]platform.Modifiers{{}, {.Shift}, {.Ctrl}, {.Ctrl, .Shift}}) {
+	for mods in ([4]platform.Modifiers { {}, { .Shift }, { .Ctrl }, { .Ctrl, .Shift } }) {
 		for key in keys {
 			vertical := mods == {} && (key == .Down || key == .Up)
 			if mods == {} && !grid && !vertical { continue }
@@ -418,15 +430,16 @@ list_keys :: proc(app: ^App) {
 			if vertical {
 				// A folder can remember a cursor even when no file is selected.
 				if f.selected.count == 0 || f.sel < 0 || to == f.sel {
-					to = key == .Down ? 0 : n - 1
+					to = key == .Down ?0: n - 1
 				}
 				t.focus_due = .List
 			}
 			ui.item_selection_move(&f.selection, folder_rows(f), to, mods)
-			ui.list_select(&t.vl, grid ? f.sel / per : f.sel)
+			ui.list_select(&t.vl, grid ?f.sel / per: f.sel)
 		}
 	}
-	if ui.key_press(.Space, {.Ctrl}) { ui.item_selection_toggle(&f.selection, folder_rows(f), f.sel) }
+
+	if ui.key_press(.Space, { .Ctrl }) { ui.item_selection_toggle(&f.selection, folder_rows(f), f.sel) }
 	// the tree (WAI-ARIA pattern, matching ui.tree): Right opens a closed folder or moves to its first child; Left
 	// closes an open folder or moves to its parent
 	if f.tree && !grid {
@@ -457,8 +470,8 @@ list_keys :: proc(app: ^App) {
 	// (Escape ends a gesture first: a drag, a rectangle, the jobs' view; then, on several rows, the toolkit's rule: the
 	// cursor's row alone. On one row, Escape goes on to the rest of the window.)
 	if !gesture_running(app) && ui.key_pressed_peek(.Escape) && ui.item_selection_escape(&f.selection, folder_rows(f)) { _ = ui.key_press(.Escape) }
-	if ui.key_press(.Menu) || ui.key_press(.F10, {.Shift}) {
-		if f.sel >= 0 { entry_menu_open(app, t, {t.cursor_rect.min.x + 24, t.cursor_rect.max.y}, from_keyboard = true) }
+	if ui.key_press(.Menu) || ui.key_press(.F10, { .Shift }) {
+		if f.sel >= 0 { entry_menu_open(app, t, { t.cursor_rect.min.x + 24, t.cursor_rect.max.y }, from_keyboard = true) }
 	}
 }
 

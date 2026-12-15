@@ -33,11 +33,11 @@ fs :: #import "fs"
 
 Drop_Zone :: struct {
 	rect: ui.Rect,
-	path: string,   // owned: the folder a drop there goes into
+	path: string, // owned: the folder a drop there goes into
 }
 
 File_Drag_Preview :: struct {
-	index: int,                 // index in drag_paths; keep the transfer order intact
+	index: int, // index in drag_paths; keep the transfer order intact
 	icon:  string,
 	image: platform.Drag_Image, // owned pixels, also used between and during nested frames
 }
@@ -46,7 +46,7 @@ File_Drag_Preview :: struct {
 drop_zone :: proc(app: ^App, rect: ui.Rect, path: string) {
 	if is_group_page(path) { return }
 	heap := os.heap_allocator()
-	collections.append(&app.drop_zones, Drop_Zone{rect, (strings.clone(path, heap) or_else "")})
+	collections.append(&app.drop_zones, Drop_Zone {rect, (strings.clone(path, heap) or_else "")})
 }
 
 // The folder under `pos`, "" none.
@@ -55,6 +55,7 @@ drop_target :: proc(app: ^App, pos: [2]f32) -> string {
 	#reverse for z in collections.to_slice(&app.drop_zones_last) {
 		if pos.x >= z.rect.min.x && pos.x < z.rect.max.x && pos.y >= z.rect.min.y && pos.y < z.rect.max.y { return z.path }
 	}
+
 	return ""
 }
 
@@ -66,12 +67,12 @@ drop_effect :: proc(app: ^App, files: []string, dir: string, allowed: platform.D
 	takes, known := checked.?
 	if !known { takes = drop_takes(files, dir) }
 	if !takes { return nil }
-	want: platform.Drop_Effect = same_volume_cached(app, files[0], dir) ? .Move : .Copy
+	want: platform.Drop_Effect = same_volume_cached(app, files[0], dir) ? .Move: .Copy
 	if .Ctrl in mods { want = .Copy }
 	if .Shift in mods { want = .Move }
 	if .Alt in mods { return nil }
 	if want not_in allowed {
-		want = want == .Move ? .Copy : .Move
+		want = want == .Move ? .Copy: .Move
 		if want not_in allowed { return nil }
 	}
 	return want
@@ -83,12 +84,14 @@ drop_effect :: proc(app: ^App, files: []string, dir: string, allowed: platform.D
 drop_takes :: proc(files: []string, dir: string) -> bool {
 	if is_group_page(dir) { return false }
 	all_here := true
+
 	for f in files {
 		if is_group_page(f) { return false }
 		if fs.parent(f) != dir { all_here = false }
 		// (a folder into itself or below it)
 		if dir == f || (strings.has_prefix(dir, f) && len(dir) > len(f) && fs.is_separator(dir[len(f)])) { return false }
 	}
+
 	return !all_here
 }
 
@@ -110,27 +113,27 @@ same_volume_cached :: proc(app: ^App, file, dir: string) -> bool {
 	q := (memory.new(Ask, heap) or_else nil)
 	q^ = {app = app, from = (strings.clone(from, heap) or_else ""), to = (strings.clone(dir, heap) or_else "")}
 	tasks.add(&app.pool, proc(data: rawptr) {
-		q := (^Ask)(data)
-		q.same = fs.same_volume(q.from, q.to)
-		if !ui.post(&q.app.main.state, proc(data: rawptr, word: u64) {
-			q := (^Ask)(data)
-			app := q.app
-			// (the answer of the pair asked last: an older one is for a place the pointer left)
-			if app.vol_from == q.from && app.vol_to == q.to {
-				app.vol_same, app.vol_known = q.same, true
-				app_frames(app)
+			q     := (^Ask)(data)
+			q.same = fs.same_volume(q.from, q.to)
+			if !ui.post(&q.app.main.state, proc(data: rawptr, word: u64) {
+					q   := (^Ask)(data)
+					app := q.app
+					// (the answer of the pair asked last: an older one is for a place the pointer left)
+					if app.vol_from == q.from && app.vol_to == q.to {
+						app.vol_same, app.vol_known = q.same, true
+						app_frames(app)
+					}
+					heap := os.heap_allocator()
+					memory.free(q.from, heap)
+					memory.free(q.to, heap)
+					memory.free(q, heap)
+				}, q, 0) {
+				heap := os.heap_allocator()
+				memory.free(q.from, heap)
+				memory.free(q.to, heap)
+				memory.free(q, heap)
 			}
-			heap := os.heap_allocator()
-			memory.free(q.from, heap)
-			memory.free(q.to, heap)
-			memory.free(q, heap)
-		}, q, 0) {
-			heap := os.heap_allocator()
-			memory.free(q.from, heap)
-			memory.free(q.to, heap)
-			memory.free(q, heap)
-		}
-	}, q)
+		}, q)
 	return vol_guess(app, from, dir)
 }
 
@@ -140,8 +143,11 @@ same_volume_cached :: proc(app: ^App, file, dir: string) -> bool {
 vol_guess :: proc(app: ^App, from, dir: string) -> bool {
 	root_of :: proc(app: ^App, path: string) -> string {
 		best := ""
+
 		for v in app.volumes { if v.path != "" && under_or_at(path, v.path) && len(v.path) > len(best) { best = v.path } }
+
 		for s in app.shares { if under_or_at(path, s.path) && len(s.path) > len(best) { best = s.path } }
+
 		return best
 	}
 	return root_of(app, from) == root_of(app, dir)
@@ -178,12 +184,12 @@ drop_answer :: proc(app: ^App, kind: platform.Event_Kind, pos: [2]f32, mods: pla
 		effect = platform.drop_effect_for(allowed, mods, .Copy)
 	}
 	memory.free(app.drop_hover, heap)
-	app.drop_hover = effect != nil ? (strings.clone(dir, heap) or_else "") : ""
+	app.drop_hover = effect != nil ? (strings.clone(dir, heap) or_else ""): ""
 	if kind == .Drop {
 		memory.free(app.drop_hover, heap)
 		app.drop_hover = ""
 		if e, ok := effect.?; ok {
-			job_add(app, e == .Move ? .Move : .Copy, files, dir)
+			job_add(app, e == .Move ? .Move: .Copy, files, dir)
 		}
 	}
 	app_frames(app)
@@ -197,40 +203,44 @@ dnd_start :: proc(app: ^App) {
 		app.file_drag_early = platform.native_surface_handles(app.main.win).backend == .Wayland
 	}
 	platform.drop_sync_set(app.main.win, proc(user: rawptr, w: ^platform.Window, ev: platform.Event) -> Maybe(platform.Drop_Effect) {
-		return drop_answer((^App)(user), ev.kind, ev.pos, ev.mods, ev.drop_allowed)
-	}, app)
+			return drop_answer((^App)(user), ev.kind, ev.pos, ev.mods, ev.drop_allowed)
+		}, app)
 }
 
 // A press on a selected row that moved past the system's distance: the selection is dragged (after this frame).
 drag_maybe :: proc(app: ^App, t: ^Tab, pressed: ^fs.Entry, sig: ui.Signal) {
 	if app.file_drag || app.drag_out || len(app.dragging) > 0 || file_drag_source(app) != nil { return }
-	if sig.pressed { app.drag_started = false }   // (a new press: it may drag)
-	if !sig.dragging || app.drag_started || app.band.active || app.band.pending || app.gesture_cancelled { return }   // (a band selects; it drags no file)
-	d := sig.drag_delta
+	if sig.pressed { app.drag_started = false } // (a new press: it may drag)
+	if !sig.dragging || app.drag_started || app.band.active || app.band.pending || app.gesture_cancelled { return } // (a band selects; it drags no file)
+	d  := sig.drag_delta
 	th := platform.drag_threshold(app.main.win)
 	if abs(d.x) < th.x && abs(d.y) < th.y { return }
 	heap := os.heap_allocator()
 	app.drag_started = true
+
 	for p in collections.to_slice(&app.drag_paths) { memory.free(p, heap) }
+
 	collections.clear(&app.drag_paths)
-	targets := folder_targets(&t.folder)
-	preview := &app.drag_preview
+	targets      := folder_targets(&t.folder)
+	preview      := &app.drag_preview
 	preview.index = 0
+
 	for e, i in targets {
 		if e == pressed { preview.index = i }
 		collections.append(&app.drag_paths, entry_path(t, e, heap))
 	}
+
 	if len(targets) > 0 {
-		entry := targets[preview.index]
-		path := app.drag_paths.data[preview.index]
+		entry       := targets[preview.index]
+		path        := app.drag_paths.data[preview.index]
 		preview.icon = file_drag_icon(entry)
 		file_drag_image_make(app, file_drag_thumbnail(app, path, entry))
 	}
-	app.drag_check_valid = false   // (other files: checked again against their target)
+	app.drag_check_valid = false // (other files: checked again against their target)
 	memory.free(app.spring_target, heap)
 	app.spring_target = ""
-	app.file_drag = app.drag_paths.count > 0
-	app.drag_out = app.file_drag && app.file_drag_early
+	app.file_drag     = app.drag_paths.count > 0
+	app.drag_out      = app.file_drag && app.file_drag_early
 	app_frames(app)
 }
 
@@ -247,7 +257,7 @@ file_drag_thumbnail :: proc(app: ^App, path: string, entry: ^fs.Entry) -> Maybe(
 	if entry.kind != .File { return nil }
 	// A cache lookup only. The texture alone cannot supply pixels for the native drag.
 	thumb := collections.get(&app.thumbs.entries, ui.thumb_key(path, entry.size, entry.mtime)) or { return nil }
-	image := platform.Drag_Image{rgba = thumb.pixels, size = thumb.size}
+	image := platform.Drag_Image {rgba = thumb.pixels, size = thumb.size}
 	if thumb.state != .Ready || !platform.drag_image_valid(image) { return nil }
 	return image
 }
@@ -255,8 +265,8 @@ file_drag_thumbnail :: proc(app: ^App, path: string, entry: ^fs.Entry) -> Maybe(
 @(private = "file")
 file_drag_image_make :: proc(app: ^App, thumbnail: Maybe(platform.Drag_Image) = nil) {
 	file_drag_image_free(app)
-	preview := &app.drag_preview
-	name := fs.base(app.drag_paths.data[preview.index])
+	preview      := &app.drag_preview
+	name         := fs.base(app.drag_paths.data[preview.index])
 	preview.image = ui.file_drag_image(name, preview.icon, app.drag_paths.count, thumbnail = thumbnail, allocator = os.heap_allocator())
 }
 
@@ -274,9 +284,9 @@ file_preview_mods :: proc(app, source: ^App, reported: platform.Modifiers) -> pl
 	if app.main.win.focused { win = app.main.win }
 	if !win.focused { return reported }
 	mods: platform.Modifiers
-	if .Ctrl in win.keys_down { mods += {.Ctrl} }
-	if .Shift in win.keys_down { mods += {.Shift} }
-	if .Alt in win.keys_down { mods += {.Alt} }
+	if .Ctrl in win.keys_down { mods += { .Ctrl } }
+	if .Shift in win.keys_down { mods += { .Shift } }
+	if .Alt in win.keys_down { mods += { .Alt } }
 	return mods
 }
 
@@ -293,13 +303,13 @@ file_drop_answer :: proc(app, source: ^App, kind: platform.Event_Kind, pos: [2]f
 		file_drop_clear(app)
 		return nil
 	}
-	dir := drop_target(app, pos)
+	dir    := drop_target(app, pos)
 	effect := file_drag_effect(app, source.dragging, dir, allowed, mods)
 	if kind == .Drop {
-		if e, ok := effect.?; ok { job_add(app, e == .Move ? .Move : .Copy, source.dragging, dir) }
+		if e, ok := effect.?; ok { job_add(app, e == .Move ? .Move: .Copy, source.dragging, dir) }
 		file_drop_clear(app)
 	} else {
-		app.file_drop_over = platform.Event{kind = kind, pos = pos, mods = mods, drop_allowed = allowed}
+		app.file_drop_over = platform.Event {kind = kind, pos = pos, mods = mods, drop_allowed = allowed}
 		file_drag_hover(app, dir, effect)
 	}
 	return effect
@@ -311,7 +321,7 @@ file_drop_clear :: proc(app: ^App) {
 		app.file_drop_redraw = true
 		app_frames(app)
 	}
-	app.file_drop_over = nil
+	app.file_drop_over   = nil
 	app.drag_check_valid = false
 	memory.free(app.spring_target, os.heap_allocator())
 	app.spring_target = ""
@@ -320,7 +330,7 @@ file_drop_clear :: proc(app: ^App) {
 
 @(private = "file")
 file_drag_hover :: proc(app: ^App, dir: string, effect: Maybe(platform.Drop_Effect)) {
-	path := effect != nil ? dir : ""
+	path := effect != nil ?dir: ""
 	if app.drop_hover == path { return }
 	heap := os.heap_allocator()
 	memory.free(app.drop_hover, heap)
@@ -334,8 +344,8 @@ file_drag_effect :: proc(app: ^App, files: []string, dir: string, allowed: platf
 	if !app.drag_check_valid || app.drag_checked != dir {
 		heap := os.heap_allocator()
 		memory.free(app.drag_checked, heap)
-		app.drag_checked = strings.clone(dir, heap) or_else ""
-		app.drag_check_ok = dir != "" && drop_takes(files, dir)
+		app.drag_checked     = strings.clone(dir, heap) or_else ""
+		app.drag_check_ok    = dir != "" && drop_takes(files, dir)
 		app.drag_check_valid = true
 	}
 	return drop_effect(app, files, dir, allowed, mods, app.drag_check_ok)
@@ -347,8 +357,8 @@ file_drag_frame :: proc(app: ^App, em: f32) {
 	if source := file_drag_source(app); source != nil {
 		over, ok := app.file_drop_over.?
 		if ok {
-			dir := drop_target(app, over.pos)
-			mods := file_preview_mods(app, source, over.mods)
+			dir    := drop_target(app, over.pos)
+			mods   := file_preview_mods(app, source, over.mods)
 			effect := file_drag_effect(app, source.dragging, dir, over.drop_allowed, mods)
 			file_drag_hover(app, dir, effect)
 			platform.drop_set_effect(app.main.win, effect)
@@ -362,20 +372,20 @@ file_drag_frame :: proc(app: ^App, em: f32) {
 		return
 	}
 	if !app.file_drag { return }
-	m := ui.mouse_pos()
+	m   := ui.mouse_pos()
 	dir := drop_target(app, m)
 	// (the modifiers held now, by their own keys: a compositor may leave the modifiers' state stale during a drag)
 	mods: platform.Modifiers
-	if ui.key_held(.Ctrl) { mods += {.Ctrl} }
-	if ui.key_held(.Shift) { mods += {.Shift} }
-	if ui.key_held(.Alt) { mods += {.Alt} }
+	if ui.key_held(.Ctrl) { mods += { .Ctrl } }
+	if ui.key_held(.Shift) { mods += { .Shift } }
+	if ui.key_held(.Alt) { mods += { .Alt } }
 	drag_paths := collections.to_slice(&app.drag_paths)
-	effect := file_drag_effect(app, drag_paths, dir, {.Copy, .Move}, mods)
+	effect     := file_drag_effect(app, drag_paths, dir, {.Copy, .Move}, mods)
 	file_drag_hover(app, dir, effect)
 	spring(app, m, dir)
 	// (let go: the press's box has no longer the pointer's)
 	if ui.active_key() == 0 {
-		if e, ok := effect.?; ok { job_add(app, e == .Move ? .Move : .Copy, drag_paths, dir) }
+		if e, ok := effect.?; ok { job_add(app, e == .Move ? .Move: .Copy, drag_paths, dir) }
 		file_drag_end(app)
 		return
 	}
@@ -403,11 +413,13 @@ spring :: proc(app: ^App, m: [2]f32, dir: string) {
 	inside :: proc(m: [2]f32, r: ui.Rect) -> bool { return m.x >= r.min.x && m.x < r.max.x && m.y >= r.min.y && m.y < r.max.y }
 	target := ""
 	tab_at: Tab_Rect
+
 	for tr in collections.to_slice(&app.tab_rects_last) {
 		if tr.panel < app.panels.count && tr.index < app.panels.data[tr.panel].tabs.count && inside(m, tr.rect) {
 			tab_at, target = tr, fmt.temp("tab {} {}", tr.panel, tr.index)
 		}
 	}
+
 	into: ^Tab
 	if target == "" && dir != "" {
 		for r, i in collections.to_slice(&app.panel_rects) {
@@ -437,7 +449,7 @@ spring :: proc(app: ^App, m: [2]f32, dir: string) {
 @(private = "file")
 file_drop_action :: proc(effect: Maybe(platform.Drop_Effect), dir: string) -> string {
 	if e, ok := effect.?; ok {
-		return fmt.temp(e == .Move ? i18n.tr("Move to {}") : i18n.tr("Copy to {}"), fs.base(dir))
+		return fmt.temp(e == .Move ?i18n.tr("Move to {}"): i18n.tr("Copy to {}"), fs.base(dir))
 	}
 	return ""
 }
@@ -446,17 +458,17 @@ file_drop_action :: proc(effect: Maybe(platform.Drop_Effect), dir: string) -> st
 file_drop_hint :: proc(app, source: ^App, m: [2]f32, image_size, image_offset: [2]int, what: string, em: f32) {
 	if what == "" { return }
 	// Wayland sizes the image and hot spot in source surface units. Place the hint in target pixels.
-	source_scale := source.main.win.dpi_scale > 0 ? source.main.win.dpi_scale : 1
-	target_scale := app.main.win.dpi_scale > 0 ? app.main.win.dpi_scale : 1
-	left := -math.round(f32(image_offset.x) / source_scale)
-	bottom := math.round(f32(image_size.y) / source_scale) - math.round(f32(image_offset.y) / source_scale)
-	gap, height := em * 0.6, em * 1.65
+	source_scale := source.main.win.dpi_scale > 0 ?source.main.win.dpi_scale: 1
+	target_scale := app.main.win.dpi_scale > 0 ?app.main.win.dpi_scale: 1
+	left         := -math.round(f32(image_offset.x) / source_scale)
+	bottom       := math.round(f32(image_size.y) / source_scale) - math.round(f32(image_offset.y) / source_scale)
+	gap, height  := em * 0.6, em * 1.65
 	y := m.y + max(0, bottom * target_scale) + gap
 	if y + height > app.window_px.y { return }
 	width := min(app.window_px.x, em * 16, math.ceiling(ui.text_width(ui.top_style().font, em, what)) + 2 * gap)
-	x := clamp(m.x + left * target_scale, 0, app.window_px.x - width)
+	x     := clamp(m.x + left * target_scale, 0, app.window_px.x - width)
 	ui.next({width = ui.px(width), height = ui.px(height), text_pad = gap,
-		bg = draw.hex(surfaces(app).raised), border = draw.hex(surfaces(app).edge), radius = em * 0.3 * corner_k()})
+			bg = draw.hex(surfaces(app).raised), border = draw.hex(surfaces(app).edge), radius = em * 0.3 * corner_k()})
 	b := ui.build_box({.Floating_X, .Floating_Y, .Draw_Background, .Draw_Border, .Draw_Text, .Clip},
 		fmt.temp("{}###file_drop_hint", ui.text_shown(what)))
 	b.fixed_pos = {x, y}
@@ -466,23 +478,25 @@ file_drop_hint :: proc(app, source: ^App, m: [2]f32, image_size, image_offset: [
 @(private = "file")
 file_ghost :: proc(app, source: ^App, m: [2]f32, effect: Maybe(platform.Drop_Effect), dir: string, em: f32) {
 	preview := &source.drag_preview
-	n := source.drag_paths.count
-	name := fs.base(source.drag_paths.data[preview.index])
-	count := n > 1 ? fmt.temp(i18n.tr(n, "{} item", "{} items"), n) : ""
-	what := file_drop_action(effect, dir)
-	font := ui.top_style().font
+	n       := source.drag_paths.count
+	name    := fs.base(source.drag_paths.data[preview.index])
+	count   := n > 1 ?fmt.temp(i18n.tr(n, "{} item", "{} items"), n): ""
+	what    := file_drop_action(effect, dir)
+	font    := ui.top_style().font
 	gap, icon, height := em * 0.6, em * 1.6, em * 2.2
-	name_width := min(math.ceiling(ui.text_width(font, em, name)), em * 16)
-	count_width := math.ceiling(ui.text_width(font, em, count))
-	what_width := min(math.ceiling(ui.text_width(font, em, what)), em * 12)
+	name_width        := min(math.ceiling(ui.text_width(font, em, name)), em * 16)
+	count_width       := math.ceiling(ui.text_width(font, em, count))
+	what_width        := min(math.ceiling(ui.text_width(font, em, what)), em * 12)
 	width := 3 * gap + icon + name_width
 	if count != "" { width += gap + count_width }
 	if what != "" { width += gap + what_width }
-	size := [2]f32{width, height}
-	at := m + [2]f32{em, em * 1.1}
-	for axis in 0 ..< 2 { at[axis] = clamp(at[axis], 0, max(0, app.window_px[axis] - size[axis])) }
+	size := [2]f32 {width, height}
+	at   := m + [2]f32 {em, em * 1.1}
+
+	for axis in 0..<2 { at[axis] = clamp(at[axis], 0, max(0, app.window_px[axis] - size[axis])) }
+
 	ui.next({width = ui.px(width), height = ui.px(height), axis = .X, cross = .Center,
-		bg = draw.hex(surfaces(app).raised), border = draw.hex(surfaces(app).edge), radius = em * 0.3 * corner_k()})
+			bg = draw.hex(surfaces(app).raised), border = draw.hex(surfaces(app).edge), radius = em * 0.3 * corner_k()})
 	b := ui.build_box({.Floating_X, .Floating_Y, .Draw_Background, .Draw_Border, .Clip}, "###file_ghost")
 	b.fixed_pos = at
 	if ui.parent(b) {
@@ -512,7 +526,9 @@ file_drag_end :: proc(app: ^App) {
 	app.file_drag, app.drag_out = false, false
 	file_drag_image_free(app)
 	file_drop_clear(app)
+
 	for p in collections.to_slice(&app.drag_paths) { memory.free(p, heap) }
+
 	collections.clear(&app.drag_paths)
 	app_frames(app)
 }
@@ -545,7 +561,7 @@ drag_run :: proc(app: ^App) {
 	app.drag_out = false
 	if app.drag_paths.count == 0 { return }
 	// Inner frames reset temporary memory. Borrow the drag paths until drag_start returns.
-	data := platform.Drag_Data{files = app.drag_paths}
+	data        := platform.Drag_Data {files = app.drag_paths}
 	app.dragging = collections.to_slice(&app.drag_paths)
 	carry: platform.Drag_Carry
 	if app.file_drag_early {
@@ -554,10 +570,11 @@ drag_run :: proc(app: ^App) {
 	}
 	image: Maybe(platform.Drag_Image)
 	if platform.drag_image_valid(app.drag_preview.image) { image = app.drag_preview.image }
-	_, started := platform.drag_start(app.main.win, data, {.Copy, .Move, .Link}, image, carry)
+	_, started  := platform.drag_start(app.main.win, data, {.Copy, .Move, .Link}, image, carry)
 	app.dragging = nil
 	if app.file_drag_early && app.hub != nil {
 		app.hub.file_drag_source = nil
+
 		for w in collections.to_slice(&app.hub.windows) {
 			if w != app && (w.file_drop_over != nil || w.file_drop_redraw) {
 				file_drop_clear(w)
@@ -577,7 +594,9 @@ drag_run :: proc(app: ^App) {
 // Each frame: the zones noted by the last one are the ones a drop is tested against; the press that dragged ends.
 dnd_frame :: proc(app: ^App) {
 	heap := os.heap_allocator()
+
 	for z in collections.to_slice(&app.drop_zones_last) { memory.free(z.path, heap) }
+
 	app.drop_zones_last, app.drop_zones = app.drop_zones, app.drop_zones_last
 	collections.clear(&app.drop_zones)
 }
@@ -585,11 +604,16 @@ dnd_frame :: proc(app: ^App) {
 dnd_free :: proc(app: ^App) {
 	heap := os.heap_allocator()
 	file_drag_image_free(app)
+
 	for z in collections.to_slice(&app.drop_zones) { memory.free(z.path, heap) }
+
 	for z in collections.to_slice(&app.drop_zones_last) { memory.free(z.path, heap) }
+
 	collections.destroy(&app.drop_zones)
 	collections.destroy(&app.drop_zones_last)
+
 	for p in collections.to_slice(&app.drag_paths) { memory.free(p, heap) }
+
 	collections.destroy(&app.drag_paths)
 	memory.free(app.drop_hover, heap)
 	memory.free(app.spring_target, heap)

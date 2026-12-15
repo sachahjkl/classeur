@@ -36,24 +36,24 @@ Zip_Trash_Read :: struct {
 }
 
 zip_actions_start :: proc(app: ^App) {
-	read := (memory.new(Zip_Trash_Read, os.heap_allocator()) or_else nil)
+	read    := (memory.new(Zip_Trash_Read, os.heap_allocator()) or_else nil)
 	read.app = app
 	app.answers_due += 1
 	ui.task(&app.main.state, proc(data: rawptr) {
-		read := (^Zip_Trash_Read)(data)
-		read.path = (strings.clone(fs.trash_files_dir(), os.heap_allocator()) or_else "")
-	}, proc(data: rawptr, _: u64) {
-		read := (^Zip_Trash_Read)(data)
-		app := read.app
-		app.zip.trash_path, app.zip.trash_ready = read.path, true
-		app.answers_due -= 1
-		memory.free(read, os.heap_allocator())
-		app_frames(app)
-	}, read, proc(data: rawptr) {
-		read := (^Zip_Trash_Read)(data)
-		memory.free(read.path, os.heap_allocator())
-		memory.free(read, os.heap_allocator())
-	})
+			read     := (^Zip_Trash_Read)(data)
+			read.path = (strings.clone(fs.trash_files_dir(), os.heap_allocator()) or_else "")
+		}, proc(data: rawptr, _: u64) {
+			read := (^Zip_Trash_Read)(data)
+			app  := read.app
+			app.zip.trash_path, app.zip.trash_ready = read.path, true
+			app.answers_due -= 1
+			memory.free(read, os.heap_allocator())
+			app_frames(app)
+		}, read, proc(data: rawptr) {
+			read := (^Zip_Trash_Read)(data)
+			memory.free(read.path, os.heap_allocator())
+			memory.free(read, os.heap_allocator())
+		})
 }
 
 zip_actions_free :: proc(z: ^Zip_Actions) {
@@ -72,7 +72,9 @@ zip_dialog_clear :: proc(z: ^Zip_Actions) {
 		ui.line_edit_clear(&z.comment)
 		z.editor = {}
 	}
+
 	for path in z.sources { memory.free(path, heap) }
+
 	memory.free(z.sources, heap)
 	memory.free(z.dir, heap)
 	memory.free(z.archive, heap)
@@ -86,8 +88,8 @@ zip_local_folder :: proc(z: ^Zip_Actions, path: string) -> bool {
 	if !z.trash_ready || !filepath.is_absolute(path) { return false }
 	trash := z.trash_path
 	if trash == "" || len(path) < len(trash) { return true }
-	prefix := path[:len(trash)]
-	in_trash := fs.SEPARATOR == '\\' ? strings.equal_fold(prefix, trash) : prefix == trash
+	prefix   := path[:len(trash)]
+	in_trash := fs.SEPARATOR == '\\' ?strings.equal_fold(prefix, trash): prefix == trash
 	return !in_trash || len(path) > len(trash) && !fs.is_separator(path[len(trash)])
 }
 
@@ -97,11 +99,11 @@ zip_selection :: proc(app: ^App, t: ^Tab) -> (single: ^fs.Entry, archives: int, 
 	f := &t.folder
 	if f.selected.count > 1 {
 		all_zip := f.bytes_known && f.bytes_of == f.version && f.sel_zips == f.selected.count
-		return nil, all_zip ? f.sel_zips : 0, true
+		return nil, all_zip ?f.sel_zips: 0, true
 	}
 	single = folder_single_target(f)
 	if !zip_regular_entry(single) { return nil, 0, false }
-	return single, zip_archive_entry(single) ? 1 : 0, true
+	return single, zip_archive_entry(single) ?1: 0, true
 }
 
 @(private = "file")
@@ -127,13 +129,15 @@ zip_extension :: proc(name: string) -> bool {
 
 zip_stem :: proc(path: string) -> string {
 	name := fs.base(path)
-	return zip_extension(name) ? name[:len(name) - 4] : name
+	return zip_extension(name) ?name[:len(name) - 4]: name
 }
 
 zip_name_valid :: proc(name: string) -> bool {
 	if name == "" || name == "." || name == ".." || strings.contains_rune(name, '\0') { return false }
 	if fs.SEPARATOR == '\\' && (strings.contains_any(name, "<>:\"|?*") || strings.has_suffix(name, ".") || strings.has_suffix(name, " ")) { return false }
-	for i in 0 ..< len(name) { if fs.is_separator(name[i]) { return false } }
+
+	for i in 0..<len(name) { if fs.is_separator(name[i]) { return false } }
+
 	return true
 }
 
@@ -168,23 +172,29 @@ zip_targets :: proc(app: ^App, t: ^Tab, archives: bool) -> []string {
 		targets = folder_targets(f)
 		if len(targets) != f.selected.count { return nil }
 	}
+
 	for e in targets {
 		if archives && !zip_archive_entry(e) { return nil }
 		if !archives && !zip_regular_entry(e) {
-			reason := .Link in e.flags ? fs.Error.Denied : fs.Error.Other
+			reason := .Link in e.flags ?fs.Error.Denied: fs.Error.Other
 			say(app, i18n.tr("{} cannot be compressed: {}."), fs.base(e.name), i18n.tr(fs.ERROR_REASON[reason]))
 			return nil
 		}
 	}
+
 	paths := (memory.make_slice(string, len(targets), context.temp_allocator) or_else nil)
+
 	for e, i in targets { paths[i] = entry_path(t, e) }
+
 	return paths
 }
 
 act_zip_extract_here :: proc(app: ^App) {
 	sources := zip_targets(app, current_tab(app), true)
-	dests := (memory.make_slice(string, len(sources), context.temp_allocator) or_else nil)
+	dests   := (memory.make_slice(string, len(sources), context.temp_allocator) or_else nil)
+
 	for path, i in sources { dests[i] = fs.parent(path) }
+
 	zip_extract_batch_add(app, sources, dests)
 }
 
@@ -197,33 +207,39 @@ zip_extract_folder_name :: proc(path: string) -> string {
 @(private = "file")
 zip_path_set :: proc(sources: []string) -> collections.Map(string, bool) {
 	set := collections.map_make(string, bool, len(sources), context.temp_allocator)
+
 	for path in sources { collections.set(&set, fs.name_key(path, context.temp_allocator), true) }
+
 	return set
 }
 
 act_zip_extract_named :: proc(app: ^App) {
 	sources := zip_targets(app, current_tab(app), true)
-	dests := (memory.make_slice(string, len(sources), context.temp_allocator) or_else nil)
-	taken := zip_path_set(sources)
+	dests   := (memory.make_slice(string, len(sources), context.temp_allocator) or_else nil)
+	taken   := zip_path_set(sources)
+
 	for path, i in sources {
 		parent := fs.parent(path)
-		name := zip_extract_folder_name(path)
-		dest := fs.join(parent, name, context.temp_allocator)
-		key := fs.name_key(dest, context.temp_allocator)
+		name   := zip_extract_folder_name(path)
+		dest   := fs.join(parent, name, context.temp_allocator)
+		key    := fs.name_key(dest, context.temp_allocator)
+
 		for n := 2; collections.has(&taken, key); n += 1 {
 			dest = fs.join(parent, fmt.temp("{} {}", name, n), context.temp_allocator)
-			key = fs.name_key(dest, context.temp_allocator)
+			key  = fs.name_key(dest, context.temp_allocator)
 		}
+
 		collections.set(&taken, key, true)
 		dests[i] = dest
 	}
+
 	zip_extract_batch_add(app, sources, dests)
 }
 
 zip_inside :: proc(t: ^Tab) -> bool {
 	return t != nil && t.in_archive && t.archive_len > 0 && t.archive_len <= len(t.path) &&
-		t.folder.loaded && t.folder.listing.path == t.path && t.folder.listing.error == .None &&
-		zip_extension(t.path[:t.archive_len])
+	t.folder.loaded && t.folder.listing.path == t.path && t.folder.listing.error == .None &&
+	zip_extension(t.path[:t.archive_len])
 }
 
 can_zip_extract_all :: proc(app: ^App) -> bool {
@@ -249,18 +265,20 @@ act_zip_extract_all :: proc(app: ^App) {
 
 act_zip_extract_selected :: proc(app: ^App) {
 	if !can_zip_extract_selected(app) { return }
-	t := current_tab(app)
+	t    := current_tab(app)
 	file := t.path[:t.archive_len]
 	base := ""
-	if len(t.path) > len(file) { base = strings.replace_all(t.path[len(file)+1:], "\\", "/", context.temp_allocator) or_else "" }
+	if len(t.path) > len(file) { base = strings.replace_all(t.path[len(file) + 1:], "\\", "/", context.temp_allocator) or_else "" }
 	targets := folder_targets(&t.folder)
 	if len(targets) == 0 || t.folder.selected.count > len(targets) { return }
 	names := (memory.make_slice(string, len(targets), context.temp_allocator) or_else nil)
+
 	for e, i in targets {
 		path := entry_path(t, e)
-		if !strings.has_prefix(path, file) || len(path) <= len(file)+1 || !fs.is_separator(path[len(file)]) { return }
-		names[i] = strings.replace_all(path[len(file)+1:], "\\", "/", context.temp_allocator) or_else ""
+		if !strings.has_prefix(path, file) || len(path) <= len(file) + 1 || !fs.is_separator(path[len(file)]) { return }
+		names[i] = strings.replace_all(path[len(file) + 1:], "\\", "/", context.temp_allocator) or_else ""
 	}
+
 	zip_pick_destination(app, {file}, {base = base, members = names})
 }
 
@@ -275,14 +293,14 @@ zip_pick_destination :: proc(app: ^App, sources: []string, options: Zip_Options)
 	zip_dialog_sources(z, sources, .Extract)
 	z.options = zip_options_clone(options, os.heap_allocator())
 	ui.file_dialog(&app.main.state, .Folder, {
-		owner = app.main.win, title = i18n.tr("Extract to…"), start_dir = fs.parent(sources[0]), act = i18n.tr("Extract"),
-	}, zip_folder_chosen, app)
+			owner = app.main.win, title = i18n.tr("Extract to…"), start_dir = fs.parent(sources[0]), act = i18n.tr("Extract"),
+		}, zip_folder_chosen, app)
 }
 
 @(private = "file")
 zip_folder_chosen :: proc(result: platform.Dialog_Result, user: rawptr) {
 	app := (^App)(user)
-	z := &app.zip
+	z   := &app.zip
 	if z.dialog != .Extract { return }
 	defer zip_dialog_clear(z)
 	if result.status == .Cancelled { return }
@@ -295,16 +313,19 @@ zip_folder_chosen :: proc(result: platform.Dialog_Result, user: rawptr) {
 		return
 	}
 	dests := (memory.make_slice(string, len(z.sources), context.temp_allocator) or_else nil)
+
 	for &dest in dests { dest = result.paths[0] }
+
 	zip_extract_batch_add(app, z.sources, dests)
 }
 
 act_zip_test :: proc(app: ^App) {
 	if can_zip_extract_all(app) {
 		t := current_tab(app)
-		_ = job_add(app, .Test_Archive, {t.path[:t.archive_len]})
+		_  = job_add(app, .Test_Archive, {t.path[:t.archive_len]})
 		return
 	}
+
 	for path in zip_targets(app, current_tab(app), true) {
 		_ = job_add(app, .Test_Archive, {path})
 	}
@@ -324,23 +345,28 @@ zip_compress_name :: proc(t: ^Tab, single: ^fs.Entry) -> string {
 }
 
 act_zip_compress :: proc(app: ^App) { zip_compress_start(app, false) }
+
 act_zip_compress_quick :: proc(app: ^App) { zip_compress_start(app, true) }
 
 @(private = "file")
 zip_compress_start :: proc(app: ^App, quick: bool) {
-	t := current_tab(app)
+	t       := current_tab(app)
 	sources := zip_targets(app, t, false)
 	if len(sources) == 0 { return }
 	single, _, _ := zip_selection(app, t)
-	name := zip_compress_name(t, single)
+	name         := zip_compress_name(t, single)
 	dir := fs.parent(sources[0])
+
 	for path in sources[1:] { if fs.parent(path) != dir { dir = t.path; break } }
+
 	dest := fs.join(dir, name, context.temp_allocator)
 	// A suggestion must never overwrite one of the files it is meant to include.
 	taken := zip_path_set(sources)
+
 	for n := 2; collections.has(&taken, fs.name_key(dest, context.temp_allocator)); n += 1 {
 		dest = fs.join(dir, fs.numbered_name(name, n, context.temp_allocator), context.temp_allocator)
 	}
+
 	if quick {
 		_ = job_add(app, .Compress, sources, dest)
 		return
@@ -356,9 +382,11 @@ zip_compress_start :: proc(app: ^App, quick: bool) {
 
 @(private = "file")
 zip_dialog_sources :: proc(z: ^Zip_Actions, sources: []string, dialog: Zip_Dialog) {
-	heap := os.heap_allocator()
+	heap     := os.heap_allocator()
 	z.sources = (memory.make_slice(string, len(sources), heap) or_else nil)
+
 	for path, i in sources { z.sources[i] = (strings.clone(path, heap) or_else "") }
+
 	z.dialog = dialog
 }
 
@@ -387,14 +415,16 @@ zip_editor_submit :: proc(app: ^App) -> bool {
 		return false
 	}
 	key := fs.name_key(dest, context.temp_allocator)
+
 	for path in z.sources {
 		if fs.name_key(path, context.temp_allocator) == key {
 			z.editor.error = .Source
 			return false
 		}
 	}
+
 	// The job clones this text before the editor can change or close.
-	options := z.options
+	options        := z.options
 	options.exclude = ui.line_edit_string(&z.exclude)
 	if options.update == .Create {
 		options.comment = ui.line_edit_string(&z.comment)
@@ -415,7 +445,7 @@ zip_editor_create_path :: proc(z: ^Zip_Actions) -> string {
 		z.editor.error = .Name
 		return ""
 	}
-	if !zip_extension(name) { name = strings.concatenate({name, ".zip"}, context.temp_allocator) or_else "" }
+	if !zip_extension(name) { name = strings.concatenate({ name, ".zip" }, context.temp_allocator) or_else "" }
 	if !fs.zip_path_name_allowed(name) {
 		z.editor.error = .Name
 		return ""
@@ -431,38 +461,38 @@ zip_editor_pick :: proc(app: ^App) {
 	z := &app.zip
 	if z.editor.picking { return }
 	z.editor.picking = true
-	archive := z.options.update != .Create
-	kind := archive ? platform.File_Dialog_Kind.Open : platform.File_Dialog_Kind.Folder
-	dialog := platform.File_Dialog{
-		owner = app.main.win,
-		title = i18n.tr("Choose the ZIP destination"),
+	archive         := z.options.update != .Create
+	kind := archive ?platform.File_Dialog_Kind.Open: platform.File_Dialog_Kind.Folder
+	dialog := platform.File_Dialog {
+		owner     = app.main.win,
+		title     = i18n.tr("Choose the ZIP destination"),
 		start_dir = z.dir,
-		act = i18n.tr("Select folder"),
+		act       = i18n.tr("Select folder"),
 	}
 	if archive {
-		dialog.title = i18n.tr("Choose an existing ZIP archive")
-		dialog.act = i18n.tr("Select archive")
+		dialog.title   = i18n.tr("Choose an existing ZIP archive")
+		dialog.act     = i18n.tr("Select archive")
 		dialog.filters = {{name = i18n.tr("ZIP archives"), patterns = {"*.zip"}}}
 		if z.archive != "" { dialog.start_dir = fs.parent(z.archive) }
 	}
 	ui.file_dialog(&app.main.state, kind, dialog, proc(result: platform.Dialog_Result, user: rawptr) {
-		app := (^App)(user)
-		z := &app.zip
-		z.editor.picking = false
-		if !ui.view_is_open(&app.views, ZIP_NAME_VIEW) || result.status == .Cancelled { return }
-		archive := z.options.update != .Create
-		path := result.status == .Chosen && len(result.paths) == 1 ? result.paths[0] : ""
-		error := archive ? Zip_Editor_Error.Archive : Zip_Editor_Error.Folder
-		heap := os.heap_allocator()
-		if zip_editor_path_valid(z, path, archive) {
-			if chosen, ok := strings.clone(path, heap); ok == .None {
-				dest := archive ? &z.archive : &z.dir
-				memory.free(dest^, heap)
-				dest^ = chosen
-				if z.editor.error == error || z.editor.error == .Source { z.editor.error = .None }
-				return
+			app := (^App)(user)
+			z   := &app.zip
+			z.editor.picking = false
+			if !ui.view_is_open(&app.views, ZIP_NAME_VIEW) || result.status == .Cancelled { return }
+			archive := z.options.update != .Create
+			path    := result.status == .Chosen && len(result.paths) == 1 ?result.paths[0]: ""
+			error   := archive ?Zip_Editor_Error.Archive: Zip_Editor_Error.Folder
+			heap    := os.heap_allocator()
+			if zip_editor_path_valid(z, path, archive) {
+				if chosen, ok := strings.clone(path, heap); ok == .None {
+					dest := archive ? & z.archive: &z.dir
+					memory.free(dest^, heap)
+					dest^ = chosen
+					if z.editor.error == error || z.editor.error == .Source { z.editor.error = .None }
+					return
+				}
 			}
-		}
-		z.editor.error = error
-	}, app)
+			z.editor.error = error
+		}, app)
 }

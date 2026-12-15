@@ -18,26 +18,27 @@ custom_sidebar :: proc(app: ^App, t: ^Tab, query, here: string, em: f32) {
 	for &g in collections.to_slice(&app.groups.list) {
 		active := here == g.path
 		cursor := side_next(app, g.path)
-		flags := ui.Box_Flags{.Clickable, .Middle_Click, .Draw_Hot_Effects, .Hot_Within}
+		flags  := ui.Box_Flags {.Clickable, .Middle_Click, .Draw_Hot_Effects, .Hot_Within}
 		ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.2)), radius = 0})
-		if active { flags += {.Draw_Background}; ui.next_merge({bg = ui.color("border")}) }
+		if active { flags += { .Draw_Background }; ui.next_merge({ bg = ui.color("border") }) }
 		sig: ui.Signal
 		if ui.row(.Center, flags, fmt.temp("###custom{}", g.id)) {
 			sig = ui.signal(ui.parent_box())
 			if cursor { side_cursor_mark(app, sig.box, em) }
 			ui.space(ui.SPACE_2)
-			glyph(app, lucide.FOLDER, em * 1.6, active ? ui.color("accent") : ui.color("weak text"))
+			glyph(app, lucide.FOLDER, em * 1.6, active ?ui.color("accent"): ui.color("weak text"))
 			ui.space(ui.ICON_GAP)
 			ui.next({width = ui.fill(), height = ui.pct(1)})
 			ui.label(fmt.temp("{}###name", ui.text_shown(g.name)))
-			if icon_action(app, "fold", g.folded ? lucide.CHEVRON_RIGHT : lucide.CHEVRON_DOWN, g.folded ? i18n.tr("Open the section") : i18n.tr("Close the section"), em) { g.folded = !g.folded }
+			if icon_action(app, "fold", g.folded ?lucide.CHEVRON_RIGHT: lucide.CHEVRON_DOWN, g.folded ?i18n.tr("Open the section"): i18n.tr("Close the section"), em) { g.folded = !g.folded }
 			ui.space(ui.SPACE_2)
 		}
 		if sig.clicked && t != nil { tab_go(app, t, g.path) }
 		if sig.middle_clicked { tab_open(app, current_panel(app), g.path, current_panel(app).active + 1) }
 		if sig.right_clicked { group_menu_open(app, g.id, "") }
 		if g.folded { continue }
-		filter := keeps(query, g.name) ? "" : query
+		filter := keeps(query, g.name) ?"": query
+
 		for p, i in collections.to_slice(&g.paths) {
 			name := fs.base(p)
 			if name == "" { name = p }
@@ -49,7 +50,7 @@ custom_sidebar :: proc(app: ^App, t: ^Tab, query, here: string, em: f32) {
 }
 
 group_menu_open :: proc(app: ^App, id: int, path: string) {
-	s := &app.groups
+	s        := &app.groups
 	s.menu_id = id
 	memory.free(s.shortcut, os.heap_allocator())
 	s.shortcut = (strings.clone(path, os.heap_allocator()) or_else "")
@@ -62,8 +63,8 @@ group_menu :: proc(app: ^App) {
 		g := group_by_id(app, s.menu_id)
 		if g == nil { ui.menu_close(); return }
 		folder := s.shortcut != ""
-		path := folder ? s.shortcut : g.path
-		t := current_tab(app)
+		path   := folder ?s.shortcut: g.path
+		t      := current_tab(app)
 		if side_item("open") && t != nil { tab_go(app, t, path) }
 		if side_item("open_new_tab") { tab_open(app, current_panel(app), path, current_panel(app).active + 1) }
 		if side_item("open_other_panel") { open_other_panel_at(app, path) }
@@ -76,9 +77,9 @@ group_menu :: proc(app: ^App) {
 			if side_item("group_add") { group_begin(app, g, .Add, t) }
 			if side_item("group_rename") { group_begin(app, g, .Rename, t) }
 		}
-		at := folder ? group_path_index(g, path) : group_at(app, g.id)
-		last := (folder ? g.paths.count : s.list.count) - 1
-		to := at
+		at   := folder ?group_path_index(g, path): group_at(app, g.id)
+		last := (folder ?g.paths.count: s.list.count) - 1
+		to   := at
 		if ui.menu_item(i18n.tr("Move up"), icon = lucide.CHEVRON_UP, disabled = at <= 0).clicked { to -= 1 }
 		if ui.menu_item(i18n.tr("Move down"), icon = lucide.CHEVRON_DOWN, disabled = at < 0 || at >= last).clicked { to += 1 }
 		if at != to {
@@ -99,7 +100,7 @@ custom_group_tools :: proc(app: ^App, t: ^Tab, em: f32) {
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.6))})
 	if ui.row(.Center) {
 		ui.space(ui.SPACE_2)
-		if ui.button("group_add", i18n.tr("Add folder"), icon = lucide.FOLDER_PLUS, o = {icon_font = app.icons}).clicked { group_begin(app, g, .Add, t) }
+		if ui.button("group_add", i18n.tr("Add folder"), icon = lucide.FOLDER_PLUS, o = { icon_font = app.icons }).clicked { group_begin(app, g, .Add, t) }
 		ui.space(ui.SPACE_2)
 		if icon_action(app, "group_rename", lucide.PENCIL, i18n.tr("Rename group"), em) { group_begin(app, g, .Rename, t) }
 		if icon_action(app, "group_remove", lucide.FOLDER_X, i18n.tr("Delete group"), em) { group_begin(app, g, .Remove, t) }
@@ -108,8 +109,11 @@ custom_group_tools :: proc(app: ^App, t: ^Tab, em: f32) {
 }
 
 act_group_new :: proc(app: ^App) { group_begin(app, nil, .New, nil) }
+
 act_group_rename :: proc(app: ^App) { group_action(app, .Rename) }
+
 act_group_remove :: proc(app: ^App) { group_action(app, .Remove) }
+
 act_group_add :: proc(app: ^App) { group_action(app, .Add) }
 
 act_group_forget :: proc(app: ^App) {
@@ -128,12 +132,12 @@ group_action :: proc(app: ^App, edit: Group_Edit) {
 
 group_begin :: proc(app: ^App, g: ^Folder_Group, edit: Group_Edit, t: ^Tab) {
 	s := &app.groups
-	s.edit, s.target = edit, g != nil ? g.id : 0
+	s.edit, s.target = edit, g != nil ?g.id: 0
 	if edit == .Remove {
 		ui.confirm_open(GROUP_DELETE, {
-			title = fmt.temp(i18n.tr("Delete group {}?"), ui.text_shown(g.name)),
-			note = i18n.tr("The folders and their contents stay in place."), act = i18n.tr("Delete"),
-		})
+				title = fmt.temp(i18n.tr("Delete group {}?"), ui.text_shown(g.name)),
+				note = i18n.tr("The folders and their contents stay in place."), act = i18n.tr("Delete"),
+			})
 		return
 	}
 	initial := ""
@@ -146,7 +150,7 @@ group_begin :: proc(app: ^App, g: ^Folder_Group, edit: Group_Edit, t: ^Tab) {
 
 group_prompt :: proc(app: ^App, note: string) {
 	s := &app.groups
-	o := ui.Prompt_Options{title = i18n.tr("New group"), placeholder = i18n.tr("Group name"), act = i18n.tr("Create"), note = note}
+	o := ui.Prompt_Options {title = i18n.tr("New group"), placeholder = i18n.tr("Group name"), act = i18n.tr("Create"), note = note}
 	if s.edit == .Rename { o.title, o.act = i18n.tr("Rename group"), i18n.tr("Rename") }
 	if s.edit == .Add {
 		o.title, o.placeholder, o.act = i18n.tr("Add folder to group"), i18n.tr("Absolute folder path"), i18n.tr("Add")
@@ -158,7 +162,7 @@ groups_overlay :: proc(app: ^App, em: f32) {
 	group_menu(app)
 	s := &app.groups
 	if s.edit == .None { return }
-	answer := s.edit == .Remove ? ui.confirm_answer(GROUP_DELETE) : ui.prompt_answer(GROUP_PROMPT)
+	answer := s.edit == .Remove ?ui.confirm_answer(GROUP_DELETE): ui.prompt_answer(GROUP_PROMPT)
 	if answer == .None { return }
 	if answer == .Confirmed {
 		error := group_apply(app, s.edit, s.target, ui.line_edit_string(&s.field))

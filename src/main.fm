@@ -14,12 +14,12 @@ setup :: #import "trame:setup"
 APP_VERSION :: "0.67.0"
 // What changed, version by version: the settings' What's new page (in the program, beside its site's changelog).
 CHANGELOG :: #load("../CHANGELOG.md", string)
-APP_NAME    :: "classeur"
+APP_NAME :: "classeur"
 // The name a person reads: the window's title, the menus, the dialogs. APP_NAME stays the technical one (the binary,
 // the package, the slug, the instance).
-APP_TITLE   :: "Classeur"
+APP_TITLE :: "Classeur"
 // Where the program keeps its settings, its state and its caches: in the vendor's folder (platform.user_dir).
-APP_FOLDER  :: "FromentSoftware" + platform.USER_DIR_SEPARATOR + APP_TITLE
+APP_FOLDER :: "FromentSoftware" + platform.USER_DIR_SEPARATOR + APP_TITLE
 
 USAGE :: `classeur: a file manager
 
@@ -48,12 +48,13 @@ run :: proc(given: []string) -> cli.Exit {
 	// (--install, --uninstall and --status: no window; --setup: the window, the install's dialog open)
 	cmd, rest := setup.command_of(given)
 	if setup.command_alone(cmd) { return setup.command_run(cmd, setup_options(), process.console_write) }
-	args := collections.to_slice(&rest)
+	args    := collections.to_slice(&rest)
 	folders := collections.array_make(string, 0, context.temp_allocator)
 	// (the toolkit's `--pref name=value`, as every program takes it: kept for the registry, which app_run makes, and
 	// never read as a folder)
 	pref_args := collections.array_make(string, 0, context.temp_allocator)
 	setup_asked, standalone := cmd == .Setup, false
+
 	for i := 0; i < len(args); i += 1 {
 		a := args[i]
 		if a == "--pref" && i + 1 < len(args) {
@@ -83,7 +84,8 @@ run :: proc(given: []string) -> cli.Exit {
 		}
 		// (absolute: a second start hands them to the first, which runs in another folder)
 		abs, err := os.absolute_path(a, context.temp_allocator)
-		collections.append(&folders, err == .None ? abs : a)
+		collections.append(&folders, err == .None ?abs: a)
 	}
+
 	return app_run(collections.to_slice(&folders), setup_asked, standalone, collections.to_slice(&pref_args))
 }

@@ -7,7 +7,7 @@ fs :: #import "fs"
 fsx :: #import "trame:fsx"
 
 Zip_Update_Stamp :: struct {
-	volume, index: u64,
+	volume, index:  u64,
 	size, modified: i64,
 	flags: fs.Flags,
 }
@@ -28,6 +28,7 @@ zip_snapshot_read :: proc(file: os.File, at: i64, data: []u8) -> bool {
 		if err != .None || n <= 0 { return false }
 		filled += n
 	}
+
 	return true
 }
 
@@ -38,13 +39,14 @@ zip_update_snapshot :: proc(job: ^Job, path, snapshot: string, size: i64) -> boo
 	}
 	src := fs.zip_open_file(path) or err { job_error(job, job.dest, err); return false }
 	defer _ = os.close(src)
-	dst := os.open(snapshot, {.Write, .Create, .Excl}, os.Permissions_Default_File) or {
+	dst := os.open(snapshot, { .Write, .Create, .Excl }, os.Permissions_Default_File) or {
 		job_error(job, job.dest, .Denied)
 		return false
 	}
 	buffer := memory.make_slice(u8, ZIP_IO_CHUNK, context.temp_allocator) or_else nil
 	if buffer == nil { _ = os.close(dst); job_error(job, job.dest, .Other); return false }
 	ok := true
+
 	for at: i64 = 0; at < size; {
 		if cancelled(job) { ok = false; break }
 		chunk := buffer[:int(min(i64(len(buffer)), size - at))]
@@ -53,6 +55,7 @@ zip_update_snapshot :: proc(job: ^Job, path, snapshot: string, size: i64) -> boo
 		if err != .None || n != len(chunk) { ok = false; break }
 		at += i64(n)
 	}
+
 	if os.close(dst) != .None { ok = false }
 	if !ok { job_error(job, job.dest, .Other) }
 	return ok
@@ -68,6 +71,7 @@ zip_update_unchanged :: proc(job: ^Job, output, snapshot: string, expected: Zip_
 	defer _ = os.close(saved)
 	a := memory.make_slice(u8, ZIP_IO_CHUNK, context.temp_allocator) or { return false }
 	b := memory.make_slice(u8, ZIP_IO_CHUNK, context.temp_allocator) or { return false }
+
 	for at: i64 = 0; at < expected.size; {
 		if cancelled(job) { return false }
 		n := int(min(i64(len(a)), expected.size - at))
@@ -75,6 +79,7 @@ zip_update_unchanged :: proc(job: ^Job, output, snapshot: string, expected: Zip_
 		if string(a[:n]) != string(b[:n]) { return false }
 		at += i64(n)
 	}
+
 	size, err := os.file_size(current)
 	if err != .None || size != expected.size { return false }
 	after := zip_update_stamp(output) or { return false }
@@ -84,7 +89,7 @@ zip_update_unchanged :: proc(job: ^Job, output, snapshot: string, expected: Zip_
 zip_update_publish :: proc(job: ^Job, output, draft, visible_draft, snapshot: string, stamp: Zip_Update_Stamp) -> bool {
 	if cancelled(job) { return false }
 	if !zip_update_unchanged(job, output, snapshot, stamp) ||
-		!zip_same_entry(draft, visible_draft) || !zip_same_entry(output, job.dest) {
+	!zip_same_entry(draft, visible_draft) || !zip_same_entry(output, job.dest) {
 		if !cancelled(job) { job_error_reason(job, fs.base(job.dest), i18n.tr("the original archive changed or is unreadable")) }
 		return false
 	}

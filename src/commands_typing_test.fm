@@ -15,18 +15,20 @@ ui :: #import "trame:ui"
 @(test)
 test_command_keys_typing_text :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		typing := collections.array_make(string, 0, context.temp_allocator)
-		for c in COMMANDS {
-			for k in c.keys {
-				if !ui.command_key_types_text(k) { continue }
-				testing.expectf(t, !c.in_text, "{}: {} types text and runs while a field has the keyboard", c.id, ui.chord_text(k))
-				collections.append(&typing, fmt.temp("{}: {}", c.id, platform.key_english(k.key)))
+			typing := collections.array_make(string, 0, context.temp_allocator)
+
+			for c in COMMANDS {
+				for k in c.keys {
+					if !ui.command_key_types_text(k) { continue }
+					testing.expectf(t, !c.in_text, "{}: {} types text and runs while a field has the keyboard", c.id, ui.chord_text(k))
+					collections.append(&typing, fmt.temp("{}: {}", c.id, platform.key_english(k.key)))
+				}
 			}
-		}
-		got := collections.to_slice(&typing)
-		joined, _ := strings.join(got, ", ", context.temp_allocator)
-		testing.expectf(t, slice.equal(got, []string{"up: Backspace", "inspector: Space"}), "keys that type text: [{}]", joined)
-	})
+
+			got       := collections.to_slice(&typing)
+			joined, _ := strings.join(got, ", ", context.temp_allocator)
+			testing.expectf(t, slice.equal(got, []string {"up: Backspace", "inspector: Space"}), "keys that type text: [{}]", joined)
+		})
 }
 
 // Every command has an id the keymap can store (keys.custom, keys.aliases) and the palette's memory remembers: no
@@ -34,12 +36,12 @@ test_command_keys_typing_text :: proc(t: ^testing.T) {
 @(test)
 test_command_ids :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		table: [len(COMMANDS)]ui.Command
-		commands_make(table[:])
-		got := ui.command_ids_check(table[:])
-		joined, _ := strings.join(got, ", ", context.temp_allocator)
-		testing.expectf(t, len(got) == 0, "wrong ids: [{}]", joined)
-	})
+			table: [len(COMMANDS)]ui.Command
+			commands_make(table[:])
+			got       := ui.command_ids_check(table[:])
+			joined, _ := strings.join(got, ", ", context.temp_allocator)
+			testing.expectf(t, len(got) == 0, "wrong ids: [{}]", joined)
+		})
 }
 
 // The window's commands (window_keys): the keys, the settings and quit, each also in_text (the palette's is the
@@ -47,13 +49,15 @@ test_command_ids :: proc(t: ^testing.T) {
 @(test)
 test_window_commands_marked :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		for id in ([]string{"options", "shortcuts", "app_quit"}) {
-			c := command_find(id)
-			testing.expectf(t, c != nil && c.scope == .Window && c.in_text, "{} is the window's", id)
-		}
-		for c in COMMANDS {
-			if c.scope != .Window { continue }
-			for k in c.keys { testing.expectf(t, !ui.command_key_types_text(k), "{}: {} types text", c.id, ui.chord_text(k)) }
-		}
-	})
+			for id in ([]string { "options", "shortcuts", "app_quit" }) {
+				c := command_find(id)
+				testing.expectf(t, c != nil && c.scope == .Window && c.in_text, "{} is the window's", id)
+			}
+
+			for c in COMMANDS {
+				if c.scope != .Window { continue }
+
+				for k in c.keys { testing.expectf(t, !ui.command_key_types_text(k), "{}: {} types text", c.id, ui.chord_text(k)) }
+			}
+		})
 }

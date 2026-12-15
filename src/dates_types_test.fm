@@ -15,7 +15,7 @@ fs :: #import "fs"
 // Each format, counted from Thursday 12 Nov 2026.
 @(test)
 test_date_formats :: proc(t: ^testing.T) {
-	today := time.Plain_Date{2026, 11, 12}
+	today := time.Plain_Date {2026, 11, 12}
 	at :: proc(year: i32, month, day, hour, minute: u8) -> time.Plain_Date_Time {
 		return {date = {year, month, day}, time = {hour, minute, 0, 0}}
 	}
@@ -30,7 +30,7 @@ test_date_formats :: proc(t: ^testing.T) {
 	// (a week back: Thursday again, the date said; its year only when it is not this one)
 	testing.expect_value(t, date_format_text(at(2026, 11, 5, 8, 5), today, .Relative), "Nov 5, 08:05")
 	testing.expect_value(t, date_format_text(at(2025, 12, 31, 23, 59), today, .Relative), "Dec 31 2025, 23:59")
-	testing.expect_value(t, date_format_text(at(2026, 11, 14, 8, 5), today, .Relative), "Nov 14, 08:05")   // (to come)
+	testing.expect_value(t, date_format_text(at(2026, 11, 14, 8, 5), today, .Relative), "Nov 14, 08:05") // (to come)
 }
 
 // A date reads with the offset given: UTC+2 in July and UTC+1 in January.
@@ -38,33 +38,33 @@ test_date_formats :: proc(t: ^testing.T) {
 test_date_keeps_its_own_offset :: proc(t: ^testing.T) {
 	iso :: proc(tz_minutes: int, unix_s: i64) -> string {
 		dt, ok := local_datetime(tz_minutes, unix_s * 1_000_000_000)
-		return ok ? date_format_text(dt, dt.date, .ISO) : ""
+		return ok ?date_format_text(dt, dt.date, .ISO): ""
 	}
-	testing.expect_value(t, iso(120, 1_782_907_200), "2026-07-01 14:00")   // (2026-07-01 12:00 UTC)
-	testing.expect_value(t, iso(60, 1_767_268_800), "2026-01-01 13:00")    // (2026-01-01 12:00 UTC)
+	testing.expect_value(t, iso(120, 1_782_907_200), "2026-07-01 14:00") // (2026-07-01 12:00 UTC)
+	testing.expect_value(t, iso(60, 1_767_268_800), "2026-01-01 13:00") // (2026-01-01 12:00 UTC)
 }
 
 // date_text follows the setting: ISO by default, the others once chosen.
 @(test)
 test_date_setting :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, []string{"a.txt"})
-		_, app := start(t, []string{dir})
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		ns := i64(time.instant_to_unix_nanoseconds(time.instant_now()))
-		dt, ok := local_datetime(app.tz, ns)
-		testing.expect(t, ok)
-		testing.expect_value(t, app.settings.date_format, Date_Format.ISO)
-		testing.expect_value(t, date_text(app, ns), fmt.temp("{:04d}-{:02d}-{:02d} {:02d}:{:02d}", dt.date.year, dt.date.month, dt.date.day, dt.time.hour, dt.time.minute))
-		_ = config.set_from_string(&app.prefs, "files.date_format", "day month year", .User)
-		settings_apply(app)
-		testing.expect_value(t, date_text(app, ns), date_format_text(dt, dt.date, .Day_Month_Year))
-		_ = config.set_from_string(&app.prefs, "files.date_format", "relative", .User)
-		settings_apply(app)
-		testing.expect_value(t, date_text(app, ns), fmt.temp("today {:02d}:{:02d}", dt.time.hour, dt.time.minute))
-	})
+			dir    := make_fixture(t, []string {"a.txt"})
+			_, app := start(t, []string {dir})
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			ns     := i64(time.instant_to_unix_nanoseconds(time.instant_now()))
+			dt, ok := local_datetime(app.tz, ns)
+			testing.expect(t, ok)
+			testing.expect_value(t, app.settings.date_format, Date_Format.ISO)
+			testing.expect_value(t, date_text(app, ns), fmt.temp("{:04d}-{:02d}-{:02d} {:02d}:{:02d}", dt.date.year, dt.date.month, dt.date.day, dt.time.hour, dt.time.minute))
+			_ = config.set_from_string(&app.prefs, "files.date_format", "day month year", .User)
+			settings_apply(app)
+			testing.expect_value(t, date_text(app, ns), date_format_text(dt, dt.date, .Day_Month_Year))
+			_ = config.set_from_string(&app.prefs, "files.date_format", "relative", .User)
+			settings_apply(app)
+			testing.expect_value(t, date_text(app, ns), fmt.temp("today {:02d}:{:02d}", dt.time.hour, dt.time.minute))
+		})
 }
 
 // A type asked: its extension's name at once, the system's once a worker has read it (when the system has one);
@@ -72,26 +72,26 @@ test_date_setting :: proc(t: ^testing.T) {
 @(test)
 test_type_names :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, []string{"a.txt"})
-		s, app := start(t, []string{dir})
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		testing.expect_value(t, type_text(app, fs.Entry{name = "Photos", kind = .Directory}), "Folder")
-		testing.expect_value(t, type_text(app, fs.Entry{name = "Photos", kind = .Directory, flags = {.Link}}), "Folder link")
-		file := fs.Entry{name = "notes.zzqtype", kind = .File}
-		first := type_text(app, file)
-		_, asked := collections.get(&app.type_names, "zzqtype")
-		testing.expect(t, asked, "the type asked")
-		if !asked { return }
-		testing.expect_value(t, first, "ZZQTYPE File")
-		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { tn, _ := collections.get(&app.type_names, "zzqtype"); return tn.known }, "the type's name")
-		tn, _ := collections.get(&app.type_names, "zzqtype")
-		name := tn.name
-		testing.expect_value(t, type_text(app, file), name != "" ? name : "ZZQTYPE File")
-		// (a file in a search's rows: its extension, not its folder's)
-		_ = type_text(app, fs.Entry{name = "sub.dir/readme", kind = .File})
-		_, wrong := collections.get(&app.type_names, "dir/readme")
-		testing.expect(t, !wrong, "the folder's dot is no extension")
-	})
+			dir    := make_fixture(t, []string {"a.txt"})
+			s, app := start(t, []string {dir})
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			testing.expect_value(t, type_text(app, fs.Entry {name = "Photos", kind = .Directory}), "Folder")
+			testing.expect_value(t, type_text(app, fs.Entry {name = "Photos", kind = .Directory, flags = {.Link}}), "Folder link")
+			file     := fs.Entry {name = "notes.zzqtype", kind = .File}
+			first    := type_text(app, file)
+			_, asked := collections.get(&app.type_names, "zzqtype")
+			testing.expect(t, asked, "the type asked")
+			if !asked { return }
+			testing.expect_value(t, first, "ZZQTYPE File")
+			session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { tn, _ := collections.get(&app.type_names, "zzqtype"); return tn.known }, "the type's name")
+			tn, _ := collections.get(&app.type_names, "zzqtype")
+			name  := tn.name
+			testing.expect_value(t, type_text(app, file), name != "" ?name: "ZZQTYPE File")
+			// (a file in a search's rows: its extension, not its folder's)
+			_         = type_text(app, fs.Entry {name = "sub.dir/readme", kind = .File})
+			_, wrong := collections.get(&app.type_names, "dir/readme")
+			testing.expect(t, !wrong, "the folder's dot is no extension")
+		})
 }

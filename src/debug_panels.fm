@@ -61,14 +61,14 @@ debug_tabs :: proc(app: ^App) {
 		watch_val("mode", tab_mode(t))
 		debug.toggle("flat", &t.flat)
 		debug.toggle("tree", &t.tree)
-		if debug.choice("group", &t.group) { tab_load(app, t) }   // (the folder takes the tab's grouping at its read)
+		if debug.choice("group", &t.group) { tab_load(app, t) } // (the folder takes the tab's grouping at its read)
 		debug.toggle("locked", &t.locked)
 	}
 	if debug.act("Read again") { tab_load(app, t) }
 	if debug.act("Read every tab") { act_app_reload_all(app) }
 	// (what a folder the system refuses shows: its empty state and its buttons; Try again reads it for real)
 	if debug.act("Simulate a refused folder") {
-		f.loaded = true
+		f.loaded        = true
 		f.listing.error = .Denied
 	}
 }
@@ -116,11 +116,15 @@ debug_watcher :: proc(app: ^App) {
 	w := &app.watch
 	watch_val("on", w.on)
 	watch_val("folders", w.given.count)
+
 	for p, i in collections.to_slice(&w.given) { watch_val(fmt.temp("{}", i), p) }
+
 	// (the list compared empty: the next frame gives the watcher every folder again, as at the start)
 	if debug.act("Give the folders again") {
 		heap := os.heap_allocator()
+
 		for p in collections.to_slice(&w.given) { memory.free(p, heap) }
+
 		collections.clear(&w.given)
 	}
 	// (what a change the watcher saw does: the tab reads its folder, or again once its read comes)
@@ -146,13 +150,13 @@ debug_undo :: proc(app: ^App) {
 // GoTo's index of the folder (trame:filesearch): what it reads and what it answered last.
 @(private = "file")
 debug_file_search :: proc(app: ^App) {
-	d := &app.deep
+	d     := &app.deep
 	files := &app.palette.files
 	watch_val("root", files.root)
 	watch_val("index", files.index)
 	watch_val("opening", files.opening)
-	watch_val("scanning", d.asked == "" ? files.scanning : d.reading)
-	watch_val("entries read", d.asked == "" ? files.scanned : d.read)
+	watch_val("scanning", d.asked == "" ?files.scanning: d.reading)
+	watch_val("entries read", d.asked == "" ?files.scanned: d.read)
 	watch_val("asked", d.asked)
 	watch_val("in flight", d.in_flight)
 	watch_val("rows", d.rows.count)
@@ -166,6 +170,7 @@ debug_file_search :: proc(app: ^App) {
 @(private = "file")
 debug_jobs :: proc(app: ^App) {
 	watch_val("jobs", app.jobs.list.count)
+
 	for job in collections.to_slice(&app.jobs.list) {
 		if debug.section(fmt.temp("{} {}", job.id, JOB_VERB[job.kind])) {
 			watch_val("state", Job_State(intrinsics.atomic_load(&job.state)))
@@ -174,6 +179,7 @@ debug_jobs :: proc(app: ^App) {
 			watch_val("to", job.dest)
 		}
 	}
+
 	if debug.act("Cancel every job") { for job in collections.to_slice(&app.jobs.list) { job_cancel(job) } }
 }
 

@@ -22,34 +22,36 @@ fs :: #import "fs"
 
 // Heights in ems.
 TOOLBAR_EM :: 2.6
-HEADER_EM  :: 2.1
-ROW_EM     :: 2.2
-FOOTER_EM  :: 2.3
+HEADER_EM :: 2.1
+ROW_EM :: 2.2
+FOOTER_EM :: 2.3
 // The widths of the columns after the name, in ems.
-ROW_LEAD_EM     :: ui.SPACE_2   // between a row's edge and its icon
-ICON_CELL_EM    :: 1.9          // a row's icon, which is its box too
+ROW_LEAD_EM :: ui.SPACE_2 // between a row's edge and its icon
+ICON_CELL_EM :: 1.9 // a row's icon, which is its box too
 COL_MODIFIED_EM :: 9.5
-COL_TYPE_EM     :: 11           // (the system's names of the types: "Plain text document")
-COL_COUNT_EM    :: 5.6
-COL_SIZE_EM     :: 6.5
+COL_TYPE_EM :: 11 // (the system's names of the types: "Plain text document")
+COL_COUNT_EM :: 5.6
+COL_SIZE_EM :: 6.5
 // How far the alternating rows go from the list's colour toward the headers' (sRGB).
 STRIPE_SHARE :: 0.35
 
 // `a` toward `b` by `k`, channel by channel in sRGB (0xRRGGBBAA); a's alpha.
 srgb_mix :: proc(a, b: u32, k: f32) -> u32 {
 	out := a & 0xff
-	for shift in ([3]u32{24, 16, 8}) {
+
+	for shift in ([3]u32 { 24, 16, 8 }) {
 		x, y := f32((a >> shift) & 0xff), f32((b >> shift) & 0xff)
-		out |= u32(clamp(x + (y - x) * k + 0.5, 0, 255)) << shift
+		out  |= u32(clamp(x + (y - x) * k + 0.5, 0, 255)) << shift
 	}
+
 	return out
 }
 
 // How far the rows' pills and lines stand from the panel's sides, in ems.
 ROW_INSET_EM :: ui.SPACE_2
 // The name's least width, and what a row holds besides its columns (insets, box, icon), in ems.
-NAME_MIN_EM   :: 14
-ROW_FIXED_EM  :: 7
+NAME_MIN_EM :: 14
+ROW_FIXED_EM :: 7
 
 // The details' columns: the toolkit's table header (ui.Table_Layout, ui.table_header) over rows classeur builds. A
 // column's rule resizes it, its title dragged moves it, a right click on the header shows or hides them; a panel narrower
@@ -58,13 +60,13 @@ ROW_FIXED_EM  :: 7
 Detail :: enum u8 { Name, Modified, Type, Folders, Files, Size }
 
 // (not rodata: i18n.later marks the titles for the catalogue; the table translates them where it shows them)
-DETAIL_COLUMNS := [Detail]ui.Table_Column{
-	.Name     = {title = i18n.later("Name"), width = 0},
+DETAIL_COLUMNS := [Detail]ui.Table_Column {
+	.Name = {title = i18n.later("Name"), width = 0},
 	.Modified = {title = i18n.later("Modified"), width = COL_MODIFIED_EM, descending_first = true},
-	.Type     = {title = i18n.later("Type"), width = COL_TYPE_EM},
-	.Folders  = {title = i18n.later("Folders"), width = COL_COUNT_EM, number = true, unsorted = true},
-	.Files    = {title = i18n.later("Files"), width = COL_COUNT_EM, number = true, unsorted = true},
-	.Size     = {title = i18n.later("Size"), width = COL_SIZE_EM, number = true},
+	.Type = {title = i18n.later("Type"), width = COL_TYPE_EM},
+	.Folders = {title = i18n.later("Folders"), width = COL_COUNT_EM, number = true, unsorted = true},
+	.Files = {title = i18n.later("Files"), width = COL_COUNT_EM, number = true, unsorted = true},
+	.Size = {title = i18n.later("Size"), width = COL_SIZE_EM, number = true},
 }
 // (the table's columns: the app's copy of the table of Detail)
 detail_columns :: proc(app: ^App) -> []ui.Table_Column {
@@ -73,33 +75,37 @@ detail_columns :: proc(app: ^App) -> []ui.Table_Column {
 }
 
 @(rodata)
-DETAIL_KEYS := [Detail]string{.Name = "name", .Modified = "modified", .Type = "type", .Folders = "folders", .Files = "files", .Size = "size"}
+DETAIL_KEYS := [Detail]string {.Name = "name", .Modified = "modified", .Type = "type", .Folders = "folders", .Files = "files", .Size = "size"}
 // The sort of each column (the counts have none).
 @(rodata)
-DETAIL_SORT := [Detail]fs.Sort_Key{.Name = .Name, .Modified = .Modified, .Type = .Type, .Folders = .Name, .Files = .Name, .Size = .Size}
+DETAIL_SORT := [Detail]fs.Sort_Key {.Name = .Name, .Modified = .Modified, .Type = .Type, .Folders = .Name, .Files = .Name, .Size = .Size}
 DETAIL_COLUMNS_DEFAULT :: "modified,type,folders,files,size"
 
 // view.columns ("modified,type,folders,files,size": the columns shown after the name, in their order) and
 // view.column_widths ("size=8.0": the widths not their own).
 columns_read :: proc(app: ^App, shown, widths: string) {
-	l := &app.columns
+	l    := &app.columns
 	keys := DETAIL_KEYS
 	ui.table_layout_reset(l)
 	names, _ := strings.split(shown, ",", context.temp_allocator)
-	for k in 1 ..< len(Detail) { l.shown[k] = slice.contains(names, keys[Detail(k)]) }
+
+	for k in 1..<len(Detail) { l.shown[k] = slice.contains(names, keys[Detail(k)]) }
+
 	ui.table_order_apply(l, slice.enumerated_array(&keys), shown)
 	ui.table_widths_apply(l, slice.enumerated_array(&keys), widths)
 }
 
 columns_save :: proc(app: ^App) {
-	l := &app.columns
+	l    := &app.columns
 	keys := DETAIL_KEYS
-	b := strings.builder_make(0, context.temp_allocator)
+	b    := strings.builder_make(0, context.temp_allocator)
+
 	for k in l.order {
 		if k == 0 || !l.shown[k] { continue }
 		if strings.builder_len(&b) > 0 { strings.builder_write_byte(&b, ',') }
 		strings.builder_write_string(&b, keys[Detail(k)])
 	}
+
 	config.set_string(&app.prefs, "view.columns", strings.to_string(&b))
 	config.set_string(&app.prefs, "view.column_widths", ui.table_widths_text(l, slice.enumerated_array(&keys)))
 }
@@ -123,6 +129,7 @@ columns_menu_build :: proc(app: ^App, em: f32) {
 @(private = "file")
 header_sort_show :: proc(l: ^ui.Table_Layout, f: ^Folder) {
 	l.sort, l.descending = int(Detail.Name), f.sort.descending
+
 	for k in Detail { if DETAIL_SORT[k] == f.sort.key && !DETAIL_COLUMNS[k].unsorted { l.sort = int(k) } }
 }
 
@@ -156,7 +163,7 @@ panel_build :: proc(app: ^App, p: ^Panel, index: int, em: f32) -> ui.Rect {
 		// the press was on a text field (a button, a column, a crumb keep no keyboard of their own)
 		if (ui.mouse_pressed() || ui.mouse_pressed(.Right)) && ui.hot_within(box.key) {
 			app.focus = index
-			t := panel_tab(p)
+			t        := panel_tab(p)
 			if t != nil && t.focus_due == .None && !slice.contains(collections.to_slice(&app.text_keys_before), ui.hot_key()) { t.focus_due = .List }
 		}
 		t := panel_tab(p)
@@ -170,9 +177,9 @@ panel_build :: proc(app: ^App, p: ^Panel, index: int, em: f32) -> ui.Rect {
 		room := box.rect.max.x - box.rect.min.x
 		// (a panel below another: its tabs at its own top, on the window's top surface)
 		if p.below {
-			if ui.tabs_over(.Folder, {ground = draw.hex(surfaces(app).list), edge = draw.hex(surfaces(app).edge)}) {
+			if ui.tabs_over(.Folder, { ground = draw.hex(surfaces(app).list), edge = draw.hex(surfaces(app).edge) }) {
 				ui.next({width = ui.fill(), height = ui.px(ui.dense(em * TOP_EM)), bg = draw.hex(surfaces(app).top)})
-				if ui.row(.Start, {.Draw_Background}, "###below_tabs") {
+				if ui.row(.Start, { .Draw_Background }, "###below_tabs") {
 					bar := ui.parent_box()
 					bar.custom, bar.custom_user = ui.tab_line_draw, ui.tab_strip_look({})
 					tab_region(app, p, index, ui.fill(), room, em)
@@ -222,10 +229,10 @@ panel_build :: proc(app: ^App, p: ^Panel, index: int, em: f32) -> ui.Rect {
 toolbar :: proc(app: ^App, p: ^Panel, t: ^Tab, index: int, em: f32) {
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * TOOLBAR_EM))})
 	ui.next_merge({bg = draw.hex(surfaces(app).list)})
-	if ui.row(.Center, {.Draw_Side_Bottom, .Draw_Background}, "###toolbar") {
+	if ui.row(.Center, { .Draw_Side_Bottom, .Draw_Background }, "###toolbar") {
 		ui.space(ui.SPACE_1)
 		// (the commands act on the panel with the keyboard: its toolbar's buttons are theirs, the others' only look alike)
-		act :: proc(focused: bool, id: string) -> string { return focused ? id : "" }
+		act :: proc(focused: bool, id: string) -> string { return focused ?id: "" }
 		focused := index == app.focus
 		if ui.tags("weak") {
 			if icon_action(app, "back", lucide.ARROW_LEFT, command_tip(app, "back"), em, t.back.count > 0, command = act(focused, "back")) { tab_back(app, t) }
@@ -236,7 +243,7 @@ toolbar :: proc(app: ^App, p: ^Panel, t: ^Tab, index: int, em: f32) {
 				history_menu_open(app, t, ui.parent_box().rect)
 			}
 			vrule(em)
-			if icon_action(app, "lock", lucide.LOCK, t.locked ? i18n.tr("Unlock the tab: folders open in it") : i18n.tr("Lock the tab: folders open in a new tab"), em, on = t.locked, command = act(focused, "lock")) { t.locked = !t.locked }
+			if icon_action(app, "lock", lucide.LOCK, t.locked ?i18n.tr("Unlock the tab: folders open in it"): i18n.tr("Lock the tab: folders open in a new tab"), em, on = t.locked, command = act(focused, "lock")) { t.locked = !t.locked }
 			if !is_group_page(t.path) {
 				marked := slice.contains(collections.to_slice(&app.bookmarks), t.path)
 				if icon_action(app, "bookmark", lucide.BOOKMARK, command_tip(app, "bookmark"), em, on = marked, command = act(focused, "bookmark")) { bookmark_toggle(app, t.path) }
@@ -264,13 +271,15 @@ toolbar :: proc(app: ^App, p: ^Panel, t: ^Tab, index: int, em: f32) {
 @(private = "file")
 crumbs :: proc(app: ^App, t: ^Tab, em: f32) {
 	ui.next_merge({radius = 0})
-	if ui.row(.Center, {.Clickable, .Clip}, "###crumbs") {
+	if ui.row(.Center, { .Clickable, .Clip }, "###crumbs") {
 		frame := ui.parent_box()
 		parts := home_crumbs(app, t)
 		items := memory.make_slice(ui.Breadcrumb_Item, len(parts), context.temp_allocator) or_else nil
+
 		for c, i in parts {
 			items[i] = {id = c.path, label = ui.text_shown(c.name), omit_separator = strings.has_suffix(c.name, "/")}
 		}
+
 		// Trame fits the labels to the available width. Their previous widths must not push the panel menu out.
 		ui.next({width = ui.fill(), height = ui.pct(1), flags = {.Fits_Width}})
 		ev := ui.breadcrumb("###folders", items)
@@ -278,20 +287,22 @@ crumbs :: proc(app: ^App, t: ^Tab, em: f32) {
 
 		// Hidden ancestors keep their positions. Only visible buttons accept drops.
 		look := control_look(em)
+
 		for b := ev.box.first; b != nil; b = b.next {
 			if .Clickable in b.flags {
 				b.radius = look.radius.? or_else 0
 				b.flags += {.Fixed_Radius}
 			}
 			if b.a11y == nil || b.a11y.position == 0 { continue }
-			at := b.a11y.position - 1
+			at   := b.a11y.position - 1
 			path := parts[at].path
 			drop_zone(app, b.rect, path)
 			if app.drop_hover == path { drop_mark(b) }
 			if ui.current_state().hot_key == b.key {
-				hover_tip({box = b, hovering = true}, home_path(app, path), at == len(parts) - 1 ? "" : i18n.tr("A middle click opens it in a new tab"))
+				hover_tip({box = b, hovering = true}, home_path(app, path), at == len(parts) - 1 ?"": i18n.tr("A middle click opens it in a new tab"))
 			}
 		}
+
 		if ev.id != "" {
 			if ev.elsewhere {
 				p := current_panel(app)
@@ -311,15 +322,15 @@ address_field :: proc(app: ^App, t: ^Tab, em: f32) {
 	// the path's suggestions, GoTo's (goto_rows): the entries of the folder typed so far, or the places and every entry
 	// below this folder that the letters find (read on workers); Up and Down choose one, Tab completes the path to it,
 	// Enter goes there, a click too. Until the text is changed, the path shown is the tab's: no suggestion.
-	text := (strings.clone(ui.line_edit_string(&t.address), context.temp_allocator) or_else "")
+	text  := (strings.clone(ui.line_edit_string(&t.address), context.temp_allocator) or_else "")
 	shown := tab_display_path(t)
 	found: Goto_Rows
 	if text != shown { found = goto_rows(app, t.path, text) }
 	rows := found.rows
-	n := min(len(rows), ADDRESS_ROWS)
+	n    := min(len(rows), ADDRESS_ROWS)
 	key: ui.Key
 	frame: ui.Rect
-	popover_id := fmt.temp("###addr_suggest{}", t.id)
+	popover_id       := fmt.temp("###addr_suggest{}", t.id)
 	over_suggestions := false
 	if r, shown := ui.popover_rect(popover_id); shown {
 		m := ui.mouse_pos()
@@ -332,8 +343,8 @@ address_field :: proc(app: ^App, t: ^Tab, em: f32) {
 		key = ui.key_from_string(ui.parent_box().key, "###addr")
 		if ui.focus_key() == key && n > 0 {
 			// (none chosen until Up or Down: Enter goes to the path typed)
-			if ui.key_press(.Down) { t.address_sel = t.address_moved ? (t.address_sel + 1) % n : 0; t.address_moved = true }
-			if ui.key_press(.Up) { t.address_sel = t.address_moved ? (t.address_sel + n - 1) % n : n - 1; t.address_moved = true }
+			if ui.key_press(.Down) { t.address_sel = t.address_moved ? (t.address_sel + 1) % n: 0; t.address_moved = true }
+			if ui.key_press(.Up) { t.address_sel = t.address_moved ? (t.address_sel + n - 1) % n: n - 1; t.address_moved = true }
 			if ui.key_press(.Tab) {
 				ui.line_edit_set(&t.address, goto_completion(app, rows[clamp(t.address_sel, 0, n - 1)]))
 				t.address_sel, t.address_moved = 0, false
@@ -342,33 +353,33 @@ address_field :: proc(app: ^App, t: ^Tab, em: f32) {
 		t.address_sel = clamp(t.address_sel, 0, max(n - 1, 0))
 		ui.next({width = ui.fill(), height = ui.pct(1)})
 		res: ui.Edit_Result
-		if ui.tags("bare") { res = ui.line_edit("###addr", &t.address, {placeholder = "A folder's path (Tab completes it)"}) }
+		if ui.tags("bare") { res = ui.line_edit("###addr", &t.address, { placeholder = "A folder's path (Tab completes it)" }) }
 		if res.changed { t.address_sel, t.address_moved = 0, false }
 		note_text_field(app, key)
 		if t.focus_due == .Address {
 			ui.set_focus(key)
 			t.focus_due = .None
 		} else if !res.focused && ui.focus_key() != key && !over_suggestions {
-			t.address_open = false   // (the keyboard went elsewhere: the crumbs again; not a press on a suggestion)
+			t.address_open = false // (the keyboard went elsewhere: the crumbs again; not a press on a suggestion)
 		}
 		if res.cancelled {
 			t.address_open = false
-			t.focus_due = .List
+			t.focus_due    = .List
 		}
 		if res.committed {
 			// (the suggestion chosen, else the path typed: a file's path or one that is gone, the read on a worker goes
 			// to the folder that holds it)
 			t.address_open = false
-			t.focus_due = .List
+			t.focus_due    = .List
 			// (the suggestion chosen; else a URI or an absolute path as typed; else the best row; else the text from this folder)
 			to := text
 			switch {
 			case t.address_moved && n > 0: to = rows[t.address_sel].path
-			case is_uri(text):             to = text   // (sftp://, ssh://, trash:///: tab_go reads it; no path is joined to it)
+			case is_uri(text): to = text // (sftp://, ssh://, trash:///: tab_go reads it; no path is joined to it)
 			case fs.looks_like_path(text): to = expand_home(app, text)
-			case n > 0:                    to = rows[0].path
-			case is_group_page(t.path):     to = ""
-			case text != "":               to = fs.join(t.path, text, context.temp_allocator)
+			case n > 0: to = rows[0].path
+			case is_group_page(t.path): to = ""
+			case text != "": to = fs.join(t.path, text, context.temp_allocator)
 			}
 			if to != "" { tab_go(app, t, to) }
 			t.address_moved = false
@@ -382,12 +393,13 @@ address_field :: proc(app: ^App, t: ^Tab, em: f32) {
 				ui.label(fmt.temp("{}###sugg_none", goto_none_text(text, found)))
 			}
 		}
+
 		for r, i in rows[:n] {
 			on := t.address_moved && i == t.address_sel
 			if on { ui.push_tags("selected") }
 			ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.0)), radius = 0})
-			flags := ui.Box_Flags{.Clickable, .Draw_Hot_Effects}
-			if on { flags += {.Draw_Background} }
+			flags := ui.Box_Flags {.Clickable, .Draw_Hot_Effects}
+			if on { flags += { .Draw_Background } }
 			sig: ui.Signal
 			if ui.row(.Center, flags, fmt.temp("###sugg{}", i)) {
 				sig = ui.signal(ui.parent_box())
@@ -406,10 +418,11 @@ address_field :: proc(app: ^App, t: ^Tab, em: f32) {
 			if on { ui.pop_tags() }
 			if sig.clicked {
 				t.address_open = false
-				t.focus_due = .List
+				t.focus_due    = .List
 				tab_go(app, t, r.path)
 			}
 		}
+
 		if len(rows) > n {
 			if ui.tags("weak") {
 				ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 1.7)), font_size = em * 0.85})
@@ -471,27 +484,27 @@ header :: proc(app: ^App, t: ^Tab, em: f32) -> ui.Key {
 	h^ = {app, t}
 	ui.next({width = ui.fill(), bg = draw.hex(surfaces(app).head)})
 	ev := ui.table_header("###header", l, header_lead_em(f), {
-		user = h,
-		// the box of every row, over the icons' column (File Pilot's): all, some or none of them selected
-		lead = proc(user: rawptr, em: f32) {
-			h := (^Head)(user)
-			f := &h.t.folder
-			ui.space(ROW_INSET_EM + ROW_LEAD_EM)
-			if f.tree && f.filter == "" { ui.spacer(ui.px(math.round(em * ui.TREE_CHEVRON_EM))) }
-			all := f.shown.count > 0 && f.selected.count == f.shown.count
-			if check_box(h.app, "check_all", all, f.selected.count > 0 && !all, em * ICON_CELL_EM) {
-				if f.selected.count > 0 { folder_select_none(f) } else { folder_select_all(f) }
-			}
-		},
-		// a column's filter: its funnel, while the pointer is on its title or while it filters
-		title = proc(user: rawptr, k: int, hot: bool, em: f32) {
-			h := (^Head)(user)
-			d := Detail(k)
-			if DETAIL_COLUMNS[d].unsorted { return }
-			column_funnel(h.app, h.t, DETAIL_SORT[d], i18n.tr(DETAIL_COLUMNS[d].title), hot, em)
-		},
-	})
-	if ev.sorted { header_sort_apply(app, l, f) }   // (the third click leaves no sort: the names' order)
+			user = h,
+			// the box of every row, over the icons' column (File Pilot's): all, some or none of them selected
+			lead = proc(user: rawptr, em: f32) {
+				h := (^Head)(user)
+				f := &h.t.folder
+				ui.space(ROW_INSET_EM + ROW_LEAD_EM)
+				if f.tree && f.filter == "" { ui.spacer(ui.px(math.round(em * ui.TREE_CHEVRON_EM))) }
+				all := f.shown.count > 0 && f.selected.count == f.shown.count
+				if check_box(h.app, "check_all", all, f.selected.count > 0 && !all, em * ICON_CELL_EM) {
+					if f.selected.count > 0 { folder_select_none(f) } else { folder_select_all(f) }
+				}
+			},
+			// a column's filter: its funnel, while the pointer is on its title or while it filters
+			title = proc(user: rawptr, k: int, hot: bool, em: f32) {
+				h := (^Head)(user)
+				d := Detail(k)
+				if DETAIL_COLUMNS[d].unsorted { return }
+				column_funnel(h.app, h.t, DETAIL_SORT[d], i18n.tr(DETAIL_COLUMNS[d].title), hot, em)
+			},
+		})
+	if ev.sorted { header_sort_apply(app, l, f) } // (the third click leaves no sort: the names' order)
 	if ev.resized || ev.moved { columns_save(app) }
 	if ev.menu {
 		app.columns_menu_tab = t.id
@@ -544,10 +557,10 @@ size_bar_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 @(private = "file")
 column_filtered :: proc(f: ^Folder, key: fs.Sort_Key) -> bool {
 	switch key {
-	case .Name:     return f.filter != ""
+	case .Name: return f.filter != ""
 	case .Modified: return f.dates_off != {}
-	case .Size:     return f.sizes_off != {}
-	case .Type:     return f.kinds != .All || f.types_off.count > 0
+	case .Size: return f.sizes_off != {}
+	case .Type: return f.kinds != .All || f.types_off.count > 0
 	}
 	return false
 }
@@ -556,10 +569,10 @@ column_filtered :: proc(f: ^Folder, key: fs.Sort_Key) -> bool {
 @(private = "file")
 column_filter_open :: proc(app: ^App, t: ^Tab, key: fs.Sort_Key) {
 	switch key {
-	case .Name:     act_filter(app)
-	case .Type:     types_menu_open(app, t)
+	case .Name: act_filter(app)
+	case .Type: types_menu_open(app, t)
 	case .Modified: rank_menu_open(app, t, .Date, ui.mouse_pos())
-	case .Size:     rank_menu_open(app, t, .Size, ui.mouse_pos())
+	case .Size: rank_menu_open(app, t, .Size, ui.mouse_pos())
 	}
 }
 
@@ -576,29 +589,29 @@ Check_Draw :: struct { p: f32, some: bool, line, fill, mark: ui.Color, round: f3
 
 @(private = "file")
 check_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
-	d := (^Check_Draw)(user)
-	r := b.rect
-	c := (r.min + r.max) * 0.5
-	s := min(r.max.x - r.min.x, r.max.y - r.min.y) * 0.5
-	box := ui.Rect{c - s * 0.5, c + s * 0.5}
-	w := max(1, s * 0.09)
+	d      := (^Check_Draw)(user)
+	r      := b.rect
+	c      := (r.min + r.max) * 0.5
+	s      := min(r.max.x - r.min.x, r.max.y - r.min.y) * 0.5
+	box    := ui.Rect {c - s * 0.5, c + s * 0.5}
+	w      := max(1, s * 0.09)
 	radius := s * 0.12 * d.round
 	// (empty: its outline. On its way to checked there is no outline under the fill: an empty box seen first read as a
 	// delay)
 	if d.p <= 0 && !d.rising {
 		draw.rect(dc, box, d.line, radius = radius, border = w)
-		if d.some { draw.rect(dc, {{box.min.x + s * 0.25, c.y - w}, {box.max.x - s * 0.25, c.y + w}}, d.line) }
+		if d.some { draw.rect(dc, { { box.min.x + s * 0.25, c.y - w }, { box.max.x - s * 0.25, c.y + w } }, d.line) }
 		return
 	}
 	draw.rect(dc, box, d.fill, radius = radius)
 	// the tick, drawn along its two strokes as a pen would
 	k := ui.ease_at(.In_Out, d.p)
 	if k <= 0 { return }
-	a := ui.Vec2{box.min.x + s * 0.22, c.y + s * 0.02}
-	m := ui.Vec2{box.min.x + s * 0.42, c.y + s * 0.22}
-	z := ui.Vec2{box.max.x - s * 0.2, c.y - s * 0.2}
+	a      := ui.Vec2 {box.min.x + s * 0.22, c.y + s * 0.02}
+	m      := ui.Vec2 {box.min.x + s * 0.42, c.y + s * 0.22}
+	z      := ui.Vec2 {box.max.x - s * 0.2, c.y - s * 0.2}
 	l1, l2 := math.sqrt((m.x - a.x) * (m.x - a.x) + (m.y - a.y) * (m.y - a.y)), math.sqrt((z.x - m.x) * (z.x - m.x) + (z.y - m.y) * (z.y - m.y))
-	run := k * (l1 + l2)
+	run    := k * (l1 + l2)
 	if run <= l1 {
 		draw.line(dc, a, a + (m - a) * (run / l1), w * 1.6, d.mark)
 		return
@@ -611,7 +624,7 @@ check_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 // shown or not: a row scrolled into view does not animate (its first ask starts at its state). Only the rows built: no
 // pass over the folder.
 check_progress :: proc(app: ^App, t: ^Tab, row: int, checked: bool) -> f32 {
-	return ui.tween(check_key(t, row), checked ? 1 : 0, checked ? app.check_ms : 0, .Linear)
+	return ui.tween(check_key(t, row), checked ?1: 0, checked ?app.check_ms: 0, .Linear)
 }
 
 // (by the tab and the row's id: the same row in two panels animates in each)
@@ -621,7 +634,7 @@ check_key :: proc(t: ^Tab, row: int) -> ui.Key { return ui.key_from_u64(ui.key_f
 @(private = "file")
 check_box :: proc(app: ^App, id: string, on, some: bool, width: f32) -> bool {
 	d := ui.frame_new(Check_Draw)
-	d^ = {on ? 1 : 0, some, ui.color("text"), ui.color("accent"), ui.ink_on(ui.color("accent")), corner_k(), false}
+	d^ = {on ?1: 0, some, ui.color("text"), ui.color("accent"), ui.ink_on(ui.color("accent")), corner_k(), false}
 	ui.next({width = ui.px(width), height = ui.pct(1)})
 	b := ui.custom(fmt.temp("###{}", id), check_draw, d, {.Clickable})
 	return ui.signal(b).clicked
@@ -635,14 +648,14 @@ icon_check :: proc(app: ^App, t: ^Tab, e: fs.Entry, row: int, selected, focused:
 	width := em * ICON_CELL_EM
 	ui.next({width = ui.px(width), height = ui.pct(1)})
 	cell := ui.build_box({}, fmt.temp("###check{}", row))
-	over = ui.pointer_on(cell)   // (the last layout's)
+	over  = ui.pointer_on(cell) // (the last layout's)
 	// (its box shows checked while the row is selected among others; unchecked, the icon comes back at once)
 	checked := selected && t.folder.selected.count > 1
-	p := check_progress(app, t, row, checked)
+	p       := check_progress(app, t, row, checked)
 	if ui.parent(cell) {
 		if over || checked {
 			d := ui.frame_new(Check_Draw)
-			d^ = {checked ? p : selected ? 1 : 0, false, ui.color("text"), ui.color("accent"), ui.ink_on(ui.color("accent")), corner_k(), checked}
+			d^ = {checked ?p: selected ?1: 0, false, ui.color("text"), ui.color("accent"), ui.ink_on(ui.color("accent")), corner_k(), checked}
 			ui.next({width = ui.px(width), height = ui.pct(1)})
 			ui.custom("###box", check_draw, d)
 		} else {
@@ -663,21 +676,21 @@ empty_state :: proc(app: ^App, t: ^Tab, em: f32) -> bool {
 	Case :: enum { Reading, Error, Empty, Filter, Funnels, Hidden }
 	c: Case
 	switch {
-	case !f.loaded:                    c = .Reading
-	case f.listing.error != .None:     c = .Error
+	case !f.loaded: c = .Reading
+	case f.listing.error != .None: c = .Error
 	case f.listing.entries.count == 0: c = .Empty
-	case f.filter != "":               c = .Filter
-	case folder_types_filtered(f):     c = .Funnels
-	case:                              c = .Hidden
+	case f.filter != "": c = .Filter
+	case folder_types_filtered(f): c = .Funnels
+	case: c = .Hidden
 	}
 	e: ui.Empty_State
 	switch c {
 	case .Reading:
-	case .Error:   e = {icon = lucide.ALERT_CIRCLE, title = i18n.tr(fs.ERROR_TEXT[f.listing.error]), actions = {{text = i18n.tr("Go up"), icon = lucide.ARROW_UP, intent = .Primary}, {text = i18n.tr("Try again"), icon = lucide.REFRESH_CW}}}
-	case .Empty:   e = {icon = lucide.FOLDER_OPEN, title = i18n.tr("This folder is empty"), actions = {{text = i18n.tr("New folder"), icon = lucide.FOLDER_PLUS, intent = .Primary}, {text = i18n.tr("Paste"), icon = lucide.CLIPBOARD_PASTE}}}
-	case .Filter:  e = {icon = lucide.FOLDER_SEARCH, title = i18n.tr("No name matches"), note = fmt.temp(i18n.tr("Nothing here has the letters {:q}."), f.filter), actions = {{text = i18n.tr("Clear the filter"), icon = lucide.X, intent = .Primary}}}
+	case .Error: e = {icon = lucide.ALERT_CIRCLE, title = i18n.tr(fs.ERROR_TEXT[f.listing.error]), actions = {{text = i18n.tr("Go up"), icon = lucide.ARROW_UP, intent = .Primary}, {text = i18n.tr("Try again"), icon = lucide.REFRESH_CW}}}
+	case .Empty: e = {icon = lucide.FOLDER_OPEN, title = i18n.tr("This folder is empty"), actions = {{text = i18n.tr("New folder"), icon = lucide.FOLDER_PLUS, intent = .Primary}, {text = i18n.tr("Paste"), icon = lucide.CLIPBOARD_PASTE}}}
+	case .Filter: e = {icon = lucide.FOLDER_SEARCH, title = i18n.tr("No name matches"), note = fmt.temp(i18n.tr("Nothing here has the letters {:q}."), f.filter), actions = {{text = i18n.tr("Clear the filter"), icon = lucide.X, intent = .Primary}}}
 	case .Funnels: e = {icon = lucide.FILTER, title = i18n.tr("No row fits the filters"), note = i18n.tr("The types or the columns' funnels leave every row out."), actions = {{text = i18n.tr("Show every row"), icon = lucide.FILTER, intent = .Primary}}}
-	case .Hidden:  e = {icon = lucide.EYE_OFF, title = i18n.tr("Only hidden files are here"), actions = {{text = i18n.tr("Show hidden files"), icon = lucide.EYE, intent = .Primary}}}
+	case .Hidden: e = {icon = lucide.EYE_OFF, title = i18n.tr("Only hidden files are here"), actions = {{text = i18n.tr("Show hidden files"), icon = lucide.EYE, intent = .Primary}}}
 	}
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 	empty := ui.build_box({.Clickable}, "###empty")
@@ -691,8 +704,8 @@ empty_state :: proc(app: ^App, t: ^Tab, em: f32) -> bool {
 			a := ui.empty_state("folder_empty", e)
 			switch {
 			case a < 0:
-			case c == .Error:   if a == 0 { tab_up(app, t) } else { tab_load(app, t) }
-			case c == .Empty:   if a == 0 { act_new_folder(app) } else { act_paste(app) }
+			case c == .Error: if a == 0 { tab_up(app, t) } else { tab_load(app, t) }
+			case c == .Empty: if a == 0 { act_new_folder(app) } else { act_paste(app) }
 			case c == .Filter:
 				ui.line_edit_clear(&t.filter)
 				folder_set_filter(f, "")
@@ -702,7 +715,7 @@ empty_state :: proc(app: ^App, t: ^Tab, em: f32) -> bool {
 				act_every_type(app)
 				folder_all_ranks(f, .Date)
 				folder_all_ranks(f, .Size)
-			case c == .Hidden:  act_toggle_hidden(app)
+			case c == .Hidden: act_toggle_hidden(app)
 			}
 		}
 	}
@@ -721,12 +734,12 @@ folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32
 	// (the details: each row as wide as their columns at least)
 	least: f32 = 0
 	if !names_only { least = ui.table_min_width(&app.columns) }
-	t.vl.list.no_typeahead = true   // (the letters typed go to the filter, File Pilot's: filter_field)
-	t.vl.end_space = ui.dense(em * ROW_EM) * 0.5   // (a full list keeps an empty part: the rectangle, the folder's menu)
+	t.vl.list.no_typeahead = true // (the letters typed go to the filter, File Pilot's: filter_field)
+	t.vl.end_space         = ui.dense(em * ROW_EM) * 0.5 // (a full list keeps an empty part: the rectangle, the folder's menu)
 	// (no labels: no type-ahead to read them; the ids' version: a frame that changed nothing does no pass over the rows)
 	// (a folded group's title row is not selectable: the list's own keys skip it as the folder's rules do)
 	tree_active := f.tree && f.filter == ""
-	if tree_active { ui.a11y({role = .Tree, multiselectable = true}) }
+	if tree_active { ui.a11y({ role = .Tree, multiselectable = true }) }
 	rows, ok := ui.vlist("###list", &t.vl, collections.to_slice(&f.ids), selectable = collections.to_slice(&f.selectable), ids_version = f.ids_version)
 	if !ok { return }
 	// (the layout is the panels' together; each tab keeps its own sideways scroll)
@@ -741,48 +754,49 @@ folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32
 	}
 	clicked := false
 	row_press: ui.Item_Band_Press
-	fold := ""   // a group's title clicked: folded once the rows are built
+	fold := "" // a group's title clicked: folded once the rows are built
 	look := row_look(app, focused, em)
 	active_branch := folder_tree_active(t)
-	for row in rows.first ..< rows.last {
-		e := &f.listing.entries.data[f.shown.data[row]]
+
+	for row in rows.first..<rows.last {
+		e        := &f.listing.entries.data[f.shown.data[row]]
 		selected := collections.has(&f.selected, f.ids.data[row])
 		// a group's first row: its title above it (File Pilot's Group By)
 		title := ""
 		if f.group != .None && f.filter == "" {
 			_, key := group_of(f, e^)
-			prev := ""
+			prev   := ""
 			if row > 0 { _, prev = group_of(f, f.listing.entries.data[f.shown.data[row - 1]]) }
 			if row == 0 || key != prev { title = key }
 		}
-		head_h := title != "" ? ui.dense(em * GROUP_HEAD_EM) : 0
+		head_h := title != "" ?ui.dense(em * GROUP_HEAD_EM): 0
 		folded := title != "" && collections.has(&f.folded, title)
 		// (the list's own fill of the cursor's row is clear: the row draws its pill itself; a folded group: its title alone)
-		ui.next({width = least > 0 ? ui.fill_least(least) : ui.fill(), height = ui.px(folded ? head_h : ui.dense(em * ROW_EM) + head_h), radius = 0, bg = ui.Color{}})
+		ui.next({width = least > 0 ?ui.fill_least(least): ui.fill(), height = ui.px(folded ?head_h: ui.dense(em * ROW_EM) + head_h), radius = 0, bg = ui.Color {}})
 		if selected && focused { ui.push_tags("selected") }
 		sig := ui.list_row(&t.vl, row, e.name, selectable = !folded)
 		// (the wheel's click on a folder's row is the row's: it opens in a tab; on a file, on the empty part it scrolls, the
 		// toolkit's autoscroll)
-		if sig.box != nil && e.kind == .Directory { sig.box.flags += {.Middle_Click} }
+		if sig.box != nil && e.kind == .Directory { sig.box.flags += { .Middle_Click } }
 		if selected && focused { ui.pop_tags() }
 		// (its neighbours selected too: one pill over them)
-		sel_up := row > 0 && collections.has(&f.selected, f.ids.data[row - 1])
+		sel_up   := row > 0 && collections.has(&f.selected, f.ids.data[row - 1])
 		sel_down := row + 1 < f.shown.count && collections.has(&f.selected, f.ids.data[row + 1])
 		if !folded { row_paint(sig.box, look, selected, row == f.sel && (!selected || f.selected.count > 1), row & 1 == 1, head_h, sel_up, sel_down) }
 		if tree_active && !folded && row < f.tree_depths.count {
 			expanded: Maybe(bool)
 			if e.kind == .Directory { expanded = tab_tree_is_open(t, e.name) }
-			p := int(f.tree_parents.data[row])
-			set_size := int(p >= 0 ? f.tree_kids.data[p] : f.tree_roots)
+			p        := int(f.tree_parents.data[row])
+			set_size := int(p >= 0 ?f.tree_kids.data[p]: f.tree_roots)
 			ui.a11y_set(sig.box, {
-				role = .Tree_Item,
-				name = fs.base(e.name),
-				level = int(f.tree_depths.data[row]) + 1,
-				position = int(f.tree_places.data[row]),
-				set_size = set_size,
-				expanded = expanded,
-				selected = selected,
-			})
+					role     = .Tree_Item,
+					name     = fs.base(e.name),
+					level    = int(f.tree_depths.data[row]) + 1,
+					position = int(f.tree_places.data[row]),
+					set_size = set_size,
+					expanded = expanded,
+					selected = selected,
+				})
 		}
 		empty := ui.item_band_row_press(row, sig, selected, t.vl.pressed_empty)
 		check := false
@@ -793,20 +807,20 @@ folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32
 				if ui.column(.Start, {}, "###grouped") {
 					// (a click on the title folds the group, or unfolds it)
 					ui.next({width = ui.fill(), height = ui.px(head_h)})
-					if ui.row(.End, {.Draw_Side_Bottom, .Clickable, .Draw_Hot_Effects}, "###group") {
+					if ui.row(.End, { .Draw_Side_Bottom, .Clickable, .Draw_Hot_Effects }, "###group") {
 						gsig := ui.signal(ui.parent_box())
 						ui.space(ROW_INSET_EM)
 						ui.push_tags("weak")
 						ui.next({height = ui.px(head_h * 0.8)})
-						glyph(app, folded ? lucide.CHEVRON_RIGHT : lucide.CHEVRON_DOWN, em * 1.3)
+						glyph(app, folded ?lucide.CHEVRON_RIGHT: lucide.CHEVRON_DOWN, em * 1.3)
 						ui.next({width = ui.fill(), height = ui.px(head_h * 0.8), font_size = em * 0.9})
-						ui.label(fmt.temp("{}###g", i18n.tr(title)))   // (the key stays English: the folded groups are kept by it)
+						ui.label(fmt.temp("{}###g", i18n.tr(title))) // (the key stays English: the folded groups are kept by it)
 						ui.pop_tags()
 						if gsig.clicked {
-							fold = (strings.clone(title, context.temp_allocator) or_else "")   // (after the rows: they are being built)
+							fold    = (strings.clone(title, context.temp_allocator) or_else "") // (after the rows: they are being built)
 							clicked = true
 						}
-						hover_tip(gsig, folded ? i18n.tr("Unfold the group") : i18n.tr("Fold the group"))
+						hover_tip(gsig, folded ?i18n.tr("Unfold the group"): i18n.tr("Fold the group"))
 					}
 					if !folded {
 						ui.next({width = ui.fill(), height = ui.fill()})
@@ -825,19 +839,19 @@ folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32
 			folder_pick(f, row, {.Ctrl})
 		} else if check && sig.pressed {
 			clicked = true
-			f.sel = row
+			f.sel   = row
 		} else if app.settings.single_click && sig.clicked && sig.mods == {} {
 			folder_pick(f, row)
 			act_open(app)
 			return
 		} else if empty.active {
 			// (after the name, between the cells: a drag from there is a rectangle, a click picks the row, both band_update's)
-			clicked = true
+			clicked   = true
 			row_press = empty
 		} else if sig.pressed && selected && sig.mods == {} && f.selected.count > 1 {
 			// (a press on the selection may drag it: the row alone is picked at the click)
 			clicked = true
-			f.sel = row
+			f.sel   = row
 		} else if sig.pressed {
 			clicked = true
 			if .Ctrl in sig.mods && .Shift not_in sig.mods {
@@ -870,6 +884,7 @@ folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32
 			return
 		}
 	}
+
 	if fold != "" { folder_fold(f, fold) }
 	band_update(app, t, clicked, row_press = row_press)
 	// a move of the list's own keys (Up, Down, Page Up, Home, type-ahead): the cursor's row alone is selected
@@ -879,15 +894,15 @@ folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32
 
 // The focused panel uses a stronger selection fill.
 Row_Look :: struct {
-	card:      ui.Color,   // a card's own surface (the grid), clear for a row
-	stripes:   bool,       // every other row a shade lighter (the option)
-	stripe:    ui.Color,
-	inset:     f32,
-	radius:    f32,
-	line:      ui.Color,
-	fill:      ui.Color,
-	cursor:    ui.Color,
-	focused:   bool,
+	card:    ui.Color, // a card's own surface (the grid), clear for a row
+	stripes: bool, // every other row a shade lighter (the option)
+	stripe:  ui.Color,
+	inset:   f32,
+	radius:  f32,
+	line:    ui.Color,
+	fill:    ui.Color,
+	cursor:  ui.Color,
+	focused: bool,
 }
 
 @(private = "file")
@@ -896,7 +911,7 @@ Row_Paint :: struct {
 	selected: bool,
 	cursor:   bool,
 	odd:      bool,
-	top:      f32,   // a group's title above the row: its pill starts below it
+	top:      f32, // a group's title above the row: its pill starts below it
 	// Adjacent selected rows share one fill.
 	joined_up, joined_down: bool,
 }
@@ -906,12 +921,12 @@ GROUP_HEAD_EM :: 2.2
 
 row_look :: proc(app: ^App, focused: bool, em: f32) -> ^Row_Look {
 	look := ui.frame_new(Row_Look)
-	sel := selection_color(app)
+	sel  := selection_color(app)
 	look^ = {
 		inset = em * ROW_INSET_EM, radius = max(1, ui.scale()) * 2 * corner_k(),
-		line = app.settings.rows.rules ? ui.color("border") * {1, 1, 1, 0.7} : ui.Color{},
-		fill = focused ? sel : sel * {1, 1, 1, 0.35},
-		cursor = ui.color("accent") * {1,1,1,0.16},
+		line    = app.settings.rows.rules ?ui.color("border") * {1, 1, 1, 0.7}: ui.Color {},
+		fill    = focused ?sel: sel * {1, 1, 1, 0.35},
+		cursor  = ui.color("accent") * {1, 1, 1, 0.16},
 		focused = focused,
 		stripes = app.settings.rows.zebra,
 		// (opaque, mixed in sRGB: a few levels off the list; a tint of the text, blended in linear light, stood out)
@@ -929,15 +944,15 @@ row_paint :: proc(b: ^ui.Box, look: ^Row_Look, selected, cursor: bool, odd: bool
 
 @(private = "file")
 row_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
-	d := (^Row_Paint)(user)
-	l := d.look
-	r := b.rect
-	r.min.y += d.top   // (a group's title above the row: not part of its pill)
-	px := max(1, ui.scale())   // (a line of one device pixel at least, at every scale)
-	inner := ui.Rect{{r.min.x + l.inset, r.min.y + px}, {r.max.x - l.inset, r.max.y - px}}
+	d       := (^Row_Paint)(user)
+	l       := d.look
+	r       := b.rect
+	r.min.y += d.top // (a group's title above the row: not part of its pill)
+	px      := max(1, ui.scale()) // (a line of one device pixel at least, at every scale)
+	inner   := ui.Rect {{r.min.x + l.inset, r.min.y + px}, {r.max.x - l.inset, r.max.y - px}}
 	if l.stripes && d.odd { draw.rect(dc, inner, l.stripe, radius = l.radius) }
 	// An optional separator stops at the selection.
-	if !d.selected && !d.joined_down { draw.rect(dc, {{inner.min.x, r.max.y - px}, {inner.max.x, r.max.y}}, l.line) }
+	if !d.selected && !d.joined_down { draw.rect(dc, { { inner.min.x, r.max.y - px }, { inner.max.x, r.max.y } }, l.line) }
 	if l.card.a > 0 && !d.selected { draw.rect(dc, inner, l.card, radius = l.radius) }
 	if d.selected {
 		// Keep adjacent selected rows joined.
@@ -970,7 +985,7 @@ entry_cells :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, row: int, selected, focuse
 entry_row :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, row: int, selected, focused: bool, active_branch: int, names_only: bool, em: f32) -> (check: bool) {
 	l := &app.columns
 	// the name's cell: the row's edge, the tree's chevron, the icon (its box too), the name; the name's column wide
-	ui.next({width = names_only ? ui.fill() : ui.table_width(l, int(Detail.Name)), height = ui.pct(1)})
+	ui.next({width = names_only ?ui.fill(): ui.table_width(l, int(Detail.Name)), height = ui.pct(1)})
 	if ui.row(.Center, {}, "###name_cell") {
 		ui.space(ROW_INSET_EM + ROW_LEAD_EM)
 		tree_lead(app, t, e, row, selected, focused, active_branch, em)
@@ -995,15 +1010,15 @@ entry_row :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, row: int, selected, focused:
 			switch Detail(k) {
 			case .Name:
 			case .Modified: ui.table_cell(l, k, date_text(app, e.mtime))
-			case .Type:     ui.table_cell(l, k, type_text(app, e^))
-			case .Folders:  ui.table_cell(l, k, folders)
-			case .Files:    ui.table_cell(l, k, files)
+			case .Type: ui.table_cell(l, k, type_text(app, e^))
+			case .Folders: ui.table_cell(l, k, folders)
+			case .Files: ui.table_cell(l, k, files)
 			case .Size:
 				size := "--"
 				if e.size >= 0 { size = timefmt.size(e.size) } else if measured && m.bytes > 0 { size = timefmt.size(m.bytes) }
 				ui.table_cell(l, k, size)
 				// (File Pilot's: a thin bar under the size, its share of the largest row's)
-				bytes := e.size >= 0 ? e.size : (measured ? m.bytes : 0)
+				bytes := e.size >= 0 ?e.size: (measured ?m.bytes: 0)
 				if cell := ui.parent_box().last; cell != nil && size_bar_shown(bytes, t.folder.size_max) {
 					d := ui.frame_new(Size_Bar)
 					d^ = {f32(f64(bytes) / f64(t.folder.size_max)), ui.color("accent") * {1, 1, 1, 0.55}, em}
@@ -1037,7 +1052,7 @@ entry_name :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, selected: bool, em: f32) {
 		// the field and the toolkit, which would move the keyboard to the next field
 		step := 0
 		if ui.focus_key() == key {
-			if ui.key_press(.Tab) { step = 1 } else if ui.key_press(.Tab, {.Shift}) { step = -1 }
+			if ui.key_press(.Tab) { step = 1 } else if ui.key_press(.Tab, { .Shift }) { step = -1 }
 		}
 		if r.refused { ui.push_tags("bad") }
 		res := ui.line_edit("###rename", &r.field)
@@ -1048,7 +1063,7 @@ entry_name :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, selected: bool, em: f32) {
 			ui.set_focus(key)
 			r.focus_due = false
 		} else if step == 0 && !res.focused && ui.focus_key() != key {
-			rename_commit(app)   // (the keyboard went elsewhere: what was typed stays)
+			rename_commit(app) // (the keyboard went elsewhere: what was typed stays)
 			return
 		}
 		if res.committed || step != 0 { rename_commit(app, step) }
@@ -1061,7 +1076,7 @@ entry_name :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, selected: bool, em: f32) {
 	// where it is)
 	if x, ok := fs.entry_trashed(&t.folder.listing, e); ok {
 		ui.next({width = ui.fill(), height = ui.pct(1)})
-		if ui.row(.Center, {.Clip}, "###n") {
+		if ui.row(.Center, { .Clip }, "###n") {
 			ranges: []ui.Fuzzy_Range
 			if needle != "" { ranges, _ = ui.fuzzy_find(needle, e.name) }
 			if hidden { ui.push_tags("weak") }
@@ -1092,8 +1107,8 @@ entry_name :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, selected: bool, em: f32) {
 	}
 	// a flat result: its name, then where it is; the letters of the filter in the accent's colour (File Pilot's search)
 	ui.next({width = ui.fill(), height = ui.pct(1)})
-	if ui.row(.Center, {.Clip}, "###n") {
-		name := fs.base(e.name)
+	if ui.row(.Center, { .Clip }, "###n") {
+		name      := fs.base(e.name)
 		ranges, _ := ui.fuzzy_find(needle, e.name)
 		if hidden { ui.push_tags("weak") }
 		match_text(e.name[len(e.name) - len(name):], ranges, len(e.name) - len(name), selected)
@@ -1114,12 +1129,13 @@ match_text :: proc(text: string, ranges: []ui.Fuzzy_Range, offset: int, selected
 	at := 0
 	piece :: proc(s: string, lit, selected: bool, n: int) {
 		if s == "" { return }
-		flags := ui.Box_Flags{.Draw_Text, .No_Text_Trunc}
-		if lit && !selected { flags += {.Draw_Background} }
-		ui.next({width = ui.text_size(0), height = ui.pct(1), text_pad = 0, fg = lit && !selected ? ui.color("match") : nil, bg = ui.color("match_bg"), radius = 0})
+		flags := ui.Box_Flags {.Draw_Text, .No_Text_Trunc}
+		if lit && !selected { flags += { .Draw_Background } }
+		ui.next({width = ui.text_size(0), height = ui.pct(1), text_pad = 0, fg = lit && !selected ?ui.color("match"): nil, bg = ui.color("match_bg"), radius = 0})
 		ui.build_box(flags, fmt.temp("{}###p{}", ui.text_shown(s), n))
 	}
 	n := 0
+
 	for r in ranges {
 		lo, hi := r[0] - offset, r[1] - offset
 		if hi <= 0 || lo >= len(text) { continue }
@@ -1129,6 +1145,7 @@ match_text :: proc(text: string, ranges: []ui.Fuzzy_Range, offset: int, selected
 		n += 1
 		at = hi
 	}
+
 	piece(text[at:], false, selected, n)
 }
 
@@ -1139,15 +1156,15 @@ Selection_Target :: struct { tab, serial, version: u64 }
 
 @(private = "file")
 selection_actions :: proc(app: ^App, t: ^Tab, em: f32) {
-	items := [4]ui.Command_Bar_Item{{"copy", 4}, {"cut", 2}, {"rename", 3}, {"select_none", 1}}
+	items  := [4]ui.Command_Bar_Item {{"copy", 4}, {"cut", 2}, {"rename", 3}, {"select_none", 1}}
 	inside := zip_inside(t)
 	if inside {
 		items = {{"zip_extract_all", 4}, {"zip_extract_selected", 3}, {"zip_test", 2}, {"copy", 1}}
 		// Keep both buttons in place when the selection changes. Only the overflow priority changes.
 		if t.folder.selected.count > 0 { items[1].priority = 5 }
 	}
-	target := Selection_Target{t.id, t.serial, t.folder.version}
-	p := &app.palette
+	target := Selection_Target {t.id, t.serial, t.folder.version}
+	p      := &app.palette
 	// A pointer release or menu choice still refers to the selection that was on screen at the press.
 	menu := ui.toolbar_menu_open("selection_actions")
 	if menu && target != p.selection_target { ui.menu_close() }
@@ -1165,9 +1182,11 @@ jobs_cell :: proc(app: ^App, em: f32) {
 	if job_feedback_build(app, job_front(app), em) { return }
 	if app.jobs.list.count == 0 { return }
 	failed := 0
+
 	for job in collections.to_slice(&app.jobs.list) { if intrinsics.atomic_load(&job.state) == .Failed { failed += 1 } }
+
 	if ui.tags("weak") {
-		jobs_tip := failed > 0 ? fmt.temp(i18n.tr(failed, "The jobs: {} failed ({})", "The jobs: {} failed ({})"), failed, command_keys(app, command_find("jobs"))) : command_tip(app, "jobs")
+		jobs_tip := failed > 0 ?fmt.temp(i18n.tr(failed, "The jobs: {} failed ({})", "The jobs: {} failed ({})"), failed, command_keys(app, command_find("jobs"))): command_tip(app, "jobs")
 		if icon_action(app, "jobs", lucide.LAYERS_2, jobs_tip, em, on = failed > 0, command = "jobs") { act_jobs(app) }
 	}
 	if b := ui.box_from_key(ui.key_from_string(ui.parent_box().key, "###jobs")); b != nil { app.jobs_view.anchor = b.rect }
@@ -1179,7 +1198,7 @@ jobs_cell :: proc(app: ^App, em: f32) {
 footer :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 	f := &t.folder
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * FOOTER_EM)), bg = draw.hex(surfaces(app).side)})
-	if ui.row(.Center, {.Draw_Background, .Draw_Side_Top}, "###footer") {
+	if ui.row(.Center, { .Draw_Background, .Draw_Side_Top }, "###footer") {
 		if is_group_page(t.path) {
 			ui.next({width = ui.fill(), height = ui.pct(1), fg = ui.color("weak text"), text_pad = em * ui.SPACE_2})
 			ui.label(fmt.temp("{}###target", ui.text_shown(t.storage_device)))
@@ -1190,11 +1209,11 @@ footer :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 			}
 			return
 		}
-		actions := focused && (zip_inside(t) || f.selected.count > 1)
-		room := ui.parent_box().size.x
-		feedback := focused && app.jobs_view.feedback.active && !app.jobs_view.open
-		compact := actions && room < em * 48 || feedback && room < em * 58
-		filter_width := compact ? clamp(room - em * 18, em * 9, em * FILTER_EM) : em * FILTER_EM
+		actions      := focused && (zip_inside(t) || f.selected.count > 1)
+		room         := ui.parent_box().size.x
+		feedback     := focused && app.jobs_view.feedback.active && !app.jobs_view.open
+		compact      := actions && room < em * 48 || feedback && room < em * 58
+		filter_width := compact ?clamp(room - em * 18, em * 9, em * FILTER_EM): em * FILTER_EM
 		if compact && zip_inside(t) { filter_width = em * 9 }
 		if feedback && room < em * 40 { filter_width = em * 9 }
 		filter_field(app, t, focused, em, filter_width)
@@ -1211,18 +1230,18 @@ footer :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 		cell_rule()
 		ui.next({width = ui.children_sum(), height = ui.pct(1)})
 		if ui.row(.Center, {}, "###stats") {
-			if ui.style({font_size = em * 0.92}) {
+			if ui.style({ font_size = em * 0.92 }) {
 				// (counted when the rows change: folder_refilter)
 				folders, files, folders_shown, files_shown := f.folders, f.files, f.folders_shown, f.files_shown
 				if t.walk != nil { stat(app, "walk", lucide.LOADER, fmt.temp("{}…", count_text(i64(tab_walked(t)))), i18n.tr("Entries read so far"), em) }
 				if f.selected.count > 0 && !(compact && (zip_inside(t) || feedback)) {
 					bytes, _ := folder_selection_size(f)
-					sel_text := bytes > 0 ? fmt.temp("{} · {}", f.selected.count, timefmt.size(bytes)) : fmt.temp("{}", f.selected.count)
+					sel_text := bytes > 0 ?fmt.temp("{} · {}", f.selected.count, timefmt.size(bytes)): fmt.temp("{}", f.selected.count)
 					stat(app, "sel", lucide.LAYERS_2, sel_text, i18n.tr("Selected, and the size of their files"), em)
 				}
 				if !compact {
-					stat(app, "fol", lucide.FOLDER, shown_count_text(folders_shown, folders), folders_shown < folders ? i18n.tr("Folders shown, of all: a filter leaves some out") : i18n.tr("Folders"), em, lit = folders_shown < folders)
-					stat(app, "fil", lucide.FILE, shown_count_text(files_shown, files), files_shown < files ? i18n.tr("Files shown, of all: a filter leaves some out") : i18n.tr("Files"), em, lit = files_shown < files)
+					stat(app, "fol", lucide.FOLDER, shown_count_text(folders_shown, folders), folders_shown < folders ?i18n.tr("Folders shown, of all: a filter leaves some out"): i18n.tr("Folders"), em, lit = folders_shown < folders)
+					stat(app, "fil", lucide.FILE, shown_count_text(files_shown, files), files_shown < files ?i18n.tr("Files shown, of all: a filter leaves some out"): i18n.tr("Files"), em, lit = files_shown < files)
 					if t.has_space && t.space.total > 0 {
 						used := 100 - int(100 * f64(t.space.free) / f64(t.space.total))
 						stat(app, "disk", lucide.HARD_DRIVE, i18n.percent(f64(used) / 100), fmt.temp(i18n.tr("{} free of {}"), timefmt.size(t.space.free), timefmt.size(t.space.total)), em)
@@ -1248,12 +1267,12 @@ cell_rule :: proc() {
 zoom_radius :: proc(thick, round: f32) -> f32 { return min(thick * 0.22 * round, thick * 0.5) }
 
 @(private = "file")
-Zoom_Draw :: struct { t: f32, fill, track: ui.Color, round: f32 }   // round: corner_k(), read in the build
+Zoom_Draw :: struct { t: f32, fill, track: ui.Color, round: f32 } // round: corner_k(), read in the build
 
 @(private = "file")
 zoom_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
-	d := (^Zoom_Draw)(user)
-	r := b.rect
+	d   := (^Zoom_Draw)(user)
+	r   := b.rect
 	rad := zoom_radius(r.max.y - r.min.y, d.round)
 	draw.rect(dc, r, d.track, radius = rad)
 	w := max((r.max.x - r.min.x) * d.t, (r.max.y - r.min.y) * 0.3)
@@ -1264,16 +1283,16 @@ zoom_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 // above it (zoom_slider_build), a right click goes to the step before.
 @(private = "file")
 zoom_pill :: proc(app: ^App, t: ^Tab, em: f32) {
-	z := ZOOMS[clamp(t.zoom, 0, len(ZOOMS) - 1)]
-	d := ui.frame_new(Zoom_Draw)
+	z     := ZOOMS[clamp(t.zoom, 0, len(ZOOMS) - 1)]
+	d     := ui.frame_new(Zoom_Draw)
 	shown := ui.anim(ui.key_from_string(0, fmt.temp("classeur_zoom{}", t.id)), f32(z.percent) / 100, 22)
-	d^ = {shown, selection_color(app), ui.color("border"), corner_k()}
+	d^     = {shown, selection_color(app), ui.color("border"), corner_k()}
 	ui.next({width = ui.px(em * 4.6), height = ui.px(em * 1.5), axis = .X, cross = .Center})
 	b := ui.custom("###zoom", zoom_draw, d, {.Clickable})
 	// (the view's icon, then the percent, over the bar: boxes of their own, drawn after it; the icon says it is the view,
 	// not a progress)
 	if ui.parent(b) {
-		fg: Maybe(ui.Color) = z.percent > 40 ? ui.ink_on(selection_color(app)) : nil
+		fg: Maybe(ui.Color) = z.percent > 40 ?ui.ink_on(selection_color(app)): nil
 		ui.spacer(ui.fill())
 		glyph(app, ZOOM_ICONS[clamp(t.zoom, 0, len(ZOOMS) - 1)], em * 1.3, fg)
 		ui.next({width = ui.text_size(em * 0.15), height = ui.pct(1), fg = fg})
@@ -1287,42 +1306,44 @@ zoom_pill :: proc(app: ^App, t: ^Tab, em: f32) {
 }
 
 @(private = "file")
-Slider_Draw :: struct { at: f32, steps: int, step_h: f32, track, fill, tick, knob: ui.Color, round: f32 }   // round: corner_k()
+Slider_Draw :: struct { at: f32, steps: int, step_h: f32, track, fill, tick, knob: ui.Color, round: f32 } // round: corner_k()
 
 // The slider's track: from the middle of the top step's row to the middle of the bottom one's, a tick at each, the
 // part below the zoom in the accent, the knob where it is (moving smoothly). The track and the knob are rounded as the
 // zoom's bar (zoom_radius); the ticks, a pixel thick, stay square.
 @(private = "file")
 slider_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
-	d := (^Slider_Draw)(user)
-	r := b.rect
+	d  := (^Slider_Draw)(user)
+	r  := b.rect
 	cx := (r.min.x + r.max.x) * 0.5
-	w := max(3, (r.max.x - r.min.x) * 0.14)
+	w  := max(3, (r.max.x - r.min.x) * 0.14)
 	top, bottom := r.min.y + d.step_h * 0.5, r.max.y - d.step_h * 0.5
 	draw.rect(dc, {{cx - w * 0.5, top}, {cx + w * 0.5, bottom}}, d.track, radius = zoom_radius(w, d.round))
 	y := bottom - (bottom - top) * d.at
 	draw.rect(dc, {{cx - w * 0.5, y}, {cx + w * 0.5, bottom}}, d.fill, radius = zoom_radius(w, d.round))
-	for i in 0 ..< d.steps {
+
+	for i in 0..<d.steps {
 		ty := bottom - (bottom - top) * f32(i) / f32(max(d.steps - 1, 1))
 		draw.rect(dc, {{cx - w * 1.6, ty - 0.5}, {cx - w, ty + 0.5}}, d.tick)
 		draw.rect(dc, {{cx + w, ty - 0.5}, {cx + w * 1.6, ty + 0.5}}, d.tick)
 	}
+
 	k := w * 2.2
 	draw.rect(dc, {{cx - k, y - k * 0.4}, {cx + k, y + k * 0.4}}, d.knob, radius = zoom_radius(k * 0.8, d.round))
 }
 
 // What each step of the zoom is called, and its icon.
 // (not rodata: i18n.later marks them for the catalogue; tr where they are shown)
-ZOOM_NAMES := [7]string{i18n.later("Details"), i18n.later("Names"), i18n.later("Columns"), i18n.later("Small cards"), i18n.later("Cards"), i18n.later("Large cards"), i18n.later("Huge cards")}
+ZOOM_NAMES := [7]string {i18n.later("Details"), i18n.later("Names"), i18n.later("Columns"), i18n.later("Small cards"), i18n.later("Cards"), i18n.later("Large cards"), i18n.later("Huge cards")}
 @(rodata)
-ZOOM_ICONS := [7]string{lucide.TABLE_2, lucide.LIST, lucide.COLUMNS_2, lucide.LAYOUT_GRID, lucide.LAYOUT_GRID, lucide.IMAGE, lucide.IMAGE}
+ZOOM_ICONS := [7]string {lucide.TABLE_2, lucide.LIST, lucide.COLUMNS_2, lucide.LAYOUT_GRID, lucide.LAYOUT_GRID, lucide.IMAGE, lucide.IMAGE}
 
 // The slider of the zoom (a panel over the footer's percent): a row per step, from the largest at the top to the
 // details at the bottom, its icon, its name and its percent; a click on a row goes to that step, the track at the left
 // is dragged from step to step (the view following smoothly), the wheel and Up, Down too.
 zoom_slider_open :: proc(app: ^App, t: ^Tab, at: ui.Rect) {
 	app.zoom_slider_tab = t.id
-	ui.menu_open(ZOOM_SLIDER_MENU, at)   // (a slider: no item, so the menu's filter field goes after its first frame)
+	ui.menu_open(ZOOM_SLIDER_MENU, at) // (a slider: no item, so the menu's filter field goes after its first frame)
 }
 
 zoom_slider_build :: proc(app: ^App, em: f32) {
@@ -1330,32 +1351,32 @@ zoom_slider_build :: proc(app: ^App, em: f32) {
 	if ui.menu(ZOOM_SLIDER_MENU, w) {
 		t := find_tab(app, app.zoom_slider_tab)
 		if t == nil { ui.menu_close(); return }
-		n := len(ZOOMS)
+		n      := len(ZOOMS)
 		step_h := ui.dense(em * 2.2)
 		ui.next({width = ui.px(w), height = ui.px(step_h * f32(n))})
 		if ui.row(.Start, {}, "###zoom_steps") {
 			d := ui.frame_new(Slider_Draw)
 			d^ = {ui.anim(ui.key_from_string(0, "classeur_slider_at"), f32(t.zoom) / f32(n - 1), 22), n, step_h, ui.color("border"), selection_color(app), ui.color("weak text"), ui.color("text"), corner_k()}
 			ui.next({width = ui.px(em * 2.6), height = ui.pct(1)})
-			b := ui.custom("###slider", slider_draw, d, {.Clickable})
+			b   := ui.custom("###slider", slider_draw, d, {.Clickable})
 			sig := ui.signal(b)
 			if sig.pressed || sig.dragging {
 				top, bottom := b.rect.min.y + step_h * 0.5, b.rect.max.y - step_h * 0.5
-				f := clamp((bottom - ui.mouse_pos().y) / max(bottom - top, 1), 0, 1)
+				f    := clamp((bottom - ui.mouse_pos().y) / max(bottom - top, 1), 0, 1)
 				step := int(f * f32(n - 1) + 0.5)
 				if step != t.zoom { tab_set_zoom(app, t, step) }
 			}
-			if sig.scrolled.y != 0 { tab_set_zoom(app, t, t.zoom + (sig.scrolled.y < 0 ? 1 : -1)) }
+			if sig.scrolled.y != 0 { tab_set_zoom(app, t, t.zoom + (sig.scrolled.y < 0 ?1: -1)) }
 			// the steps, the largest at the top
 			ui.next({width = ui.fill(), height = ui.pct(1), axis = .Y})
 			if ui.column(.Start, {}, "###zoom_names") {
-				for k in 0 ..< n {
+				for k in 0..<n {
 					step := n - 1 - k
-					on := step == t.zoom
+					on   := step == t.zoom
 					if on { ui.push_tags("selected") }
 					ui.next({width = ui.fill(), height = ui.px(step_h), radius = 0})
-					flags := ui.Box_Flags{.Clickable, .Draw_Hot_Effects}
-					if on { flags += {.Draw_Background} }
+					flags := ui.Box_Flags {.Clickable, .Draw_Hot_Effects}
+					if on { flags += { .Draw_Background } }
 					rsig: ui.Signal
 					if ui.row(.Center, flags, fmt.temp("###zstep{}", step)) {
 						rsig = ui.signal(ui.parent_box())
@@ -1394,7 +1415,7 @@ footer_info :: proc(app: ^App, t: ^Tab) -> string {
 	e := folder_cursor_entry(f)
 	if e == nil { return "" }
 	name := ui.text_shown(fs.base(shown_name(app, e^)))
-	if e.size < 0 { return fmt.temp("{} · {}", name, type_text(app, e^)) }   // (a folder not measured)
+	if e.size < 0 { return fmt.temp("{} · {}", name, type_text(app, e^)) } // (a folder not measured)
 	return fmt.temp("{} · {} · {}", name, type_text(app, e^), timefmt.size(e.size))
 }
 
@@ -1404,11 +1425,11 @@ footer_info :: proc(app: ^App, t: ^Tab) -> string {
 stat :: proc(app: ^App, id, icon, text, tip: string, em: f32, lit: bool = false) {
 	ui.next({width = ui.children_sum(), height = ui.pct(1)})
 	sig: ui.Signal
-	if ui.row(.Center, {.Clickable}, fmt.temp("###stat_{}", id)) {
+	if ui.row(.Center, { .Clickable }, fmt.temp("###stat_{}", id)) {
 		sig = ui.signal(ui.parent_box())
 		ui.space(ui.SPACE_2)
 		if ui.tags("weak") { glyph(app, icon, em * 1.5) }
-		ui.next({width = ui.text_size(em * 0.2), height = ui.pct(1), fg = lit ? ui.color("accent") : nil})
+		ui.next({width = ui.text_size(em * 0.2), height = ui.pct(1), fg = lit ?ui.color("accent"): nil})
 		ui.label(fmt.temp("{}###v", text))
 	}
 	if ui.hovered_for(sig) {
@@ -1424,7 +1445,7 @@ filter_field :: proc(app: ^App, t: ^Tab, focused: bool, em, width: f32) {
 	// (a well, the whole height of the footer: darker than it; a line of the accent along its top while it searches
 	// every folder below)
 	ui.next({width = ui.px(width), height = ui.pct(1), bg = draw.hex(surfaces(app).top)})
-	if ui.row(.Center, {.Draw_Background}, "###filterbox") {
+	if ui.row(.Center, { .Draw_Background }, "###filterbox") {
 		if t.flat { tab_flat_line(ui.parent_box()) }
 		ui.space(ui.SPACE_2)
 		if ui.tags("weak") { glyph(app, lucide.SEARCH, em * 1.5) }
@@ -1441,7 +1462,7 @@ filter_field :: proc(app: ^App, t: ^Tab, focused: bool, em, width: f32) {
 		}
 		ui.next({width = ui.fill(), height = ui.pct(1)})
 		res: ui.Edit_Result
-		if ui.tags("bare") { res = ui.line_edit("###filter", &t.filter, {placeholder = i18n.tr("Filter…"), clearable = !t.flat}) }
+		if ui.tags("bare") { res = ui.line_edit("###filter", &t.filter, { placeholder = i18n.tr("Filter…"), clearable = !t.flat }) }
 		note_text_field(app, key)
 		if t.focus_due == .Filter {
 			ui.set_focus(key)
@@ -1459,10 +1480,10 @@ filter_field :: proc(app: ^App, t: ^Tab, focused: bool, em, width: f32) {
 		}
 		if res.committed { act_open(app) }
 		if ui.tags("weak") {
-			if icon_action(app, "types", lucide.FILTER, i18n.tr("The types shown: files, folders, extensions"), em, on = folder_types_filtered(&t.folder), command = focused ? "types" : "") {
+			if icon_action(app, "types", lucide.FILTER, i18n.tr("The types shown: files, folders, extensions"), em, on = folder_types_filtered(&t.folder), command = focused ?"types": "") {
 				types_menu_open(app, t)
 			}
-			if icon_action(app, "flat", lucide.FOLDER_TREE, command_tip(app, "flat"), em, on = t.flat, command = focused ? "flat" : "") {
+			if icon_action(app, "flat", lucide.FOLDER_TREE, command_tip(app, "flat"), em, on = t.flat, command = focused ?"flat": "") {
 				t.flat = !t.flat
 				tab_load(app, t)
 				t.focus_due = .Filter
@@ -1482,7 +1503,7 @@ filter_field :: proc(app: ^App, t: ^Tab, focused: bool, em, width: f32) {
 // The crumbs of a tab's path; under the home folder they start at it, named "Home".
 home_crumbs :: proc(app: ^App, t: ^Tab) -> []fs.Crumb {
 	if is_group_page(t.path) {
-		parts := memory.make_slice(fs.Crumb, 1, context.temp_allocator) or_else nil
+		parts   := memory.make_slice(fs.Crumb, 1, context.temp_allocator) or_else nil
 		parts[0] = {path = t.path, name = group_page_title(app, t.path)}
 		return parts
 	}
@@ -1496,14 +1517,14 @@ home_crumbs :: proc(app: ^App, t: ^Tab) -> []fs.Crumb {
 	if t.share_root != "" {
 		for c, i in parts {
 			if c.path != t.share_root { continue }
-			out := parts[i:]
+			out        := parts[i:]
 			out[0].name = t.share_uri
 			return out
 		}
 	}
 	home := fs.crumbs(app.home)
 	if len(home) == 0 || len(parts) < len(home) || parts[len(home) - 1].path != app.home { return parts }
-	out := parts[len(home) - 1:]
+	out        := parts[len(home) - 1:]
 	out[0].name = i18n.tr("Home")
 	return out
 }
@@ -1512,7 +1533,7 @@ home_crumbs :: proc(app: ^App, t: ^Tab) -> []fs.Crumb {
 shown_name :: proc(app: ^App, e: fs.Entry) -> string {
 	if app.settings.show_extensions || e.kind == .Directory { return e.name }
 	ext := fs.extension(e.name)
-	return ext == "" ? e.name : e.name[:len(e.name) - len(ext) - 1]
+	return ext == "" ?e.name: e.name[:len(e.name) - len(ext) - 1]
 }
 
 // The accent along the top of `b` (the filter while it searches every folder below).
@@ -1543,11 +1564,11 @@ drop_mark :: proc(b: ^ui.Box) {
 // search of every folder below, the folder it is in.
 entry_tip :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, sig: ui.Signal) {
 	if !ui.hovered_for(sig) { return }
-	name := fs.base(e.name)
+	name   := fs.base(e.name)
 	where_ := ""
 	if t.folder.flat && fs.parent(e.name) != "" { where_ = fmt.temp(i18n.tr("In {}"), home_path(app, fs.join(t.path, fs.parent(e.name), context.temp_allocator))) }
 	if x, ok := fs.entry_trashed(&t.folder.listing, e); ok && x.from != "" { where_ = fmt.temp(i18n.tr("Deleted from {}"), home_path(app, x.from)) }
-	facts := e.kind == .Directory ? fmt.temp("{} · {}", type_text(app, e^), date_text(app, e.mtime)) : fmt.temp("{} · {} · {}", type_text(app, e^), timefmt.size(e.size), date_text(app, e.mtime))
+	facts := e.kind == .Directory ?fmt.temp("{} · {}", type_text(app, e^), date_text(app, e.mtime)): fmt.temp("{} · {} · {}", type_text(app, e^), timefmt.size(e.size), date_text(app, e.mtime))
 	hover_tip(sig, name, facts, where_)
 }
 
@@ -1563,35 +1584,36 @@ folder_tree_active :: proc(t: ^Tab) -> int {
 
 @(private = "file")
 Tree_Guides_Draw :: struct {
-	depth:                int,
-	lit_level:            int,
+	depth:     int,
+	lit_level: int,
 	indent, chevron, line: f32,
-	guide, guide_lit:     ui.Color,
+	guide, guide_lit:      ui.Color,
 }
 
 @(private = "file")
 tree_guides_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	d := (^Tree_Guides_Draw)(user)
 	r := b.rect
-	for level in 0 ..< d.depth {
+
+	for level in 0..<d.depth {
 		x := math.round(r.min.x + f32(level) * d.indent + d.chevron * 0.5 - d.line * 0.5)
-		draw.rect(dc, {{x, r.min.y}, {x + d.line, r.max.y}}, level == d.lit_level ? d.guide_lit : d.guide)
+		draw.rect(dc, {{x, r.min.y}, {x + d.line, r.max.y}}, level == d.lit_level ?d.guide_lit: d.guide)
 	}
 }
 
 @(private = "file")
 Tree_Chevron_Draw :: struct {
 	turn, arm, line: f32,
-	ink:             ui.Color,
+	ink: ui.Color,
 }
 
 @(private = "file")
 tree_chevron_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
-	d := (^Tree_Chevron_Draw)(user)
-	r := b.rect
-	c := ui.Vec2{(r.min.x + r.max.x) * 0.5, (r.min.y + r.max.y) * 0.5}
+	d      := (^Tree_Chevron_Draw)(user)
+	r      := b.rect
+	c      := ui.Vec2 {(r.min.x + r.max.x) * 0.5, (r.min.y + r.max.y) * 0.5}
 	si, co := turn.sincos(d.turn * 0.25)
-	rotate :: proc(p: ui.Vec2, co, si: f32) -> ui.Vec2 { return {p.x * co - p.y * si, p.x * si + p.y * co} }
+	rotate :: proc(p: ui.Vec2, co, si: f32) -> ui.Vec2 { return { p.x * co - p.y * si, p.x * si + p.y * co } }
 	a := d.arm
 	p0, p1, p2 := rotate({-a * 0.5, -a}, co, si), rotate({a * 0.5, 0}, co, si), rotate({-a * 0.5, a}, co, si)
 	draw.line(dc, c + p0, c + p1, d.line * 1.4, d.ink)
@@ -1604,19 +1626,19 @@ tree_chevron_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 tree_lead :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, row: int, selected, focused: bool, active_branch: int, em: f32) {
 	f := &t.folder
 	if !f.tree || f.filter != "" { return }
-	depth := row >= 0 && row < f.tree_depths.count ? int(f.tree_depths.data[row]) : tree_depth(e.name)
+	depth  := row >= 0 && row < f.tree_depths.count ?int(f.tree_depths.data[row]): tree_depth(e.name)
 	indent := math.round(em * ui.TREE_INDENT_EM)
-	chev := math.round(em * ui.TREE_CHEVRON_EM)
-	line := max(1, math.round(ui.scale()))
+	chev   := math.round(em * ui.TREE_CHEVRON_EM)
+	line   := max(1, math.round(ui.scale()))
 	if depth > 0 {
 		lit_level := -1
 		if active_branch >= 0 && active_branch < f.tree_ends.count && row > active_branch && row < int(f.tree_ends.data[active_branch]) {
 			lit_level = int(f.tree_depths.data[active_branch])
 		}
-		guide := ui.color("border")
+		guide   := ui.color("border")
 		guide.a *= 0.9
-		gd := ui.frame_new(Tree_Guides_Draw)
-		gd^ = {depth = depth, lit_level = lit_level, indent = indent, chevron = chev, line = line, guide = guide, guide_lit = ui.color("weak text")}
+		gd      := ui.frame_new(Tree_Guides_Draw)
+		gd^      = {depth = depth, lit_level = lit_level, indent = indent, chevron = chev, line = line, guide = guide, guide_lit = ui.color("weak text")}
 		ui.next({width = ui.px(f32(depth) * indent), height = ui.pct(1)})
 		gb := ui.build_box({}, "###tree_guides")
 		ui.a11y_default(gb, {ignore = true})
@@ -1627,17 +1649,17 @@ tree_lead :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, row: int, selected, focused:
 		ui.next({width = ui.px(chev), height = ui.pct(1), radius = math.round(em * 0.2)})
 		cb := ui.build_box({.Clickable, .Draw_Hot_Effects}, fmt.temp("###tree_{}", e.name))
 		ui.a11y_default(cb, {ignore = true})
-		row_id := row >= 0 && row < f.ids.count ? f.ids.data[row] : u64(ui.key_from_string(t.vl.key, e.name))
-		cd := ui.frame_new(Tree_Chevron_Draw)
+		row_id := row >= 0 && row < f.ids.count ?f.ids.data[row]: u64(ui.key_from_string(t.vl.key, e.name))
+		cd     := ui.frame_new(Tree_Chevron_Draw)
 		cd^ = {
-			turn = ui.anim(ui.key_from_u64(t.vl.key, row_id ~ 0x7ee_c4e7), open ? 1 : 0, 30),
+			turn = ui.anim(ui.key_from_u64(t.vl.key, row_id ~ 0x7ee_c4e7), open ?1: 0, 30),
 			arm  = em * 0.2,
 			line = line,
-			ink  = selected && focused ? ui.color("text") : ui.color("weak text"),
+			ink  = selected && focused ?ui.color("text"): ui.color("weak text"),
 		}
 		cb.custom, cb.custom_user = tree_chevron_draw, cd
 		sig := ui.signal(cb)
-		hover_tip(sig, open ? i18n.tr("Collapse here (Left)") : i18n.tr("Expand here (Right)"))
+		hover_tip(sig, open ?i18n.tr("Collapse here (Left)"): i18n.tr("Expand here (Right)"))
 		if sig.clicked {
 			tab_tree_toggle(app, t, (strings.clone(e.name, context.temp_allocator) or_else ""))
 		}

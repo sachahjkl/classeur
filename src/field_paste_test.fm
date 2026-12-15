@@ -12,30 +12,30 @@ ui :: #import "trame:ui"
 @(test)
 test_a_field_pastes_the_clipboard_s_text :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, []string{"a.txt", "report.pdf"})
-		s, app := start(t, []string{dir})
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		tab := current_tab(app)
+			dir    := make_fixture(t, []string {"a.txt", "report.pdf"})
+			s, app := start(t, []string {dir})
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			tab := current_tab(app)
 
-		// the rename in place: over the name, selected
-		testing.expect(t, folder_cursor_to_name(&tab.folder, "a.txt"))
-		folder_pick(&tab.folder, tab.folder.sel)
-		session.key(s, .F2)
-		testing.expect(t, app.rename.active)
-		session.key(s, .A, {.Ctrl})
-		session.set_clipboard(s, "pasted.txt")
-		session.key(s, .V, {.Ctrl})
-		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return ui.line_edit_string(&app.rename.field) == "pasted.txt" }, "the rename's paste")
-		session.key(s, .Escape)
-		session.frames(s, 2)
-		testing.expect(t, !app.rename.active)
+			// the rename in place: over the name, selected
+			testing.expect(t, folder_cursor_to_name(&tab.folder, "a.txt"))
+			folder_pick(&tab.folder, tab.folder.sel)
+			session.key(s, .F2)
+			testing.expect(t, app.rename.active)
+			session.key(s, .A, {.Ctrl})
+			session.set_clipboard(s, "pasted.txt")
+			session.key(s, .V, {.Ctrl})
+			session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return ui.line_edit_string(&app.rename.field) == "pasted.txt" }, "the rename's paste")
+			session.key(s, .Escape)
+			session.frames(s, 2)
+			testing.expect(t, !app.rename.active)
 
-		// the filter
-		session.key(s, .F, {.Ctrl})
-		session.set_clipboard(s, "rep")
-		session.key(s, .V, {.Ctrl})
-		session.wait_until(s, tab, proc(s: ^session.Session, tab: ^Tab) -> bool { return ui.line_edit_string(&tab.filter) == "rep" }, "the filter's paste")
-	})
+			// the filter
+			session.key(s, .F, {.Ctrl})
+			session.set_clipboard(s, "rep")
+			session.key(s, .V, {.Ctrl})
+			session.wait_until(s, tab, proc(s: ^session.Session, tab: ^Tab) -> bool { return ui.line_edit_string(&tab.filter) == "rep" }, "the filter's paste")
+		})
 }

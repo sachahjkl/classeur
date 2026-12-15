@@ -23,78 +23,82 @@ fs :: #import "fs"
 
 Folder :: struct {
 	listing:      fs.Listing,
-	loaded:       bool,                           // a listing came (it may be an error)
-	flat:         bool,                           // the listing is a flat read: its names are paths from the folder
-	tree:         bool,                           // the tree view: its names are paths too, the rows in the tree's order
-	group:        Group_By,                       // the rows grouped (by date, type or size), the sort's order in each group
-	group_now:    i64,                            // the date groups' "now" (ns), set when grouped by date
-	group_tz:     int,                            // UTC offset in minutes (0: UTC)
-	folded:       collections.Map(string, bool),  // the groups folded (keys owned): their first row alone, as their title
+	loaded:       bool, // a listing came (it may be an error)
+	flat:         bool, // the listing is a flat read: its names are paths from the folder
+	tree:         bool, // the tree view: its names are paths too, the rows in the tree's order
+	group:        Group_By, // the rows grouped (by date, type or size), the sort's order in each group
+	group_now:    i64, // the date groups' "now" (ns), set when grouped by date
+	group_tz:     int, // UTC offset in minutes (0: UTC)
+	folded:       collections.Map(string, bool), // the groups folded (keys owned): their first row alone, as their title
 	sort:         fs.Sort,
 	show_hidden:  bool,
-	filter:       string,                         // owned; lower case; "" shows every row
-	kinds:        Kind_Filter,                    // files and folders, or one of them (the types' popup)
-	types_off:    collections.Map(string, bool),  // the extensions left out, lower case, keys owned ("" the files with none)
-	dates_off:    Ranks,                          // the date groups left out (the Modified column's filter: group_rank .Date)
-	sizes_off:    Ranks,                          // the size groups left out (the Size column's filter: group_rank .Size)
-	filter_now:   i64,                            // the date filter's "now" (ns), set with it
-	today_of:     i64,                            // the "now" whose local day is `today` (one conversion per refilter, not per row)
+	filter:       string, // owned; lower case; "" shows every row
+	kinds:        Kind_Filter, // files and folders, or one of them (the types' popup)
+	types_off:    collections.Map(string, bool), // the extensions left out, lower case, keys owned ("" the files with none)
+	dates_off:    Ranks, // the date groups left out (the Modified column's filter: group_rank .Date)
+	sizes_off:    Ranks, // the size groups left out (the Size column's filter: group_rank .Size)
+	filter_now:   i64, // the date filter's "now" (ns), set with it
+	today_of:     i64, // the "now" whose local day is `today` (one conversion per refilter, not per row)
 	today:        i64,
-	order:        collections.Array(u32),         // every entry, sorted
-	shown:        collections.Array(u32),         // the rows: `order` without what the filter and the hidden setting leave out
-	row_of:       collections.Array(i32),         // per entry: its row in `shown`, -1: not shown
-	size_max:     i64,                            // the largest size among the rows (the Size column's bars are its share)
-	name_index:   collections.Map(string, int),   // each entry's index by its name (folder_find_name), its keys the listing's
-	name_index_n: int,                            // the entries it was made for (another count, or -1: made again)
-	ids:          collections.Array(u64),         // a stable identity per row (the hash of its name): the virtual list's
-	ids_version:  u64,                            // raised at each change of `ids` (the virtual list then compares nothing)
+	order:        collections.Array(u32), // every entry, sorted
+	shown:        collections.Array(u32), // the rows: `order` without what the filter and the hidden setting leave out
+	row_of:       collections.Array(i32), // per entry: its row in `shown`, -1: not shown
+	size_max:     i64, // the largest size among the rows (the Size column's bars are its share)
+	name_index:   collections.Map(string, int), // each entry's index by its name (folder_find_name), its keys the listing's
+	name_index_n: int, // the entries it was made for (another count, or -1: made again)
+	ids:         collections.Array(u64), // a stable identity per row (the hash of its name): the virtual list's
+	ids_version: u64, // raised at each change of `ids` (the virtual list then compares nothing)
 	// per row, whether it can be selected: false for a folded group's title row (its files are not shown, no gesture
 	// takes its first one); empty when no group is folded (every row can)
-	selectable:   collections.Array(bool),
+	selectable: collections.Array(bool),
 	// derived per shown row when `tree` is on and unfiltered (folder_tree_derive, matching ui.tree_derive)
 	tree_depths:  collections.Array(i32),
-	tree_parents: collections.Array(i32),         // each row's parent row (-1: top level)
-	tree_ends:    collections.Array(i32),         // the row after each row's subtree
-	tree_places:  collections.Array(i32),         // each row's place among its siblings (1-based)
-	tree_kids:    collections.Array(i32),         // each row's visible children
+	tree_parents: collections.Array(i32), // each row's parent row (-1: top level)
+	tree_ends:    collections.Array(i32), // the row after each row's subtree
+	tree_places:  collections.Array(i32), // each row's place among its siblings (1-based)
+	tree_kids:    collections.Array(i32), // each row's visible children
 	tree_roots:   i32,
 	// per entry, made with the listing (on the worker that read it: folder_prepare) so that a filter typed costs no
 	// allocation and no time zone per entry
-	entry_ids:    collections.Array(u64),         // the hash of its name
-	lowered:      collections.Array(string),      // its name in lower case, in `lower_arena` (its type: entry_type)
-	lower_arena:  memory.Growing_Arena,
-	days:         collections.Array(i32),         // its local day (day_number in `days_tz`): the date groups and filter
-	days_tz:      int,
+	entry_ids:   collections.Array(u64), // the hash of its name
+	lowered:     collections.Array(string), // its name in lower case, in `lower_arena` (its type: entry_type)
+	lower_arena: memory.Growing_Arena,
+	days:        collections.Array(i32), // its local day (day_number in `days_tz`): the date groups and filter
+	days_tz:     int,
 	// counted when the rows change, read by the footer (a frame does no pass over the entries)
-	folders, files: int,                          // of all (the hidden ones only while they are shown)
+	folders, files: int, // of all (the hidden ones only while they are shown)
 	folders_shown, files_shown: int,
 	// `sel` the cursor, `selected` the ids of the rows selected, `version` raised at each change (what is worked out of
 	// the selection is made again: its bytes, the inspector's summary)
 	using selection: ui.Item_Selection,
-	sel_bytes:    i64,                            // the bytes of the files selected (folders count none), as of `bytes_of`
-	sel_indices:  int,                            // XOR of selected entry indices plus one
-	sel_zips:     int,                            // selected ZIP files, kept with sel_bytes
-	bytes_of:     u64,                            // the selection's version `sel_bytes` was counted at
-	bytes_known:  bool,                           // `sel_bytes` holds for `bytes_of` (false: a new listing, sizes changed)
+	sel_bytes:       i64, // the bytes of the files selected (folders count none), as of `bytes_of`
+	sel_indices:     int, // XOR of selected entry indices plus one
+	sel_zips:        int, // selected ZIP files, kept with sel_bytes
+	bytes_of:        u64, // the selection's version `sel_bytes` was counted at
+	bytes_known:     bool, // `sel_bytes` holds for `bytes_of` (false: a new listing, sizes changed)
 	// the types' popup's counts (folder_types_kept), exts owned: counted when the listing or its rows change, not each frame
-	types:        collections.Array(Type_Count),
-	types_of:     u64,                            // the `ids_version` they were counted at
-	types_n:      int,                            // the entries they were counted for
-	types_due:    bool,                           // counted again at the next ask (the popup opened)
-	types_made:   int,                            // the times they were counted
+	types:      collections.Array(Type_Count),
+	types_of:   u64, // the `ids_version` they were counted at
+	types_n:    int, // the entries they were counted for
+	types_due:  bool, // counted again at the next ask (the popup opened)
+	types_made: int, // the times they were counted
 }
 
 folder_destroy :: proc(f: ^Folder) {
 	fs.listing_destroy(&f.listing)
 	memory.free(f.filter, context.allocator)
 	collections.destroy(&f.name_index)
+
 	for entry in f.types_off.entries {
 		if entry.state == .Occupied { memory.free(entry.key, context.allocator) }
 	}
+
 	collections.destroy(&f.types_off)
+
 	for entry in f.folded.entries {
 		if entry.state == .Occupied { memory.free(entry.key, context.allocator) }
 	}
+
 	collections.destroy(&f.folded)
 	collections.destroy(&f.order)
 	collections.destroy(&f.shown)
@@ -111,7 +115,9 @@ folder_destroy :: proc(f: ^Folder) {
 	memory.destroy(&f.lower_arena)
 	collections.destroy(&f.days)
 	ui.item_selection_destroy(&f.selection)
+
 	for x in collections.to_slice(&f.types) { memory.free(x.ext, context.allocator) }
+
 	collections.destroy(&f.types)
 	f^ = {}
 }
@@ -131,15 +137,19 @@ folder_set_listing :: proc(f: ^Folder, l: ^fs.Listing) {
 folder_view_copy :: proc(to, f: ^Folder) {
 	to.flat, to.tree = f.flat, f.tree
 	to.group, to.group_now, to.group_tz = f.group, f.group_now, f.group_tz
+
 	for entry in f.folded.entries {
 		if entry.state == .Occupied { collections.set(&to.folded, (strings.clone(entry.key, context.allocator) or_else ""), true) }
 	}
+
 	to.sort, to.show_hidden = f.sort, f.show_hidden
 	to.filter = (strings.clone(f.filter, context.allocator) or_else "")
-	to.kinds = f.kinds
+	to.kinds  = f.kinds
+
 	for entry in f.types_off.entries {
 		if entry.state == .Occupied { collections.set(&to.types_off, (strings.clone(entry.key, context.allocator) or_else ""), true) }
 	}
+
 	to.dates_off, to.sizes_off, to.filter_now = f.dates_off, f.sizes_off, f.filter_now
 }
 
@@ -150,12 +160,15 @@ folder_view_same :: proc(a, b: ^Folder) -> bool {
 	if a.sort != b.sort || a.show_hidden != b.show_hidden || a.filter != b.filter || a.kinds != b.kinds { return false }
 	if a.dates_off != b.dates_off || a.sizes_off != b.sizes_off || a.filter_now != b.filter_now { return false }
 	if a.folded.count != b.folded.count || a.types_off.count != b.types_off.count { return false }
+
 	for entry in a.folded.entries {
 		if entry.state == .Occupied && !collections.has(&b.folded, entry.key) { return false }
 	}
+
 	for entry in a.types_off.entries {
 		if entry.state == .Occupied && !collections.has(&b.types_off, entry.key) { return false }
 	}
+
 	return true
 }
 
@@ -163,17 +176,21 @@ folder_view_same :: proc(a, b: ^Folder) -> bool {
 // what is kept per entry, the names' index, the order, the rows. All that is in proportion to the entries is done here.
 folder_prepare :: proc(p: ^Folder, l: ^fs.Listing) {
 	p.listing = l^
-	l^ = {}
-	p.loaded = true
+	l^        = {}
+	p.loaded  = true
 	p.days_tz = p.group_tz
 	folder_derive(p)
 	n := p.listing.entries.count
 	collections.clear(&p.name_index)
 	collections.reserve(&p.name_index, n)
+
 	for e, i in fs.entries_slice(&p.listing) { collections.set(&p.name_index, e.name, i) }
+
 	p.name_index_n = n
 	collections.resize(&p.order, n)
-	for i in 0 ..< n { p.order.data[i] = u32(i) }
+
+	for i in 0..<n { p.order.data[i] = u32(i) }
+
 	fs.sort_order(fs.entries_slice(&p.listing), collections.to_slice(&p.order), p.sort)
 	if p.tree { tree_order(p) }
 	p.sel = -1
@@ -191,35 +208,36 @@ folder_take :: proc(f, p: ^Folder) {
 
 	// (swapped: `p` takes the old ones, and frees them with its settings' copies)
 	f.listing, p.listing = p.listing, f.listing
-	f.order, p.order = p.order, f.order
-	f.shown, p.shown = p.shown, f.shown
-	f.row_of, p.row_of = p.row_of, f.row_of
-	f.ids, p.ids = p.ids, f.ids
-	f.selectable, p.selectable = p.selectable, f.selectable
-	f.tree_depths, p.tree_depths = p.tree_depths, f.tree_depths
+	f.order, p.order     = p.order, f.order
+	f.shown, p.shown     = p.shown, f.shown
+	f.row_of, p.row_of   = p.row_of, f.row_of
+	f.ids, p.ids         = p.ids, f.ids
+	f.selectable, p.selectable     = p.selectable, f.selectable
+	f.tree_depths, p.tree_depths   = p.tree_depths, f.tree_depths
 	f.tree_parents, p.tree_parents = p.tree_parents, f.tree_parents
-	f.tree_ends, p.tree_ends = p.tree_ends, f.tree_ends
-	f.tree_places, p.tree_places = p.tree_places, f.tree_places
-	f.tree_kids, p.tree_kids = p.tree_kids, f.tree_kids
+	f.tree_ends, p.tree_ends       = p.tree_ends, f.tree_ends
+	f.tree_places, p.tree_places   = p.tree_places, f.tree_places
+	f.tree_kids, p.tree_kids       = p.tree_kids, f.tree_kids
 	f.tree_roots = p.tree_roots
-	f.entry_ids, p.entry_ids = p.entry_ids, f.entry_ids
-	f.lowered, p.lowered = p.lowered, f.lowered
+	f.entry_ids, p.entry_ids     = p.entry_ids, f.entry_ids
+	f.lowered, p.lowered         = p.lowered, f.lowered
 	f.lower_arena, p.lower_arena = p.lower_arena, f.lower_arena
 	f.days, p.days = p.days, f.days
-	f.days_tz = p.days_tz
+	f.days_tz      = p.days_tz
 	f.name_index, p.name_index = p.name_index, f.name_index
 	f.name_index_n = p.name_index_n
-	f.size_max = p.size_max
+	f.size_max     = p.size_max
 	f.folders, f.files, f.folders_shown, f.files_shown = p.folders, p.files, p.folders_shown, p.files_shown
-	f.loaded = true
+	f.loaded       = true
 	f.ids_version += 1
-	f.multi = true
-	f.bytes_known = false   // (the same names, other sizes)
+	f.multi        = true
+	f.bytes_known  = false // (the same names, other sizes)
 	folder_destroy(p)
 
 	f.sel = -1
 	if !same {
 		for &o, i in collections.to_slice(&f.order) { o = u32(i) }
+
 		fs.sort_order(fs.entries_slice(&f.listing), collections.to_slice(&f.order), f.sort)
 		if f.tree { tree_order(f) }
 		folder_refilter(f)
@@ -239,7 +257,7 @@ folder_take :: proc(f, p: ^Folder) {
 @(private = "file")
 folder_derive :: proc(f: ^Folder) {
 	entries := fs.entries_slice(&f.listing)
-	from := f.entry_ids.count
+	from    := f.entry_ids.count
 	if from == len(entries) { return }
 	if from > len(entries) || f.lowered.count != from || f.days.count != from {
 		// (another listing under them: all made again)
@@ -254,8 +272,9 @@ folder_derive :: proc(f: ^Folder) {
 	collections.reserve(&f.days, len(entries))
 	if f.lower_arena.backing.procedure == nil { f.lower_arena = memory.growing_arena_make(os.page_allocator()) }
 	lower := memory.allocator(&f.lower_arena)
+
 	for e in entries[from:] {
-		collections.append(&f.entry_ids, hash.fnv64a(transmute([]u8)e.name))
+		collections.append(&f.entry_ids, hash.fnv64a(transmute([]u8) e.name))
 		collections.append(&f.lowered, (strings.to_lower(e.name, lower) or_else ""))
 		collections.append(&f.days, i32(day_number(e.mtime, f.days_tz)))
 	}
@@ -263,7 +282,7 @@ folder_derive :: proc(f: ^Folder) {
 
 // The bytes a selected entry adds to the selection's size: a file's (a folder's measured size in its entry is not one).
 // (the band counts the rows it changes with it too)
-file_bytes :: proc(e: fs.Entry) -> i64 { return e.size > 0 && e.kind != .Directory ? e.size : 0 }
+file_bytes :: proc(e: fs.Entry) -> i64 { return e.size > 0 && e.kind != .Directory ?e.size: 0 }
 
 folder_set_sort :: proc(f: ^Folder, s: fs.Sort) {
 	if f.sort == s { return }
@@ -281,19 +300,24 @@ folder_set_sort :: proc(f: ^Folder, s: fs.Sort) {
 // the entries already there are not filtered again (a search of a large tree gets hundreds of batches).
 folder_add_entries :: proc(f: ^Folder, batch: ^fs.Listing) {
 	n := f.listing.entries.count
+
 	for e in fs.entries_slice(batch) {
-		x := e
+		x     := e
 		x.name = fs.keep_name(&f.listing, e.name)
 		collections.append(&f.listing.entries, x)
 	}
+
 	if f.listing.entries.count == n { return }
-	f.name_index_n = -1   // (the names' index is made again when asked)
+	f.name_index_n = -1 // (the names' index is made again when asked)
 	// the new ones sorted alone
 	added := (memory.make_slice(u32, f.listing.entries.count - n, context.temp_allocator) or_else nil)
+
 	for &a, k in added { a = u32(n + k) }
+
 	fs.sort_order(fs.entries_slice(&f.listing), added, f.sort)
 	if f.tree {
-		for i in n ..< f.listing.entries.count { collections.append(&f.order, u32(i)) }
+		for i in n..<f.listing.entries.count { collections.append(&f.order, u32(i)) }
+
 		fs.sort_order(fs.entries_slice(&f.listing), collections.to_slice(&f.order), f.sort)
 		tree_order(f)
 	} else {
@@ -301,6 +325,7 @@ folder_add_entries :: proc(f: ^Folder, batch: ^fs.Listing) {
 		old := (slice.clone(collections.to_slice(&f.order), context.temp_allocator) or_else nil)
 		collections.clear(&f.order)
 		i, j := 0, 0
+
 		for i < len(old) || j < len(added) {
 			if j >= len(added) || i < len(old) && !fs.entry_less(f.listing.entries.data[added[j]], f.listing.entries.data[old[i]], f.sort) {
 				collections.append(&f.order, old[i]); i += 1
@@ -326,14 +351,14 @@ folder_add_entries :: proc(f: ^Folder, batch: ^fs.Listing) {
 @(private = "file")
 Shown_Key :: struct {
 	i:     u32,
-	score: int,      // the filter's (none: 0)
-	rank:  int,      // the group's (not grouped, or a filter: 0, "")
+	score: int, // the filter's (none: 0)
+	rank:  int, // the group's (not grouped, or a filter: 0, "")
 	group: string,
 }
 
 @(private = "file")
 shown_key :: proc(f: ^Folder, i: u32) -> Shown_Key {
-	k := Shown_Key{i = i}
+	k := Shown_Key {i = i}
 	e := f.listing.entries.data[i]
 	if f.filter != "" {
 		k.score, _, _ = ui.fuzzy_score(f.filter, fs.base(e.name))
@@ -358,48 +383,59 @@ shown_before :: proc(f: ^Folder, a, b: Shown_Key) -> bool {
 @(private = "file")
 folder_merge_shown :: proc(f: ^Folder, added: []u32) {
 	entries := fs.entries_slice(&f.listing)
-	kept := collections.array_make(Shown_Key, len(added), context.temp_allocator)
+	kept    := collections.array_make(Shown_Key, len(added), context.temp_allocator)
+
 	for i in added { if folder_keeps(f, i) { collections.append(&kept, shown_key(f, i)) } }
+
 	if kept.count == 0 { return }
 	kept_s := collections.to_slice(&kept)
 	// (stable: equal keys keep the sort's order)
 	slice.stable_sort_by(kept_s, proc(a, b: Shown_Key) -> bool {
-		if a.score != b.score { return a.score > b.score }
-		if a.rank != b.rank { return a.rank < b.rank }
-		return a.group < b.group
-	})
+			if a.score != b.score { return a.score > b.score }
+			if a.rank != b.rank { return a.rank < b.rank }
+			return a.group < b.group
+		})
 	// where each goes: before the first row shown it comes before (sorted, each search starts at the last one's place)
 	old_n := f.shown.count
-	at := (memory.make_slice(int, kept.count, context.temp_allocator) or_else nil)
-	lo := 0
+	at    := (memory.make_slice(int, kept.count, context.temp_allocator) or_else nil)
+	lo    := 0
+
 	for k, j in kept_s {
 		hi := old_n
+
 		for lo < hi {
 			mid := (lo + hi) / 2
 			if shown_before(f, k, shown_key(f, f.shown.data[mid])) { hi = mid } else { lo = mid + 1 }
 		}
+
 		at[j] = lo
 	}
+
 	// from the end: each old row moved once, by the number of new rows before it
 	collections.resize(&f.shown, old_n + kept.count)
 	collections.resize(&f.ids, old_n + kept.count)
 	src, dst := old_n - 1, f.shown.count - 1
+
 	for j := kept.count - 1; j >= 0; j -= 1 {
 		for src >= at[j] {
 			f.shown.data[dst], f.ids.data[dst] = f.shown.data[src], f.ids.data[src]
 			src -= 1
 			dst -= 1
 		}
+
 		i := kept_s[j].i
 		f.shown.data[dst] = i
-		f.ids.data[dst] = hash.fnv64a(transmute([]u8)entries[i].name)
-		f.size_max = max(f.size_max, entries[i].size)
+		f.ids.data[dst]   = hash.fnv64a(transmute([]u8) entries[i].name)
+		f.size_max        = max(f.size_max, entries[i].size)
 		dst -= 1
 	}
+
 	moved :: proc(row: int, places: []int) -> int {
 		if row < 0 { return row }
 		before := 0
+
 		for p in places { if p <= row { before += 1 } }
+
 		return row + before
 	}
 	f.sel = moved(f.sel, at)
@@ -411,7 +447,9 @@ folder_merge_shown :: proc(f: ^Folder, added: []u32) {
 folder_find_name :: proc(f: ^Folder, name: string) -> int {
 	if f.name_index_n != f.listing.entries.count {
 		collections.clear(&f.name_index)
+
 		for e, i in fs.entries_slice(&f.listing) { collections.set(&f.name_index, e.name, i) }
+
 		f.name_index_n = f.listing.entries.count
 	}
 	if idx, ok := collections.get(&f.name_index, name); ok { return idx }
@@ -458,7 +496,7 @@ folder_set_filter :: proc(f: ^Folder, text: string) {
 	folder_refilter(f)
 	// typing: the best match has the cursor (Enter opens it); the filter cleared: the cursor goes back to its row
 	if f.filter != "" {
-		folder_cursor_place(f, f.shown.count > 0 ? 0 : -1)
+		folder_cursor_place(f, f.shown.count > 0 ?0: -1)
 	} else if name != "" {
 		folder_cursor_to_name(f, name)
 	}
@@ -503,6 +541,7 @@ folder_all_types :: proc(f: ^Folder, on: bool) {
 	for entry in f.types_off.entries {
 		if entry.state == .Occupied { memory.free(entry.key, context.allocator) }
 	}
+
 	collections.clear(&f.types_off)
 	if !on {
 		for e, i in fs.entries_slice(&f.listing) {
@@ -519,6 +558,7 @@ Type_Count :: struct { ext: string, count: int }
 // The types of the files of the listing (the hidden ones as shown), the most common first.
 folder_types :: proc(f: ^Folder, allocator: Allocator = context.temp_allocator) -> []Type_Count {
 	counts := collections.map_make(string, int, 0, context.temp_allocator)
+
 	for e, i in fs.entries_slice(&f.listing) {
 		if e.kind == .Directory { continue }
 		if !f.show_hidden && (.Hidden in e.flags || .System in e.flags) { continue }
@@ -529,12 +569,15 @@ folder_types :: proc(f: ^Folder, allocator: Allocator = context.temp_allocator) 
 			collections.set(&counts, k, 1)
 		}
 	}
+
 	out := collections.array_make(Type_Count, counts.count, allocator)
+
 	for entry in counts.entries {
-		if entry.state == .Occupied { collections.append(&out, Type_Count{entry.key, entry.value}) }
+		if entry.state == .Occupied { collections.append(&out, Type_Count { entry.key, entry.value }) }
 	}
+
 	res := collections.to_slice(&out)
-	slice.sort_by(res, proc(a, b: Type_Count) -> bool { return a.count != b.count ? a.count > b.count : a.ext < b.ext })
+	slice.sort_by(res, proc(a, b: Type_Count) -> bool { return a.count != b.count ?a.count > b.count: a.ext < b.ext })
 	return res
 }
 
@@ -542,9 +585,13 @@ folder_types :: proc(f: ^Folder, allocator: Allocator = context.temp_allocator) 
 // popup is open.
 folder_types_kept :: proc(f: ^Folder) -> []Type_Count {
 	if f.types_made > 0 && !f.types_due && f.types_of == f.ids_version && f.types_n == f.listing.entries.count { return collections.to_slice(&f.types) }
+
 	for x in collections.to_slice(&f.types) { memory.free(x.ext, context.allocator) }
+
 	collections.clear(&f.types)
-	for x in folder_types(f) { collections.append(&f.types, Type_Count{(strings.clone(x.ext, context.allocator) or_else ""), x.count}) }
+
+	for x in folder_types(f) { collections.append(&f.types, Type_Count { (strings.clone(x.ext, context.allocator) or_else ""), x.count }) }
+
 	f.types_of, f.types_n, f.types_due = f.ids_version, f.listing.entries.count, false
 	f.types_made += 1
 	return collections.to_slice(&f.types)
@@ -554,7 +601,7 @@ folder_types_kept :: proc(f: ^Folder) -> []Type_Count {
 folder_types_filtered :: proc(f: ^Folder) -> bool { return f.kinds != .All || f.types_off.count > 0 || f.dates_off != {} || f.sizes_off != {} }
 
 // The groups of a column's filter (group_rank's ranks).
-Ranks :: bit_set[0 ..< 8; u8]
+Ranks :: bit_set[0..<8; u8]
 
 // A date or size group shown or left out (the Modified and the Size columns' filters); `now` and `tz` place the days.
 folder_toggle_rank :: proc(f: ^Folder, by: Group_By, rank: int, now: i64, tz: int) {
@@ -599,6 +646,7 @@ folder_refilter :: proc(f: ^Folder) {
 	// with a filter, the rows best matched first (letters side by side, at the start of a word: ui.fuzzy_score); the
 	// order of the sort between equals
 	scores := collections.array_make(int, 0, context.temp_allocator)
+
 	for i in collections.to_slice(&f.order) {
 		if !folder_keeps(f, i) { continue }
 		e := entries[i]
@@ -609,14 +657,18 @@ folder_refilter :: proc(f: ^Folder) {
 		collections.append(&f.shown, i)
 		f.size_max = max(f.size_max, e.size)
 	}
+
 	if f.group != .None && f.filter == "" {
 		// (grouped: by the group's rank, stable: the sort's order in each group)
 		Grouped :: struct { i: u32, rank: int, key: string }
 		g := (memory.make_slice(Grouped, f.shown.count, context.temp_allocator) or_else nil)
-		for i, k in collections.to_slice(&f.shown) { rank, key := entry_rank(f, i, f.group, f.group_now); g[k] = {i, rank, key} }
-		slice.stable_sort_by(g, proc(a, b: Grouped) -> bool { return a.rank != b.rank ? a.rank < b.rank : a.key < b.key })
+
+		for i, k in collections.to_slice(&f.shown) { rank, key := entry_rank(f, i, f.group, f.group_now); g[k] = { i, rank, key } }
+
+		slice.stable_sort_by(g, proc(a, b: Grouped) -> bool { return a.rank != b.rank ?a.rank < b.rank: a.key < b.key })
 		// (a folded group keeps its first row: its title is drawn on it)
 		collections.clear(&f.shown)
+
 		for x, k in g {
 			if k > 0 && g[k - 1].key == x.key && collections.has(&f.folded, x.key) { continue }
 			collections.append(&f.shown, x.i)
@@ -627,27 +679,36 @@ folder_refilter :: proc(f: ^Folder) {
 	if f.filter != "" {
 		Ranked :: struct { i: u32, score: int }
 		ranked := (memory.make_slice(Ranked, f.shown.count, context.temp_allocator) or_else nil)
-		for i, k in collections.to_slice(&f.shown) { ranked[k] = {i, scores.data[k]} }
+
+		for i, k in collections.to_slice(&f.shown) { ranked[k] = { i, scores.data[k] } }
+
 		slice.stable_sort_by(ranked, proc(a, b: Ranked) -> bool { return a.score > b.score })
+
 		for r, k in ranked { f.shown.data[k] = r.i }
 	}
 	collections.resize(&f.ids, f.shown.count)
 	collections.resize(&f.row_of, len(entries))
+
 	for &r in collections.to_slice(&f.row_of) { r = -1 }
+
 	f.folders_shown, f.files_shown = 0, 0
+
 	for i, row in collections.to_slice(&f.shown) {
-		f.ids.data[row] = f.entry_ids.data[i]
+		f.ids.data[row]  = f.entry_ids.data[i]
 		f.row_of.data[i] = i32(row)
 		if entries[i].kind == .Directory { f.folders_shown += 1 } else { f.files_shown += 1 }
 	}
+
 	folder_tree_derive(f)
 	f.ids_version += 1
 	// (of all: the hidden ones only while they are shown, their absence is no filter)
 	f.folders, f.files = 0, 0
+
 	for e in entries {
 		if !f.show_hidden && (.Hidden in e.flags || .System in e.flags) { continue }
 		if e.kind == .Directory { f.folders += 1 } else { f.files += 1 }
 	}
+
 	ui.item_selection_keep(&f.selection, folder_rows(f))
 	f.sel = min(f.sel, f.shown.count - 1)
 }
@@ -678,7 +739,7 @@ folder_rows :: proc(f: ^Folder) -> ui.Item_Rows {
 // The cursor on `row`, the selection as it is; the anchor dropped, so that a Shift range starts from the cursor (a
 // filter typed, a name found again).
 folder_cursor_place :: proc(f: ^Folder, row: int) {
-	f.sel = row
+	f.sel      = row
 	f.anchored = false
 }
 
@@ -726,11 +787,11 @@ folder_select_all :: proc(f: ^Folder) { ui.item_selection_all(&f.selection, fold
 // rectangle drawn costs the rows it touches, not a count of the whole selection at each frame.
 folder_set_row :: proc(f: ^Folder, row: int, on: bool) {
 	if row < 0 || row >= f.shown.count { return }
-	known := f.bytes_known && f.bytes_of == f.version
+	known  := f.bytes_known && f.bytes_of == f.version
 	before := f.version
 	ui.item_selection_set(&f.selection, folder_rows(f), row, on)
 	if f.version == before || !known { return }
-	folder_selection_tally(f, int(f.shown.data[row]), on ? 1 : -1)
+	folder_selection_tally(f, int(f.shown.data[row]), on ?1: -1)
 	f.bytes_of = f.version
 }
 
@@ -742,7 +803,8 @@ folder_pick :: proc(f: ^Folder, row: int, mods: platform.Modifiers = {}) {
 
 folder_invert_selection :: proc(f: ^Folder) {
 	rows := folder_rows(f)
-	for row in 0 ..< f.shown.count {
+
+	for row in 0..<f.shown.count {
 		if ui.item_rows_selectable(rows, row) { folder_set_row(f, row, !folder_row_selected(f, row)) }
 	}
 }
@@ -795,29 +857,36 @@ folder_selection_size :: proc(f: ^Folder) -> (bytes: i64, files: int) {
 // Whether the letters of `needle` are in `hay` in that order (both in lower case; spaces in the needle ignored).
 fuzzy_holds :: proc(hay, needle: string) -> bool {
 	at := 0
+
 	for r in needle {
 		if r == ' ' { continue }
 		found := false
+
 		for at < len(hay) {
 			c, w := utf8.decode_rune_in_string(hay[at:])
-			at += w
+			at   += w
 			if c == r { found = true; break }
 		}
+
 		if !found { return false }
 	}
+
 	return true
 }
 
 // The sorted order made the tree's: each entry, then the entries of the folder it is (when they were read), in the
 // sort's order at each level.
 tree_order :: proc(f: ^Folder) {
-	entries := fs.entries_slice(&f.listing)
+	entries  := fs.entries_slice(&f.listing)
 	children := collections.map_make(string, collections.Array(u32), 0, context.temp_allocator)
+
 	for i in collections.to_slice(&f.order) {
 		name := entries[i].name
-		cut := len(name) - 1
+		cut  := len(name) - 1
+
 		for cut >= 0 && !fs.is_separator(name[cut]) { cut -= 1 }
-		parent := cut > 0 ? name[:cut] : ""
+
+		parent := cut > 0 ?name[:cut]: ""
 		if ptr := collections.get_ptr(&children, parent); ptr != nil {
 			collections.append(ptr, i)
 		} else {
@@ -826,10 +895,12 @@ tree_order :: proc(f: ^Folder) {
 			collections.set(&children, parent, list)
 		}
 	}
+
 	out := collections.array_make(u32, f.order.count, context.temp_allocator)
 	walk :: proc(entries: []fs.Entry, children: ^collections.Map(string, collections.Array(u32)), parent: string, out: ^collections.Array(u32), depth: int) {
 		list, ok := collections.get(children, parent)
 		if !ok || depth > 64 { return }
+
 		for i in collections.to_slice(&list) {
 			collections.append(out, i)
 			if entries[i].kind == .Directory { walk(entries, children, entries[i].name, out, depth + 1) }
@@ -842,7 +913,9 @@ tree_order :: proc(f: ^Folder) {
 // How deep an entry of the tree is (0: the folder's own).
 tree_depth :: proc(name: string) -> int {
 	n := 0
-	for i in 0 ..< len(name) { if fs.is_separator(name[i]) { n += 1 } }
+
+	for i in 0..<len(name) { if fs.is_separator(name[i]) { n += 1 } }
+
 	return n
 }
 
@@ -859,25 +932,28 @@ folder_tree_derive :: proc(f: ^Folder) {
 		return
 	}
 	entries := fs.entries_slice(&f.listing)
-	n := f.shown.count
-	_ = collections.resize(&f.tree_depths, n)
-	_ = collections.resize(&f.tree_parents, n)
-	_ = collections.resize(&f.tree_ends, n)
-	_ = collections.resize(&f.tree_places, n)
-	_ = collections.resize(&f.tree_kids, n)
-	stack := collections.array_make(i32, 64, context.temp_allocator)
+	n       := f.shown.count
+	_        = collections.resize(&f.tree_depths, n)
+	_        = collections.resize(&f.tree_parents, n)
+	_        = collections.resize(&f.tree_ends, n)
+	_        = collections.resize(&f.tree_places, n)
+	_        = collections.resize(&f.tree_kids, n)
+	stack   := collections.array_make(i32, 64, context.temp_allocator)
 	f.tree_roots = 0
+
 	for i, row in collections.to_slice(&f.shown) {
 		d := i32(tree_depth(entries[i].name))
 		f.tree_depths.data[row] = d
-		f.tree_kids.data[row] = 0
+		f.tree_kids.data[row]   = 0
+
 		for stack.count > 0 && f.tree_depths.data[stack.data[stack.count - 1]] >= d {
 			f.tree_ends.data[(collections.pop(&stack) or_else {})] = i32(row)
 		}
-		p := stack.count > 0 ? stack.data[stack.count - 1] : -1
+
+		p := stack.count > 0 ?stack.data[stack.count - 1]: -1
 		f.tree_parents.data[row] = p
 		if p >= 0 {
-			f.tree_kids.data[p] += 1
+			f.tree_kids.data[p]    += 1
 			f.tree_places.data[row] = f.tree_kids.data[p]
 		} else {
 			f.tree_roots += 1
@@ -885,6 +961,7 @@ folder_tree_derive :: proc(f: ^Folder) {
 		}
 		collections.append(&stack, i32(row))
 	}
+
 	for j in collections.to_slice(&stack) { f.tree_ends.data[j] = i32(n) }
 }
 
@@ -904,7 +981,7 @@ group_of :: proc(f: ^Folder, e: fs.Entry) -> (rank: int, key: string) { return g
 
 // An entry's group `by` dates (days from `now`) or sizes, or types: what the groups and the columns' filters share.
 group_rank :: proc(f: ^Folder, e: fs.Entry, by: Group_By, now: i64) -> (rank: int, key: string) {
-	return rank_of(f, e, by == .Date ? day_number(e.mtime, f.group_tz) : 0, by, now)
+	return rank_of(f, e, by == .Date ?day_number(e.mtime, f.group_tz): 0, by, now)
 }
 
 // group_rank of entry `i`, its day the one kept with the listing (no time zone per entry).
@@ -913,7 +990,7 @@ entry_rank :: proc(f: ^Folder, i: u32, by: Group_By, now: i64) -> (rank: int, ke
 	e := f.listing.entries.data[i]
 	day: i64
 	if by == .Date {
-		day = f.days_tz == f.group_tz && int(i) < f.days.count ? i64(f.days.data[i]) : day_number(e.mtime, f.group_tz)
+		day = f.days_tz == f.group_tz && int(i) < f.days.count ?i64(f.days.data[i]): day_number(e.mtime, f.group_tz)
 	}
 	return rank_of(f, e, day, by, now)
 }
@@ -927,13 +1004,13 @@ rank_of :: proc(f: ^Folder, e: fs.Entry, day: i64, by: Group_By, now: i64) -> (r
 	case .Type:
 		if e.kind == .Directory { return 0, i18n.later("Folders") }
 		ext := (strings.to_upper(fs.extension(fs.base(e.name)), context.temp_allocator) or_else "")
-		return 1, ext == "" ? i18n.later("No extension") : ext
+		return 1, ext == "" ?i18n.later("No extension"): ext
 	case .Size:
 		if e.kind == .Directory { return 0, i18n.later("Folders") }
 		switch {
-		case e.size < 16 * 1024:          return 1, i18n.later("Tiny (under 16 KB)")
-		case e.size < 1024 * 1024:        return 2, i18n.later("Small (under 1 MB)")
-		case e.size < 128 * 1024 * 1024:  return 3, i18n.later("Medium (under 128 MB)")
+		case e.size < 16 * 1024: return 1, i18n.later("Tiny (under 16 KB)")
+		case e.size < 1024 * 1024: return 2, i18n.later("Small (under 1 MB)")
+		case e.size < 128 * 1024 * 1024: return 3, i18n.later("Medium (under 128 MB)")
 		case e.size < 1024 * 1024 * 1024: return 4, i18n.later("Large (under 1 GB)")
 		}
 		return 5, i18n.later("Huge (1 GB and more)")
@@ -941,11 +1018,11 @@ rank_of :: proc(f: ^Folder, e: fs.Entry, day: i64, by: Group_By, now: i64) -> (r
 		if f.today_of != now || now == 0 { f.today_of, f.today = now, day_number(now, f.group_tz) }
 		today := f.today
 		switch {
-		case e.mtime == 0:      return 7, i18n.later("No date")
-		case day >= today:      return 0, i18n.later("Today")
-		case day == today - 1:  return 1, i18n.later("Yesterday")
-		case day > today - 7:   return 2, i18n.later("This week")
-		case day > today - 31:  return 3, i18n.later("This month")
+		case e.mtime == 0: return 7, i18n.later("No date")
+		case day >= today: return 0, i18n.later("Today")
+		case day == today - 1: return 1, i18n.later("Yesterday")
+		case day > today - 7: return 2, i18n.later("This week")
+		case day > today - 31: return 3, i18n.later("This month")
 		case day > today - 365: return 4, i18n.later("This year")
 		}
 		return 5, i18n.later("Older")

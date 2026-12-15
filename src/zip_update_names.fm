@@ -17,15 +17,16 @@ zip_claim_name :: proc(names: ^Zip_Names, name: string, dir: bool) -> bool {
 	if previous, found := collections.get(names, key); found {
 		if !dir || !previous.dir || previous.explicit || previous.name != name { return false }
 	}
-	collections.set(names, key, Zip_Name{name, dir, true})
+	collections.set(names, key, Zip_Name {name, dir, true})
 	path := name
+
 	for {
 		slash := strings.last_index_byte(path, '/')
 		if slash < 0 { return true }
-		path = path[:slash]
+		path    = path[:slash]
 		parent := fs.name_key(path, context.temp_allocator)
 		if previous, found := collections.get(names, parent); found { return previous.dir && previous.name == path }
-		collections.set(names, parent, Zip_Name{path, true, false})
+		collections.set(names, parent, Zip_Name {path, true, false})
 	}
 }
 
@@ -33,14 +34,17 @@ zip_claim_name :: proc(names: ^Zip_Names, name: string, dir: bool) -> bool {
 zip_mask_match :: proc(mask, name: string) -> bool {
 	next :: proc(s: string, start: int) -> int {
 		at := start + 1
+
 		for at < len(s) && s[at] & 0xC0 == 0x80 { at += 1 }
+
 		return at
 	}
 	pattern, text, star, retry := 0, 0, -1, 0
+
 	for text < len(name) {
 		if pattern < len(mask) && mask[pattern] == '*' {
 			star, retry = pattern, text
-			pattern += 1
+			pattern    += 1
 			continue
 		}
 		if pattern < len(mask) {
@@ -51,9 +55,11 @@ zip_mask_match :: proc(mask, name: string) -> bool {
 			}
 		}
 		if star < 0 { return false }
-		retry = next(name, retry)
+		retry         = next(name, retry)
 		pattern, text = star + 1, retry
 	}
+
 	for pattern < len(mask) && mask[pattern] == '*' { pattern += 1 }
+
 	return pattern == len(mask)
 }

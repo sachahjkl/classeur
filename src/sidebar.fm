@@ -23,29 +23,29 @@ Side_Section :: enum u8 { Recents, Bookmarks, Storage, Network, Places }
 Side_Row_Kind :: enum u8 { Place, Recent, Bookmark, Volume }
 
 // (not rodata: i18n.later marks them for the catalogue; tr where they are shown)
-SECTION_TITLES := [Side_Section]string{.Recents = i18n.later("Recents"), .Bookmarks = i18n.later("Bookmarks"), .Storage = i18n.later("Storage"), .Network = i18n.later("Network"), .Places = i18n.later("Places")}
+SECTION_TITLES := [Side_Section]string {.Recents = i18n.later("Recents"), .Bookmarks = i18n.later("Bookmarks"), .Storage = i18n.later("Storage"), .Network = i18n.later("Network"), .Places = i18n.later("Places")}
 @(private = "file", rodata)
-SECTION_ICONS := [Side_Section]string{.Recents = lucide.HISTORY, .Bookmarks = lucide.BOOKMARK, .Storage = lucide.HARD_DRIVE, .Network = lucide.NETWORK, .Places = lucide.FOLDER}
+SECTION_ICONS := [Side_Section]string {.Recents = lucide.HISTORY, .Bookmarks = lucide.BOOKMARK, .Storage = lucide.HARD_DRIVE, .Network = lucide.NETWORK, .Places = lucide.FOLDER}
 
 // How full a volume is: its bar under its name.
-VOLUME_FULL_AT  :: 0.9
+VOLUME_FULL_AT :: 0.9
 
 // The sidebar with the keyboard (F6): a cursor over its rows, the headings left out.
 Side_Keys :: struct {
-	box:    ui.Key,     // the sidebar's box: the toolkit's focus while it has the keyboard
-	cursor: int,        // the cursor's row, among the rows shown
-	rows:   int,        // the rows shown at the last build: the cursor stops at the last
-	moved:  bool,       // the cursor moved: its row comes into view
-	seen:   int,        // (while built: the rows so far)
-	path:   string,     // (while built: the cursor's place, the frame's)
-	row:    ^ui.Box,    // (while built: the cursor's row)
-	offline: int,       // index plus one, only for a partition without a path
+	box:     ui.Key, // the sidebar's box: the toolkit's focus while it has the keyboard
+	cursor:  int, // the cursor's row, among the rows shown
+	rows:    int, // the rows shown at the last build: the cursor stops at the last
+	moved:   bool, // the cursor moved: its row comes into view
+	seen:    int, // (while built: the rows so far)
+	path:    string, // (while built: the cursor's place, the frame's)
+	row:     ^ui.Box, // (while built: the cursor's row)
+	offline: int, // index plus one, only for a partition without a path
 }
 
 sidebar_build :: proc(app: ^App, em: f32) {
-	t := current_tab(app)
-	here := t != nil ? t.path : ""
-	k := &app.side_keys
+	t    := current_tab(app)
+	here := t != nil ?t.path: ""
+	k    := &app.side_keys
 	keys := app.keys_at == .Sidebar && app.no_dialog
 	// (Up and Down by the rows of the last build; Left and Right taken: the toolkit's arrows would move the focus away)
 	if keys {
@@ -58,7 +58,7 @@ sidebar_build :: proc(app: ^App, em: f32) {
 	k.seen, k.path, k.row = 0, "", nil
 	k.offline = 0
 	ui.next_merge({axis = .Y, bg = draw.hex(surfaces(app).side)})
-	box := ui.build_box({.Clip, .Draw_Background}, "###sidebar")
+	box  := ui.build_box({.Clip, .Draw_Background}, "###sidebar")
 	k.box = box.key
 	if ui.parent(box) {
 		side_filter(app, em)
@@ -67,6 +67,7 @@ sidebar_build :: proc(app: ^App, em: f32) {
 		if ui.scroll_y("###side_scroll") {
 			scroll := ui.parent_box()
 			ui.space(ui.SPACE_1)
+
 			// (the sections in the person's order: a heading dragged, or its menu's Move up and Move down)
 			for sec in app.side_order {
 				switch sec {
@@ -77,7 +78,7 @@ sidebar_build :: proc(app: ^App, em: f32) {
 							// (its name, then where it is in the weak colour: the name stays when the sidebar is narrow)
 							name := fs.base(p)
 							if name == "" { name = p }
-							sig := side_folder(app, fmt.temp("###recent{}", i), p, name, p != name ? home_path(app, fs.parent(p)) : "", here, side_next(app, p), em)
+							sig := side_folder(app, fmt.temp("###recent{}", i), p, name, p != name ?home_path(app, fs.parent(p)): "", here, side_next(app, p), em)
 							go_from(app, t, sig, p, .Recent)
 						}
 					}
@@ -91,7 +92,7 @@ sidebar_build :: proc(app: ^App, em: f32) {
 								ui.next({width = ui.fill(), height = ui.children_sum()})
 								if ui.row() {
 									ui.spacer(ui.px(em * 2.6))
-									if ui.style({font_size = em * 0.85}) {
+									if ui.style({ font_size = em * 0.85 }) {
 										ui.next({width = ui.fill()})
 										hint := fmt.temp(i18n.tr("{}: bookmark a folder"), command_keys(app, command_find("bookmark")))
 										ui.paragraph(fmt.temp("{}###bm_hint", hint))
@@ -106,9 +107,9 @@ sidebar_build :: proc(app: ^App, em: f32) {
 						for v, i in app.volumes {
 							if v.path == "" && !v.can_mount && !v.encrypted && (v.filesystem == "" || system_partition(v) != "") { continue }
 							if !keeps(query, v.label) && !keeps(query, v.device) && !keeps(query, v.model) { continue }
-							sp := i < app.volume_space.count ? app.volume_space.data[i] : fs.Space{}
+							sp     := i < app.volume_space.count ?app.volume_space.data[i]: fs.Space {}
 							cursor := side_next(app, v.path)
-							sig := side_volume(app, i, v, sp, v.path != "" && v.path == here, cursor, em)
+							sig    := side_volume(app, i, v, sp, v.path != "" && v.path == here, cursor, em)
 							if v.path != "" {
 								go_from(app, t, sig, v.path, .Volume)
 							} else {
@@ -129,6 +130,7 @@ sidebar_build :: proc(app: ^App, em: f32) {
 							sig := side_row(app, fmt.temp("###share{}", i), sh.path, sh.label, sh.path == here, side_next(app, sh.path), em)
 							go_from(app, t, sig, sh.path)
 						}
+
 						side_devices(app, t, query, em)
 					}
 				case .Places:
@@ -141,10 +143,11 @@ sidebar_build :: proc(app: ^App, em: f32) {
 					}
 				}
 			}
+
 			app.side_end_y = ui.parent_box().rect.min.y - ui.parent_box().view_off.y + ui.parent_box().view_bounds.y
 			custom_sidebar(app, t, query, here, em)
 			ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.2))})
-			if ui.row(.Center, {.Clickable, .Draw_Hot_Effects, .Hot_Within}, "###side_group_new") {
+			if ui.row(.Center, { .Clickable, .Draw_Hot_Effects, .Hot_Within }, "###side_group_new") {
 				if ui.signal(ui.parent_box()).clicked { act_group_new(app) }
 				ui.space(ui.SPACE_2)
 				glyph(app, lucide.PLUS, em * 1.6, ui.color("weak text"))
@@ -184,8 +187,8 @@ sidebar_build :: proc(app: ^App, em: f32) {
 
 // One more row of the sidebar: whether the keyboard's cursor is on it (its place kept for Enter).
 side_next :: proc(app: ^App, path: string) -> bool {
-	k := &app.side_keys
-	at := k.seen
+	k      := &app.side_keys
+	at     := k.seen
 	k.seen += 1
 	if app.keys_at != .Sidebar || at != k.cursor { return false }
 	k.path = (strings.clone(path, context.temp_allocator) or_else "")
@@ -194,7 +197,7 @@ side_next :: proc(app: ^App, path: string) -> bool {
 
 side_cursor_mark :: proc(app: ^App, b: ^ui.Box, em: f32) {
 	b.flags += {.Draw_Background}
-	b.bg = selection_color(app) * {1,1,1,0.42}
+	b.bg     = selection_color(app) * {1, 1, 1, 0.42}
 	app.side_keys.row = b
 }
 
@@ -213,31 +216,35 @@ go_from :: proc(app: ^App, t: ^Tab, sig: ui.Signal, path: string, kind: Side_Row
 @(private = "file")
 side_bookmarks :: proc(app: ^App, t: ^Tab, query, here: string, em: f32) {
 	rects := collections.array_make(ui.Rect, 0, context.temp_allocator)
+
 	for p, i in collections.to_slice(&app.bookmarks) {
 		if !keeps(query, fs.base(p)) { continue }
 		sig := side_folder(app, fmt.temp("###bookmark{}", i), p, fs.base(p), "", here, side_next(app, p), em)
 		collections.append(&rects, sig.box.rect)
 		// (the release of a drag is no click, nor that of a drag Escape cancelled)
-		moved := app.bm_dragging && app.bm_drag == i
+		moved     := app.bm_dragging && app.bm_drag == i
 		cancelled := app.bm_cancelled && app.bm_drag == i
 		if cancelled && !sig.dragging { app.bm_cancelled = false }
 		if query == "" && !moved && !cancelled && !app.gesture_cancelled && sig.dragging && abs(sig.drag_delta.y) > em * 0.5 { app.bm_drag, app.bm_dragging, moved = i, true, true }
 		if moved { app.bm_held = sig.dragging } else if !cancelled { go_from(app, t, sig, p, .Bookmark) }
 	}
+
 	app.bm_line = {}
 	if !app.bm_dragging { return }
 	if rects.count != app.bookmarks.count || app.bm_drag >= app.bookmarks.count { app.bm_dragging = false; return }
-	y := ui.mouse_pos().y
+	y    := ui.mouse_pos().y
 	slot := 0
+
 	for r, i in collections.to_slice(&rects) { if y > (r.min.y + r.max.y) * 0.5 { slot = i + 1 } }
+
 	if app.bm_held {
-		line_y := slot < rects.count ? rects.data[slot].min.y : rects.data[rects.count - 1].max.y
+		line_y     := slot < rects.count ?rects.data[slot].min.y: rects.data[rects.count - 1].max.y
 		app.bm_line = {{rects.data[0].min.x, line_y}, {rects.data[0].max.x, line_y}}
 		app_frames(app)
 		return
 	}
 	app.bm_dragging = false
-	to := slot > app.bm_drag ? slot - 1 : slot
+	to := slot > app.bm_drag ?slot - 1: slot
 	ui.list_move(collections.to_slice(&app.bookmarks), app.bm_drag, to, 0)
 }
 
@@ -246,10 +253,10 @@ side_bookmarks :: proc(app: ^App, t: ^Tab, query, here: string, em: f32) {
 bookmark_line :: proc(app: ^App) {
 	if app.bm_line == {} { return }
 	parent := ui.parent_box()
-	w := max(2, ui.scale() * 2)
+	w      := max(2, ui.scale() * 2)
 	ui.next({width = ui.px(app.bm_line.max.x - app.bm_line.min.x), height = ui.px(w), bg = ui.color("accent"), radius = 0})
 	line := ui.build_box({.Floating_X, .Floating_Y, .Draw_Background}, "###bookmark_line")
-	line.fixed_pos = ui.Vec2{app.bm_line.min.x, app.bm_line.min.y - w * 0.5} - parent.rect.min
+	line.fixed_pos = ui.Vec2 {app.bm_line.min.x, app.bm_line.min.y - w * 0.5} - parent.rect.min
 }
 
 // A row's menu: its place opened, its path, a terminal there; for a bookmark its removal, for a recent the recents
@@ -308,22 +315,22 @@ side_filter :: proc(app: ^App, em: f32) {
 // A section's heading: its icon, its title, a chevron; a click opens or closes it. True: it is open.
 @(private = "file")
 section :: proc(app: ^App, s: Side_Section, em: f32) -> bool {
-	open := app.side_open[s]
-	path := side_page(s)
-	t := current_tab(app)
+	open   := app.side_open[s]
+	path   := side_page(s)
+	t      := current_tab(app)
 	active := t != nil && t.path == path
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.2)), radius = 0})
 	sig: ui.Signal
-	flags := ui.Box_Flags{.Clickable, .Draw_Hot_Effects, .Hot_Within, .Middle_Click}
-	if active { flags += {.Draw_Background}; ui.next_merge({bg = ui.color("border")}) }
+	flags := ui.Box_Flags {.Clickable, .Draw_Hot_Effects, .Hot_Within, .Middle_Click}
+	if active { flags += { .Draw_Background }; ui.next_merge({ bg = ui.color("border") }) }
 	if ui.row(.Center, flags, fmt.temp("###sec_{}", SECTION_TITLES[s])) {
 		sig = ui.signal(ui.parent_box())
 		ui.space(ui.SPACE_2)
-		glyph(app, SECTION_ICONS[s], em * 1.6, active ? ui.color("accent") : ui.color("weak text"))
+		glyph(app, SECTION_ICONS[s], em * 1.6, active ?ui.color("accent"): ui.color("weak text"))
 		ui.space(ui.ICON_GAP)
 		ui.next({width = ui.fill(), height = ui.pct(1)})
 		ui.label(fmt.temp("{}###t", group_page_title(app, path)))
-		if icon_action(app, fmt.temp("fold_{}", SECTION_TITLES[s]), open ? lucide.CHEVRON_DOWN : lucide.CHEVRON_RIGHT, open ? i18n.tr("Close the section") : i18n.tr("Open the section"), em) { app.side_open[s] = !open }
+		if icon_action(app, fmt.temp("fold_{}", SECTION_TITLES[s]), open ?lucide.CHEVRON_DOWN: lucide.CHEVRON_RIGHT, open ?i18n.tr("Close the section"): i18n.tr("Open the section"), em) { app.side_open[s] = !open }
 		ui.space(ui.SPACE_2)
 	}
 	app.side_heads[s] = sig.box.rect
@@ -334,7 +341,7 @@ section :: proc(app: ^App, s: Side_Section, em: f32) -> bool {
 	if app.side_dragging && app.side_drag == s { app.side_held = sig.dragging }
 	if sig.clicked && t != nil && !(app.side_dragging && app.side_drag == s) { tab_go(app, t, path) }
 	if sig.middle_clicked { tab_open(app, current_panel(app), path, current_panel(app).active + 1) }
-	if sig.clicked || sig.right_clicked { app.side_menu_of, app.side_touched = s, true }   // (the section the commands move)
+	if sig.clicked || sig.right_clicked { app.side_menu_of, app.side_touched = s, true } // (the section the commands move)
 	if sig.right_clicked { side_menu_open(app, s) }
 	hover_tip(sig, i18n.tr("Open the page. Drag to move the section."))
 	return app.side_open[s]
@@ -343,8 +350,9 @@ section :: proc(app: ^App, s: Side_Section, em: f32) -> bool {
 // The order of the sections as the preference says it ("recents,bookmarks,storage,network,places"); a name it does not know,
 // or one missing, keeps the default's place.
 side_order_read :: proc(app: ^App, text: string) {
-	order := collections.array_make(Side_Section, 0, context.temp_allocator)
+	order    := collections.array_make(Side_Section, 0, context.temp_allocator)
 	words, _ := strings.split(text, ",", context.temp_allocator)
+
 	for word in words {
 		for title, sec in SECTION_TITLES {
 			if (strings.to_lower(title, context.temp_allocator) or_else "") == strings.trim_space(word) && !slice_has(collections.to_slice(&order), sec) {
@@ -352,30 +360,37 @@ side_order_read :: proc(app: ^App, text: string) {
 			}
 		}
 	}
+
 	for _, sec in SECTION_TITLES {
 		if !slice_has(collections.to_slice(&order), sec) { collections.append(&order, sec) }
 	}
-	for i in 0 ..< len(app.side_order) { app.side_order[i] = order.data[i] }
+
+	for i in 0..<len(app.side_order) { app.side_order[i] = order.data[i] }
 }
 
 @(private = "file")
 slice_has :: proc(list: []Side_Section, s: Side_Section) -> bool {
 	for x in list { if x == s { return true } }
+
 	return false
 }
 
 // The section `s` to place `to` (0: the top), the order kept in the preferences.
 side_move :: proc(app: ^App, s: Side_Section, to: int) {
 	from := 0
+
 	for x, i in app.side_order { if x == s { from = i } }
+
 	at := clamp(to, 0, len(app.side_order) - 1)
 	if from == at { return }
 	ui.list_move(app.side_order[:], from, at, 0)
 	b := strings.builder_make(0, context.temp_allocator)
+
 	for x, i in app.side_order {
 		if i > 0 { strings.builder_write_byte(&b, ',') }
 		strings.builder_write_string(&b, (strings.to_lower(SECTION_TITLES[x], context.temp_allocator) or_else ""))
 	}
+
 	order := strings.to_string(&b)
 	config.set_string(&app.prefs, "side.order", order)
 	// Each window can save the whole profile when its placement changes.
@@ -394,29 +409,33 @@ side_move :: proc(app: ^App, s: Side_Section, to: int) {
 @(private = "file")
 side_drag_end :: proc(app: ^App, em: f32) {
 	if !app.side_dragging { return }
-	y := ui.mouse_pos().y
+	y    := ui.mouse_pos().y
 	slot := 0
+
 	for sec, i in app.side_order {
 		r := app.side_heads[sec]
 		if y > (r.min.y + r.max.y) * 0.5 { slot = i + 1 }
 	}
+
 	from := 0
+
 	for x, i in app.side_order { if x == app.side_drag { from = i } }
-	to := slot > from ? slot - 1 : slot
+
+	to := slot > from ?slot - 1: slot
 	if app.side_held {
 		// the heading tinted, and the line where it lands: above the heading of its slot, or under the last section
 		line_y: f32
 		if slot < len(app.side_order) { line_y = app.side_heads[app.side_order[slot]].min.y } else { line_y = app.side_end_y }
-		head := app.side_heads[app.side_drag]
+		head   := app.side_heads[app.side_drag]
 		parent := ui.parent_box()
 		accent := ui.color("accent")
-		w := max(2, ui.scale() * 2)
-		ui.next({width = ui.px(head.max.x - head.min.x), height = ui.px(head.max.y - head.min.y), bg = accent * ui.Color{1, 1, 1, 0.18}, radius = 0})
+		w      := max(2, ui.scale() * 2)
+		ui.next({width = ui.px(head.max.x - head.min.x), height = ui.px(head.max.y - head.min.y), bg = accent * ui.Color {1, 1, 1, 0.18}, radius = 0})
 		tint := ui.build_box({.Floating_X, .Floating_Y, .Draw_Background}, "###side_drag_tint")
 		tint.fixed_pos = head.min - parent.rect.min
 		ui.next({width = ui.px(head.max.x - head.min.x), height = ui.px(w), bg = accent, radius = 0})
 		line := ui.build_box({.Floating_X, .Floating_Y, .Draw_Background}, "###side_drag_line")
-		line.fixed_pos = ui.Vec2{head.min.x, line_y - w * 0.5} - parent.rect.min
+		line.fixed_pos = ui.Vec2 {head.min.x, line_y - w * 0.5} - parent.rect.min
 		return
 	}
 	app.side_dragging = false
@@ -433,9 +452,11 @@ side_menu_build :: proc(app: ^App, em: f32) {
 	side_row_menu_build(app)
 	side_device_menu_build(app)
 	if ui.menu(SIDE_MENU) {
-		s := app.side_menu_of
+		s  := app.side_menu_of
 		at := 0
+
 		for x, i in app.side_order { if x == s { at = i } }
+
 		last := len(app.side_order) - 1
 		menu_command(app, "side_up", enabled = at > 0)
 		menu_command(app, "side_down", enabled = at < last)
@@ -443,7 +464,7 @@ side_menu_build :: proc(app: ^App, em: f32) {
 		if ui.menu_item(i18n.tr("Move to the top"), disabled = at <= 0).clicked { side_move(app, s, 0) }
 		if ui.menu_item(i18n.tr("Move to the bottom"), disabled = at >= last).clicked { side_move(app, s, last) }
 		ui.menu_separator()
-		if ui.menu_item(app.side_open[s] ? i18n.tr("Close the section") : i18n.tr("Open the section"), icon = app.side_open[s] ? lucide.CHEVRON_RIGHT : lucide.CHEVRON_DOWN).clicked { app.side_open[s] = !app.side_open[s] }
+		if ui.menu_item(app.side_open[s] ?i18n.tr("Close the section"): i18n.tr("Open the section"), icon = app.side_open[s] ?lucide.CHEVRON_RIGHT: lucide.CHEVRON_DOWN).clicked { app.side_open[s] = !app.side_open[s] }
 		if s == .Network { menu_command(app, "network_find") }
 		ui.menu_separator()
 		menu_command(app, "group_new")
@@ -453,8 +474,8 @@ side_menu_build :: proc(app: ^App, em: f32) {
 // A folder's row: its name, and `under` (where it is) after it in the weak colour.
 side_folder :: proc(app: ^App, id, path, name, under: string, here: string, cursor: bool, em: f32) -> (sig: ui.Signal) {
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.2)), radius = 0})
-	flags := ui.Box_Flags{.Clickable, .Draw_Hot_Effects, .Hot_Within, .Middle_Click}
-	on := path == here
+	flags := ui.Box_Flags {.Clickable, .Draw_Hot_Effects, .Hot_Within, .Middle_Click}
+	on    := path == here
 	if on {
 		flags += {.Draw_Background}
 		ui.next_merge({bg = ui.color("border")})
@@ -484,7 +505,7 @@ side_folder :: proc(app: ^App, id, path, name, under: string, here: string, curs
 @(private = "file")
 side_row :: proc(app: ^App, id, path: string, name: string, here: bool, cursor: bool, em: f32, icon: string = "") -> (sig: ui.Signal) {
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.2)), radius = 0})
-	flags := ui.Box_Flags{.Clickable, .Draw_Hot_Effects, .Hot_Within, .Middle_Click}
+	flags := ui.Box_Flags {.Clickable, .Draw_Hot_Effects, .Hot_Within, .Middle_Click}
 	if here {
 		flags += {.Draw_Background}
 		ui.next_merge({bg = ui.color("border")})
@@ -518,7 +539,7 @@ bar_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 @(private = "file")
 side_volume :: proc(app: ^App, i: int, v: fs.Volume, sp: fs.Space, here: bool, cursor: bool, em: f32) -> (sig: ui.Signal) {
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.5)), radius = 0})
-	flags := ui.Box_Flags{.Clickable, .Draw_Hot_Effects, .Hot_Within, .Middle_Click}
+	flags := ui.Box_Flags {.Clickable, .Draw_Hot_Effects, .Hot_Within, .Middle_Click}
 	if here {
 		flags += {.Draw_Background}
 		ui.next_merge({bg = ui.color("border")})
@@ -531,7 +552,7 @@ side_volume :: proc(app: ^App, i: int, v: fs.Volume, sp: fs.Space, here: bool, c
 			if app.drop_hover == v.path { drop_mark(ui.parent_box()) }
 		}
 		ui.spacer(ui.px(em * 2.4))
-		glyph(app, volume_icon(v), em * 1.7, v.path == "" ? ui.color("weak text") : ui.color("text"))
+		glyph(app, volume_icon(v), em * 1.7, v.path == "" ?ui.color("weak text"): ui.color("text"))
 		ui.space(ui.ICON_GAP)
 		ui.next({width = ui.fill(), height = ui.pct(1), axis = .Y})
 		if ui.column() {
@@ -541,8 +562,8 @@ side_volume :: proc(app: ^App, i: int, v: fs.Volume, sp: fs.Space, here: bool, c
 			ui.space(ui.SPACE_1)
 			if sp.total > 0 {
 				used := 1 - f32(f64(sp.free) / f64(sp.total))
-				d := ui.frame_new(Bar_Draw)
-				d^ = {used, used > VOLUME_FULL_AT ? ui.color("bad text") : ui.color("accent"), ui.color("border")}
+				d    := ui.frame_new(Bar_Draw)
+				d^    = {used, used > VOLUME_FULL_AT ?ui.color("bad text"): ui.color("accent"), ui.color("border")}
 				ui.next({width = ui.fill(), height = ui.px(max(3, em * 0.25))})
 				ui.custom("###bar", bar_draw, d)
 			}
@@ -550,12 +571,13 @@ side_volume :: proc(app: ^App, i: int, v: fs.Volume, sp: fs.Space, here: bool, c
 		}
 		ui.space(ui.SPACE_3)
 	}
-	hover_tip(sig, v.path != "" ? v.path : v.device, sp.total > 0 ? fmt.temp(i18n.tr("{} free of {}"), timefmt.size(sp.free), timefmt.size(sp.total)) : volume_status(v))
+	hover_tip(sig, v.path != "" ?v.path: v.device, sp.total > 0 ?fmt.temp(i18n.tr("{} free of {}"), timefmt.size(sp.free), timefmt.size(sp.total)): volume_status(v))
 	return
 }
 
 // The section last touched (a click or a right click on its heading) a place up or down (its keys, its menu's lines).
 act_side_up :: proc(app: ^App) { side_step(app, -1) }
+
 act_side_down :: proc(app: ^App) { side_step(app, 1) }
 
 @(private = "file")
@@ -563,6 +585,7 @@ side_step :: proc(app: ^App, by: int) {
 	// (no section touched yet: none to move)
 	if !app.side_touched { say(app, i18n.tr("Click a section's heading first: its keys move that one.")); return }
 	s := app.side_menu_of
+
 	for x, i in app.side_order {
 		if x != s { continue }
 		side_move(app, s, i + by)
@@ -571,7 +594,7 @@ side_step :: proc(app: ^App, by: int) {
 }
 
 @(rodata)
-DEVICE_ICONS := [fs.Device_Kind]string{.File_Server = lucide.SERVER, .Computer = lucide.MONITOR, .Web = lucide.GLOBE}
+DEVICE_ICONS := [fs.Device_Kind]string {.File_Server = lucide.SERVER, .Computer = lucide.MONITOR, .Web = lucide.GLOBE}
 
 // The devices found on the network: a click opens the first of their services in the tab, a right click lists them
 // all. Under them a weak line while a search runs, or when it found none.
@@ -585,6 +608,7 @@ side_devices :: proc(app: ^App, t: ^Tab, query: string, em: f32) {
 		if sig.middle_clicked { tab_open(app, current_panel(app), uri, current_panel(app).active + 1) }
 		if sig.right_clicked { side_device_menu_open(app, d) }
 	}
+
 	note := ""
 	if app.devices_searching {
 		note = i18n.tr("Searching…")
@@ -605,7 +629,7 @@ side_devices :: proc(app: ^App, t: ^Tab, query: string, em: f32) {
 @(private = "file")
 side_device :: proc(app: ^App, i: int, d: fs.Network_Device, cursor: bool, em: f32) -> (sig: ui.Signal) {
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.2)), radius = 0})
-	if ui.row(.Center, {.Clickable, .Draw_Hot_Effects, .Hot_Within, .Middle_Click}, fmt.temp("###device{}", i)) {
+	if ui.row(.Center, { .Clickable, .Draw_Hot_Effects, .Hot_Within, .Middle_Click }, fmt.temp("###device{}", i)) {
 		sig = ui.signal(ui.parent_box())
 		if cursor { side_cursor_mark(app, ui.parent_box(), em) }
 		ui.spacer(ui.px(em * 2.4))
@@ -622,8 +646,11 @@ side_device :: proc(app: ^App, i: int, d: fs.Network_Device, cursor: bool, em: f
 // A device's menu: each of its services opened (the URIs kept: the list may be found again while it is open).
 side_device_menu_open :: proc(app: ^App, d: fs.Network_Device) {
 	for u in collections.to_slice(&app.side_device_uris) { memory.free(u, context.allocator) }
+
 	collections.clear(&app.side_device_uris)
+
 	for s in collections.to_slice(&d.services) { collections.append(&app.side_device_uris, (strings.clone(s.uri, context.allocator) or_else "")) }
+
 	ui.menu_open(SIDE_DEVICE_MENU, ui.mouse_pos())
 }
 
@@ -636,6 +663,7 @@ side_device_menu_build :: proc(app: ^App) {
 				if t := current_tab(app); t != nil { tab_go(app, t, u) }
 			}
 		}
+
 		ui.menu_separator()
 		menu_command(app, "network_find")
 	}

@@ -8,28 +8,28 @@
 paint :: #import "trame:paint"
 toolbox :: #import "trame:toolbox"
 
-LOGO_DIR    :: "assets"
+LOGO_DIR :: "assets"
 LOGO_MASTER :: 1024
-LOGO_SIZES  := [5]int{16, 32, 64, 128, 256}
+LOGO_SIZES := [5]int {16, 32, 64, 128, 256}
 // The sizes of the .ico of classeur.exe (Explorer's lists and tiles, the taskbar, the window's corner, at every scale).
-ICO_SIZES   := [10]int{16, 20, 24, 32, 40, 48, 64, 96, 128, 256}
-ICO_FILE    :: "assets/classeur.ico"
+ICO_SIZES := [10]int {16, 20, 24, 32, 40, 48, 64, 96, 128, 256}
+ICO_FILE :: "assets/classeur.ico"
 // The drawing's own units: a square of LOGO_UNITS, scaled to the canvas.
-LOGO_UNITS  :: 512.0
+LOGO_UNITS :: 512.0
 // The transparent space around the front panel, and the width of an edge, in units.
-LOGO_GAP    :: 18.0
-LOGO_EDGE   :: 12.0
+LOGO_GAP :: 18.0
+LOGO_EDGE :: 12.0
 
 // The colours: top and bottom of each gradient, and the edges.
-BACK_TOP     :: 0x2F6FB8
-BACK_BOTTOM  :: 0x1F4F8A
-BACK_EDGE    :: 0x163A66
-SHEET_TOP    :: 0xFFFFFF
+BACK_TOP :: 0x2F6FB8
+BACK_BOTTOM :: 0x1F4F8A
+BACK_EDGE :: 0x163A66
+SHEET_TOP :: 0xFFFFFF
 SHEET_BOTTOM :: 0xE4E9F0
-SHEET_EDGE   :: 0x8A97A8
-FRONT_TOP    :: 0x6FB0F2
+SHEET_EDGE :: 0x8A97A8
+FRONT_TOP :: 0x6FB0F2
 FRONT_BOTTOM :: 0x3F86D6
-FRONT_EDGE   :: 0x245C9C
+FRONT_EDGE :: 0x245C9C
 
 // A rectangle with rounded corners as a path of its own.
 @(private = "file")
@@ -61,13 +61,13 @@ cut :: proc(c: ^paint.Canvas, p: paint.Path, width: f32 = 0) {
 }
 
 // 1: both sheets (32 px and up); 0: one (16 to 24).
-detail_for :: proc(size: int) -> int { return size <= 24 ? 0 : 1 }
+detail_for :: proc(size: int) -> int { return size <= 24 ?0: 1 }
 
 // The logo `pixels` wide, with the details it keeps once shrunk to `size`.
 logo_draw :: proc(pixels, size: int, _: rawptr) -> paint.Canvas {
 	detail := detail_for(size)
-	c := paint.canvas_make(pixels, pixels)
-	k := f32(pixels) / LOGO_UNITS
+	c      := paint.canvas_make(pixels, pixels)
+	k      := f32(pixels) / LOGO_UNITS
 	c.transform = paint.scale(paint.IDENTITY, k, k)
 
 	// the back of the folder, its tab at the top left

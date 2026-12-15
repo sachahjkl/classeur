@@ -7,7 +7,7 @@ session :: #import "trame:testkit/session"
 // head took the sidebar's width, 0 once closed: the logo and the button ran over the first tab).
 @(test)
 test_the_head_keeps_its_button_when_the_sidebar_closes :: proc(t: ^testing.T) {
-	dir := make_fixture(t, {"a.txt"})
+	dir    := make_fixture(t, {"a.txt"})
 	s, app := start(t, {dir})
 	testing.expect(t, session.find(s, "logo") != nil, "the sidebar open: the logo")
 	act_toggle_sidebar(app)

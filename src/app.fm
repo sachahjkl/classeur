@@ -36,232 +36,232 @@ fs :: #import "fs"
 // draw context (`shared`), and the list of open windows. A torn-off tab or New window opens a new window on this hub
 // instead of spawning a new OS process.
 App_Hub :: struct {
-	shared:         host.Shared,
-	icons:          font.Font_Id,           // Lucide icons font, loaded once into shared.fonts
-	mono:           font.Font_Id,           // monospace font, loaded once into shared.fonts
-	lock:           sync.Mutex,             // guards `windows` against the single-instance server thread (app_message)
-	windows:        collections.Array(^App),
-	next_window_id: u64,
-	drag_source:    ^App,                   // only during the system drag, including synchronous drops
-	drag_tab:       u64,
-	file_drag_source: ^App,                 // owns the paths during a Wayland file drag
-	handoff:        ^Tab,                   // detached tab from a same-process drag to another window, claimed by tab_drop
-	handoff_id:     u64,
-	handoff_from:   u64,
-	handoff_ttl:    int,                    // loop rounds left before an unclaimed handoff (e.g. dropped on another process) is freed
-	restart:        bool,                   // a window asked Restart after an update: program_end starts classeur again
+	shared:  host.Shared,
+	icons:   font.Font_Id, // Lucide icons font, loaded once into shared.fonts
+	mono:    font.Font_Id, // monospace font, loaded once into shared.fonts
+	lock:    sync.Mutex, // guards `windows` against the single-instance server thread (app_message)
+	windows: collections.Array(^App),
+	next_window_id:   u64,
+	drag_source:      ^App, // only during the system drag, including synchronous drops
+	drag_tab:         u64,
+	file_drag_source: ^App, // owns the paths during a Wayland file drag
+	handoff:      ^Tab, // detached tab from a same-process drag to another window, claimed by tab_drop
+	handoff_id:   u64,
+	handoff_from: u64,
+	handoff_ttl:  int, // loop rounds left before an unclaimed handoff (e.g. dropped on another process) is freed
+	restart:      bool, // a window asked Restart after an update: program_end starts classeur again
 }
 
 App :: struct {
-	shared_own:  host.Shared,       // used when opened without an App_Hub (standalone tests)
-	shared:      ^host.Shared,      // points to &hub.shared or &shared_own
-	hub:         ^App_Hub,          // the process's windows (nil in single-window tests)
-	window_id:   u64,               // unique within the process (same-process tab drag)
+	shared_own:  host.Shared, // used when opened without an App_Hub (standalone tests)
+	shared:      ^host.Shared, // points to &hub.shared or &shared_own
+	hub:         ^App_Hub, // the process's windows (nil in single-window tests)
+	window_id:   u64, // unique within the process (same-process tab drag)
 	main:        host.Host,
-	icons:       font.Font_Id,      // Lucide: the thin icons of the bars' buttons
-	mono:        font.Font_Id,      // classeur's own monospace face (Standard_Targets.faces; drawn: ui.mono_font())
-	devtools:    ^devtools.Server,  // TRAME_DEVTOOLS=<port>: driven and captured over the Chrome DevTools Protocol
+	icons:       font.Font_Id, // Lucide: the thin icons of the bars' buttons
+	mono:        font.Font_Id, // classeur's own monospace face (Standard_Targets.faces; drawn: ui.mono_font())
+	devtools:    ^devtools.Server, // TRAME_DEVTOOLS=<port>: driven and captured over the Chrome DevTools Protocol
 	theme_shown: ui.Theme_Shown,
-	pool:        tasks.Pool,        // the reads of folders, the places, the launches: it grows while a share hangs
+	pool:        tasks.Pool, // the reads of folders, the places, the launches: it grows while a share hangs
 	measure_pool: tasks.Pool,
-	thumb_pool:  tasks.Pool,        // the thumbnails of the grid: the newest asked first, the cards on screen
-	edit_pool:   tasks.Pool,        // the changes to files the interface asks for (a rename, a new folder, an undo): one
-	                                // worker, so that they are done in the order they were asked (edit_submit)
-	answers_due: int,               // worker answers still due
-	steps_due:   int,               // the changes on the edits' worker whose step of the undo is not there yet
-	places_asked: u64,              // the last read of the places asked (an older answer is dropped)
-	places_language: u32,           // i18n.version() the places' names were asked in (app_frame reads them again)
-	thumbs:      ui.Thumb_Cache,    // the grid's thumbnails, by path, size and date (ui.thumb_key)
-	icons_cache: collections.Map(string, Sys_Icon),   // the system's icons by key and size
-	icon_keys:   collections.Map(string, string),     // a file's name -> its icon's key (both owned)
-	type_names:  collections.Map(string, Type_Name),  // an extension -> the system's name of its type (keys owned)
-	today:       time.Plain_Date,                     // the local date, read once a frame by date_text (Relative dates) ...
-	today_frame: u64,                                 // ... in this frame
-	vol_from, vol_to: string,                         // owned: the last pair asked whether on one volume (a drag), and the answer
-	vol_same:    bool,
-	vol_known:   bool,                                // vol_same is the worker's answer (else the guess is used: drag and drop handling)
-	drag_checked: string,                             // owned: the folder the dragged files were last checked against (drop_takes) ...
-	drag_check_ok: bool,                              // ... whether it takes them
-	drag_check_valid: bool,                           // ... for this drag's files (a new drag checks again)
-	frame:       u64,                                 // the frames built (what an icon was last used in)
-	default_zoom: int,                                // the measures of folders
-	measures:    collections.Map(string, Measure),    // by path (the keys owned)
+	thumb_pool:   tasks.Pool, // the thumbnails of the grid: the newest asked first, the cards on screen
+	edit_pool:    tasks.Pool, // the changes to files the interface asks for (a rename, a new folder, an undo): one
+	// worker, so that they are done in the order they were asked (edit_submit)
+	answers_due:     int, // worker answers still due
+	steps_due:       int, // the changes on the edits' worker whose step of the undo is not there yet
+	places_asked:    u64, // the last read of the places asked (an older answer is dropped)
+	places_language: u32, // i18n.version() the places' names were asked in (app_frame reads them again)
+	thumbs:      ui.Thumb_Cache, // the grid's thumbnails, by path, size and date (ui.thumb_key)
+	icons_cache: collections.Map(string, Sys_Icon), // the system's icons by key and size
+	icon_keys:   collections.Map(string, string), // a file's name -> its icon's key (both owned)
+	type_names:  collections.Map(string, Type_Name), // an extension -> the system's name of its type (keys owned)
+	today:       time.Plain_Date, // the local date, read once a frame by date_text (Relative dates) ...
+	today_frame: u64, // ... in this frame
+	vol_from, vol_to: string, // owned: the last pair asked whether on one volume (a drag), and the answer
+	vol_same:         bool,
+	vol_known:        bool, // vol_same is the worker's answer (else the guess is used: drag and drop handling)
+	drag_checked:     string, // owned: the folder the dragged files were last checked against (drop_takes) ...
+	drag_check_ok:    bool, // ... whether it takes them
+	drag_check_valid: bool, // ... for this drag's files (a new drag checks again)
+	frame:        u64, // the frames built (what an icon was last used in)
+	default_zoom: int, // the measures of folders
+	measures:     collections.Map(string, Measure), // by path (the keys owned)
 	measure_asks: collections.Map(u64, ^Measure_Ask), // by tab: what each asked on its folder
-	measures_serial: u64,                             // raised as each measure comes (what is worked out of them is made again)
-	recents:     collections.Array(string),           // owned: the folders visited, the last first (the sidebar)
-	bookmarks:   collections.Array(string),           // owned
-	undo:        collections.Array(Undo_Step),        // what was done to files, the last at the end
-	redo:        collections.Array(Undo_Step),        // what was undone, to do again (the last undone at the end)
-	groups: Groups,
-	storage: Storage,
-	side_open:   [Side_Section]bool,                  // the sections of the sidebar that are open
-	side_order:  [5]Side_Section,                     // the sections in the person's order (side.order)
-	side_heads:  [Side_Section]ui.Rect,               // each section's heading, as last laid out (where a dragged one lands)
-	side_end_y:  f32,                                 // the end of the last section (a heading dragged under it goes last)
-	side_drag:   Side_Section,                        // the heading dragged ...
-	side_dragging: bool,                              // ... while it is
-	side_held:     bool,                              // ... and its button is still down (let go: it lands)
-	gesture_cancelled: bool,                          // Escape ended a drag or a rectangle, its button still down: nothing starts till its release
-	side_cancelled: bool,                             // Escape cancelled it, its button still down
-	side_menu_of:  Side_Section,
-	side_touched:  bool,
-	side_row_path: string,                            // owned: the place it was opened on
-	side_row_kind: Side_Row_Kind,
-	bm_drag:       int,                               // the bookmark dragged ...
-	bm_dragging:   bool,                              // ... while it is
-	bm_held:       bool,                              // ... and its button is still down (let go: it lands)
-	bm_cancelled:  bool,                              // Escape cancelled it, its button still down (its release opens nothing)
-	bm_line:       ui.Rect,                           // where it lands, as shown ({}: none)
-	no_dialog:     bool,                              // this build: no dialog takes the keys (typing goes to the filter)
-	side_filter: ui.Line_Edit,
-	keys_at:     Keys_At,                             // what has the keyboard: the panel's list, the sidebar, the inspector (F6)
-	side_keys:   Side_Keys,                           // the sidebar's cursor while it has the keyboard
-	volume_space: collections.Array(fs.Space),        // of each volume, read with the places
-	panel_rects: collections.Array(ui.Rect),          // each panel's box as last laid out (the tabs above are as wide)
-	tz:          int,                                 // the local UTC offset in minutes (timefmt.local_offset_minutes)
+	measures_serial: u64, // raised as each measure comes (what is worked out of them is made again)
+	recents:         collections.Array(string), // owned: the folders visited, the last first (the sidebar)
+	bookmarks:       collections.Array(string), // owned
+	undo:       collections.Array(Undo_Step), // what was done to files, the last at the end
+	redo:       collections.Array(Undo_Step), // what was undone, to do again (the last undone at the end)
+	groups:     Groups,
+	storage:    Storage,
+	side_open:  [Side_Section]bool, // the sections of the sidebar that are open
+	side_order: [5]Side_Section, // the sections in the person's order (side.order)
+	side_heads: [Side_Section]ui.Rect, // each section's heading, as last laid out (where a dragged one lands)
+	side_end_y: f32, // the end of the last section (a heading dragged under it goes last)
+	side_drag:  Side_Section, // the heading dragged ...
+	side_dragging:     bool, // ... while it is
+	side_held:         bool, // ... and its button is still down (let go: it lands)
+	gesture_cancelled: bool, // Escape ended a drag or a rectangle, its button still down: nothing starts till its release
+	side_cancelled:    bool, // Escape cancelled it, its button still down
+	side_menu_of:      Side_Section,
+	side_touched:      bool,
+	side_row_path:     string, // owned: the place it was opened on
+	side_row_kind:     Side_Row_Kind,
+	bm_drag:      int, // the bookmark dragged ...
+	bm_dragging:  bool, // ... while it is
+	bm_held:      bool, // ... and its button is still down (let go: it lands)
+	bm_cancelled: bool, // Escape cancelled it, its button still down (its release opens nothing)
+	bm_line:      ui.Rect, // where it lands, as shown ({}: none)
+	no_dialog:    bool, // this build: no dialog takes the keys (typing goes to the filter)
+	side_filter:  ui.Line_Edit,
+	keys_at:      Keys_At, // what has the keyboard: the panel's list, the sidebar, the inspector (F6)
+	side_keys:    Side_Keys, // the sidebar's cursor while it has the keyboard
+	volume_space: collections.Array(fs.Space), // of each volume, read with the places
+	panel_rects:  collections.Array(ui.Rect), // each panel's box as last laid out (the tabs above are as wide)
+	tz: int, // the local UTC offset in minutes (timefmt.local_offset_minutes)
 
 	panels:      collections.Array(^Panel),
-	focus:       int,                                 // the panel the keyboard works in
+	focus:       int, // the panel the keyboard works in
 	next_tab_id: u64,
-	closed_tabs: collections.Array(string),           // owned: what Ctrl+Shift+T opens again, the last closed last
-	home:        string,                              // owned
-	places:      collections.Array(Place),            // the sidebar
+	closed_tabs: collections.Array(string), // owned: what Ctrl+Shift+T opens again, the last closed last
+	home:        string, // owned
+	places:      collections.Array(Place), // the sidebar
 	volumes:     []fs.Volume,
 
 	default_sort: fs.Sort,
 	show_hidden:  bool,
-	views:        ui.Views,                           // the sidebar, the inspector and the dialogs, wherever the person puts them
-	content_rect: ui.Rect,                            // the box of the panels of tabs, inside the views' frame, as the last build laid it
-	                                                  // out (the top row's parts are worked out from it)
+	views:        ui.Views, // the sidebar, the inspector and the dialogs, wherever the person puts them
+	content_rect: ui.Rect, // the box of the panels of tabs, inside the views' frame, as the last build laid it
+	// out (the top row's parts are worked out from it)
 
-	palette:     Palette,                             // the command palette
-	goto:        Goto,                                // GoTo
-	deep:        Deep_Search,                         // the deep search of GoTo and the path field
-	batch:       Batch,                               // batch rename
-	band:        Band,                                // the rectangle selection
-	layouts:     Layouts,                             // the layouts saved by name
-	keymap:      ui.Keymap,                           // the person's keys and aliases (the toolkit's: keys.custom, keys.aliases)
+	palette: Palette, // the command palette
+	goto:    Goto, // GoTo
+	deep:    Deep_Search, // the deep search of GoTo and the path field
+	batch:   Batch, // batch rename
+	band:    Band, // the rectangle selection
+	layouts: Layouts, // the layouts saved by name
+	keymap:  ui.Keymap, // the person's keys and aliases (the toolkit's: keys.custom, keys.aliases)
 	// COMMANDS as the toolkit reads them (commands_make), by COMMANDS' index. A slice: an array of len(COMMANDS) would
 	// make App's type wait on COMMANDS, whose procedures take an ^App
 	commands:    []ui.Command,
-	jobs_view:   Jobs_View,                           // the jobs' window
-	tab_drag:    Tab_Drag,                            // a tab dragged
-	columns:      ui.Table_Layout,                    // the details' columns: their order, the ones shown, their widths (view.columns)
-	column_defs:  [Detail]ui.Table_Column,            // DETAIL_COLUMNS: the table's columns
-	columns_menu_tab: u64,                            // the tab whose header's menu is open (its sort is the menu's)
-	zoom_slider_tab: u64,
-	tab_rects:      collections.Array(Tab_Rect),      // the tabs' boxes of this frame
-	tab_rects_last: collections.Array(Tab_Rect),      // and of the last one (what a released tab is tested against)
-	rename:      Rename,                              // the rename in place
-	cut:         collections.Map(string, bool),       // owned keys: the paths cut, drawn dimmed until the paste or another copy or cut (a
-	                                                  // set: each row shown asks it at each frame)
-	paste:       Paste_Asked,                         // the paste waiting for the clipboard's files
-	status:      string,                              // owned: the last message said (say, announce), as the tests read it
-	room:        f32,                                 // the window's width at this build, logical pixels
-	window_px:   [2]f32,                              // the window's size at this build, frame pixels (a tab dragged out of it)
-	window_px_last: [2]f32,                           // and at the last one (what content_rect was laid out in)
-	text_keys:        collections.Array(ui.Key),      // the text fields built in this frame (the keys of the list are not theirs)
-	text_keys_before: collections.Array(ui.Key),      // and in the last one
-	menu:        Entry_Menu,                          // the entries' menu
-	panel_menus: Panel_Menus,                         // the history and the panel's menu
-	watch:       Folder_Watch,                        // the folders of the tabs, watched
-	jobs:        Jobs,                                // copies, moves, the trash
-	confirm:     Confirm,                             // delete for good?
+	jobs_view:   Jobs_View, // the jobs' window
+	tab_drag:    Tab_Drag, // a tab dragged
+	columns:     ui.Table_Layout, // the details' columns: their order, the ones shown, their widths (view.columns)
+	column_defs: [Detail]ui.Table_Column, // DETAIL_COLUMNS: the table's columns
+	columns_menu_tab: u64, // the tab whose header's menu is open (its sort is the menu's)
+	zoom_slider_tab:  u64,
+	tab_rects:        collections.Array(Tab_Rect), // the tabs' boxes of this frame
+	tab_rects_last:   collections.Array(Tab_Rect), // and of the last one (what a released tab is tested against)
+	rename: Rename, // the rename in place
+	cut:    collections.Map(string, bool), // owned keys: the paths cut, drawn dimmed until the paste or another copy or cut (a
+	// set: each row shown asks it at each frame)
+	paste:     Paste_Asked, // the paste waiting for the clipboard's files
+	status:    string, // owned: the last message said (say, announce), as the tests read it
+	room:      f32, // the window's width at this build, logical pixels
+	window_px: [2]f32, // the window's size at this build, frame pixels (a tab dragged out of it)
+	window_px_last:   [2]f32, // and at the last one (what content_rect was laid out in)
+	text_keys:        collections.Array(ui.Key), // the text fields built in this frame (the keys of the list are not theirs)
+	text_keys_before: collections.Array(ui.Key), // and in the last one
+	menu:        Entry_Menu, // the entries' menu
+	panel_menus: Panel_Menus, // the history and the panel's menu
+	watch:       Folder_Watch, // the folders of the tabs, watched
+	jobs:        Jobs, // copies, moves, the trash
+	confirm:     Confirm, // delete for good?
 	zip:         Zip_Actions,
-	conflict:    Conflict_View,                       // a name taken: what to do
-	about_open:  bool,                                // About Classeur modal (ui.about_modal)
-	files:       prefs_page.Program_Files,            // standard config and state file paths (prefs, themes, views, palette)
-	prefs:       config.Prefs,                        // the preferences
-	settings:    Settings,                            // their values as the program reads them
-	standard:    prefs_page.Standard_Watch,           // the toolkit's standard settings applied as they change
-	themes_file: prefs_page.Themes_File,              // the program's themes and the person's own (themes.txt): the themes shown
-	options:     Options,                             // the options' list
-	licence:     prefs_page.Licence,                  // who supports classeur: the settings' Licence page
-	inspector:   Inspector,                           // the pane of Space
-	drop_zones:      collections.Array(Drop_Zone),    // where a drop goes, noted by this frame
-	drop_zones_last: collections.Array(Drop_Zone),    // and by the last one (what a drop is tested against)
-	drop_hover:  string,                              // owned: the folder a drop would go into now ("": none)
-	drag_paths:  collections.Array(string),           // owned: what the next drag_start carries
-	drag_preview: File_Drag_Preview,                  // image and the item it shows
-	dragging:    []string,                            // the files of the drag that runs now (drag_paths'), nil between drags
-	drag_started: bool,                               // the press that is held has started its drag
-	file_drag:   bool,                                // drag_paths are dragged in the window (file_drag_frame) ...
-	file_drag_early: bool,                            // Wayland starts the system drag at the threshold
-	file_drop_over: Maybe(platform.Event),           // last native file hover, in this window's coordinates
-	file_drop_redraw: bool,                           // the window still needs a picture after a leave or drop
-	spring_target: string,                            // owned: what the dragged files rest on ("": nothing to open), its timer set when it changed
-	spring_done:   bool,                              // ... and it was opened: not again till the target changes
-	drag_out:    bool,                                // ... or left it: the system's drag takes them after this frame (drag_run)
-	install:     prefs_page.Install,                  // the install: its offer, its dialog, the settings' page
-	changelog:   prefs_page.Changelog,                // What's new: CHANGELOG.md on a page of the settings, said once after an update
-	check_ms:    f32,                                 // how long a row's tick is drawn (CHECK_ANIM_MS; the Look debug panel tunes it)
-	restart:     bool,                                // Restart after an update: classeur starts again once this one has ended (host.restart_after_exit)
-	updates:        prefs_page.Updates,               // checks, downloads and puts in place a new classeur (its updater nil headless)
-	measures_sorted_at: f64,                          // when measures_resort last sorted (ui.now_ms)
-	headless:    bool,                                // the tests: no window of the system, no program started (open_system)
-	announcer:     ui.Announcer,                      // where a finished act is said (announce): general.messages
-	system_thumbs: bool,                              // the system's thumbnails are asked (desktop.thumbnail: its cache, its thumbnailers);
-	                                                  // off headless, so a test never reaches the person's cache (one turns it on with its own)
-	session_path: string,                             // owned: the tests' session file ("": the person's, none when headless)
-	standalone:  bool,                                // a window of a torn-off tab: no session
-	exe:         string,                              // owned: this program's file, read at the start (after an update puts a new one in
-	                                                  // its place, Linux reads the running one as "<path> (deleted)")
-	tab_out:     u64,                                 // a tab dragged out of the window: the drag of the system starts after this frame
-	tab_out_home: bool,                               // that drag came back and was dropped in this window
-	tab_coming:   bool,                               // a tab of another window is dragged over this one (tab_drop) ...
-	tab_coming_at: [2]f32,                            // ... the pointer there
-	tab_preview_drawn: bool,                          // repaint once after the pointer leaves
-	session_writer: store.Writer,                     // the files written as the window runs, each by a thread of its own: the window
-	prefs_writer:   config.User_Writer,               // never waits for a disk, the latest text wins
-	placement:      prefs_page.Placement_Keeper,      // the window's place, the toolkit's window.placement
-	layouts_writer: store.Writer,
-	prefs_words:    memory.Growing_Arena,                 // the standard preferences' descriptions (the registry keeps them: the settings module)
-	crash_bar:      crash_bar.Bar,                    // the report of the last session, which did not end cleanly: a bar at the top
-	mounting:     collections.Array(string),          // owned: the shares being found or mounted on a worker
-	shares:       []location.Share,                   // the shares of the network mounted now (the sidebar's Network section)
-	devices:      []fs.Network_Device,                // the devices of the network that share files, as last found
-	devices_asked: u64,                               // the last search asked (an older answer is dropped)
-	devices_searching: bool,                          // a search runs
-	devices_seen_open: bool,                          // the Network section was open at the last build (opened again: a new search)
-	network_cancel: bool,                             // atomic: cancels in-flight mDNS discovery when the window closes
-	side_device_uris: collections.Array(string),      // owned: their URIs
-	session_seen:    string,                          // owned: the session's text at its last change (session_autosave waits for it to settle)
-	session_changed_ms: f64,                          // when it changed
-	session_written: string,                          // owned: the session (but the window's place) as last written (session_autosave)
-	start_read:     Start_Read,                       // the start's read of the session and the layouts (the session module start read request)
-	start_panels:   string,                           // owned: the start's panels as text, while Reading (changed: the session is dropped)
-	start_folders:  collections.Array(string),        // owned: the command line's folders, while Reading (beside a restored session)
-	start_acted:    bool,                             // a key or a press came while Reading (the session's panels are dropped)
-	start_gate:     ^sync.Sema,                       // the tests: the start's read waits for it (a late answer made certain)
-	tab_image:    platform.Drag_Image,                // owned: the dragged tab's picture, read back from the renderer (tab_drag_poll)
-	opened:      collections.Array(string),           // headless: what open_system would have opened (owned)
-	launched_on: int,                                 // atomic: the thread that last started a program (launch: a worker, never this one)
-	window_fails: bool,                               // the tests: a tab's window of its own fails to start (tab_window)
+	conflict:    Conflict_View, // a name taken: what to do
+	about_open:  bool, // About Classeur modal (ui.about_modal)
+	files:       prefs_page.Program_Files, // standard config and state file paths (prefs, themes, views, palette)
+	prefs:       config.Prefs, // the preferences
+	settings:    Settings, // their values as the program reads them
+	standard:    prefs_page.Standard_Watch, // the toolkit's standard settings applied as they change
+	themes_file: prefs_page.Themes_File, // the program's themes and the person's own (themes.txt): the themes shown
+	options:     Options, // the options' list
+	licence:     prefs_page.Licence, // who supports classeur: the settings' Licence page
+	inspector:   Inspector, // the pane of Space
+	drop_zones:  collections.Array(Drop_Zone), // where a drop goes, noted by this frame
+	drop_zones_last:  collections.Array(Drop_Zone), // and by the last one (what a drop is tested against)
+	drop_hover:       string, // owned: the folder a drop would go into now ("": none)
+	drag_paths:       collections.Array(string), // owned: what the next drag_start carries
+	drag_preview:     File_Drag_Preview, // image and the item it shows
+	dragging:         []string, // the files of the drag that runs now (drag_paths'), nil between drags
+	drag_started:     bool, // the press that is held has started its drag
+	file_drag:        bool, // drag_paths are dragged in the window (file_drag_frame) ...
+	file_drag_early:  bool, // Wayland starts the system drag at the threshold
+	file_drop_over:   Maybe(platform.Event), // last native file hover, in this window's coordinates
+	file_drop_redraw: bool, // the window still needs a picture after a leave or drop
+	spring_target:    string, // owned: what the dragged files rest on ("": nothing to open), its timer set when it changed
+	spring_done:      bool, // ... and it was opened: not again till the target changes
+	drag_out:         bool, // ... or left it: the system's drag takes them after this frame (drag_run)
+	install:   prefs_page.Install, // the install: its offer, its dialog, the settings' page
+	changelog: prefs_page.Changelog, // What's new: CHANGELOG.md on a page of the settings, said once after an update
+	check_ms:  f32, // how long a row's tick is drawn (CHECK_ANIM_MS; the Look debug panel tunes it)
+	restart:   bool, // Restart after an update: classeur starts again once this one has ended (host.restart_after_exit)
+	updates:   prefs_page.Updates, // checks, downloads and puts in place a new classeur (its updater nil headless)
+	measures_sorted_at: f64, // when measures_resort last sorted (ui.now_ms)
+	headless:      bool, // the tests: no window of the system, no program started (open_system)
+	announcer:     ui.Announcer, // where a finished act is said (announce): general.messages
+	system_thumbs: bool, // the system's thumbnails are asked (desktop.thumbnail: its cache, its thumbnailers);
+	// off headless, so a test never reaches the person's cache (one turns it on with its own)
+	session_path: string, // owned: the tests' session file ("": the person's, none when headless)
+	standalone:   bool, // a window of a torn-off tab: no session
+	exe: string, // owned: this program's file, read at the start (after an update puts a new one in
+	// its place, Linux reads the running one as "<path> (deleted)")
+	tab_out:       u64, // a tab dragged out of the window: the drag of the system starts after this frame
+	tab_out_home:  bool, // that drag came back and was dropped in this window
+	tab_coming:    bool, // a tab of another window is dragged over this one (tab_drop) ...
+	tab_coming_at: [2]f32, // ... the pointer there
+	tab_preview_drawn: bool, // repaint once after the pointer leaves
+	session_writer:    store.Writer, // the files written as the window runs, each by a thread of its own: the window
+	prefs_writer:      config.User_Writer, // never waits for a disk, the latest text wins
+	placement:         prefs_page.Placement_Keeper, // the window's place, the toolkit's window.placement
+	layouts_writer:    store.Writer,
+	prefs_words:       memory.Growing_Arena, // the standard preferences' descriptions (the registry keeps them: the settings module)
+	crash_bar:         crash_bar.Bar, // the report of the last session, which did not end cleanly: a bar at the top
+	mounting:      collections.Array(string), // owned: the shares being found or mounted on a worker
+	shares:        []location.Share, // the shares of the network mounted now (the sidebar's Network section)
+	devices:       []fs.Network_Device, // the devices of the network that share files, as last found
+	devices_asked: u64, // the last search asked (an older answer is dropped)
+	devices_searching:  bool, // a search runs
+	devices_seen_open:  bool, // the Network section was open at the last build (opened again: a new search)
+	network_cancel:     bool, // atomic: cancels in-flight mDNS discovery when the window closes
+	side_device_uris:   collections.Array(string), // owned: their URIs
+	session_seen:       string, // owned: the session's text at its last change (session_autosave waits for it to settle)
+	session_changed_ms: f64, // when it changed
+	session_written:    string, // owned: the session (but the window's place) as last written (session_autosave)
+	start_read:         Start_Read, // the start's read of the session and the layouts (the session module start read request)
+	start_panels:       string, // owned: the start's panels as text, while Reading (changed: the session is dropped)
+	start_folders:      collections.Array(string), // owned: the command line's folders, while Reading (beside a restored session)
+	start_acted:        bool, // a key or a press came while Reading (the session's panels are dropped)
+	start_gate:         ^sync.Sema, // the tests: the start's read waits for it (a late answer made certain)
+	tab_image:    platform.Drag_Image, // owned: the dragged tab's picture, read back from the renderer (tab_drag_poll)
+	opened:       collections.Array(string), // headless: what open_system would have opened (owned)
+	launched_on:  int, // atomic: the thread that last started a program (launch: a worker, never this one)
+	window_fails: bool, // the tests: a tab's window of its own fails to start (tab_window)
 }
 
-WINDOW_SIZE :: [2]int{1180, 720}
+WINDOW_SIZE :: [2]int {1180, 720}
 // Rounds a parked cross-window tab survives before an unclaimed drop (to another process) is freed: two rounds ensure
 // a target window earlier in hub.windows still claims it on the next round.
 HANDOFF_TTL_ROUNDS :: 2
 
 Open_Options :: struct {
-	hub:        ^App_Hub,   // process-wide shared host and windows (nil: standalone single-window test)
-	folders:    []string,   // a tab for each (none: the home folder)
-	tab:        ^Tab,       // an existing tab moved from another window in this process (nil: open `folders`)
-	headless:   bool,       // no window of the system: offscreen, the software renderer, the fonts compiled in (the tests)
-	size:       [2]int,     // 0: WINDOW_SIZE
-	home:       string,     // "": the person's (the tests give theirs)
-	session:    string,     // the session file ("": the person's; headless: none)
-	standalone: bool,       // a secondary or torn-off window: no session read or written
-	pref_args:  []string,   // the command line's `--pref name=value`: for this run only, over the person's file
+	hub:        ^App_Hub, // process-wide shared host and windows (nil: standalone single-window test)
+	folders:    []string, // a tab for each (none: the home folder)
+	tab:        ^Tab, // an existing tab moved from another window in this process (nil: open `folders`)
+	headless:   bool, // no window of the system: offscreen, the software renderer, the fonts compiled in (the tests)
+	size:       [2]int, // 0: WINDOW_SIZE
+	home:       string, // "": the person's (the tests give theirs)
+	session:    string, // the session file ("": the person's; headless: none)
+	standalone: bool, // a secondary or torn-off window: no session read or written
+	pref_args:  []string, // the command line's `--pref name=value`: for this run only, over the person's file
 	start_gate: ^sync.Sema, // the tests: the start's read of the session waits until it is posted (nil: it does not)
 }
 
 // Opens a window on `hub`, registers it, and shows it (when not headless).
 hub_open_window :: proc(hub: ^App_Hub, o: Open_Options, show := true) -> ^App {
-	opts := o
+	opts    := o
 	opts.hub = hub
-	app := app_open(opts)
+	app     := app_open(opts)
 	if app == nil { return nil }
 	{
 		sync.mutex_lock(&hub.lock)
@@ -318,7 +318,9 @@ hub_handoff_tick :: proc(hub: ^App_Hub) {
 // Closes any remaining windows (secondary windows first so the offscreen first window closes last in headless tests).
 hub_destroy :: proc(hub: ^App_Hub) {
 	hub_handoff_clear(hub)
+
 	for hub.windows.count > 0 { hub_close_window(hub, hub.windows.count - 1) }
+
 	collections.destroy(&hub.windows)
 	hub^ = {}
 }
@@ -330,7 +332,7 @@ app_run :: proc(folders: []string, setup_asked := false, standalone := false, pr
 	owner: instance.Owner
 	if !standalone {
 		// (its launcher's activation token first: the first start's window comes up with it on Wayland)
-		message := instance.launch_encode({token = platform.activation_token_from_env(context.temp_allocator), args = folders})
+		message       := instance.launch_encode({token = platform.activation_token_from_env(context.temp_allocator), args = folders})
 		outcome, owner = instance.acquire({name = app_instance_name()}, message)
 		if outcome == .Forwarded { return .Done }
 	}
@@ -340,15 +342,15 @@ app_run :: proc(folders: []string, setup_asked := false, standalone := false, pr
 	// (the folders under the old name moved once into the vendor's, before anything reads them: the log's included)
 	_, moved_why := platform.user_dirs_move(APP_NAME, APP_FOLDER)
 	// (the session's mark: the main window's alone, a --window process ends on its own)
-	program := host.program_start({name = APP_NAME, folder = APP_FOLDER, version = APP_VERSION, no_session = standalone})
+	program       := host.program_start({name = APP_NAME, folder = APP_FOLDER, version = APP_VERSION, no_session = standalone})
 	program_logger = program.logger
-	ctx := context
+	ctx       := context
 	ctx.logger = program.logger
-	context = ctx
+	context    = ctx
 	if moved_why != "" { log.warnf("classeur: the settings' folder stays under its old name: {}", moved_why) }
-	result := run_windows(&program, &owner, outcome, {folders = folders, standalone = standalone, pref_args = pref_args}, setup_asked)
-	ctx.logger = {}
-	context = ctx
+	result        := run_windows(&program, &owner, outcome, {folders = folders, standalone = standalone, pref_args = pref_args}, setup_asked)
+	ctx.logger     = {}
+	context        = ctx
 	program_logger = {}
 	host.program_end(&program)
 	return result
@@ -374,24 +376,31 @@ run_windows :: proc(program: ^host.Program_Start, owner: ^instance.Owner, outcom
 	app.changelog.english = CHANGELOG
 	if !app.headless { prefs_page.changelog_after_update(&app.changelog, &app.prefs, APP_VERSION, &app.announcer, proc(user: rawptr) { options_show((^App)(user), prefs_page.CHANGELOG_PAGE) }, app) }
 	if setup_asked && !app.headless { prefs_page.install_open(&app.install) }
-	if !options.standalone { updates_start(app) }   // (one updater: the main window's; secondary windows leave the file alone)
+	if !options.standalone { updates_start(app) } // (one updater: the main window's; secondary windows leave the file alone)
+
 	for hub.windows.count > 0 {
 		hosts := collections.array_make(^host.Host, hub.windows.count, context.temp_allocator)
+
 		for w in collections.to_slice(&hub.windows) { collections.append(&hosts, &w.main) }
+
 		host.hosts_wait(collections.to_slice(&hosts))
+
 		for i := 0; i < hub.windows.count; i += 1 {
 			w := hub.windows.data[i]
 			if !platform.is_closed(w.main.win) { app_frame(w) }
 		}
+
 		hub_handoff_tick(&hub)
+
 		for i := 0; i < hub.windows.count; {
 			w := hub.windows.data[i]
 			if !platform.is_closed(w.main.win) { i += 1; continue }
 			hub_close_window(&hub, i, &server)
 		}
 	}
+
 	if server != nil { instance.serve_stop(server) }
-	if !options.standalone { fs.archive_take_out_clear() }   // (what was opened out of archives: the main window's to remove)
+	if !options.standalone { fs.archive_take_out_clear() } // (what was opened out of archives: the main window's to remove)
 	// (Restart after an update: program_end starts it, once this one let go of the instance and ended its session)
 	if hub.restart { host.restart_after_exit(program) }
 	return .Done
@@ -400,19 +409,19 @@ run_windows :: proc(program: ^host.Program_Start, owner: ^instance.Owner, outcom
 // The single instance's name: the person's (a debug build has its own).
 @(private = "file")
 app_instance_name :: proc() -> string {
-	return instance.key(#config(DEBUG, false) ? "classeur.dev" : "classeur", platform.user_dir(.Config, "", context.temp_allocator))
+	return instance.key(#config(DEBUG, false) ?"classeur.dev": "classeur", platform.user_dir(.Config, "", context.temp_allocator))
 }
 
 // Whether a classeur runs and answers (--status: setup.Setup_Options.running).
-app_running :: proc() -> bool { return instance.running({name = app_instance_name()}) }
+app_running :: proc() -> bool { return instance.running({ name = app_instance_name() }) }
 
 // Asks the classeur that runs to end as its Quit does (--quit: setup.Setup_Options.quit); true when it took the request.
-app_quit :: proc() -> bool { return instance.quit({name = app_instance_name()}) }
+app_quit :: proc() -> bool { return instance.quit({ name = app_instance_name() }) }
 
 @(private = "file")
 Message_Open :: struct {
 	hub:  ^App_Hub,
-	data: []byte,   // owned: raw instance.Launch bytes
+	data: []byte, // owned: raw instance.Launch bytes
 }
 
 // A second start's folders, or the toolkit's messages (--status, --quit), on the instance's thread: what acts is handed
@@ -421,7 +430,7 @@ app_message :: proc(user: rawptr, message: []byte) {
 	hub := (^App_Hub)(user)
 	if hub == nil { return }
 	switch string(message) {
-	case instance.MESSAGE_PING: return   // (the answer alone tells --status that classeur runs)
+	case instance.MESSAGE_PING: return // (the answer alone tells --status that classeur runs)
 	case instance.MESSAGE_QUIT:
 		sync.mutex_lock(&hub.lock)
 		defer sync.mutex_unlock(&hub.lock)
@@ -434,8 +443,8 @@ app_message :: proc(user: rawptr, message: []byte) {
 	defer sync.mutex_unlock(&hub.lock)
 	if hub.windows.count == 0 { return }
 	heap := os.heap_allocator()
-	msg := (memory.new(Message_Open, heap) or_else nil)
-	buf := (memory.make_slice(byte, len(message), heap) or_else nil)
+	msg  := (memory.new(Message_Open, heap) or_else nil)
+	buf  := (memory.make_slice(byte, len(message), heap) or_else nil)
 	copy(buf, message)
 	msg^ = {hub = hub, data = buf}
 	if !ui.post(&hub.windows.data[0].main.state, app_message_open, msg) {
@@ -448,13 +457,14 @@ app_message :: proc(user: rawptr, message: []byte) {
 @(private = "file")
 app_message_quit :: proc(data: rawptr, word: u64) {
 	hub := (^App_Hub)(data)
+
 	for w in collections.to_slice(&hub.windows) { act_app_quit(w) }
 }
 
 // The folders of a second start, each in a new tab of the active (or first) window; the window comes to the front.
 @(private = "file")
 app_message_open :: proc(data: rawptr, word: u64) {
-	msg := (^Message_Open)(data)
+	msg  := (^Message_Open)(data)
 	heap := os.heap_allocator()
 	defer {
 		memory.free(msg.data, heap)
@@ -465,7 +475,9 @@ app_message_open :: proc(data: rawptr, word: u64) {
 	launch, ok := instance.launch_decode(msg.data)
 	if !ok { return }
 	app := hub.windows.data[0]
+
 	for w in collections.to_slice(&hub.windows) { if w.main.win != nil && w.main.win.active { app = w; break } }
+
 	p := current_panel(app)
 	folders_show(app, launch.args)
 	if len(launch.args) == 0 { tab_open(app, p, app.home, p.active + 1) }
@@ -475,29 +487,29 @@ app_message_open :: proc(data: rawptr, word: u64) {
 
 // Opens the window and its first tabs. nil: no window (said why).
 app_open :: proc(o: Open_Options) -> ^App {
-	heap := os.heap_allocator()
-	app := (memory.new(App, heap) or_else nil)
+	heap   := os.heap_allocator()
+	app    := (memory.new(App, heap) or_else nil)
 	app.hub = o.hub
 	if o.hub != nil {
 		app.shared = &o.hub.shared
 		o.hub.next_window_id += 1
-		app.window_id = o.hub.next_window_id
+		app.window_id         = o.hub.next_window_id
 	} else {
-		app.shared = &app.shared_own
+		app.shared    = &app.shared_own
 		app.window_id = 1
 	}
-	first_window := app.shared.main == nil
-	app.headless = o.headless
+	first_window     := app.shared.main == nil
+	app.headless      = o.headless
 	app.system_thumbs = !o.headless
-	app.session_path = (strings.clone(o.session, heap) or_else "")
-	app.standalone = o.standalone
-	app.exe = (strings.clone(process.executable_path(), heap) or_else "")
-	app.home = o.home != "" ? fs.clean(o.home, heap) : fs.home(heap)
-	app.tz = timefmt.local_offset_minutes()
+	app.session_path  = (strings.clone(o.session, heap) or_else "")
+	app.standalone    = o.standalone
+	app.exe  = (strings.clone(process.executable_path(), heap) or_else "")
+	app.home = o.home != "" ?fs.clean(o.home, heap): fs.home(heap)
+	app.tz   = timefmt.local_offset_minutes()
 
 	platform.set_app_id(APP_NAME)
-	size := o.size != [2]int{} ? o.size : WINDOW_SIZE
-	if !host.host_open(&app.main, app.shared, {title = APP_TITLE, size = size, integrated_title = !o.headless, headless = o.headless}, view_build, app) {
+	size := o.size != [2]int {}?o.size: WINDOW_SIZE
+	if !host.host_open(&app.main, app.shared, { title = APP_TITLE, size = size, integrated_title = !o.headless, headless = o.headless }, view_build, app) {
 		log.error("classeur: no window")
 		memory.free(app.session_path, heap)
 		memory.free(app.exe, heap)
@@ -505,44 +517,44 @@ app_open :: proc(o: Open_Options) -> ^App {
 		memory.free(app, heap)
 		return nil
 	}
-	app.icons_cache = collections.map_make(string, Sys_Icon, 0, heap)
-	app.icon_keys = collections.map_make(string, string, 0, heap)
-	app.type_names = collections.map_make(string, Type_Name, 0, heap)
-	app.measures = collections.map_make(string, Measure, 0, heap)
+	app.icons_cache  = collections.map_make(string, Sys_Icon, 0, heap)
+	app.icon_keys    = collections.map_make(string, string, 0, heap)
+	app.type_names   = collections.map_make(string, Type_Name, 0, heap)
+	app.measures     = collections.map_make(string, Measure, 0, heap)
 	app.measure_asks = collections.map_make(u64, ^Measure_Ask, 0, heap)
-	app.recents = collections.array_make(string, 0, heap)
-	app.bookmarks = collections.array_make(string, 0, heap)
-	app.undo = collections.array_make(Undo_Step, 0, heap)
-	app.redo = collections.array_make(Undo_Step, 0, heap)
+	app.recents      = collections.array_make(string, 0, heap)
+	app.bookmarks    = collections.array_make(string, 0, heap)
+	app.undo         = collections.array_make(Undo_Step, 0, heap)
+	app.redo         = collections.array_make(Undo_Step, 0, heap)
 	app.volume_space = collections.array_make(fs.Space, 0, heap)
-	app.panel_rects = collections.array_make(ui.Rect, 0, heap)
-	app.panels = collections.array_make(^Panel, 0, heap)
-	app.closed_tabs = collections.array_make(string, 0, heap)
-	app.places = collections.array_make(Place, 0, heap)
-	app.tab_rects = collections.array_make(Tab_Rect, 0, heap)
+	app.panel_rects  = collections.array_make(ui.Rect, 0, heap)
+	app.panels       = collections.array_make(^Panel, 0, heap)
+	app.closed_tabs  = collections.array_make(string, 0, heap)
+	app.places       = collections.array_make(Place, 0, heap)
+	app.tab_rects    = collections.array_make(Tab_Rect, 0, heap)
 	app.tab_rects_last = collections.array_make(Tab_Rect, 0, heap)
-	app.cut = collections.map_make(string, bool, 0, heap)
+	app.cut       = collections.map_make(string, bool, 0, heap)
 	app.text_keys = collections.array_make(ui.Key, 0, heap)
 	app.text_keys_before = collections.array_make(ui.Key, 0, heap)
-	app.drop_zones = collections.array_make(Drop_Zone, 0, heap)
-	app.drop_zones_last = collections.array_make(Drop_Zone, 0, heap)
-	app.drag_paths = collections.array_make(string, 0, heap)
-	app.mounting = collections.array_make(string, 0, heap)
+	app.drop_zones       = collections.array_make(Drop_Zone, 0, heap)
+	app.drop_zones_last  = collections.array_make(Drop_Zone, 0, heap)
+	app.drag_paths       = collections.array_make(string, 0, heap)
+	app.mounting         = collections.array_make(string, 0, heap)
 	app.side_device_uris = collections.array_make(string, 0, heap)
-	app.start_folders = collections.array_make(string, 0, heap)
-	app.opened = collections.array_make(string, 0, heap)
-	app.goto.names = collections.array_make(string, 0, heap)
-	app.goto.files = collections.array_make(string, 0, heap)
-	app.deep.rows = collections.array_make(Deep_Row, 0, heap)
-	app.batch.names = collections.array_make(string, 0, heap)
-	app.batch.mtimes = collections.array_make(i64, 0, heap)
-	app.batch.ids = collections.array_make(string, 0, heap)
-	app.batch.taken = collections.map_make(string, bool, 0, heap)
-	app.batch.list = collections.array_make(string, 0, heap)
+	app.start_folders    = collections.array_make(string, 0, heap)
+	app.opened        = collections.array_make(string, 0, heap)
+	app.goto.names    = collections.array_make(string, 0, heap)
+	app.goto.files    = collections.array_make(string, 0, heap)
+	app.deep.rows     = collections.array_make(Deep_Row, 0, heap)
+	app.batch.names   = collections.array_make(string, 0, heap)
+	app.batch.mtimes  = collections.array_make(i64, 0, heap)
+	app.batch.ids     = collections.array_make(string, 0, heap)
+	app.batch.taken   = collections.map_make(string, bool, 0, heap)
+	app.batch.list    = collections.array_make(string, 0, heap)
 	app.confirm.paths = collections.array_make(string, 0, heap)
 	app.confirm.names = collections.array_make(string, 0, heap)
-	app.layouts.list = collections.array_make(Layout, 0, heap)
-	h := &app.main
+	app.layouts.list  = collections.array_make(Layout, 0, heap)
+	h   := &app.main
 	win := h.win
 	// (the commands' ids known before the preferences read the person's keys, and before the first command_pressed)
 	app.commands = (memory.make_slice(ui.Command, len(COMMANDS), heap) or_else nil)
@@ -554,20 +566,20 @@ app_open :: proc(o: Open_Options) -> ^App {
 	if !o.headless { app.announcer.window = win }
 	if first_window {
 		app.icons, _ = font.load_embedded(&app.shared.fonts, lucide.DATA)
-		app.mono, _ = font.load_embedded(&app.shared.fonts, font.FALLBACK_MONO_DATA)
+		app.mono, _  = font.load_embedded(&app.shared.fonts, font.FALLBACK_MONO_DATA)
 		if o.hub != nil { o.hub.icons, o.hub.mono = app.icons, app.mono }
 	} else if o.hub != nil {
 		app.icons, app.mono = o.hub.icons, o.hub.mono
 	}
-	h.state.icon_font = app.icons   // (the menus' icons are the commands' Lucide ones; the widgets keep the toolkit's marks)
-	app.files = prefs_page.program_files(APP_FOLDER, memory = o.headless, allocator = heap)
+	h.state.icon_font = app.icons // (the menus' icons are the commands' Lucide ones; the widgets keep the toolkit's marks)
+	app.files         = prefs_page.program_files(APP_FOLDER, memory = o.headless, allocator = heap)
 	if app.session_path != "" {
 		memory.free(app.files.prefs, heap)
 		memory.free(app.files.views, heap)
 		memory.free(app.files.palette_choices, heap)
-		app.files.prefs = strings.concatenate([]string{app.session_path, ".prefs"}, heap) or_else ""
-		app.files.views = strings.concatenate([]string{app.session_path, ".views"}, heap) or_else ""
-		app.files.palette_choices = strings.concatenate([]string{app.session_path, ".choices"}, heap) or_else ""
+		app.files.prefs = strings.concatenate([]string {app.session_path, ".prefs"}, heap) or_else ""
+		app.files.views = strings.concatenate([]string {app.session_path, ".views"}, heap) or_else ""
+		app.files.palette_choices = strings.concatenate([]string {app.session_path, ".choices"}, heap) or_else ""
 	} else if app.standalone {
 		// (a torn-off window writes neither views nor palette choices over the main window's state files)
 		memory.free(app.files.views, heap)
@@ -577,23 +589,23 @@ app_open :: proc(o: Open_Options) -> ^App {
 	}
 	views_start(app)
 	dnd_start(app)
-	ui.table_layout_init(&app.columns, detail_columns(app))   // (before the preferences: they say its columns)
-	prefs_open(app, o.pref_args)   // (and h.partial_redraw: rendering.partial_redraw)
+	ui.table_layout_init(&app.columns, detail_columns(app)) // (before the preferences: they say its columns)
+	prefs_open(app, o.pref_args) // (and h.partial_redraw: rendering.partial_redraw)
 	// (the toolkit follows general.menu and general.autostart for the installed copy, and says here when the desktop refuses)
 	prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer)
 	// (the vendor signs the install's dialog and page: "By <mark> Froment Software"; a texture of this window's renderer)
 	prefs_page.install_vendor_mark(&app.install, &app.shared.r, #load("../assets/froment-software-64.png"))
 	h.params = app_params
-	h.input = app_input
+	h.input  = app_input
 	if first_window {
-		app.devtools = devtools.start_from_env(win, APP_NAME)
+		app.devtools   = devtools.start_from_env(win, APP_NAME)
 		h.before_input = proc(h: ^host.Host) { app := (^App)(h.user); devtools.service(app.devtools, &h.state, &app.shared.r) }
 	}
 
 	app.check_ms = CHECK_ANIM_MS
 	debug_panels_register(&app.main.state, app)
 	// (the desktop icon's own pictures: the title bar and About draw the same mark the system shows)
-	ui.set_logo(&app.main.state, [][]u8{ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[4].png})
+	ui.set_logo(&app.main.state, [][]u8 {ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[4].png})
 	pools_start(app)
 	zip_actions_start(app)
 	licence_open(app)
@@ -621,6 +633,7 @@ app_open :: proc(o: Open_Options) -> ^App {
 		folders_show(app, o.folders)
 	} else {
 		for f in o.folders { tab_open(app, first, f) }
+
 		first.active = 0
 	}
 	// (the keys go to the list from the start: the arrows did nothing until a click)
@@ -642,18 +655,20 @@ folders_show :: proc(app: ^App, folders: []string) {
 	if selecting_items(folders) {
 		// A browser can finish a download before the folder watcher reports it.
 		parents := collections.map_make(string, ^Tab, 4, context.temp_allocator)
+
 		for item in folders[1:] {
-			parent := fs.parent(item)
+			parent   := fs.parent(item)
 			t, found := collections.get(&parents, parent)
 			if !found {
 				for candidate, i in collections.to_slice(&p.tabs) {
 					if candidate.path == parent && !candidate.filter_open && !candidate.flat {
 						p.active = i
-						t = candidate
+						t        = candidate
 						tab_load(app, t)
 						break
 					}
 				}
+
 				if t == nil {
 					tab_open(app, p, parent, p.active + 1)
 					t = current_tab(app)
@@ -664,17 +679,21 @@ folders_show :: proc(app: ^App, folders: []string) {
 			}
 			collections.append(&t.select_names, strings.clone(fs.base(item), context.allocator) or_else "")
 		}
+
 		if folders[0] == "--properties" { act_properties(app) }
 		return
 	}
+
 	next: for f in folders {
-		want := is_group_page(f) ? f : fs.clean(f, context.temp_allocator)
+		want := is_group_page(f) ?f: fs.clean(f, context.temp_allocator)
+
 		for t, i in collections.to_slice(&p.tabs) {
 			if t.path == want {
 				p.active = i
 				continue next
 			}
 		}
+
 		tab_open(app, p, f, p.active + 1)
 	}
 }
@@ -682,8 +701,8 @@ folders_show :: proc(app: ^App, folders: []string) {
 app_frame :: proc(app: ^App) {
 	host.host_frame(&app.main)
 	session_autosave(app)
-	prefs_tidy(app)   // (each round, a frame drawn or not: a change made with no frame is written too)
-	drag_run(app)   // (between frames: it blocks until the drop)
+	prefs_tidy(app) // (each round, a frame drawn or not: a change made with no frame is written too)
+	drag_run(app) // (between frames: it blocks until the drop)
 	tab_out_run(app)
 	// (the places' names are translated on the worker that reads them: a new language reads them again)
 	if app.places_language != i18n.version() { places_load(app) }
@@ -696,7 +715,7 @@ QUIT_WAIT_MS :: 500
 // The workers that read folders (the measures and the thumbnails have their own: MEASURE_THREADS, THUMB_THREADS), and
 // the ones the reads may add while theirs are held by a share that hangs.
 POOL_THREADS :: 3
-POOL_GROW    :: 8
+POOL_GROW :: 8
 
 // The program's log, for the workers' context ({}: none, as in the tests).
 program_logger: Logger
@@ -705,7 +724,7 @@ program_logger: Logger
 // allocator is not shared between threads).
 @(private = "file")
 pools_start :: proc(app: ^App) {
-	ctx := Context{allocator = os.heap_allocator(), temp_allocator = context.temp_allocator}
+	ctx := Context {allocator = os.heap_allocator(), temp_allocator = context.temp_allocator}
 	if program_logger.procedure != nil { ctx.logger = program_logger }
 	context = ctx
 	tasks.start(&app.pool, {threads = POOL_THREADS, grow = POOL_GROW})
@@ -728,6 +747,7 @@ app_close :: proc(app: ^App) {
 	intrinsics.atomic_store(&app.network_cancel, true)
 	watcher_stop(app)
 	jobs_stop(app)
+
 	// the walks and the measures running end at their next folder; no tab points to its walk any more (its job is
 	// freed by its worker once the posts are refused)
 	for p in collections.to_slice(&app.panels) {
@@ -736,13 +756,14 @@ app_close :: proc(app: ^App) {
 			t.walk = nil
 		}
 	}
+
 	measures_cancel(app)
-	deep_reset(app)   // (the deep search's walk ends at its next folder)
+	deep_reset(app) // (the deep search's walk ends at its next folder)
 	// (from now a worker's result is refused, the worker frees it; a worker never waits for room in the queue)
 	ui.post_close(&app.main.state)
 	// A read of a share that hangs never ends: the workers get until QUIT_WAIT_MS, then one still in its task is left
 	// to the process's end. It still reads the App: then it is not freed.
-	until := time.monotonic_advance(time.monotonic_now(), QUIT_WAIT_MS * time.Millisecond)
+	until       := time.monotonic_advance(time.monotonic_now(), QUIT_WAIT_MS * time.Millisecond)
 	reads_ended := pool_stop_until(&app.pool, until)
 	edits_ended := pool_stop_until(&app.edit_pool, until)
 	if !app.headless && platform.is_window_visible(app.main.win) { prefs_page.placement_keep(&app.placement, &app.prefs, app.main.win) }
@@ -751,12 +772,12 @@ app_close :: proc(app: ^App) {
 	// (what is pending written now: the process may end before their threads would)
 	store.writer_flush(&app.layouts_writer)
 	measures_ended := pool_stop_until(&app.measure_pool, until)
-	thumbs_ended := pool_stop_until(&app.thumb_pool, until)
+	thumbs_ended   := pool_stop_until(&app.thumb_pool, until)
 	thumbs_free(app)
 	icons_free(app)
 	type_names_free(app)
 	collections.destroy(&app.type_names)
-	inspector_free(app)   // (before the renderer goes: the textures are its)
+	inspector_free(app) // (before the renderer goes: the textures are its)
 	devtools.stop(app.devtools)
 	// (again for a window app_run did not end: it does nothing the second time; the vendor's mark goes with it, before
 	// the renderer)
@@ -777,9 +798,13 @@ app_close :: proc(app: ^App) {
 @(private = "file")
 app_free :: proc(app: ^App) {
 	heap := os.heap_allocator()
+
 	for p in collections.to_slice(&app.panels) { panel_destroy(p) }
+
 	collections.destroy(&app.panels)
+
 	for p in collections.to_slice(&app.closed_tabs) { memory.free(p, heap) }
+
 	collections.destroy(&app.closed_tabs)
 	places_free(app)
 	groups_free(app)
@@ -808,16 +833,20 @@ app_free :: proc(app: ^App) {
 	licence_close(app)
 	prefs_close(app)
 	prefs_page.program_files_destroy(&app.files)
-	ui.keymap_destroy(&app.keymap)   // (after prefs_close: the standard watch writes its changes until then)
+	ui.keymap_destroy(&app.keymap) // (after prefs_close: the standard watch writes its changes until then)
 	memory.free(app.commands, heap)
 	memory.free(app.home, heap)
 	memory.free(app.session_path, heap)
 	memory.free(app.status, heap)
 	collections.destroy(&app.text_keys)
 	measures_free(app)
+
 	for p in collections.to_slice(&app.recents) { memory.free(p, heap) }
+
 	collections.destroy(&app.recents)
+
 	for p in collections.to_slice(&app.bookmarks) { memory.free(p, heap) }
+
 	collections.destroy(&app.bookmarks)
 	undo_free(app)
 	dnd_free(app)
@@ -825,32 +854,36 @@ app_free :: proc(app: ^App) {
 	memory.free(app.vol_to, heap)
 	memory.free(app.session_written, heap)
 	memory.free(app.session_seen, heap)
-	start_read_forget(app)   // (a window closed before the start's read came)
+	start_read_forget(app) // (a window closed before the start's read came)
 	store.writer_close(&app.session_writer)
 	prefs_page.placement_keeper_destroy(&app.placement)
 	store.writer_close(&app.layouts_writer)
+
 	for u in collections.to_slice(&app.mounting) { memory.free(u, heap) }
+
 	collections.destroy(&app.mounting)
 	ui.line_edit_destroy(&app.side_filter)
 	memory.free(app.side_row_path, heap)
 	collections.destroy(&app.volume_space)
 	collections.destroy(&app.panel_rects)
 	collections.destroy(&app.text_keys_before)
+
 	for p in collections.to_slice(&app.opened) { memory.free(p, heap) }
+
 	collections.destroy(&app.opened)
 }
 
 // What each build is given: the palette and the base style.
 @(private = "file")
 app_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
-	app := (^App)(h.user)
-	s := &app.settings
-	choice := ui.Theme_Choice{name = s.theme, mode = s.mode, finish = s.finish, glow = s.glow}
+	app    := (^App)(h.user)
+	s      := &app.settings
+	choice := ui.Theme_Choice {name = s.theme, mode = s.mode, finish = s.finish, glow = s.glow}
 	if ui.theme_show(&app.shared.theme, themes(app), choice, &app.theme_shown, render.blend_space(&app.shared.r)) {
 		platform.set_dark_title(h.win, !app.theme_shown.light)
 	}
-	bp.disable_zoom = true   // (Ctrl+wheel zooms a panel's view: app_input)
-	bp.base = ui.Style{pref = {.X = ui.text_size(), .Y = ui.px(26)}, font = app.shared.font, font_size = app.settings.font_size, text_pad = 5, cursor = .Arrow}
+	bp.disable_zoom = true // (Ctrl+wheel zooms a panel's view: app_input)
+	bp.base         = ui.Style {pref = {.X = ui.text_size(), .Y = ui.px(26)}, font = app.shared.font, font_size = app.settings.font_size, text_pad = 5, cursor = .Arrow}
 }
 
 // More frames: something changed outside of an input (a worker's result).
@@ -896,6 +929,7 @@ themes :: proc(app: ^App) -> []ui.Theme_Def { return collections.to_slice(&app.t
 app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 	app := (^App)(h.user)
 	out := collections.array_make(platform.Event, len(events), context.temp_allocator)
+
 	for e in events {
 		// (a key or a press before the session came: what it does is the person's, a late session drops its panels;
 		// a filter typed or a selection is not in panels_text)
@@ -918,12 +952,14 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 				if i >= app.panels.count { break }
 				if e.pos.x < r.min.x || e.pos.x >= r.max.x || e.pos.y < r.min.y || e.pos.y >= r.max.y { continue }
 				if t := panel_tab(app.panels.data[i]); t != nil && e.delta.y != 0 {
-					tab_set_zoom(app, t, t.zoom + (e.delta.y < 0 ? 1 : -1))
+					tab_set_zoom(app, t, t.zoom + (e.delta.y < 0 ?1: -1))
 				}
 			}
+
 			continue
 		}
 		collections.append(&out, e)
 	}
+
 	return collections.to_slice(&out)
 }

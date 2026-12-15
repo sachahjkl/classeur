@@ -16,7 +16,7 @@ Sort_Key :: enum u8 {
 Sort :: struct {
 	key:        Sort_Key,
 	descending: bool,
-	mixed:      bool,   // folders among files; false: folders first
+	mixed:      bool, // folders among files; false: folders first
 }
 
 // Natural order of two names: digits compare by their value, Latin accents and case ignored; equal so far, fewer
@@ -34,14 +34,14 @@ entry_less :: proc(a, b: Entry, s: Sort) -> bool {
 	c := 0
 	switch s.key {
 	case .Name:
-	case .Size:     c = a.size < b.size ? -1 : a.size > b.size ? 1 : 0
-	case .Modified: c = a.mtime < b.mtime ? -1 : a.mtime > b.mtime ? 1 : 0
-	case .Type:     c = name_compare(extension(a.name), extension(b.name))
+	case .Size: c = a.size < b.size ? - 1: a.size > b.size ?1: 0
+	case .Modified: c = a.mtime < b.mtime ? - 1: a.mtime > b.mtime ?1: 0
+	case .Type: c = name_compare(extension(a.name), extension(b.name))
 	}
 	// (a flat listing's names are paths: the file's own name first, then where it is)
 	if c == 0 { c = name_compare(base(a.name), base(b.name)) }
 	if c == 0 { c = name_compare(a.name, b.name) }
-	return s.descending ? c > 0 : c < 0
+	return s.descending ?c > 0: c < 0
 }
 
 // Sorts `order` (indices into `entries`) by `s`: a merge sort, stable, n log n comparisons whatever the order it starts in.
@@ -58,23 +58,27 @@ INSERTION_RUN :: 16
 merge_sort :: proc(entries: []Entry, a, tmp: []u32, s: Sort) {
 	n := len(a)
 	if n <= INSERTION_RUN {
-		for i in 1 ..< n {
+		for i in 1..<n {
 			v := a[i]
 			j := i
+
 			for j > 0 && entry_less(entries[v], entries[a[j - 1]], s) {
 				a[j] = a[j - 1]
-				j -= 1
+				j   -= 1
 			}
+
 			a[j] = v
 		}
+
 		return
 	}
 	mid := n / 2
 	merge_sort(entries, a[:mid], tmp[:mid], s)
 	merge_sort(entries, a[mid:], tmp[mid:], s)
-	if !entry_less(entries[a[mid]], entries[a[mid - 1]], s) { return }   // (already in order)
+	if !entry_less(entries[a[mid]], entries[a[mid - 1]], s) { return } // (already in order)
 	copy(tmp, a)
 	i, j, k := 0, mid, 0
+
 	for i < mid && j < n {
 		if entry_less(entries[tmp[j]], entries[tmp[i]], s) {
 			a[k] = tmp[j]; j += 1
@@ -83,6 +87,8 @@ merge_sort :: proc(entries: []Entry, a, tmp: []u32, s: Sort) {
 		}
 		k += 1
 	}
+
 	for i < mid { a[k] = tmp[i]; i += 1; k += 1 }
+
 	for j < n { a[k] = tmp[j]; j += 1; k += 1 }
 }

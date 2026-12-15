@@ -49,13 +49,13 @@ Copy_Progress :: #type proc "system" (total, transferred, stream_size, stream_tr
 @(private)
 op_error :: proc(code: win.DWORD) -> Error {
 	switch code {
-	case 0:                                                             return .None
-	case win.ERROR_FILE_NOT_FOUND, win.ERROR_PATH_NOT_FOUND:            return .Not_Found
-	case win.ERROR_ACCESS_DENIED:                                       return .Denied
-	case ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_DIR_NOT_EMPTY:  return .Exists
-	case ERROR_NOT_SAME_DEVICE:                                         return .Cross_Volume
-	case ERROR_DISK_FULL:                                               return .No_Space
-	case ERROR_REQUEST_ABORTED:                                         return .Cancelled
+	case 0: return .None
+	case win.ERROR_FILE_NOT_FOUND, win.ERROR_PATH_NOT_FOUND: return .Not_Found
+	case win.ERROR_ACCESS_DENIED: return .Denied
+	case ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_DIR_NOT_EMPTY: return .Exists
+	case ERROR_NOT_SAME_DEVICE: return .Cross_Volume
+	case ERROR_DISK_FULL: return .No_Space
+	case ERROR_REQUEST_ABORTED: return .Cancelled
 	}
 	return .Other
 }
@@ -72,7 +72,7 @@ Copy_State :: struct {
 
 @(private = "file")
 copy_progress :: proc "system" (total, transferred, stream_size, stream_transferred: i64, stream: win.DWORD, reason: win.DWORD, src, dst: win.HANDLE, data: rawptr) -> win.DWORD {
-	st := (^Copy_State)(data)
+	st     := (^Copy_State)(data)
 	context = st.ctx
 	if st.p.on_bytes != nil && transferred > st.seen { st.p.on_bytes(st.p.user, transferred - st.seen) }
 	st.seen = transferred
@@ -85,7 +85,7 @@ copy_file_native :: proc(from, to: string, p: ^Progress = nil) -> Error {
 		if !bool(CopyFileExW(wide(from), wide(to), nil, nil, nil, COPY_FILE_FAIL_IF_EXISTS)) { return op_error(win.GetLastError()) }
 		return .None
 	}
-	st := Copy_State{p = p, ctx = context}
+	st := Copy_State {p = p, ctx = context}
 	if !bool(CopyFileExW(wide(from), wide(to), copy_progress, &st, nil, COPY_FILE_FAIL_IF_EXISTS)) { return op_error(win.GetLastError()) }
 	return .None
 }
@@ -94,7 +94,7 @@ copy_file_native :: proc(from, to: string, p: ^Progress = nil) -> Error {
 copy_link :: proc(from, to: string) -> Error {
 	target, ok := link_target(from)
 	if !ok { return .Other }
-	info, _ := stat(from)
+	info, _         := stat(from)
 	flags: win.DWORD = SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE
 	if info.kind == .Directory { flags |= SYMBOLIC_LINK_FLAG_DIRECTORY }
 	if !bool(CreateSymbolicLinkW(wide(to), wide(target), flags)) { return op_error(win.GetLastError()) }
@@ -131,12 +131,13 @@ make_file_native :: proc(path: string) -> Error {
 // volume.
 // (a file the shell or an antivirus reads for a moment refuses to move: tried again a few times, as Explorer does)
 rename_native :: proc(from, to: string) -> Error {
-	for attempt in 0 ..< 10 {
+	for attempt in 0..<10 {
 		if bool(win.MoveFileExW(wide(from), wide(to), 0)) { return .None }
 		e := win.GetLastError()
 		if e != win.ERROR_SHARING_VIOLATION && e != win.ERROR_ACCESS_DENIED || attempt == 9 { return op_error(e) }
 		thread.sleep(20 * time.Millisecond)
 	}
+
 	return .Other
 }
 
@@ -163,35 +164,35 @@ IFileOperation :: struct {
 }
 @(private = "file")
 IFileOperationVtbl :: struct {
-	using IUnknownVtbl:     win.IUnknownVtbl,
-	Advise:                 rawptr,
-	Unadvise:               rawptr,
-	SetOperationFlags:      proc "system" (this: ^IFileOperation, flags: win.DWORD) -> win.HRESULT,
-	SetProgressMessage:     rawptr,
-	SetProgressDialog:      rawptr,
-	SetProperties:          rawptr,
-	SetOwnerWindow:         rawptr,
-	ApplyPropertiesToItem:  rawptr,
+	using IUnknownVtbl: win.IUnknownVtbl,
+	Advise:   rawptr,
+	Unadvise: rawptr,
+	SetOperationFlags:     proc "system" (this: ^IFileOperation, flags: win.DWORD) -> win.HRESULT,
+	SetProgressMessage:    rawptr,
+	SetProgressDialog:     rawptr,
+	SetProperties:         rawptr,
+	SetOwnerWindow:        rawptr,
+	ApplyPropertiesToItem: rawptr,
 	ApplyPropertiesToItems: rawptr,
-	RenameItem:             rawptr,
-	RenameItems:            rawptr,
-	MoveItem:               rawptr,
-	MoveItems:              rawptr,
-	CopyItem:               rawptr,
-	CopyItems:              rawptr,
-	DeleteItem:             proc "system" (this: ^IFileOperation, item: ^win.IShellItem, sink: ^win.IFileOperationProgressSink) -> win.HRESULT,
-	DeleteItems:            rawptr,
-	NewItem:                rawptr,
-	PerformOperations:      proc "system" (this: ^IFileOperation) -> win.HRESULT,
+	RenameItem:  rawptr,
+	RenameItems: rawptr,
+	MoveItem:    rawptr,
+	MoveItems:   rawptr,
+	CopyItem:    rawptr,
+	CopyItems:   rawptr,
+	DeleteItem:  proc "system" (this: ^IFileOperation, item: ^win.IShellItem, sink: ^win.IFileOperationProgressSink) -> win.HRESULT,
+	DeleteItems: rawptr,
+	NewItem:     rawptr,
+	PerformOperations:       proc "system" (this: ^IFileOperation) -> win.HRESULT,
 	GetAnyOperationsAborted: proc "system" (this: ^IFileOperation, aborted: ^win.BOOL) -> win.HRESULT,
 }
 
 @(private = "file")
-CLSID_FileOperation_Data := win.GUID{0x3ad05575, 0x8857, 0x4850, {0x92, 0x77, 0x11, 0xb8, 0x5b, 0xdb, 0x8e, 0x09}}
+CLSID_FileOperation_Data := win.GUID {0x3ad05575, 0x8857, 0x4850, {0x92, 0x77, 0x11, 0xb8, 0x5b, 0xdb, 0x8e, 0x09}}
 @(private = "file")
-IID_IFileOperation_Data := win.GUID{0x947aab5f, 0x0a5c, 0x4c13, {0xb4, 0xd6, 0x4b, 0xf7, 0x83, 0x6f, 0xc9, 0xf8}}
+IID_IFileOperation_Data := win.GUID {0x947aab5f, 0x0a5c, 0x4c13, {0xb4, 0xd6, 0x4b, 0xf7, 0x83, 0x6f, 0xc9, 0xf8}}
 @(private = "file")
-IID_IFileOperationProgressSink_Data := win.GUID{0x04b0f1a7, 0x9490, 0x44bc, {0x96, 0xe1, 0x42, 0x96, 0xa3, 0x12, 0x52, 0xe2}}
+IID_IFileOperationProgressSink_Data := win.GUID {0x04b0f1a7, 0x9490, 0x44bc, {0x96, 0xe1, 0x42, 0x96, 0xa3, 0x12, 0x52, 0xe2}}
 
 // No UI at all, to the Recycle Bin (FOFX_RECYCLEONDELETE: FOF_ALLOWUNDO alone is not enough for IFileOperation).
 @(private = "file")
@@ -207,7 +208,7 @@ Trash_Sink :: struct {
 }
 
 @(private = "file")
-trash_sink_vtbl := win.IFileOperationProgressSinkVtbl{
+trash_sink_vtbl := win.IFileOperationProgressSinkVtbl {
 	QueryInterface = proc "system" (this: ^win.IUnknown, riid: win.REFIID, out: ^rawptr) -> win.HRESULT {
 		if riid^ == win.IUnknown_UUID^ || riid^ == IID_IFileOperationProgressSink_Data { out^ = this; return win.S_OK }
 		out^ = nil
@@ -224,8 +225,8 @@ trash_sink_vtbl := win.IFileOperationProgressSinkVtbl{
 	PreCopyItem      = proc "system" (this: ^win.IFileOperationProgressSink, flags: win.DWORD, item, to: ^win.IShellItem, name: win.LPCWSTR) -> win.HRESULT { return win.S_OK },
 	PostCopyItem     = proc "system" (this: ^win.IFileOperationProgressSink, flags: win.DWORD, item, to: ^win.IShellItem, name: win.LPCWSTR, hr: win.HRESULT, created: ^win.IShellItem) -> win.HRESULT { return win.S_OK },
 	PreDeleteItem    = proc "system" (this: ^win.IFileOperationProgressSink, flags: win.DWORD, item: ^win.IShellItem) -> win.HRESULT { return win.S_OK },
-	PostDeleteItem   = proc "system" (this: ^win.IFileOperationProgressSink, flags: win.DWORD, item: ^win.IShellItem, hr: win.HRESULT, created: ^win.IShellItem) -> win.HRESULT {
-		s := (^Trash_Sink)(this)
+	PostDeleteItem = proc "system" (this: ^win.IFileOperationProgressSink, flags: win.DWORD, item: ^win.IShellItem, hr: win.HRESULT, created: ^win.IShellItem) -> win.HRESULT {
+		s       := (^Trash_Sink)(this)
 		s.result = hr
 		// (no new item: deleted for good, the drive has no Recycle Bin)
 		if win.SUCCEEDED(hr) && created != nil && s.created == nil { _ = created.vtbl.GetDisplayName(created, .FILESYSPATH, &s.created) }
@@ -252,7 +253,7 @@ trash_native :: proc(path: string, allocator: Allocator = context.allocator) -> 
 	item: ^win.IShellItem
 	if !win.SUCCEEDED(win.SHCreateItemFromParsingName(wide(path), nil, win.IID_IShellItem, (^rawptr)(&item))) { return "", .Not_Found }
 	defer _ = item.vtbl.Release(item)
-	sink := Trash_Sink{sink = {Vtbl = &trash_sink_vtbl}}
+	sink := Trash_Sink {sink = {Vtbl = &trash_sink_vtbl}}
 	defer if sink.created != nil { win.CoTaskMemFree(rawptr(sink.created)) }
 	if !win.SUCCEEDED(op.Vtbl.SetOperationFlags(op, TRASH_FLAGS)) || !win.SUCCEEDED(op.Vtbl.DeleteItem(op, item, &sink.sink)) { return "", .Other }
 	hr := op.Vtbl.PerformOperations(op)
@@ -261,7 +262,7 @@ trash_native :: proc(path: string, allocator: Allocator = context.allocator) -> 
 	if !win.SUCCEEDED(hr) || !win.SUCCEEDED(sink.result) || bool(aborted) { return "", .Other }
 	if sink.created == nil { return "", .None }
 	s, err := trame_base.wstring_to_utf8(win.wstring(sink.created), -1, allocator)
-	return err == nil ? s : "", .None
+	return err == nil ?s: "", .None
 }
 
 // Puts back an item of the Recycle Bin (its $R path, as trash gave it): renamed to where its $I record says it was (or
@@ -271,9 +272,9 @@ untrash :: proc(in_trash: string, allocator: Allocator = context.allocator, to :
 	if record == "" { return "", .Other }
 	from, _, ok := recycle_record(record)
 	if !ok { return "", .Not_Found }
-	target := to != "" ? to : from
+	target := to != "" ?to: from
 	if exists(target) { return "", .Exists }
-	_ = os.make_directory_all(parent(target))   // (its folder may have gone since)
+	_ = os.make_directory_all(parent(target)) // (its folder may have gone since)
 	if err := rename_native(in_trash, target); err != .None { return "", err }
 	_ = remove_native(record)
 	return strings.clone(target, allocator) or_else "", .None
@@ -292,7 +293,7 @@ trash_origin :: proc(in_trash: string, allocator: Allocator = context.temp_alloc
 trash_record :: proc(in_trash: string, allocator: Allocator = context.temp_allocator) -> string {
 	name := base(in_trash)
 	if !strings.has_prefix(name, "$R") { return "" }
-	joined := strings.concatenate([]string{"$I", name[2:]}, context.temp_allocator) or_else ""
+	joined := strings.concatenate([]string {"$I", name[2:]}, context.temp_allocator) or_else ""
 	return join(parent(in_trash), joined, allocator)
 }
 

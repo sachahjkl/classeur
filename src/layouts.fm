@@ -18,43 +18,46 @@ store :: #import "trame:store"
 ui :: #import "trame:ui"
 
 Layout :: struct {
-	name, text: string,   // owned
+	name, text: string, // owned
 }
 
 Layouts :: struct {
 	list:  collections.Array(Layout),
-	field: ui.Line_Edit,   // the name of the layout shown, in the question that saves it (LAYOUT_NAME_VIEW)
+	field: ui.Line_Edit, // the name of the layout shown, in the question that saves it (LAYOUT_NAME_VIEW)
 }
 
 layouts_free :: proc(l: ^Layouts) {
 	heap := os.heap_allocator()
+
 	for x in collections.to_slice(&l.list) {
 		memory.free(x.name, heap)
 		memory.free(x.text, heap)
 	}
+
 	collections.destroy(&l.list)
 	ui.line_edit_destroy(&l.field)
 	l^ = {}
 }
 
 layouts_file :: proc(app: ^App) -> string {
-	if app.session_path != "" { return strings.concatenate([]string{app.session_path, ".layouts"}, context.temp_allocator) or_else "" }
+	if app.session_path != "" { return strings.concatenate([]string { app.session_path, ".layouts" }, context.temp_allocator) or_else "" }
 	if app.headless { return "" }
-	return strings.concatenate([]string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/layouts"}, context.temp_allocator) or_else ""
+	return strings.concatenate([]string {platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/layouts"}, context.temp_allocator) or_else ""
 }
 
 // The layouts of the file's text. Read at the start by the session's worker (the session module start read request), never on
 // the interface's thread: the settings' folder may be on a share that does not answer.
 layouts_parse :: proc(text: string) -> (list: collections.Array(Layout)) {
-	list = collections.array_make(Layout, 0, os.heap_allocator())
+	list  = collections.array_make(Layout, 0, os.heap_allocator())
 	rest := text
 	name := ""
-	b := strings.builder_make(0, context.temp_allocator)
+	b    := strings.builder_make(0, context.temp_allocator)
 	flush :: proc(list: ^collections.Array(Layout), name: string, b: ^strings.Builder) {
 		heap := os.heap_allocator()
-		if name != "" { collections.append(list, Layout{(strings.clone(name, heap) or_else ""), (strings.clone(strings.to_string(b), heap) or_else "")}) }
+		if name != "" { collections.append(list, Layout { (strings.clone(name, heap) or_else ""), (strings.clone(strings.to_string(b), heap) or_else "") }) }
 		strings.clear(b)
 	}
+
 	for line in strings.lines_iterator(&rest) {
 		if strings.has_prefix(line, "layout ") {
 			flush(&list, name, &b)
@@ -63,6 +66,7 @@ layouts_parse :: proc(text: string) -> (list: collections.Array(Layout)) {
 		}
 		if line != "" { _, _ = fmt.writeln(&b, "{}", line) }
 	}
+
 	flush(&list, name, &b)
 	return
 }
@@ -71,9 +75,10 @@ layouts_parse :: proc(text: string) -> (list: collections.Array(Layout)) {
 // since is the newer: the file's is dropped). `read` is emptied. Written again only when the list is not the file's.
 layouts_merge :: proc(app: ^App, read: ^collections.Array(Layout)) {
 	heap := os.heap_allocator()
-	l := &app.layouts
+	l    := &app.layouts
 	if l.list.allocator.procedure == nil { l.list = collections.array_make(Layout, 0, heap) }
 	saved_since := l.list.count > 0
+
 	next: for x in collections.to_slice(read) {
 		for y in collections.to_slice(&l.list) {
 			if y.name == x.name {
@@ -82,8 +87,10 @@ layouts_merge :: proc(app: ^App, read: ^collections.Array(Layout)) {
 				continue next
 			}
 		}
+
 		collections.append(&l.list, x)
 	}
+
 	collections.clear(read)
 	if saved_since {
 		slice.sort_by(collections.to_slice(&l.list), proc(a, b: Layout) -> bool { return a.name < b.name })
@@ -97,17 +104,20 @@ layouts_merge :: proc(app: ^App, read: ^collections.Array(Layout)) {
 layouts_save :: proc(app: ^App) {
 	if app.start_read == .Reading { return }
 	b := strings.builder_make(0, context.temp_allocator)
+
 	for x in collections.to_slice(&app.layouts.list) { _, _ = fmt.write(&b, "layout {}\n{}", x.name, x.text) }
-	store.writer_put(&app.layouts_writer, transmute([]u8)strings.to_string(&b))
+
+	store.writer_put(&app.layouts_writer, transmute([]u8) strings.to_string(&b))
 }
 
 // Saves the panels shown as the layout `name` (a layout of that name is replaced).
 layout_save :: proc(app: ^App, name: string) {
 	heap := os.heap_allocator()
-	l := &app.layouts
+	l    := &app.layouts
 	if l.list.allocator.procedure == nil { l.list = collections.array_make(Layout, 0, heap) }
 	b := strings.builder_make(0, context.temp_allocator)
 	panels_text(app, &b)
+
 	for &x in collections.to_slice(&l.list) {
 		if x.name == name {
 			memory.free(x.text, heap)
@@ -117,7 +127,8 @@ layout_save :: proc(app: ^App, name: string) {
 			return
 		}
 	}
-	collections.append(&l.list, Layout{(strings.clone(name, heap) or_else ""), (strings.clone(strings.to_string(&b), heap) or_else "")})
+
+	collections.append(&l.list, Layout {(strings.clone(name, heap) or_else ""), (strings.clone(strings.to_string(&b), heap) or_else "")})
 	slice.sort_by(collections.to_slice(&l.list), proc(a, b: Layout) -> bool { return a.name < b.name })
 	layouts_save(app)
 	announce(app, .Good, i18n.tr("Layout {} saved."), name)
@@ -126,10 +137,13 @@ layout_save :: proc(app: ^App, name: string) {
 // Opens the layout `name` in place of the panels shown.
 layout_open :: proc(app: ^App, name: string) -> bool {
 	heap := os.heap_allocator()
+
 	for x in collections.to_slice(&app.layouts.list) {
 		if x.name != name { continue }
 		text := (strings.clone(x.text, context.temp_allocator) or_else "")
+
 		for p in collections.to_slice(&app.panels) { panel_destroy(p) }
+
 		collections.clear(&app.panels)
 		if !panels_open(app, text) {
 			first := (memory.new(Panel, heap) or_else nil)
@@ -138,12 +152,14 @@ layout_open :: proc(app: ^App, name: string) -> bool {
 		}
 		return true
 	}
+
 	return false
 }
 
 layout_delete :: proc(app: ^App, name: string) {
 	heap := os.heap_allocator()
-	l := &app.layouts
+	l    := &app.layouts
+
 	for x, i in collections.to_slice(&l.list) {
 		if x.name != name { continue }
 		memory.free(x.name, heap)
@@ -161,16 +177,16 @@ layout_next_name :: proc(app: ^App) -> string { return fmt.temp(i18n.tr("Layout 
 
 // Save layout from the palette: its form gave the name (empty: the next free one), so the prompt is not opened.
 layout_save_with :: proc(app: ^App, values: []string) {
-	name := len(values) > 0 ? strings.trim_space(values[0]) : ""
+	name := len(values) > 0 ?strings.trim_space(values[0]): ""
 	if name == "" { name = layout_next_name(app) }
 	layout_save(app, (strings.clone(name, context.temp_allocator) or_else ""))
 }
 
 // Open layout from the palette: its form chose the layout among the saved ones (layout_choices).
 layout_open_with :: proc(app: ^App, values: []string) {
-	name := len(values) > 0 ? values[0] : ""
+	name := len(values) > 0 ?values[0]: ""
 	if app.layouts.list.count == 0 || !layout_open(app, (strings.clone(name, context.temp_allocator) or_else "")) {
-		act_layout_open(app)   // (no layout of that name: the menu of those there are, or the words that none is saved)
+		act_layout_open(app) // (no layout of that name: the menu of those there are, or the words that none is saved)
 	}
 }
 
@@ -179,7 +195,9 @@ layout_open_with :: proc(app: ^App, values: []string) {
 // palette.
 layout_choices :: proc(app: ^App, names: ^collections.Array(string)) -> []string {
 	collections.clear(names)
+
 	for x in collections.to_slice(&app.layouts.list) { collections.append(names, x.name) }
+
 	return collections.to_slice(names)
 }
 
@@ -193,10 +211,10 @@ act_layout_save :: proc(app: ^App) {
 @(private = "file")
 layout_name_ask :: proc(app: ^App) {
 	ui.prompt_open(LAYOUT_NAME_VIEW, &app.layouts.field, {
-		title = i18n.tr("Save the panels shown as a layout"),
-		note = i18n.tr("Its name: Ctrl+Alt+L lists the layouts to open one again in place of the panels."),
-		placeholder = i18n.tr("The layout's name"), act = i18n.tr("Save"),
-	})
+			title = i18n.tr("Save the panels shown as a layout"),
+			note  = i18n.tr("Its name: Ctrl+Alt+L lists the layouts to open one again in place of the panels."),
+			placeholder = i18n.tr("The layout's name"), act = i18n.tr("Save"),
+		})
 }
 
 act_layout_open :: proc(app: ^App) {
@@ -206,7 +224,7 @@ act_layout_open :: proc(app: ^App) {
 		return
 	}
 	em := ui.font_size()
-	at := [2]f32{app.room * ui.scale() * 0.5 - em * MENU_WIDTH_EM * 0.5, em * 6}
+	at := [2]f32 {app.room * ui.scale() * 0.5 - em * MENU_WIDTH_EM * 0.5, em * 6}
 	ui.menu_open(LAYOUTS_MENU, at, from_keyboard = true)
 }
 
@@ -214,9 +232,11 @@ layouts_build :: proc(app: ^App, em: f32) {
 	l := &app.layouts
 	if ui.menu(LAYOUTS_MENU, em * MENU_WIDTH_EM) {
 		open := ""
+
 		for x, i in collections.to_slice(&l.list) {
 			if ui.menu_item(fmt.temp("{}###lay{}", ui.text_shown(x.name), i), icon = lucide.LAYOUT_GRID).clicked { open = x.name }
 		}
+
 		ui.menu_separator()
 		if ui.menu_submenu(i18n.tr("Delete a layout")) {
 			for x, i in collections.to_slice(&l.list) {

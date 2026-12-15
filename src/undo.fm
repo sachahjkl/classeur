@@ -24,14 +24,14 @@ Undo_Kind :: enum u8 { Rename, New_Folder, New_File, Copy, Move, Trash }
 
 Undo_Step :: struct {
 	kind:  Undo_Kind,
-	pairs: [][2]string,   // owned: (before, after)
+	pairs: [][2]string, // owned: (before, after)
 }
 
 UNDO_KEPT :: 100
 
 // What an undo and a redo say, whole sentences ([1]: of several items). (i18n.later: tr where they are said.)
 @(private = "file")
-UNDONE_SAID := [Undo_Kind][2]string{
+UNDONE_SAID := [Undo_Kind][2]string {
 	.Rename = {i18n.later("Undone: the rename."), i18n.later("Undone: the rename of several items.")},
 	.New_Folder = {i18n.later("Undone: the new folder."), i18n.later("Undone: the new folder of several items.")},
 	.New_File = {i18n.later("Undone: the new file."), i18n.later("Undone: the new file of several items.")},
@@ -40,7 +40,7 @@ UNDONE_SAID := [Undo_Kind][2]string{
 	.Trash = {i18n.later("Undone: the move to the trash."), i18n.later("Undone: the move to the trash of several items.")},
 }
 @(private = "file")
-REDONE_SAID := [Undo_Kind][2]string{
+REDONE_SAID := [Undo_Kind][2]string {
 	.Rename = {i18n.later("Done again: the rename."), i18n.later("Done again: the rename of several items.")},
 	.New_Folder = {i18n.later("Done again: the new folder."), i18n.later("Done again: the new folder of several items.")},
 	.New_File = {i18n.later("Done again: the new file."), i18n.later("Done again: the new file of several items.")},
@@ -51,16 +51,18 @@ REDONE_SAID := [Undo_Kind][2]string{
 
 @(private = "file")
 undo_said :: proc(redo: bool, kind: Undo_Kind, n: int) -> string {
-	t := redo ? REDONE_SAID : UNDONE_SAID
-	return i18n.tr(t[kind][n > 1 ? 1 : 0])
+	t := redo ?REDONE_SAID: UNDONE_SAID
+	return i18n.tr(t[kind][n > 1 ?1:0])
 }
 
 // A step done by the person: what could be done again is forgotten.
 undo_push :: proc(app: ^App, kind: Undo_Kind, pairs: [][2]string, redoing: bool = false) {
 	if len(pairs) == 0 { return }
 	if !redoing { redo_clear(app) }
-	step := Undo_Step{kind = kind, pairs = (memory.make_slice([2]string, len(pairs), context.allocator) or_else nil)}
-	for p, i in pairs { step.pairs[i] = {(strings.clone(p[0], context.allocator) or_else ""), (strings.clone(p[1], context.allocator) or_else "")} }
+	step := Undo_Step {kind = kind, pairs = (memory.make_slice([2]string, len(pairs), context.allocator) or_else nil)}
+
+	for p, i in pairs { step.pairs[i] = { (strings.clone(p[0], context.allocator) or_else ""), (strings.clone(p[1], context.allocator) or_else "") } }
+
 	collections.append(&app.undo, step)
 	if app.undo.count > UNDO_KEPT {
 		undo_step_free(&app.undo.data[0])
@@ -72,8 +74,8 @@ undo_push :: proc(app: ^App, kind: Undo_Kind, pairs: [][2]string, redoing: bool 
 undo_push_job :: proc(app: ^App, job: ^Job) {
 	kind: Undo_Kind
 	switch job.kind {
-	case .Copy:  kind = .Copy
-	case .Move:  kind = .Move
+	case .Copy: kind = .Copy
+	case .Move: kind = .Move
 	case .Trash: kind = .Trash
 	case .Extract, .Compress:
 		if job.done.count > 0 { redo_clear(app) }
@@ -85,6 +87,7 @@ undo_push_job :: proc(app: ^App, job: ^Job) {
 
 redo_clear :: proc(app: ^App) {
 	for &s in collections.to_slice(&app.redo) { undo_step_free(&s) }
+
 	collections.clear(&app.redo)
 }
 
@@ -93,12 +96,14 @@ undo_step_free :: proc(s: ^Undo_Step) {
 		memory.free(p[0], context.allocator)
 		memory.free(p[1], context.allocator)
 	}
+
 	memory.free(s.pairs, context.allocator)
 	s^ = {}
 }
 
 undo_free :: proc(app: ^App) {
 	for &s in collections.to_slice(&app.undo) { undo_step_free(&s) }
+
 	collections.destroy(&app.undo)
 	redo_clear(app)
 	collections.destroy(&app.redo)
@@ -126,26 +131,32 @@ act_undo :: proc(app: ^App) {
 		return
 	}
 	step, _ := collections.pop(&app.undo)
-	n := len(step.pairs)
+	n       := len(step.pairs)
 	switch step.kind {
 	case .Rename, .New_Folder, .New_File:
-		undo_ask(app, step, redo = false)   // (the files are the edits' worker's: undo_done says how it went)
+		undo_ask(app, step, redo = false) // (the files are the edits' worker's: undo_done says how it went)
 		return
-	// (a job's undo: the step can be done again once its job has ended well: job_ended hands it to the redo stack)
+		// (a job's undo: the step can be done again once its job has ended well: job_ended hands it to the redo stack)
 	case .Copy:
 		copies := (memory.make_slice(string, n, context.temp_allocator) or_else nil)
+
 		for p, i in step.pairs { copies[i] = p[1] }
+
 		job := job_add(app, .Trash, copies, undoing = true)
 		job.redo_step = step
 	case .Move:
 		sources := (memory.make_slice(string, n, context.temp_allocator) or_else nil)
 		targets := (memory.make_slice(string, n, context.temp_allocator) or_else nil)
+
 		for p, i in step.pairs { sources[i], targets[i] = p[1], p[0] }
+
 		job := job_add(app, .Move, sources, targets = targets, undoing = true)
 		job.redo_step = step
 	case .Trash:
 		in_trash := (memory.make_slice(string, n, context.temp_allocator) or_else nil)
+
 		for p, i in step.pairs { in_trash[i] = p[1] }
+
 		job := job_add(app, .Restore, in_trash, undoing = true)
 		job.redo_step = step
 	}
@@ -162,23 +173,25 @@ act_redo :: proc(app: ^App) {
 	}
 	step, _ := collections.pop(&app.redo)
 	if step.kind == .Rename || step.kind == .New_Folder || step.kind == .New_File {
-		undo_ask(app, step, redo = true)   // (the edits' worker's: undo_done says how it went)
+		undo_ask(app, step, redo = true) // (the edits' worker's: undo_done says how it went)
 		return
 	}
 	defer undo_step_free(&step)
-	n := len(step.pairs)
+	n       := len(step.pairs)
 	befores := (memory.make_slice(string, n, context.temp_allocator) or_else nil)
-	afters := (memory.make_slice(string, n, context.temp_allocator) or_else nil)
+	afters  := (memory.make_slice(string, n, context.temp_allocator) or_else nil)
+
 	for p, i in step.pairs { befores[i], afters[i] = p[0], p[1] }
+
 	#partial switch step.kind {
 	case .Copy:
-		job := job_add(app, .Copy, befores, targets = afters)
+		job        := job_add(app, .Copy, befores, targets = afters)
 		job.redoing = true
 	case .Move:
-		job := job_add(app, .Move, befores, targets = afters)
+		job        := job_add(app, .Move, befores, targets = afters)
 		job.redoing = true
 	case .Trash:
-		job := job_add(app, .Trash, befores)
+		job        := job_add(app, .Trash, befores)
 		job.redoing = true
 	}
 }
@@ -187,9 +200,9 @@ act_redo :: proc(app: ^App) {
 @(private = "file")
 Undo_Ask :: struct {
 	app:  ^App,
-	step: Undo_Step,   // owned: when it lands, to the other stack (done) or freed
+	step: Undo_Step, // owned: when it lands, to the other stack (done) or freed
 	redo: bool,
-	why:  string,      // owned: the answer: what went wrong, said ("": done)
+	why:  string, // owned: the answer: what went wrong, said ("": done)
 }
 
 @(private = "file")
@@ -209,13 +222,13 @@ undo_ask_free :: proc(a: ^Undo_Ask) {
 // On the edits' worker: the files as they were (undo) or as the step made them (redo).
 @(private = "file")
 undo_run :: proc(data: rawptr) {
-	a := (^Undo_Ask)(data)
+	a     := (^Undo_Ask)(data)
 	pairs := a.step.pairs
 	switch {
 	case a.redo && a.step.kind == .Rename:
 		if !renames_swap(pairs, back = false) { a.why = (strings.clone(i18n.tr("The rename cannot be done again."), context.allocator) or_else "") }
 	case a.redo:
-		e := a.step.kind == .New_Folder ? fs.make_folder(pairs[0][1]) : fs.make_file(pairs[0][1])
+		e := a.step.kind == .New_Folder ?fs.make_folder(pairs[0][1]): fs.make_file(pairs[0][1])
 		if e != .None { a.why = fmt.to_string(i18n.tr("{} cannot be made again."), fs.base(pairs[0][1]), allocator = context.allocator) }
 	case a.step.kind == .Rename:
 		// (a batch: every name back, the last renamed first)
@@ -225,9 +238,10 @@ undo_run :: proc(data: rawptr) {
 				break
 			}
 		}
+
 		if a.why == "" && !renames_swap(pairs, back = true) { a.why = (strings.clone(i18n.tr("The rename cannot be undone."), context.allocator) or_else "") }
 	case:
-		path := pairs[0][1]
+		path    := pairs[0][1]
 		info, _ := fs.stat(path)
 		if (a.step.kind == .New_File && info.size > 0) || fs.remove(path) != .None {
 			a.why = fmt.to_string(i18n.tr("{} is not empty now: it stays."), fs.base(path), allocator = context.allocator)
@@ -240,7 +254,7 @@ undo_run :: proc(data: rawptr) {
 // what went wrong is said and the step is forgotten.
 @(private = "file")
 undo_done :: proc(data: rawptr, word: u64) {
-	a := (^Undo_Ask)(data)
+	a   := (^Undo_Ask)(data)
 	app := a.app
 	defer undo_ask_free(a)
 	answer_came(app)
@@ -255,39 +269,49 @@ undo_done :: proc(data: rawptr, word: u64) {
 		announce(app, .Good, "{}", undo_said(true, kind, n))
 		return
 	}
-	undo_reveal(app, kind == .Rename ? a.step.pairs[0][0] : a.step.pairs[0][1])
+	undo_reveal(app, kind == .Rename ?a.step.pairs[0][0]: a.step.pairs[0][1])
 	collections.append(&app.redo, a.step)
-	a.step = {}   // (the redo stack's now)
+	a.step = {} // (the redo stack's now)
 	announce(app, .Good, "{}", undo_said(false, kind, n))
 }
 
 @(private = "file")
 afters_of :: proc(pairs: [][2]string) -> []string {
 	out := (memory.make_slice(string, len(pairs), context.temp_allocator) or_else nil)
+
 	for p, i in pairs { out[i] = p[1] }
+
 	return out
 }
 
 // Renames each pair (before to after, or back), in two steps through free names: names of a batch can swap. Never
 // over a name (fs.rename); when one fails, every pair goes back to where it was: all or nothing.
 renames_swap :: proc(pairs: [][2]string, back: bool) -> bool {
-	from_of :: proc(p: [2]string, back: bool) -> string { return back ? p[1] : p[0] }
-	to_of :: proc(p: [2]string, back: bool) -> string { return back ? p[0] : p[1] }
+	from_of :: proc(p: [2]string, back: bool) -> string { return back ?p[1]: p[0] }
+
+	to_of :: proc(p: [2]string, back: bool) -> string { return back ?p[0]: p[1] }
 	temps := (memory.make_slice(string, len(pairs), context.temp_allocator) or_else nil)
+
 	for p, i in pairs {
 		temps[i] = fmt.temp("{}.classeur-undo-{}", from_of(p, back), i)
 		if fs.rename(from_of(p, back), temps[i]) != .None {
-			for j in 0 ..< i { _ = fs.rename(temps[j], from_of(pairs[j], back)) }
+			for j in 0..<i { _ = fs.rename(temps[j], from_of(pairs[j], back)) }
+
 			return false
 		}
 	}
+
 	for p, i in pairs {
 		if fs.rename(temps[i], to_of(p, back)) == .None { continue }
+
 		// (one cannot go: the ones done go back, then every one to its old name)
-		for j in 0 ..< i { _ = fs.rename(to_of(pairs[j], back), temps[j]) }
-		for j in 0 ..< len(pairs) { _ = fs.rename(temps[j], from_of(pairs[j], back)) }
+		for j in 0..<i { _ = fs.rename(to_of(pairs[j], back), temps[j]) }
+
+		for j in 0..<len(pairs) { _ = fs.rename(temps[j], from_of(pairs[j], back)) }
+
 		return false
 	}
+
 	return true
 }
 
@@ -295,6 +319,7 @@ renames_swap :: proc(pairs: [][2]string, back: bool) -> bool {
 @(private = "file")
 undo_reveal :: proc(app: ^App, path: string) {
 	dir := fs.parent(path)
+
 	for p in collections.to_slice(&app.panels) {
 		for t in collections.to_slice(&p.tabs) {
 			if t.path != dir { continue }

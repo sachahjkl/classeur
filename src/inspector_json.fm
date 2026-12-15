@@ -4,8 +4,8 @@
 #import "trame:ui"
 
 json_build :: proc(app: ^App) {
-	insp := &app.inspector
-	view := &insp.json
+	insp      := &app.inspector
+	view      := &insp.json
 	from_path := ui.json_path(view, i18n.tr("JSON path"))
 	ui.next({width = ui.fill(), height = ui.fill()})
 	_ = ui.inspector("###json_tree", &view.view, &view.document.order)

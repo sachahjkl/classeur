@@ -14,7 +14,7 @@ prefs_page :: #import "trame:prefs_page"
 update :: #import "trame:update"
 ui :: #import "trame:ui"
 
-SITE_URL       :: "https://classeur.froment.software/"
+SITE_URL :: "https://classeur.froment.software/"
 REPOSITORY_URL :: "https://github.com/sachahjkl/classeur"
 
 ////////////////////////////////
@@ -41,28 +41,33 @@ act_app_new_window :: proc(app: ^App) {
 		return
 	}
 	if app.hub != nil {
-		if hub_open_window(app.hub, {folders = []string{app.home}, home = app.home, standalone = true, headless = app.headless}) == nil {
+		if hub_open_window(app.hub, { folders = []string { app.home }, home = app.home, standalone = true, headless = app.headless }) == nil {
 			say(app, i18n.tr("No window could be started."))
 			app_frames(app)
 			return
 		}
 	}
-	if app.headless { collections.append(&app.opened, strings.concatenate([]string{"window:", app.home}, os.heap_allocator()) or_else "") }
+	if app.headless { collections.append(&app.opened, strings.concatenate([]string { "window:", app.home }, os.heap_allocator()) or_else "") }
 	app_frames(app)
 }
 
 act_app_minimize :: proc(app: ^App) { platform.minimize(app.main.win) }
+
 act_app_maximize :: proc(app: ^App) { platform.toggle_maximize(app.main.win) }
+
 act_app_full_screen :: proc(app: ^App) { platform.set_fullscreen(app.main.win, !platform.is_fullscreen(app.main.win)) }
 
 ////////////////////////////////
 // Updates
 
 act_app_update_check :: proc(app: ^App) { if app.updates.updater != nil { update.check_now(app.updates.updater) } }
+
 act_app_update_install :: proc(app: ^App) { if app.updates.updater != nil { update.install_now(app.updates.updater) } }
 
 has_updater :: proc(app: ^App) -> bool { return app.updates.updater != nil }
+
 update_available :: proc(app: ^App) -> bool { return app.updates.updater != nil && update.status(app.updates.updater).phase == .Available }
+
 update_installed :: proc(app: ^App) -> bool { return app.updates.updater != nil && update.status(app.updates.updater).phase == .Installed }
 
 ////////////////////////////////
@@ -73,7 +78,9 @@ act_app_about :: proc(app: ^App) {
 }
 
 act_app_website :: proc(app: ^App) { launch(app, .Open, SITE_URL) }
+
 act_app_report :: proc(app: ^App) { launch(app, .Open, REPOSITORY_URL + "/issues") }
+
 act_app_changelog :: proc(app: ^App) { launch(app, .Open, REPOSITORY_URL + "/releases") }
 
 // Where the settings, the session, the layouts are (prefs_file's folder).
@@ -90,16 +97,19 @@ act_app_version_copy :: proc(app: ^App) {
 // The look: the settings' values, a key away
 
 act_app_theme_next :: proc(app: ^App) { theme_step(app, 1) }
+
 act_app_theme_previous :: proc(app: ^App) { theme_step(app, -1) }
 
 // The theme after or before this one, in the settings' order (their cards').
 @(private = "file")
 theme_step :: proc(app: ^App, by: int) {
 	list := themes(app)
-	n := len(list)
+	n    := len(list)
 	if n == 0 { return }
 	at := 0
+
 	for t, i in list { if t.name == app.settings.theme { at = i } }
+
 	name := list[((at + by) % n + n) % n].name
 	pref_set_string(app, prefs_page.THEME_PREF, name)
 	say(app, i18n.tr("Theme: {}."), name)
@@ -112,20 +122,21 @@ act_app_density :: proc(app: ^App) {
 	} else {
 		pref_set_string(app, "appearance.density", fmt.temp("{}", DENSITY_COMPACT))
 	}
-	say(app, app.settings.compact ? i18n.tr("Compact rows.") : i18n.tr("Comfortable rows."))
+	say(app, app.settings.compact ?i18n.tr("Compact rows."): i18n.tr("Comfortable rows."))
 }
 
 // Never, or always: "system" (the default) leaves it to the system, which a key cannot tell, so it goes to never first.
 act_app_animations :: proc(app: ^App) {
 	off := app.settings.animations == "off"
-	pref_set_string(app, "appearance.animations", off ? "on" : "off")
-	say(app, off ? i18n.tr("Animations on.") : i18n.tr("Animations off."))
+	pref_set_string(app, "appearance.animations", off ?"on": "off")
+	say(app, off ?i18n.tr("Animations on."): i18n.tr("Animations off."))
 }
 
 // The text's size by a point, within the setting's bounds.
 TEXT_STEP :: 1
 
 act_app_text_bigger :: proc(app: ^App) { text_size_step(app, TEXT_STEP) }
+
 act_app_text_smaller :: proc(app: ^App) { text_size_step(app, -TEXT_STEP) }
 
 act_app_text_reset :: proc(app: ^App) {
@@ -146,7 +157,7 @@ text_size_step :: proc(app: ^App, by: f32) {
 pref_set_string :: proc(app: ^App, name, text: string) {
 	ctx := context
 	ctx.allocator = os.heap_allocator()
-	context = ctx
+	context       = ctx
 	_ = config.set_from_string(&app.prefs, name, text, .User)
 	settings_apply(app)
 }
@@ -164,11 +175,14 @@ act_app_reload_all :: proc(app: ^App) {
 // One panel, one tab on the home folder. The tabs closed can be opened again (Ctrl+Shift+T), but those of the other panels.
 act_app_layout_reset :: proc(app: ^App) {
 	for app.panels.count > 1 { panel_close(app, app.panels.data[app.panels.count - 1]) }
+
 	app.focus = 0
-	p := app.panels.data[0]
-	p.below = false
+	p        := app.panels.data[0]
+	p.below   = false
+
 	// (the last tab closed opens one at home: tab_close)
 	for i := p.tabs.count - 1; i >= 0; i -= 1 { tab_close(app, p, i) }
+
 	p.active = 0
 	if t := current_tab(app); t != nil { t.focus_due = .List }
 }

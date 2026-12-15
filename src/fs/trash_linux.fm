@@ -29,7 +29,7 @@ untrash :: proc(in_trash: string, allocator: Allocator = context.allocator, to :
 	info_path := trash_record(in_trash)
 	data, rok := fsx.read_all(info_path, context.temp_allocator)
 	if !rok { return "", .Not_Found }
-	target := to != "" ? to : info_origin(string(data))
+	target := to != "" ?to: info_origin(string(data))
 	if target == "" { return "", .Other }
 	_ = os.make_directory_all(parent(target))
 	if re := rename(in_trash, target); re != .None { return "", re }
@@ -50,10 +50,12 @@ trash_origin :: proc(in_trash: string, allocator: Allocator = context.temp_alloc
 @(private = "file")
 info_origin :: proc(text: string) -> string {
 	rest := text
-	to := ""
+	to   := ""
+
 	for line in strings.lines_iterator(&rest) {
 		if strings.has_prefix(line, "Path=") { to = location.percent_decode(strings.trim_space(line[len("Path="):])) }
 	}
+
 	return to
 }
 
@@ -66,8 +68,8 @@ trash_title :: proc(path: string) -> string { return "" }
 // The record beside an item of the trash (<trash>/files/<name>): its info/<name>.trashinfo, which goes with the item
 // when the trash is emptied.
 trash_record :: proc(in_trash: string, allocator: Allocator = context.temp_allocator) -> string {
-	dir := parent(parent(in_trash))
-	name := strings.concatenate([]string{base(in_trash), ".trashinfo"}, context.temp_allocator) or_else ""
+	dir  := parent(parent(in_trash))
+	name := strings.concatenate([]string {base(in_trash), ".trashinfo"}, context.temp_allocator) or_else ""
 	return join(join(dir, "info", context.temp_allocator), name, allocator)
 }
 

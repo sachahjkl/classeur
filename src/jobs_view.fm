@@ -16,14 +16,14 @@ JOBS_VIEW_ERRORS :: 3
 JOBS_PROGRESS_MS :: 100
 
 Jobs_View :: struct {
-	open:      bool,
+	open:       bool,
 	focus_hide: bool,
-	anchor:    ui.Rect,   // the footer's jobs button, as last laid out (the panel stands over it)
-	feedback: Job_Feedback,
+	anchor:     ui.Rect, // the footer's jobs button, as last laid out (the panel stands over it)
+	feedback:   Job_Feedback,
 }
 
 act_jobs :: proc(app: ^App) {
-	v := &app.jobs_view
+	v     := &app.jobs_view
 	v.open = !v.open
 	v.focus_hide = v.open
 }
@@ -32,9 +32,11 @@ act_jobs :: proc(app: ^App) {
 jobs_view_focused :: proc(app: ^App) -> bool {
 	if !app.jobs_view.open { return false }
 	menu := ui.box_at("###jobs_view")
+
 	for box := ui.box_from_key(ui.focus_key()); box != nil; box = box.parent {
 		if box == menu { return true }
 	}
+
 	return false
 }
 
@@ -55,13 +57,13 @@ job_view_verb :: proc(kind: Job_Kind, state: Job_State, outputs: int, update: Zi
 	// A conflict can end with every output skipped.
 	if outputs == 0 && (kind == .Extract || kind == .Compress) { return fmt.temp(job_done_text(kind, 0), 0) }
 	switch kind {
-	case .Copy:         return i18n.tr("Copied")
-	case .Move:         return i18n.tr("Moved")
-	case .Trash:        return i18n.tr("Moved to the trash")
-	case .Delete:       return i18n.tr("Deleted")
-	case .Restore:      return i18n.tr("Restored")
-	case .Extract:      return i18n.tr("Extracted")
-	case .Compress:     return i18n.tr("Created ZIP archive")
+	case .Copy: return i18n.tr("Copied")
+	case .Move: return i18n.tr("Moved")
+	case .Trash: return i18n.tr("Moved to the trash")
+	case .Delete: return i18n.tr("Deleted")
+	case .Restore: return i18n.tr("Restored")
+	case .Extract: return i18n.tr("Extracted")
+	case .Compress: return i18n.tr("Created ZIP archive")
 	case .Test_Archive: return i18n.tr("Tested ZIP archive")
 	}
 	return ""
@@ -70,11 +72,11 @@ job_view_verb :: proc(kind: Job_Kind, state: Job_State, outputs: int, update: Zi
 job_view_icon :: proc(state: Job_State) -> (icon, color: string) {
 	switch state {
 	case .Waiting, .Counting: return lucide.HOURGLASS, "weak text"
-	case .Running:            return lucide.ARROW_RIGHT_LEFT, "accent"
-	case .Asking:             return lucide.ALERT_CIRCLE, "warn text"
-	case .Done:               return lucide.CHECK_CIRCLE, "good text"
-	case .Failed:             return lucide.ALERT_CIRCLE, "bad text"
-	case .Cancelled:          return lucide.CIRCLE_X, "weak text"
+	case .Running: return lucide.ARROW_RIGHT_LEFT, "accent"
+	case .Asking: return lucide.ALERT_CIRCLE, "warn text"
+	case .Done: return lucide.CHECK_CIRCLE, "good text"
+	case .Failed: return lucide.ALERT_CIRCLE, "bad text"
+	case .Cancelled: return lucide.CIRCLE_X, "weak text"
 	}
 	return "", ""
 }
@@ -82,7 +84,7 @@ job_view_icon :: proc(state: Job_State) -> (icon, color: string) {
 @(private = "file")
 job_view_name :: proc(path: string) -> string {
 	name := fs.base(path)
-	return ui.text_shown(name != "" ? name : path)
+	return ui.text_shown(name != "" ?name: path)
 }
 
 @(private = "file")
@@ -103,13 +105,13 @@ Job_View_Row :: struct {
 
 @(private = "file")
 job_view_detail :: proc(row: Job_View_Row, destination: string) -> string {
-	detail := job_view_verb(row.job.kind, row.state, row.state == .Done ? row.job.done.count : 0, row.job.zip.update)
+	detail := job_view_verb(row.job.kind, row.state, row.state == .Done ?row.job.done.count: 0, row.job.zip.update)
 	status := ""
 	switch row.state {
-	case .Waiting:   status = i18n.tr("waiting")
-	case .Counting:  status = i18n.tr("counting…")
-	case .Asking:    status = i18n.tr("Waiting for a decision")
-	case .Failed:    status = fmt.temp(i18n.tr(row.errors, "{} failed", "{} failed"), row.errors)
+	case .Waiting: status = i18n.tr("waiting")
+	case .Counting: status = i18n.tr("counting…")
+	case .Asking: status = i18n.tr("Waiting for a decision")
+	case .Failed: status = fmt.temp(i18n.tr(row.errors, "{} failed", "{} failed"), row.errors)
 	case .Cancelled: status = i18n.tr("a job's state", "cancelled")
 	case .Running, .Done:
 	}
@@ -120,14 +122,14 @@ job_view_detail :: proc(row: Job_View_Row, destination: string) -> string {
 
 @(private = "file")
 jobs_view_label :: proc(id, text: string, height, font_size: f32, color: string, selectable: bool = false) {
-	flags := selectable ? ui.Box_Flags{.Selectable} : ui.Box_Flags{}
+	flags := selectable ?ui.Box_Flags {.Selectable}: ui.Box_Flags {}
 	ui.next({width = ui.fill(), height = ui.px(height), font_size = font_size, text_pad = 0, fg = ui.color(color), flags = flags})
 	ui.label_tip(fmt.temp("{}###{}", text, id))
 }
 
 @(private = "file")
 job_view_progress :: proc(job: ^Job, line, bar, em: f32) {
-	total, done := intrinsics.atomic_load(&job.bytes_total), intrinsics.atomic_load(&job.bytes_done)
+	total, done       := intrinsics.atomic_load(&job.bytes_total), intrinsics.atomic_load(&job.bytes_done)
 	files, files_done := intrinsics.atomic_load(&job.files_total), intrinsics.atomic_load(&job.files_done)
 	progress := timefmt.size(max(done, 0))
 	if files > 0 { progress = fmt.temp(i18n.tr("{} of {}"), files_done, files) }
@@ -142,12 +144,12 @@ job_view_progress :: proc(job: ^Job, line, bar, em: f32) {
 
 @(private = "file")
 job_view_row :: proc(app: ^App, row: Job_View_Row, action_height, line, bar, pad, em: f32) {
-	job, st := row.job, row.state
+	job, st     := row.job, row.state
 	icon, color := job_view_icon(st)
 	name, destination, more := job_view_subject(job)
 	detail := job_view_detail(row, destination)
 	ui.next({width = ui.fill(), height = ui.children_sum(), bg = ui.color("well")})
-	flags := st == .Running ? ui.Box_Flags{.Draw_Background} : ui.Box_Flags{}
+	flags := st == .Running ?ui.Box_Flags {.Draw_Background}: ui.Box_Flags {}
 	if ui.column(.Start, flags, fmt.temp("###job{}", job.id)) {
 		ui.spacer(ui.px(pad), exact = true)
 		ui.next({width = ui.fill(), height = ui.children_sum()})
@@ -170,19 +172,21 @@ job_view_row :: proc(app: ^App, row: Job_View_Row, action_height, line, bar, pad
 					switch st {
 					case .Waiting, .Counting, .Running, .Asking:
 						ui.space(ui.SPACE_2)
-						if ui.button("cancel", i18n.tr("Cancel"), o = {size = .Small, face = .Ghost, height = action_height}).clicked { job_cancel(job) }
+						if ui.button("cancel", i18n.tr("Cancel"), o = { size = .Small, face = .Ghost, height = action_height }).clicked { job_cancel(job) }
 					case .Failed, .Cancelled:
 						ui.space(ui.SPACE_2)
-						if ui.button("retry", i18n.tr("Retry"), o = {size = .Small, face = .Ghost, intent = .Primary, height = action_height}).clicked { app.jobs.retry = job }
+						if ui.button("retry", i18n.tr("Retry"), o = { size = .Small, face = .Ghost, intent = .Primary, height = action_height }).clicked { app.jobs.retry = job }
 					case .Done:
 					}
 				}
 				jobs_view_label("detail", detail, line, em * 0.87, "weak text")
 				if st == .Running { job_view_progress(job, line, bar, em) }
+
 				// The worker publishes the terminal state after its last write to the errors.
-				for i in 0 ..< min(row.errors, JOBS_VIEW_ERRORS) {
+				for i in 0..<min(row.errors, JOBS_VIEW_ERRORS) {
 					jobs_view_label(fmt.temp("err{}", i), ui.text_shown(job.errors.data[i]), line, em * 0.85, "bad text", true)
 				}
+
 				if row.errors > JOBS_VIEW_ERRORS {
 					more_errors := row.errors - JOBS_VIEW_ERRORS
 					jobs_view_label("more", fmt.temp(i18n.tr(more_errors, "    and {} more", "    and {} more"), more_errors), line, em * 0.85, "weak text")
@@ -195,7 +199,7 @@ job_view_row :: proc(app: ^App, row: Job_View_Row, action_height, line, bar, pad
 }
 
 jobs_view_build :: proc(app: ^App, em: f32) {
-	v := &app.jobs_view
+	v   := &app.jobs_view
 	job := job_front(app)
 	if job != nil {
 		job_progress(job)
@@ -204,11 +208,11 @@ jobs_view_build :: proc(app: ^App, em: f32) {
 		if intrinsics.atomic_load(&job.state) != .Asking { ui.wake_within(&app.main.state, JOBS_PROGRESS_MS) }
 	}
 	if !v.open { return }
-	w := min(em * 32, app.window_px.x * 0.94)
-	list := collections.to_slice(&app.jobs.list)
-	n := len(list)
+	w      := min(em * 32, app.window_px.x * 0.94)
+	list   := collections.to_slice(&app.jobs.list)
+	n      := len(list)
 	anchor := v.anchor
-	if anchor == {} { anchor = {{app.window_px.x - em, app.window_px.y - em * 2}, {app.window_px.x - em, app.window_px.y - em * 2}} }
+	if anchor == {} { anchor = { { app.window_px.x - em, app.window_px.y - em * 2 }, { app.window_px.x - em, app.window_px.y - em * 2 } } }
 	pad, bar := ui.dense(em * 0.48), max(2, ui.dense(em * 0.26))
 	head, action_height, line := ui.dense(em * 2.45), ui.dense(em * 1.8), ui.dense(em * 1.4)
 	if ui.popover("###jobs_view", anchor, w, .Above, true) {
@@ -236,15 +240,17 @@ jobs_view_build :: proc(app: ^App, em: f32) {
 		}
 		rows: [JOBS_VIEW_ROWS]Job_View_Row
 		height: f32
-		for i in 0 ..< shown {
-			job := list[n - 1 - i]
-			st := intrinsics.atomic_load(&job.state)
-			errors := st == .Failed || st == .Cancelled ? job.errors.count : 0
+
+		for i in 0..<shown {
+			job    := list[n - 1 - i]
+			st     := intrinsics.atomic_load(&job.state)
+			errors := st == .Failed || st == .Cancelled ?job.errors.count: 0
 			rows[i] = {job, st, errors}
 			height += 2 * pad + action_height + line * f32(1 + min(errors, JOBS_VIEW_ERRORS + 1))
 			if st == .Running { height += line + bar }
 		}
-		foot := shown < n ? head : pad
+
+		foot := shown < n ?head: pad
 		ui.next({width = ui.px(w), height = ui.px(min(height, max(line, app.window_px.y - head - foot - em)))})
 		if ui.scroll_y("###jobs_rows") {
 			for row in rows[:shown] { job_view_row(app, row, action_height, line, bar, pad, em) }

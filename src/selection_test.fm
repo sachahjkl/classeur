@@ -15,11 +15,13 @@ fs :: #import "fs"
 
 @(private = "file")
 sized_listing :: proc(sizes: []i64) -> (l: fs.Listing) {
-	l.path = fs.keep_name(&l, "/x")
+	l.path    = fs.keep_name(&l, "/x")
 	l.entries = collections.array_make(fs.Entry, len(sizes), context.allocator)
+
 	for size, i in sizes {
-		collections.append(&l.entries, fs.Entry{name = fs.keep_name(&l, fmt.temp("{:c}.txt", 'a' + rune(i))), kind = .File, size = size})
+		collections.append(&l.entries, fs.Entry {name = fs.keep_name(&l, fmt.temp("{:c}.txt", 'a' + rune(i))), kind = .File, size = size})
 	}
+
 	return
 }
 
@@ -27,12 +29,14 @@ sized_listing :: proc(sizes: []i64) -> (l: fs.Listing) {
 selected_names :: proc(f: ^Folder) -> string {
 	b := strings.builder_make(0, context.temp_allocator)
 	strings.builder_write_byte(&b, '[')
+
 	for e, i in folder_targets(f) {
 		if i > 0 { strings.builder_write_string(&b, ", ") }
 		strings.builder_write_byte(&b, '"')
 		strings.builder_write_string(&b, e.name)
 		strings.builder_write_byte(&b, '"')
 	}
+
 	strings.builder_write_byte(&b, ']')
 	return strings.to_string(&b)
 }
@@ -42,87 +46,87 @@ selected_names :: proc(f: ^Folder) -> string {
 @(test)
 test_folder_selection_gestures :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		f: Folder
-		defer folder_destroy(&f)
-		l := sized_listing({1, 2, 4, 8, 16, 32})
-		folder_set_listing(&f, &l)
-		testing.expect_value(t, f.selected.count, 0)
+			ctx := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			f: Folder
+			defer folder_destroy(&f)
+			l := sized_listing({1, 2, 4, 8, 16, 32})
+			folder_set_listing(&f, &l)
+			testing.expect_value(t, f.selected.count, 0)
 
-		folder_pick(&f, 1)
-		folder_pick(&f, 3, {.Ctrl})
-		testing.expect_value(t, selected_names(&f), `["b.txt", "d.txt"]`)
-		bytes, n := folder_selection_size(&f)
-		testing.expect_value(t, n, 2)
-		testing.expect_value(t, bytes, i64(10))
+			folder_pick(&f, 1)
+			folder_pick(&f, 3, {.Ctrl})
+			testing.expect_value(t, selected_names(&f), `["b.txt", "d.txt"]`)
+			bytes, n := folder_selection_size(&f)
+			testing.expect_value(t, n, 2)
+			testing.expect_value(t, bytes, i64(10))
 
-		// (the anchor is d.txt, the Ctrl+click's row)
-		folder_pick(&f, 5, {.Shift})
-		testing.expect_value(t, selected_names(&f), `["d.txt", "e.txt", "f.txt"]`)
-		folder_pick(&f, 4, {.Shift})
-		testing.expect_value(t, selected_names(&f), `["d.txt", "e.txt"]`)
+			// (the anchor is d.txt, the Ctrl+click's row)
+			folder_pick(&f, 5, {.Shift})
+			testing.expect_value(t, selected_names(&f), `["d.txt", "e.txt", "f.txt"]`)
+			folder_pick(&f, 4, {.Shift})
+			testing.expect_value(t, selected_names(&f), `["d.txt", "e.txt"]`)
 
-		// Ctrl+Shift: the range over what there was when the anchor was set (b.txt and d.txt)
-		folder_pick(&f, 5, {.Ctrl, .Shift})
-		testing.expect_value(t, selected_names(&f), `["b.txt", "d.txt", "e.txt", "f.txt"]`)
-		bytes, n = folder_selection_size(&f)
-		testing.expect_value(t, n, 4)
-		testing.expect_value(t, bytes, i64(2 + 8 + 16 + 32))
+			// Ctrl+Shift: the range over what there was when the anchor was set (b.txt and d.txt)
+			folder_pick(&f, 5, {.Ctrl, .Shift})
+			testing.expect_value(t, selected_names(&f), `["b.txt", "d.txt", "e.txt", "f.txt"]`)
+			bytes, n = folder_selection_size(&f)
+			testing.expect_value(t, n, 4)
+			testing.expect_value(t, bytes, i64(2 + 8 + 16 + 32))
 
-		// a row the rectangle takes out, one by one: the bytes kept row by row
-		folder_set_row(&f, 4, false)
-		bytes, n = folder_selection_size(&f)
-		testing.expect_value(t, bytes, i64(2 + 8 + 32))
-		testing.expect_value(t, n, 3)
+			// a row the rectangle takes out, one by one: the bytes kept row by row
+			folder_set_row(&f, 4, false)
+			bytes, n = folder_selection_size(&f)
+			testing.expect_value(t, bytes, i64(2 + 8 + 32))
+			testing.expect_value(t, n, 3)
 
-		// the largest first: the same names selected, in the new order
-		folder_sort_by(&f, .Size)
-		testing.expect_value(t, selected_names(&f), `["f.txt", "d.txt", "b.txt"]`)
+			// the largest first: the same names selected, in the new order
+			folder_sort_by(&f, .Size)
+			testing.expect_value(t, selected_names(&f), `["f.txt", "d.txt", "b.txt"]`)
 
-		// a filter that hides b.txt: it leaves the selection
-		folder_set_filter(&f, "d")
-		testing.expect_value(t, selected_names(&f), `["d.txt"]`)
-		folder_set_filter(&f, "")
-		testing.expect_value(t, selected_names(&f), `["d.txt"]`)
+			// a filter that hides b.txt: it leaves the selection
+			folder_set_filter(&f, "d")
+			testing.expect_value(t, selected_names(&f), `["d.txt"]`)
+			folder_set_filter(&f, "")
+			testing.expect_value(t, selected_names(&f), `["d.txt"]`)
 
-		// a new listing of the same names: the selection holds, the sizes are the new ones
-		again := sized_listing({1, 2, 4, 100, 16, 32})
-		folder_set_listing(&f, &again)
-		bytes, n = folder_selection_size(&f)
-		testing.expect_value(t, n, 1)
-		testing.expect_value(t, bytes, i64(100))
+			// a new listing of the same names: the selection holds, the sizes are the new ones
+			again := sized_listing({1, 2, 4, 100, 16, 32})
+			folder_set_listing(&f, &again)
+			bytes, n = folder_selection_size(&f)
+			testing.expect_value(t, n, 1)
+			testing.expect_value(t, bytes, i64(100))
 
-		folder_select_all(&f)
-		testing.expect_value(t, f.selected.count, 6)
-		folder_select_none(&f)
-		testing.expect_value(t, f.selected.count, 0)
-	})
+			folder_select_all(&f)
+			testing.expect_value(t, f.selected.count, 6)
+			folder_select_none(&f)
+			testing.expect_value(t, f.selected.count, 0)
+		})
 }
 
 @(test)
 test_arrows_enter_file_list :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, {"a.txt", "b.txt", "c.txt"})
-		s, app := start(t, {dir})
-		tab := current_tab(app)
-		f := &tab.folder
-		ui.set_focus(0)
-		session.key(s, .Down)
-		testing.expect_value(t, selected_names(f), `["a.txt"]`)
-		testing.expect(t, ui.focus_key() == tab.vl.key, "Down focuses the file list")
-		session.key(s, .Up)
-		testing.expect_value(t, selected_names(f), `["c.txt"]`)
-		session.key(s, .Down)
-		testing.expect_value(t, selected_names(f), `["a.txt"]`)
-		folder_select_none(f)
-		ui.set_focus(0)
-		session.key(s, .Up)
-		testing.expect_value(t, selected_names(f), `["c.txt"]`)
-		session.key(s, .Up)
-		testing.expect_value(t, selected_names(f), `["b.txt"]`)
-	})
+			dir    := make_fixture(t, {"a.txt", "b.txt", "c.txt"})
+			s, app := start(t, {dir})
+			tab    := current_tab(app)
+			f      := &tab.folder
+			ui.set_focus(0)
+			session.key(s, .Down)
+			testing.expect_value(t, selected_names(f), `["a.txt"]`)
+			testing.expect(t, ui.focus_key() == tab.vl.key, "Down focuses the file list")
+			session.key(s, .Up)
+			testing.expect_value(t, selected_names(f), `["c.txt"]`)
+			session.key(s, .Down)
+			testing.expect_value(t, selected_names(f), `["a.txt"]`)
+			folder_select_none(f)
+			ui.set_focus(0)
+			session.key(s, .Up)
+			testing.expect_value(t, selected_names(f), `["c.txt"]`)
+			session.key(s, .Up)
+			testing.expect_value(t, selected_names(f), `["b.txt"]`)
+		})
 }
 
 // The keys of the list: Shift+Down a range, Ctrl+Down the cursor alone, Ctrl+Space toggles, Escape keeps the cursor's
@@ -131,39 +135,41 @@ test_arrows_enter_file_list :: proc(t: ^testing.T) {
 @(test)
 test_list_selection_keys :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, {"a.txt", "b.txt", "c.txt", "d.txt", "e.txt"})
-		s, app := start(t, {dir})
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		tab := current_tab(app)
-		f := &tab.folder
+			dir    := make_fixture(t, {"a.txt", "b.txt", "c.txt", "d.txt", "e.txt"})
+			s, app := start(t, {dir})
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			tab := current_tab(app)
+			f   := &tab.folder
 
-		session.key(s, .Home)
-		session.key(s, .Down, {.Shift})
-		testing.expect_value(t, selected_names(f), `["a.txt", "b.txt"]`)
-		// Ctrl: the cursor moves, the selection stays
-		session.key(s, .Down, {.Ctrl}, repeat = 2)
-		testing.expect_value(t, folder_cursor_entry(f).name, "d.txt")
-		testing.expect_value(t, selected_names(f), `["a.txt", "b.txt"]`)
-		// Ctrl+Space: d.txt added
-		session.key(s, .Space, {.Ctrl})
-		testing.expect_value(t, selected_names(f), `["a.txt", "b.txt", "d.txt"]`)
+			session.key(s, .Home)
+			session.key(s, .Down, {.Shift})
+			testing.expect_value(t, selected_names(f), `["a.txt", "b.txt"]`)
+			// Ctrl: the cursor moves, the selection stays
+			session.key(s, .Down, {.Ctrl}, repeat = 2)
+			testing.expect_value(t, folder_cursor_entry(f).name, "d.txt")
+			testing.expect_value(t, selected_names(f), `["a.txt", "b.txt"]`)
+			// Ctrl+Space: d.txt added
+			session.key(s, .Space, {.Ctrl})
+			testing.expect_value(t, selected_names(f), `["a.txt", "b.txt", "d.txt"]`)
 
-		// the cut takes the three, c.txt at their middle not
-		session.key(s, .X, {.Ctrl})
-		session.frames(s, 2)
-		for name in ([]string{"a.txt", "b.txt", "d.txt"}) {
-			testing.expectf(t, row_is_cut(app, fs.join(dir, name, context.temp_allocator)), "{} cut", name)
-		}
-		testing.expect(t, !row_is_cut(app, fs.join(dir, "c.txt", context.temp_allocator)), "c.txt not cut")
+			// the cut takes the three, c.txt at their middle not
+			session.key(s, .X, {.Ctrl})
+			session.frames(s, 2)
 
-		// Escape on several: the cursor's row alone; on one, the selection stays (the Escape is the window's)
-		session.key(s, .Escape)
-		testing.expect_value(t, selected_names(f), `["d.txt"]`)
-		session.key(s, .Escape)
-		testing.expect_value(t, selected_names(f), `["d.txt"]`)
-	})
+			for name in ([]string { "a.txt", "b.txt", "d.txt" }) {
+				testing.expectf(t, row_is_cut(app, fs.join(dir, name, context.temp_allocator)), "{} cut", name)
+			}
+
+			testing.expect(t, !row_is_cut(app, fs.join(dir, "c.txt", context.temp_allocator)), "c.txt not cut")
+
+			// Escape on several: the cursor's row alone; on one, the selection stays (the Escape is the window's)
+			session.key(s, .Escape)
+			testing.expect_value(t, selected_names(f), `["d.txt"]`)
+			session.key(s, .Escape)
+			testing.expect_value(t, selected_names(f), `["d.txt"]`)
+		})
 }
 
 // Reloading the same folder keeps the Shift anchor while its row exists, so extending a range with Shift+Down across a
@@ -171,20 +177,20 @@ test_list_selection_keys :: proc(t: ^testing.T) {
 @(test)
 test_selection_anchor_kept_on_reload :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, {"a.txt", "b.txt", "c.txt", "d.txt"})
-		s, app := start(t, {dir})
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		tab := current_tab(app)
-		f := &tab.folder
+			dir    := make_fixture(t, {"a.txt", "b.txt", "c.txt", "d.txt"})
+			s, app := start(t, {dir})
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			tab := current_tab(app)
+			f   := &tab.folder
 
-		session.key(s, .Home)
-		session.key(s, .Down, {.Shift})
-		testing.expect_value(t, selected_names(f), `["a.txt", "b.txt"]`)
-		tab_load(app, tab)
-		wait_read(s)
-		session.key(s, .Down, {.Shift})
-		testing.expect_value(t, selected_names(f), `["a.txt", "b.txt", "c.txt"]`)
-	})
+			session.key(s, .Home)
+			session.key(s, .Down, {.Shift})
+			testing.expect_value(t, selected_names(f), `["a.txt", "b.txt"]`)
+			tab_load(app, tab)
+			wait_read(s)
+			session.key(s, .Down, {.Shift})
+			testing.expect_value(t, selected_names(f), `["a.txt", "b.txt", "c.txt"]`)
+		})
 }

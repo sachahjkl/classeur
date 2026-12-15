@@ -25,170 +25,171 @@ zip_menu_show :: proc(s: ^session.Session, row: string) {
 
 @(private = "file")
 zip_menu_row :: proc(s: ^session.Session) -> ^ui.Box {
-	for rank in 0 ..< 64 {
+	for rank in 0..<64 {
 		if row := session.find(s, fmt.temp("mi_{}_zip", rank)); row != nil { return row }
 	}
+
 	return nil
 }
 
 @(private = "file")
 zip_picker_target :: proc(s: ^session.Session) -> ^ui.Box {
 	body := session.find(s, "fb_body")
-	return body != nil ? ui.box_find(s.state, "", "ChosenTarget", within = body) : nil
+	return body != nil ?ui.box_find(s.state, "", "ChosenTarget", within = body): nil
 }
 
 @(test)
 test_zip_extract_menu :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, {"sub/ChosenTarget/", "other/"})
-		path := fs.join(dir, "sub/Sample.ZIP", context.temp_allocator)
-		writer: archive.Zip_Writer
-		testing.expect_value(t, archive.zip_begin(&writer, path), .None)
-		testing.expect_value(t, archive.zip_add(&writer, "inside.txt", transmute([]u8)string("zip entry")), .None)
-		testing.expect_value(t, archive.zip_end(&writer), .None)
-		s, app := start(t, {dir}, size = {1200, 1000})
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		tab := current_tab(app)
-		session.key(s, .F, {.Ctrl, .Shift})
-		wait_read(s)
-		session.click_text(s, "Sample.ZIP")
-		session.key(s, .Up, {.Ctrl})
-		testing.expect(t, !folder_row_selected(&tab.folder, tab.folder.sel), "Ctrl moved the cursor off the selected archive")
-		testing.expect(t, can_zip_extract(app), "the commands still act on the selected archive")
-		zip_menu_click(s, "Sample.ZIP", "Extract here")
-		wait_jobs(s)
-		testing.expect(t, fs.exists(fs.join(dir, "sub/inside.txt", context.temp_allocator)))
-		testing.expect(t, !fs.exists(fs.join(dir, "inside.txt", context.temp_allocator)), "the search root is not the archive's parent")
+			dir  := make_fixture(t, {"sub/ChosenTarget/", "other/"})
+			path := fs.join(dir, "sub/Sample.ZIP", context.temp_allocator)
+			writer: archive.Zip_Writer
+			testing.expect_value(t, archive.zip_begin(&writer, path), .None)
+			testing.expect_value(t, archive.zip_add(&writer, "inside.txt", transmute([]u8) string("zip entry")), .None)
+			testing.expect_value(t, archive.zip_end(&writer), .None)
+			s, app := start(t, {dir}, size = {1200, 1000})
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			tab := current_tab(app)
+			session.key(s, .F, {.Ctrl, .Shift})
+			wait_read(s)
+			session.click_text(s, "Sample.ZIP")
+			session.key(s, .Up, {.Ctrl})
+			testing.expect(t, !folder_row_selected(&tab.folder, tab.folder.sel), "Ctrl moved the cursor off the selected archive")
+			testing.expect(t, can_zip_extract(app), "the commands still act on the selected archive")
+			zip_menu_click(s, "Sample.ZIP", "Extract here")
+			wait_jobs(s)
+			testing.expect(t, fs.exists(fs.join(dir, "sub/inside.txt", context.temp_allocator)))
+			testing.expect(t, !fs.exists(fs.join(dir, "inside.txt", context.temp_allocator)), "the search root is not the archive's parent")
 
-		zip_menu_click(s, "Sample.ZIP", "Extract to “Sample/”")
-		wait_jobs(s)
-		testing.expect(t, fs.exists(fs.join(dir, "sub/Sample/inside.txt", context.temp_allocator)))
+			zip_menu_click(s, "Sample.ZIP", "Extract to “Sample/”")
+			wait_jobs(s)
+			testing.expect(t, fs.exists(fs.join(dir, "sub/Sample/inside.txt", context.temp_allocator)))
 
-		n := app.jobs.next_id
-		zip_menu_click(s, "Sample.ZIP", "Extract to…")
-		_ = session.wait_box(s, "fb_cancel")
-		session.click(s, "fb_cancel")
-		testing.expect_value(t, app.jobs.next_id, n)
+			n := app.jobs.next_id
+			zip_menu_click(s, "Sample.ZIP", "Extract to…")
+			_ = session.wait_box(s, "fb_cancel")
+			session.click(s, "fb_cancel")
+			testing.expect_value(t, app.jobs.next_id, n)
 
-		zip_menu_click(s, "Sample.ZIP", "Extract to…")
-		session.wait_until(s, proc(s: ^session.Session) -> bool { return zip_picker_target(s) != nil }, "the chosen folder row")
-		picker := ui.file_dialog_picker(s.state)
-		testing.expect_value(t, ui.file_picker_folder(picker), fs.parent(path))
-		// Moving the original tab while the picker is open must not redirect the extraction.
-		tab_go(app, tab, fs.join(dir, "other", context.temp_allocator))
-		wait_read(s)
-		session.click_at(s, session.center(session.acts_on(zip_picker_target(s))))
-		session.click(s, "fb_act")
-		wait_jobs(s)
-		testing.expect_value(t, app.jobs.next_id, n + 1)
-		testing.expect(t, fs.exists(fs.join(dir, "sub/ChosenTarget/inside.txt", context.temp_allocator)))
+			zip_menu_click(s, "Sample.ZIP", "Extract to…")
+			session.wait_until(s, proc(s: ^session.Session) -> bool { return zip_picker_target(s) != nil }, "the chosen folder row")
+			picker := ui.file_dialog_picker(s.state)
+			testing.expect_value(t, ui.file_picker_folder(picker), fs.parent(path))
+			// Moving the original tab while the picker is open must not redirect the extraction.
+			tab_go(app, tab, fs.join(dir, "other", context.temp_allocator))
+			wait_read(s)
+			session.click_at(s, session.center(session.acts_on(zip_picker_target(s))))
+			session.click(s, "fb_act")
+			wait_jobs(s)
+			testing.expect_value(t, app.jobs.next_id, n + 1)
+			testing.expect(t, fs.exists(fs.join(dir, "sub/ChosenTarget/inside.txt", context.temp_allocator)))
 
-		tab_go(app, tab, fs.parent(path))
-		wait_read(s)
-		zip_menu_click(s, "Sample.ZIP", "Open archive")
-		wait_read(s)
-		testing.expect(t, tab.in_archive)
-		testing.expect(t, !can_zip_extract(app) && !can_zip_compress(app), "children of an archive are virtual")
-	})
+			tab_go(app, tab, fs.parent(path))
+			wait_read(s)
+			zip_menu_click(s, "Sample.ZIP", "Open archive")
+			wait_read(s)
+			testing.expect(t, tab.in_archive)
+			testing.expect(t, !can_zip_extract(app) && !can_zip_compress(app), "children of an archive are virtual")
+		})
 }
 
 @(test)
 test_zip_open_actions :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, {"ChosenTarget/"})
-		path := fs.join(dir, "Project.zip", context.temp_allocator)
-		writer: archive.Zip_Writer
-		testing.expect_value(t, archive.zip_begin(&writer, path), .None)
-		testing.expect_value(t, archive.zip_add(&writer, "pages/first.txt", transmute([]u8)string("first")), .None)
-		testing.expect_value(t, archive.zip_add(&writer, "pages/second.txt", transmute([]u8)string("second")), .None)
-		testing.expect_value(t, archive.zip_add(&writer, "root.txt", transmute([]u8)string("root")), .None)
-		testing.expect_value(t, archive.zip_end(&writer), .None)
-		s, app := start(t, {dir}, size = {1280, 800})
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		tab := current_tab(app)
-		tab_go(app, tab, fs.join(path, "pages", context.temp_allocator))
-		wait_read(s)
-		_ = session.wait_text(s, "Extract all…")
-		#if SHOTS { session.save_png(s, "zip_toolbar.png") }
-		session.click_text(s, "Extract all…")
-		_ = session.wait_box(s, "fb_act")
-		session.click(s, "fb_act")
-		wait_jobs(s)
-		testing.expect(t, fs.exists(fs.join(dir, "root.txt", context.temp_allocator)))
-		testing.expect(t, fs.exists(fs.join(dir, "pages/second.txt", context.temp_allocator)))
-		session.click_text(s, "first.txt", .Right)
-		_ = session.wait_box(s, "mi_0_Extract selection…")
-		#if SHOTS { session.save_png(s, "zip_context.png") }
-		session.click(s, "mi_0_Extract selection…")
-		session.wait_until(s, proc(s: ^session.Session) -> bool { return zip_picker_target(s) != nil }, "the chosen folder row")
-		tab_go(app, tab, dir)
-		wait_read(s)
-		session.click_at(s, session.center(session.acts_on(zip_picker_target(s))))
-		session.click(s, "fb_act")
-		wait_jobs(s)
-		testing.expect(t, fs.exists(fs.join(dir, "ChosenTarget/first.txt", context.temp_allocator)))
-		testing.expect(t, !fs.exists(fs.join(dir, "ChosenTarget/second.txt", context.temp_allocator)))
-		testing.expect(t, !fs.exists(fs.join(dir, "ChosenTarget/root.txt", context.temp_allocator)))
-	})
+			dir  := make_fixture(t, {"ChosenTarget/"})
+			path := fs.join(dir, "Project.zip", context.temp_allocator)
+			writer: archive.Zip_Writer
+			testing.expect_value(t, archive.zip_begin(&writer, path), .None)
+			testing.expect_value(t, archive.zip_add(&writer, "pages/first.txt", transmute([]u8) string("first")), .None)
+			testing.expect_value(t, archive.zip_add(&writer, "pages/second.txt", transmute([]u8) string("second")), .None)
+			testing.expect_value(t, archive.zip_add(&writer, "root.txt", transmute([]u8) string("root")), .None)
+			testing.expect_value(t, archive.zip_end(&writer), .None)
+			s, app := start(t, {dir}, size = {1280, 800})
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			tab := current_tab(app)
+			tab_go(app, tab, fs.join(path, "pages", context.temp_allocator))
+			wait_read(s)
+			_ = session.wait_text(s, "Extract all…")
+			#if SHOTS { session.save_png(s, "zip_toolbar.png") }
+			session.click_text(s, "Extract all…")
+			_ = session.wait_box(s, "fb_act")
+			session.click(s, "fb_act")
+			wait_jobs(s)
+			testing.expect(t, fs.exists(fs.join(dir, "root.txt", context.temp_allocator)))
+			testing.expect(t, fs.exists(fs.join(dir, "pages/second.txt", context.temp_allocator)))
+			session.click_text(s, "first.txt", .Right)
+			_ = session.wait_box(s, "mi_0_Extract selection…")
+			#if SHOTS { session.save_png(s, "zip_context.png") }
+			session.click(s, "mi_0_Extract selection…")
+			session.wait_until(s, proc(s: ^session.Session) -> bool { return zip_picker_target(s) != nil }, "the chosen folder row")
+			tab_go(app, tab, dir)
+			wait_read(s)
+			session.click_at(s, session.center(session.acts_on(zip_picker_target(s))))
+			session.click(s, "fb_act")
+			wait_jobs(s)
+			testing.expect(t, fs.exists(fs.join(dir, "ChosenTarget/first.txt", context.temp_allocator)))
+			testing.expect(t, !fs.exists(fs.join(dir, "ChosenTarget/second.txt", context.temp_allocator)))
+			testing.expect(t, !fs.exists(fs.join(dir, "ChosenTarget/root.txt", context.temp_allocator)))
+		})
 }
 
 @(test)
 test_zip_compress_menu :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, {"Docs/", "Docs/page.txt", "notes.txt", "unselected.txt"})
-		s, app := start(t, {dir}, size = {1200, 1000})
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		tab := current_tab(app)
-		n := app.jobs.next_id
-		zip_menu_click(s, "notes.txt", "Add to archive…")
-		_ = session.wait_box(s, "zip_name_field")
-		testing.expect_value(t, ui.line_edit_string(&app.zip.name), "notes.zip")
-		session.click(s, "zip_cancel")
-		testing.expect_value(t, app.jobs.next_id, n)
+			dir    := make_fixture(t, {"Docs/", "Docs/page.txt", "notes.txt", "unselected.txt"})
+			s, app := start(t, {dir}, size = {1200, 1000})
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			tab := current_tab(app)
+			n   := app.jobs.next_id
+			zip_menu_click(s, "notes.txt", "Add to archive…")
+			_ = session.wait_box(s, "zip_name_field")
+			testing.expect_value(t, ui.line_edit_string(&app.zip.name), "notes.zip")
+			session.click(s, "zip_cancel")
+			testing.expect_value(t, app.jobs.next_id, n)
 
-		point_at(t, tab, "Docs")
-		if !testing.expect(t, folder_cursor_to_name(&tab.folder, "notes.txt")) { return }
-		folder_pick(&tab.folder, tab.folder.sel, {.Ctrl})
-		zip_menu_click(s, "notes.txt", "Add to archive…")
-		_ = session.wait_box(s, "zip_name_field")
-		testing.expect_value(t, len(app.zip.sources), 2)
-		point_at(t, tab, "unselected.txt")
-		session.type_text(s, "bundle")
-		testing.expect_value(t, ui.line_edit_string(&app.zip.name), "bundle")
-		session.click(s, "zip_create")
-		wait_jobs(s)
-		testing.expect_value(t, app.jobs.next_id, n + 1)
-		path := fs.join(dir, "bundle.zip", context.temp_allocator)
-		if testing.expect(t, app.jobs.list.count > 0) {
-			testing.expect_value(t, app.jobs.list.data[0].dest, path)
-			testing.expect_value(t, app.jobs.list.data[0].errors.count, 0)
-		}
-		testing.expect(t, fs.exists(fs.join(path, "Docs/page.txt", context.temp_allocator)), "the archive has the selected folder")
-		testing.expect(t, fs.exists(fs.join(path, "notes.txt", context.temp_allocator)), "the archive has the selected file")
-		testing.expect(t, !fs.exists(fs.join(path, "unselected.txt", context.temp_allocator)), "later selections do not change the job")
+			point_at(t, tab, "Docs")
+			if !testing.expect(t, folder_cursor_to_name(&tab.folder, "notes.txt")) { return }
+			folder_pick(&tab.folder, tab.folder.sel, {.Ctrl})
+			zip_menu_click(s, "notes.txt", "Add to archive…")
+			_ = session.wait_box(s, "zip_name_field")
+			testing.expect_value(t, len(app.zip.sources), 2)
+			point_at(t, tab, "unselected.txt")
+			session.type_text(s, "bundle")
+			testing.expect_value(t, ui.line_edit_string(&app.zip.name), "bundle")
+			session.click(s, "zip_create")
+			wait_jobs(s)
+			testing.expect_value(t, app.jobs.next_id, n + 1)
+			path := fs.join(dir, "bundle.zip", context.temp_allocator)
+			if testing.expect(t, app.jobs.list.count > 0) {
+				testing.expect_value(t, app.jobs.list.data[0].dest, path)
+				testing.expect_value(t, app.jobs.list.data[0].errors.count, 0)
+			}
+			testing.expect(t, fs.exists(fs.join(path, "Docs/page.txt", context.temp_allocator)), "the archive has the selected folder")
+			testing.expect(t, fs.exists(fs.join(path, "notes.txt", context.temp_allocator)), "the archive has the selected file")
+			testing.expect(t, !fs.exists(fs.join(path, "unselected.txt", context.temp_allocator)), "later selections do not change the job")
 
-		point_at(t, tab, "Docs")
-		if !testing.expect(t, folder_cursor_to_name(&tab.folder, "notes.txt")) { return }
-		folder_pick(&tab.folder, tab.folder.sel, {.Ctrl})
-		folder_cursor_entry(&tab.folder).flags += {.Link}
-		testing.expect(t, can_zip_compress(app), "command state does not inspect a multiple selection")
-		zip_menu_click(s, "notes.txt", "Add to archive…")
-		testing.expect(t, !ui.view_is_open(&app.views, ZIP_NAME_VIEW), "compression rejects the link before opening a dialog")
-		testing.expect_value(t, app.jobs.next_id, n + 1)
-	})
+			point_at(t, tab, "Docs")
+			if !testing.expect(t, folder_cursor_to_name(&tab.folder, "notes.txt")) { return }
+			folder_pick(&tab.folder, tab.folder.sel, {.Ctrl})
+			folder_cursor_entry(&tab.folder).flags += {.Link}
+			testing.expect(t, can_zip_compress(app), "command state does not inspect a multiple selection")
+			zip_menu_click(s, "notes.txt", "Add to archive…")
+			testing.expect(t, !ui.view_is_open(&app.views, ZIP_NAME_VIEW), "compression rejects the link before opening a dialog")
+			testing.expect_value(t, app.jobs.next_id, n + 1)
+		})
 }
 
 zip_menu_fixture_archive :: proc(t: ^testing.T, path, member: string, shared: bool) {
 	writer: archive.Zip_Writer
 	testing.expect_value(t, archive.zip_begin(&writer, path), .None)
-	testing.expect_value(t, archive.zip_add(&writer, member, transmute([]u8)member), .None)
-	if shared { testing.expect_value(t, archive.zip_add(&writer, "shared.txt", transmute([]u8)member), .None) }
+	testing.expect_value(t, archive.zip_add(&writer, member, transmute([]u8) member), .None)
+	if shared { testing.expect_value(t, archive.zip_add(&writer, "shared.txt", transmute([]u8) member), .None) }
 	testing.expect_value(t, archive.zip_end(&writer), .None)
 }
 
@@ -201,7 +202,7 @@ zip_select_pair :: proc(t: ^testing.T, tab: ^Tab, first, second: string) {
 
 @(private = "file")
 zip_menu_expect_entry :: proc(t: ^testing.T, dir, name, contents: string) {
-	path := fs.join(dir, name, context.temp_allocator)
+	path      := fs.join(dir, name, context.temp_allocator)
 	data, err := os.read_entire_file(path, context.temp_allocator)
 	if testing.expectf(t, err == .None, "read {}: {}", name, err) {
 		testing.expectf(t, string(data) == contents, "{} contains {:q}, expected {:q}", name, string(data), contents)
@@ -211,14 +212,16 @@ zip_menu_expect_entry :: proc(t: ^testing.T, dir, name, contents: string) {
 @(private = "file")
 zip_menu_keep_both :: proc(t: ^testing.T, s: ^session.Session, path: string, loc := #caller_location) {
 	session.wait_until(s, proc(s: ^session.Session) -> bool {
-		button := session.find(s, "both")
-		if button == nil { return false }
-		// During measurement, the button exists at a provisional position. A click there can hit the scrim.
-		for box := button; box != nil; box = box.parent {
-			if box.transparency > 0 { return false }
-		}
-		return true
-	}, "the visible Keep both button", loc = loc)
+			button := session.find(s, "both")
+			if button == nil { return false }
+
+			// During measurement, the button exists at a provisional position. A click there can hit the scrim.
+			for box := button; box != nil; box = box.parent {
+				if box.transparency > 0 { return false }
+			}
+
+			return true
+		}, "the visible Keep both button", loc = loc)
 	job := job_asking((^App)(s.user))
 	if testing.expect(t, job != nil, "the job asks for conflict resolution", loc = loc) {
 		testing.expect_value(t, job.ask_name, path, loc = loc)
@@ -229,105 +232,106 @@ zip_menu_keep_both :: proc(t: ^testing.T, s: ^session.Session, path: string, loc
 @(test)
 test_zip_multi_menu :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, {"a/ChosenTarget/", "b/", "other/"})
-		alpha := fs.join(dir, "a/alpha.ZIP", context.temp_allocator)
-		beta := fs.join(dir, "b/beta.zip", context.temp_allocator)
-		zip_menu_fixture_archive(t, alpha, "alpha.txt", true)
-		zip_menu_fixture_archive(t, beta, "beta.txt", true)
-		s, app := start(t, {dir}, size = {1200, 1000})
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		tab := current_tab(app)
-		session.key(s, .F, {.Ctrl, .Shift})
-		wait_read(s)
-		zip_select_pair(t, tab, "a/alpha.ZIP", "b/beta.zip")
-		session.frames(s, 1)
-		folder_set_row(&tab.folder, tab.folder.sel, false)
-		testing.expect(t, can_zip_open(app), "the remaining selected archive is the target even when it is off the cursor")
-		folder_pick(&tab.folder, tab.folder.sel, {.Ctrl})
+			dir   := make_fixture(t, {"a/ChosenTarget/", "b/", "other/"})
+			alpha := fs.join(dir, "a/alpha.ZIP", context.temp_allocator)
+			beta  := fs.join(dir, "b/beta.zip", context.temp_allocator)
+			zip_menu_fixture_archive(t, alpha, "alpha.txt", true)
+			zip_menu_fixture_archive(t, beta, "beta.txt", true)
+			s, app := start(t, {dir}, size = {1200, 1000})
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			tab := current_tab(app)
+			session.key(s, .F, {.Ctrl, .Shift})
+			wait_read(s)
+			zip_select_pair(t, tab, "a/alpha.ZIP", "b/beta.zip")
+			session.frames(s, 1)
+			folder_set_row(&tab.folder, tab.folder.sel, false)
+			testing.expect(t, can_zip_open(app), "the remaining selected archive is the target even when it is off the cursor")
+			folder_pick(&tab.folder, tab.folder.sel, {.Ctrl})
 
-		zip_menu_show(s, "beta.zip")
-		_ = session.wait_text(s, "Test archives")
-		testing.expect_value(t, tab.folder.selected.count, 2)
-		testing.expect(t, session.find_text(s, "Open archive") == nil)
-		session.click_text(s, "Test archives")
-		wait_jobs(s)
-		testing.expect_value(t, app.jobs.next_id, u64(2))
-		for i in 0 ..< app.jobs.list.count {
-			testing.expect_value(t, app.jobs.list.data[i].kind, Job_Kind.Test_Archive)
-			testing.expect_value(t, len(app.jobs.list.data[i].sources), 1)
-			testing.expect_value(t, app.jobs.list.data[i].errors.count, 0)
-		}
+			zip_menu_show(s, "beta.zip")
+			_ = session.wait_text(s, "Test archives")
+			testing.expect_value(t, tab.folder.selected.count, 2)
+			testing.expect(t, session.find_text(s, "Open archive") == nil)
+			session.click_text(s, "Test archives")
+			wait_jobs(s)
+			testing.expect_value(t, app.jobs.next_id, u64(2))
 
-		zip_select_pair(t, tab, "a/alpha.ZIP", "b/beta.zip")
-		zip_menu_click(s, "beta.zip", "Extract here")
-		wait_jobs(s)
-		testing.expect(t, fs.exists(fs.join(dir, "a/alpha.txt", context.temp_allocator)))
-		testing.expect(t, fs.exists(fs.join(dir, "b/beta.txt", context.temp_allocator)))
-		testing.expect(t, !fs.exists(fs.join(dir, "alpha.txt", context.temp_allocator)))
+			for i in 0..<app.jobs.list.count {
+				testing.expect_value(t, app.jobs.list.data[i].kind, Job_Kind.Test_Archive)
+				testing.expect_value(t, len(app.jobs.list.data[i].sources), 1)
+				testing.expect_value(t, app.jobs.list.data[i].errors.count, 0)
+			}
 
-		zip_select_pair(t, tab, "a/alpha.ZIP", "b/beta.zip")
-		zip_menu_click(s, "alpha.ZIP", "Extract to */")
-		wait_jobs(s)
-		testing.expect(t, fs.exists(fs.join(dir, "a/alpha/alpha.txt", context.temp_allocator)))
-		testing.expect(t, fs.exists(fs.join(dir, "b/beta/beta.txt", context.temp_allocator)))
+			zip_select_pair(t, tab, "a/alpha.ZIP", "b/beta.zip")
+			zip_menu_click(s, "beta.zip", "Extract here")
+			wait_jobs(s)
+			testing.expect(t, fs.exists(fs.join(dir, "a/alpha.txt", context.temp_allocator)))
+			testing.expect(t, fs.exists(fs.join(dir, "b/beta.txt", context.temp_allocator)))
+			testing.expect(t, !fs.exists(fs.join(dir, "alpha.txt", context.temp_allocator)))
 
-		zip_select_pair(t, tab, "a/alpha.ZIP", "b/beta.zip")
-		zip_menu_click(s, "beta.zip", "Extract to…")
-		session.wait_until(s, proc(s: ^session.Session) -> bool { return zip_picker_target(s) != nil }, "the chosen folder row")
-		testing.expect_value(t, len(app.zip.sources), 2)
-		tab_go(app, tab, fs.join(dir, "other", context.temp_allocator))
-		wait_read(s)
-		session.click_at(s, session.center(session.acts_on(zip_picker_target(s))))
-		session.click(s, "fb_act")
-		dest := fs.join(dir, "a/ChosenTarget", context.temp_allocator)
-		zip_menu_keep_both(t, s, fs.join(dest, "shared.txt", context.temp_allocator))
-		wait_jobs(s)
-		testing.expect_value(t, app.jobs.next_id, u64(8))
-		if testing.expect_value(t, app.jobs.list.count, 8) {
-			first, second := app.jobs.list.data[6], app.jobs.list.data[7]
-			testing.expect(t, len(first.sources) == 1 && first.sources[0] == alpha, "alpha is the first extraction job")
-			testing.expect(t, len(second.sources) == 1 && second.sources[0] == beta, "beta is the second extraction job")
-			testing.expect_value(t, first.state, Job_State.Done)
-			testing.expect_value(t, second.state, Job_State.Done)
-			testing.expect_value(t, second.answer, Conflict.Keep_Both)
-		}
-		zip_menu_expect_entry(t, dest, "alpha.txt", "alpha.txt")
-		zip_menu_expect_entry(t, dest, "beta.txt", "beta.txt")
-		zip_menu_expect_entry(t, dest, "shared.txt", "alpha.txt")
-		zip_menu_expect_entry(t, dest, "shared 2.txt", "beta.txt")
-	})
+			zip_select_pair(t, tab, "a/alpha.ZIP", "b/beta.zip")
+			zip_menu_click(s, "alpha.ZIP", "Extract to */")
+			wait_jobs(s)
+			testing.expect(t, fs.exists(fs.join(dir, "a/alpha/alpha.txt", context.temp_allocator)))
+			testing.expect(t, fs.exists(fs.join(dir, "b/beta/beta.txt", context.temp_allocator)))
+
+			zip_select_pair(t, tab, "a/alpha.ZIP", "b/beta.zip")
+			zip_menu_click(s, "beta.zip", "Extract to…")
+			session.wait_until(s, proc(s: ^session.Session) -> bool { return zip_picker_target(s) != nil }, "the chosen folder row")
+			testing.expect_value(t, len(app.zip.sources), 2)
+			tab_go(app, tab, fs.join(dir, "other", context.temp_allocator))
+			wait_read(s)
+			session.click_at(s, session.center(session.acts_on(zip_picker_target(s))))
+			session.click(s, "fb_act")
+			dest := fs.join(dir, "a/ChosenTarget", context.temp_allocator)
+			zip_menu_keep_both(t, s, fs.join(dest, "shared.txt", context.temp_allocator))
+			wait_jobs(s)
+			testing.expect_value(t, app.jobs.next_id, u64(8))
+			if testing.expect_value(t, app.jobs.list.count, 8) {
+				first, second := app.jobs.list.data[6], app.jobs.list.data[7]
+				testing.expect(t, len(first.sources) == 1 && first.sources[0] == alpha, "alpha is the first extraction job")
+				testing.expect(t, len(second.sources) == 1 && second.sources[0] == beta, "beta is the second extraction job")
+				testing.expect_value(t, first.state, Job_State.Done)
+				testing.expect_value(t, second.state, Job_State.Done)
+				testing.expect_value(t, second.answer, Conflict.Keep_Both)
+			}
+			zip_menu_expect_entry(t, dest, "alpha.txt", "alpha.txt")
+			zip_menu_expect_entry(t, dest, "beta.txt", "beta.txt")
+			zip_menu_expect_entry(t, dest, "shared.txt", "alpha.txt")
+			zip_menu_expect_entry(t, dest, "shared 2.txt", "beta.txt")
+		})
 }
 
 @(test)
 test_zip_quick_add_menu :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		root := make_fixture(t, {"Batch/", "Batch/notes.txt"})
-		dir := fs.join(root, "Batch", context.temp_allocator)
-		zip_menu_fixture_archive(t, fs.join(dir, "Batch.zip", context.temp_allocator), "original.txt", false)
-		s, app := start(t, {dir}, size = {1200, 1000})
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		tab := current_tab(app)
+			root := make_fixture(t, {"Batch/", "Batch/notes.txt"})
+			dir  := fs.join(root, "Batch", context.temp_allocator)
+			zip_menu_fixture_archive(t, fs.join(dir, "Batch.zip", context.temp_allocator), "original.txt", false)
+			s, app := start(t, {dir}, size = {1200, 1000})
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			tab := current_tab(app)
 
-		zip_menu_click(s, "notes.txt", "Add to “notes.zip”")
-		wait_jobs(s)
-		testing.expect(t, fs.exists(fs.join(dir, "notes.zip/notes.txt", context.temp_allocator)))
-		zip_menu_click(s, "Batch.zip", "Add to “Batch 2.zip”")
-		wait_jobs(s)
-		testing.expect(t, fs.exists(fs.join(dir, "Batch 2.zip/Batch.zip", context.temp_allocator)))
+			zip_menu_click(s, "notes.txt", "Add to “notes.zip”")
+			wait_jobs(s)
+			testing.expect(t, fs.exists(fs.join(dir, "notes.zip/notes.txt", context.temp_allocator)))
+			zip_menu_click(s, "Batch.zip", "Add to “Batch 2.zip”")
+			wait_jobs(s)
+			testing.expect(t, fs.exists(fs.join(dir, "Batch 2.zip/Batch.zip", context.temp_allocator)))
 
-		zip_select_pair(t, tab, "Batch.zip", "notes.txt")
-		zip_menu_show(s, "notes.txt")
-		_ = session.wait_text(s, "Add to archive…")
-		testing.expect(t, session.find_text(s, "Extract here") == nil)
-		session.click_text(s, "Add to “Batch.zip”")
-		zip_menu_keep_both(t, s, fs.join(dir, "Batch 2.zip", context.temp_allocator))
-		wait_jobs(s)
-		testing.expect(t, fs.exists(fs.join(dir, "Batch.zip/original.txt", context.temp_allocator)), "the input archive stays intact")
-		testing.expect(t, fs.exists(fs.join(dir, "Batch 2 2.zip/Batch.zip", context.temp_allocator)), "the new archive contains both inputs")
-		testing.expect(t, fs.exists(fs.join(dir, "Batch 2 2.zip/notes.txt", context.temp_allocator)))
-	})
+			zip_select_pair(t, tab, "Batch.zip", "notes.txt")
+			zip_menu_show(s, "notes.txt")
+			_ = session.wait_text(s, "Add to archive…")
+			testing.expect(t, session.find_text(s, "Extract here") == nil)
+			session.click_text(s, "Add to “Batch.zip”")
+			zip_menu_keep_both(t, s, fs.join(dir, "Batch 2.zip", context.temp_allocator))
+			wait_jobs(s)
+			testing.expect(t, fs.exists(fs.join(dir, "Batch.zip/original.txt", context.temp_allocator)), "the input archive stays intact")
+			testing.expect(t, fs.exists(fs.join(dir, "Batch 2 2.zip/Batch.zip", context.temp_allocator)), "the new archive contains both inputs")
+			testing.expect(t, fs.exists(fs.join(dir, "Batch 2 2.zip/notes.txt", context.temp_allocator)))
+		})
 }

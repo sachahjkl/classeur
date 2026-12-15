@@ -25,17 +25,19 @@ zip_open_folder :: proc(path: string) -> (Zip_Folder, fs.Error) {
 // Keep each ancestor open until all work below it is done.
 Zip_Path :: struct {
 	folders: collections.Array(Zip_Folder),
-	path: string,
+	path:    string,
 }
 
 zip_path_close :: proc(p: ^Zip_Path) {
 	for i := p.folders.count - 1; i >= 0; i -= 1 { _ = os.close(p.folders.data[i].file) }
+
 	collections.destroy(&p.folders)
 }
 
 zip_path_open :: proc(p: ^Zip_Path, path: string, create: bool = false) -> fs.Error {
 	if !zip_absolute(path) { return .Denied }
 	p.folders = collections.array_make(Zip_Folder, 0, context.temp_allocator)
+
 	for crumb, i in fs.crumbs(path) {
 		next := crumb.path
 		if i > 0 { next = fs.join(p.path, crumb.name, context.temp_allocator) }
@@ -49,50 +51,58 @@ zip_path_open :: proc(p: ^Zip_Path, path: string, create: bool = false) -> fs.Er
 		collections.append(&p.folders, folder)
 		p.path = folder.path
 	}
+
 	return .None
 }
 
 zip_absolute :: proc(path: string) -> bool {
 	root := fs.root_length(path)
 	if !fs.zip_root_allowed(path[:root]) || strings.contains_rune(path, '\x00') { return false }
+
 	for crumb, i in fs.crumbs(path) {
 		if i == 0 { continue }
 		if crumb.name == "." || crumb.name == ".." || !fs.zip_path_name_allowed(crumb.name) { return false }
 	}
+
 	return true
 }
 
 zip_component :: proc(name: string) -> bool {
 	if name == "" || name == "." || name == ".." || utf8.validate_prefix(name) != len(name) { return false }
-	for b in transmute([]u8)name {
+
+	for b in transmute([]u8) name {
 		if b < 32 || b == '/' || b == '\\' || b == ':' { return false }
 	}
+
 	return fs.zip_path_name_allowed(name)
 }
 
 Zip_Stage :: struct {
-	folder: Zip_Folder,
+	folder:   Zip_Folder,
 	location: string,
 }
 
 zip_stage_open :: proc(parent: string) -> (Zip_Stage, fs.Error) {
-	for _ in 0 ..< 8 {
+	for _ in 0..<8 {
 		id: [2]u64
-		crypto.rand_bytes(transmute([]u8)id[:])
+		crypto.rand_bytes(transmute([]u8) id[:])
 		path := fs.join(parent, fmt.temp(".classeur-zip-{:016x}{:016x}", id[0], id[1]), context.temp_allocator)
-		e := fs.zip_make_stage(path)
+		e    := fs.zip_make_stage(path)
 		if e == .Exists { continue }
 		if e != .None { return {}, e }
 		folder := zip_open_folder(path) or err { _ = fs.remove(path); return {}, err }
 		return {folder, path}, .None
 	}
+
 	return {}, .Exists
 }
 
 zip_stage_close :: proc(stage: Zip_Stage) {
 	// Follow the open staging directory. Its previous name can refer to a different directory now.
 	entries, _ := os.read_directory(stage.folder.path, context.temp_allocator)
+
 	for entry in entries { _ = fsx.remove_tree(entry.fullpath) }
+
 	_ = os.close(stage.folder.file)
 	_ = fs.remove(stage.location)
 }
@@ -133,8 +143,8 @@ zip_same_entry :: proc(a, b: string) -> bool {
 // Rename complete entries to their destinations. File replacement must preserve the old file if the rename fails.
 zip_publish :: proc(job: ^Job, from, folder, display_folder, name, source: string) -> bool {
 	if cancelled(job) { return false }
-	target := fs.join(folder, name, context.temp_allocator)
-	display := fs.join(display_folder, name, context.temp_allocator)
+	target        := fs.join(folder, name, context.temp_allocator)
+	display       := fs.join(display_folder, name, context.temp_allocator)
 	coming, found := fs.stat(from)
 	if !found { job_error(job, display, .Not_Found); return false }
 	there, taken := fs.stat(target)
@@ -158,8 +168,8 @@ zip_publish :: proc(job: ^Job, from, folder, display_folder, name, source: strin
 		switch choice {
 		case .Ask, .Skip: return true
 		case .Keep_Both:
-			free := fs.free_name(folder, name, context.temp_allocator)
-			target = fs.join(folder, free, context.temp_allocator)
+			free   := fs.free_name(folder, name, context.temp_allocator)
+			target  = fs.join(folder, free, context.temp_allocator)
 			display = fs.join(display_folder, free, context.temp_allocator)
 		case .Replace:
 			if there.kind != .File || coming.kind != .File {
@@ -199,8 +209,10 @@ zip_merge :: proc(job: ^Job, from, to, display, source: string) -> bool {
 	folder := zip_open_folder(to) or err { job_error(job, display, err); return false }
 	defer _ = os.close(folder.file)
 	entries := os.read_directory(from, context.temp_allocator) or { job_error(job, display, .Denied); return false }
+
 	for entry in entries {
 		if !zip_publish(job, entry.fullpath, folder.path, display, entry.name, source) { return false }
 	}
+
 	return true
 }

@@ -9,7 +9,7 @@ tk_site :: #import "trame:site"
 
 VERSION_MARK :: "{{version}}"
 
-SITE_LD := [3][2]string{
+SITE_LD := [3][2]string {
 	{"applicationCategory", "UtilitiesApplication"},
 	{"operatingSystem", "Linux, Windows"},
 	{"license", "https://opensource.org/license/mit"},
@@ -20,12 +20,12 @@ site_meta :: proc() -> tk_site.Meta {
 	// (where the site is published, what it is: the one place that says it; the vendor's fields are the toolkit's)
 	m := tk_site.meta_default("Classeur", "https://classeur.froment.software/", REPOSITORY, "File manager", "#141517", "#4f9de8")
 	m.ld_fields = SITE_LD[:]
-	m.shop = shop()   // (its pages are made with the others)
+	m.shop      = shop() // (its pages are made with the others)
 	return m
 }
 
 // The systems classeur is published for: the home page's button is the reader's (Linux when it is not known).
-SITE_DOWNLOADS := [2]tk_site.Download{
+SITE_DOWNLOADS := [2]tk_site.Download {
 	{os = "linux", label = "Linux", href = "https://github.com/sachahjkl/classeur/releases/download/v{{version}}/classeur-{{version}}-linux-x64.tar.gz", detail = "v{{version}} · x64 · .tar.gz"},
 	{os = "windows", label = "Windows", href = "https://github.com/sachahjkl/classeur/releases/download/v{{version}}/classeur-{{version}}-windows-x64.zip", detail = "v{{version}} · Windows 10 / 11 · x64 · .zip"},
 }

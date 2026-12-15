@@ -16,25 +16,25 @@ COPY_STEP :: 8 * 1024 * 1024
 COPY_BUFFER :: 1024 * 1024
 
 @(private = "file")
-SYS_FCHMOD          :: uintptr(91)
+SYS_FCHMOD :: uintptr(91)
 @(private = "file")
-SYS_UTIMENSAT       :: uintptr(280)
+SYS_UTIMENSAT :: uintptr(280)
 @(private = "file")
 SYS_COPY_FILE_RANGE :: uintptr(326)
 
 @(private)
 op_error :: proc(e: linux.Errno) -> Error {
 	#partial switch e {
-	case .NONE:               return .None
-	case .ENOENT:             return .Not_Found
-	case .EACCES, .EPERM:     return .Denied
-	case .ENOTDIR:            return .Not_A_Folder
+	case .NONE: return .None
+	case .ENOENT: return .Not_Found
+	case .EACCES, .EPERM: return .Denied
+	case .ENOTDIR: return .Not_A_Folder
 	case .EEXIST, .ENOTEMPTY: return .Exists
-	case .EXDEV:              return .Cross_Volume
+	case .EXDEV: return .Cross_Volume
 	}
 	switch i32(e) {
-	case 30:      return .Denied    // EROFS
-	case 28, 122: return .No_Space  // ENOSPC, EDQUOT
+	case 30: return .Denied // EROFS
+	case 28, 122: return .No_Space // ENOSPC, EDQUOT
 	}
 	return .Other
 }
@@ -48,13 +48,14 @@ copy_file_native :: proc(from, to: string, p: ^Progress = nil) -> Error {
 	defer _ = linux.close(src)
 	st: linux.Stat
 	if ret := i64(intrinsics.syscall(linux.SYS_FSTAT, uintptr(i64(src)), uintptr(&st))); ret < 0 { return op_error(linux.Errno(-ret)) }
-	mode := st.mode & {.IRUSR, .IWUSR, .IXUSR, .IRGRP, .IWGRP, .IXGRP, .IROTH, .IWOTH, .IXOTH, .ISUID, .ISGID, .ISVTX}
+	mode      := st.mode & {.IRUSR, .IWUSR, .IXUSR, .IRGRP, .IWGRP, .IXGRP, .IROTH, .IWOTH, .IXOTH, .ISUID, .ISGID, .ISVTX}
 	dst, cerr := linux.open(cpath(to), {.WRONLY, .CREAT, .EXCL, .CLOEXEC}, mode | {.IWUSR})
 	if cerr != .NONE { return op_error(cerr) }
 	ok := false
 	defer if !ok { _ = linux.close(dst); _ = linux.unlink(cpath(to)) }
 
 	in_kernel := true
+
 	for {
 		if p != nil && p.cancelled != nil && p.cancelled(p.user) { return .Cancelled }
 		n: int
@@ -71,10 +72,11 @@ copy_file_native :: proc(from, to: string, p: ^Progress = nil) -> Error {
 			}
 			n = int(ret)
 		} else {
-			buf, _ := memory.make_slice(u8, COPY_BUFFER, context.temp_allocator)
+			buf, _  := memory.make_slice(u8, COPY_BUFFER, context.temp_allocator)
 			r, rerr := linux.read(src, buf)
 			if rerr != .NONE { return op_error(rerr) }
 			n = r
+
 			for off := 0; off < r; {
 				w, werr := linux.write(dst, buf[off:r])
 				if werr != .NONE { return op_error(werr) }
@@ -84,11 +86,12 @@ copy_file_native :: proc(from, to: string, p: ^Progress = nil) -> Error {
 		if n == 0 { break }
 		if p != nil && p.on_bytes != nil { p.on_bytes(p.user, i64(n)) }
 	}
-	if mode & {.IWUSR} == {} {
-		_ = intrinsics.syscall(SYS_FCHMOD, uintptr(i64(dst)), uintptr(transmute(u32)mode))   // (written with the owner's write bit, given back as it was)
+
+	if mode & { .IWUSR } == {} {
+		_ = intrinsics.syscall(SYS_FCHMOD, uintptr(i64(dst)), uintptr(transmute(u32) mode)) // (written with the owner's write bit, given back as it was)
 	}
-	times := [2]linux.Time_Specification{st.atime, st.mtime}
-	_ = intrinsics.syscall(SYS_UTIMENSAT, uintptr(i64(dst)), uintptr(0), uintptr(&times[0]), uintptr(0))
+	times := [2]linux.Time_Specification {st.atime, st.mtime}
+	_      = intrinsics.syscall(SYS_UTIMENSAT, uintptr(i64(dst)), uintptr(0), uintptr(&times[0]), uintptr(0))
 	if e := linux.close(dst); e != .NONE { return op_error(e) }
 	ok = true
 	return .None
@@ -100,8 +103,8 @@ copy_link :: proc(from, to: string) -> Error {
 	n, err := linux.readlink(cpath(from), buf[:])
 	if err != .NONE { return op_error(err) }
 	target_c := cpath(string(buf[:n]))
-	to_c := cpath(to)
-	ret := linux.file_symlink(([^]u8)(rawptr(target_c)), ([^]u8)(rawptr(to_c)))
+	to_c     := cpath(to)
+	ret      := linux.file_symlink(([^]u8)(rawptr(target_c)), ([^]u8)(rawptr(to_c)))
 	if ret < 0 { return op_error(linux.Errno(-ret)) }
 	return .None
 }
@@ -130,7 +133,7 @@ remove_native :: proc(path: string) -> Error {
 	e := linux.unlink(c)
 	if e == .EISDIR {
 		ret := linux.directory_remove(([^]u8)(rawptr(c)))
-		e = ret < 0 ? linux.Errno(-ret) : .NONE
+		e    = ret < 0 ?linux.Errno(-ret): .NONE
 	}
 	return op_error(e)
 }
@@ -145,7 +148,7 @@ exists_native :: proc(path: string) -> bool {
 // (a link is followed: a bookmark that links to another volume is that volume)
 same_volume :: proc(a, b: string) -> bool {
 	sa, sb: linux.Statx
-	if linux.statx(linux.AT_FDCWD, cpath(a), {}, {.TYPE}, &sa) != .NONE { return false }
-	if linux.statx(linux.AT_FDCWD, cpath(b), {}, {.TYPE}, &sb) != .NONE { return false }
+	if linux.statx(linux.AT_FDCWD, cpath(a), {}, { .TYPE }, &sa) != .NONE { return false }
+	if linux.statx(linux.AT_FDCWD, cpath(b), {}, { .TYPE }, &sb) != .NONE { return false }
 	return sa.dev_major == sb.dev_major && sa.dev_minor == sb.dev_minor
 }

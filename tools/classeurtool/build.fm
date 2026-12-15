@@ -41,17 +41,17 @@ run_prepare :: proc(args: []string) -> cli.Exit {
 classeur_build_commands :: proc() -> [3]toolbox.Command {
 	return {
 		{
-			name = "build",
+			name  = "build",
 			usage = fmt.to_string("[release|debug]: what classeur needs built first, then {} (release: optimised, what ships; debug: fastest build)", PROGRAM),
 			run = build_cmd, checked = true, positionals = -1,
 		},
 		{
-			name = "test",
+			name  = "test",
 			usage = "[names | --build-only]: run the headless tests of src, src/fs, and tools/classeurtool; --build-only skips running src tests",
-			run = test_cmd,
+			run   = test_cmd,
 		},
 		{
-			name = "check",
+			name  = "check",
 			usage = ": the changelog and roadmap, scopes, system separation, catalogues, flake pin, formula check for Linux and Windows and this tool, tests, release build",
 			run = check_cmd, checked = true,
 		},
@@ -60,7 +60,7 @@ classeur_build_commands :: proc() -> [3]toolbox.Command {
 
 @(private = "file")
 build_cmd :: proc(args: []string) -> cli.Exit {
-	word := len(args) > 0 ? args[0] : ""
+	word := len(args) > 0 ?args[0]: ""
 	if word != "" && word != "release" && word != "debug" {
 		_ = os.write_standard_error(fmt.temp("build: {:q} is not release or debug\n", word))
 		return .Usage
@@ -73,12 +73,14 @@ test_cmd :: proc(args: []string) -> cli.Exit {
 	if len(args) == 1 && args[0] == "--build-only" {
 		return toolbox.ended(classeur_test(build_only = true))
 	}
+
 	for arg in args {
 		if strings.has_prefix(arg, "-") {
 			_ = os.write_standard_error("classeurtool test [names | --build-only]\n")
 			return .Usage
 		}
 	}
+
 	return toolbox.ended(classeur_test(args))
 }
 
@@ -103,56 +105,60 @@ test_env :: proc() -> []string {
 		if !found { return nil }
 	}
 	return toolbox.env_with({"VK_ICD_FILENAMES"},
-		strings.concatenate([]string{"VK_DRIVER_FILES=", lvp}, context.temp_allocator) or_else "",
+		strings.concatenate([]string {"VK_DRIVER_FILES=", lvp}, context.temp_allocator) or_else "",
 		"VK_LOADER_LAYERS_DISABLE=~implicit~")
 }
 
 @(private = "file")
 want_pkg :: proc(only: []string, name, path: string) -> bool {
 	if len(only) == 0 { return true }
+
 	for a in only {
 		if a == name || a == path { return true }
 	}
+
 	return false
 }
 
 classeur_test :: proc(only: []string = nil, build_only := false) -> bool {
 	p := project()
 	if !classeur_prepare(p) { return false }
-	env := test_env()
-	cols := toolbox.project_collections(p)
-	gt := toolbox.toolkit_dir(p)
+	env    := test_env()
+	cols   := toolbox.project_collections(p)
+	gt     := toolbox.toolkit_dir(p)
 	lucide := lucide_subset_abs()
 
 	Test_Target :: struct { name, pkg, exe: string, is_tool, blocking_check: bool }
-	targets := [3]Test_Target{
+	targets := [3]Test_Target {
 		{"src", "src", "test_src", false, true},
 		{"fs", "src/fs", "test_src_fs", false, false},
 		{"classeurtool", "tools/classeurtool", "test_tools_classeurtool", true, false},
 	}
+
 	for t in targets {
 		if !want_pkg(only, t.name, t.pkg) { continue }
-		exe := fmt.temp("{}/{}{}", toolbox.BUILD_DIR, t.exe, toolbox.EXE_SUFFIX)
+		exe  := fmt.temp("{}/{}{}", toolbox.BUILD_DIR, t.exe, toolbox.EXE_SUFFIX)
 		defs := collections.array_make(string, 12, context.temp_allocator)
 		if !t.is_tool {
 			collections.append_slice(&defs, toolbox.project_defines(p, target.OS, linked = false, lucide = lucide))
 			collections.append(&defs, "DEBUG=true")
 			if t.blocking_check { collections.append(&defs, "TOOLKIT_BLOCKING_CHECK=true") }
 		}
-		opts := toolbox.Formula_Build_Options{
-			pkg             = t.pkg,
-			out             = exe,
-			root            = gt,
-			collections     = cols,
-			defines         = collections.to_slice(&defs),
-			test            = true,
-			link_native     = !t.is_tool,
+		opts := toolbox.Formula_Build_Options {
+			pkg         = t.pkg,
+			out         = exe,
+			root        = gt,
+			collections = cols,
+			defines     = collections.to_slice(&defs),
+			test        = true,
+			link_native = !t.is_tool,
 			link_fontconfig = !t.is_tool && target.OS == .Linux,
 		}
-		if !toolbox.formula_build_exe(opts, {echo = true}) { return false }
+		if !toolbox.formula_build_exe(opts, { echo = true }) { return false }
 		if build_only && t.pkg == "src" { continue }
-		if !toolbox.run({exe}, {echo = true, env = env}) { return false }
+		if !toolbox.run({ exe }, { echo = true, env = env }) { return false }
 	}
+
 	return true
 }
 
@@ -164,14 +170,17 @@ catalogues_check :: proc(c: toolbox.I18n_Catalogues) -> bool {
 		return false
 	}
 	files := collections.array_make(string, 0, context.temp_allocator)
+
 	for e in entries {
 		if !e.is_dir && strings.has_suffix(e.name, ".txt") { collections.append(&files, e.name) }
 	}
+
 	if files.count == 0 {
 		_ = os.write_standard_error(fmt.temp("check: no catalogue in {}\n", c.folder))
 		return false
 	}
 	slice.sort(collections.to_slice(&files))
+
 	for name in collections.to_slice(&files) {
 		path := fmt.temp("{}/{}", c.folder, name)
 		if why := toolbox.i18n_catalogue(c.dirs, path, strings.trim_suffix(name, ".txt"), check = true); why != "" {
@@ -179,6 +188,7 @@ catalogues_check :: proc(c: toolbox.I18n_Catalogues) -> bool {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -189,22 +199,25 @@ check_systems :: proc(_: toolbox.Project) -> bool {
 	files, ok_files := source_files("src")
 	if !ok_files { return false }
 	ok := true
+
 	for fullpath in files {
 		slash := strings.last_index_byte(fullpath, '/')
-		name := slash >= 0 ? fullpath[slash + 1:] : fullpath
+		name  := slash >= 0 ?fullpath[slash + 1:]: fullpath
 		if !strings.has_suffix(name, ".fm") || strings.has_suffix(name, "_test.fm") || strings.has_prefix(name, "system_") { continue }
 		data, rok := fsx.read_all(fullpath, context.temp_allocator)
 		if !rok { continue }
 		text := string(data)
-		n := 0
+		n    := 0
+
 		for line in strings.lines_iterator(&text) {
 			n += 1
 			if strings.contains(line, "target.OS") || strings.contains(line, "ODIN_OS") {
-				_ = os.write_standard_error(fmt.temp("{}:{}: the interface knows the system: ask src/fs or the toolkit, or put a constant in a system_<os>.fm\n", fullpath, n))
+				_  = os.write_standard_error(fmt.temp("{}:{}: the interface knows the system: ask src/fs or the toolkit, or put a constant in a system_<os>.fm\n", fullpath, n))
 				ok = false
 			}
 		}
 	}
+
 	return ok
 }
 
@@ -221,6 +234,7 @@ source_files :: proc(dir: string) -> (files: []string, ok: bool) {
 collect_source_files :: proc(dir: string, out: ^collections.Array(string)) -> bool {
 	entries, err := os.read_directory(dir, context.temp_allocator)
 	if err != .None { return false }
+
 	for e in entries {
 		full := fmt.temp("{}/{}", dir, e.name)
 		if e.is_dir {
@@ -230,6 +244,7 @@ collect_source_files :: proc(dir: string, out: ^collections.Array(string)) -> bo
 		}
 		collections.append(out, full)
 	}
+
 	return true
 }
 
@@ -239,22 +254,24 @@ discover_src_tests :: proc(dir: string, allocator: Allocator = context.temp_allo
 	entries, err := os.read_directory(dir, context.temp_allocator)
 	if err != .None { return nil }
 	names := collections.array_make(string, 32, allocator)
+
 	for e in entries {
 		if e.is_dir || !strings.has_suffix(e.name, ".fm") { continue }
 		if strings.has_suffix(e.name, "_linux.fm") && target.OS != .Linux { continue }
 		if strings.has_suffix(e.name, "_windows.fm") && target.OS != .Windows { continue }
-		full := fmt.temp("{}/{}", dir, e.name)
+		full      := fmt.temp("{}/{}", dir, e.name)
 		data, rok := fsx.read_all(full, context.temp_allocator)
 		if !rok { continue }
 		text := string(data)
 		if !file_matches_os(text) { continue }
 		saw_test := false
+
 		for raw in strings.lines_iterator(&text) {
 			line := strings.trim_space(raw)
 			if line == "" || strings.has_prefix(line, "//") { continue }
 			if strings.has_prefix(line, "@(test)") {
 				saw_test = true
-				rest := strings.trim_space(line[len("@(test)"):])
+				rest    := strings.trim_space(line[len("@(test)"):])
 				if rest == "" { continue }
 				line = rest
 			}
@@ -269,6 +286,7 @@ discover_src_tests :: proc(dir: string, allocator: Allocator = context.temp_allo
 			}
 		}
 	}
+
 	s := collections.to_slice(&names)
 	slice.sort(s)
 	return s
@@ -277,19 +295,21 @@ discover_src_tests :: proc(dir: string, allocator: Allocator = context.temp_allo
 @(private = "file")
 file_matches_os :: proc(text: string) -> bool {
 	rest := text
+
 	for raw in strings.lines_iterator(&rest) {
 		line := strings.trim_space(raw)
 		if line == "" || strings.has_prefix(line, "//") { continue }
 		if !strings.has_prefix(line, "#+build ") { return true }
 		tag := strings.trim_space(line[len("#+build "):])
 		switch tag {
-		case "linux":    return target.OS == .Linux
-		case "!linux":   return target.OS != .Linux
-		case "windows":  return target.OS == .Windows
+		case "linux": return target.OS == .Linux
+		case "!linux": return target.OS != .Linux
+		case "windows": return target.OS == .Windows
 		case "!windows": return target.OS != .Windows
 		}
 		return true
 	}
+
 	return true
 }
 
@@ -298,9 +318,9 @@ classeur_check :: proc() -> bool {
 	// 1. Changelog and roadmap
 	cl := changelog.command(p)
 	if cl.run_with != nil {
-		if cl.run_with({"check"}, cl.user) != .Done { return false }
+		if cl.run_with({ "check" }, cl.user) != .Done { return false }
 	} else if cl.run != nil {
-		if cl.run({"check"}) != .Done { return false }
+		if cl.run({ "check" }) != .Done { return false }
 	}
 	// 2. Scopes (against Trame's src)
 	trame_src := fmt.temp("{}/src", toolbox.toolkit_dir(p))
@@ -314,17 +334,17 @@ classeur_check :: proc() -> bool {
 	// 6. formula check on host target
 	cols := toolbox.project_collections(p)
 	defs := toolbox.project_defines(p, target.OS)
-	if !toolbox.formula_check({pkg = "src", collections = cols, defines = defs}, {echo = true}) { return false }
-	if !toolbox.formula_check({pkg = "src/fs", collections = cols, defines = defs}, {echo = true}) { return false }
+	if !toolbox.formula_check({ pkg = "src", collections = cols, defines = defs }, { echo = true }) { return false }
+	if !toolbox.formula_check({ pkg = "src/fs", collections = cols, defines = defs }, { echo = true }) { return false }
 	// 7. Cross-platform formula check (Linux checks Windows; Windows checks Linux src/fs)
 	#if target.OS != .Windows {
 		if !toolbox.check_windows(p) { return false }
-		if !toolbox.formula_check({pkg = "src/fs", target = "windows", collections = cols, defines = toolbox.project_defines(p, .Windows)}, {echo = true}) { return false }
+		if !toolbox.formula_check({ pkg = "src/fs", target = "windows", collections = cols, defines = toolbox.project_defines(p, .Windows) }, { echo = true }) { return false }
 	} else {
-		if !toolbox.formula_check({pkg = "src/fs", target = "linux", collections = cols, defines = toolbox.project_defines(p, .Linux)}, {echo = true}) { return false }
+		if !toolbox.formula_check({ pkg = "src/fs", target = "linux", collections = cols, defines = toolbox.project_defines(p, .Linux) }, { echo = true }) { return false }
 	}
 	// 8. formula check of classeurtool
-	if !toolbox.formula_check({pkg = "tools/classeurtool", collections = cols}, {echo = true}) { return false }
+	if !toolbox.formula_check({ pkg = "tools/classeurtool", collections = cols }, { echo = true }) { return false }
 	// 9. Unit tests
 	if !classeur_test() { return false }
 	// 10. Release build

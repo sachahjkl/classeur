@@ -9,9 +9,10 @@
 test_udisks_managed_objects :: proc(t: ^testing.T) {
 	writer := test_udisks_reply()
 	defer dbus.writer_destroy(&writer)
-	body := collections.to_slice(&writer.buf)
-	msg := dbus.Message{signature = "a{oa{sa{sv}}}", body_bytes = body}
+	body    := collections.to_slice(&writer.buf)
+	msg     := dbus.Message {signature = "a{oa{sa{sv}}}", body_bytes = body}
 	objects := udisks_decode(&msg)
+
 	// A connection can release the original reply as soon as the worker returns.
 	for &byte in body { byte = 0 }
 
@@ -40,10 +41,10 @@ test_udisks_truncated_objects :: proc(t: ^testing.T) {
 	writer := test_udisks_reply()
 	defer dbus.writer_destroy(&writer)
 	body := collections.to_slice(&writer.buf)
-	msg := dbus.Message{signature = "a{sv}", body_bytes = body}
+	msg  := dbus.Message {signature = "a{sv}", body_bytes = body}
 	testing.expect(t, len(udisks_decode(&msg)) == 0)
 
-	msg.signature = "a{oa{sa{sv}}}"
+	msg.signature  = "a{oa{sa{sv}}}"
 	msg.body_bytes = body[:len(body) - 1]
 	testing.expect(t, len(udisks_decode(&msg)) == 0)
 
@@ -88,7 +89,7 @@ test_udisks_u64 :: proc(w: ^dbus.Writer, key: string, value: u64) {
 @(private = "file")
 test_udisks_byte_string :: proc(w: ^dbus.Writer, value: string) {
 	length, content := dbus.w_array_begin(w, 1)
-	dbus.w_bytes(w, transmute([]u8)value)
+	dbus.w_bytes(w, transmute([]u8) value)
 	dbus.w_u8(w, 0)
 	dbus.w_array_end(w, length, content)
 }
@@ -102,15 +103,15 @@ test_udisks_device :: proc(w: ^dbus.Writer, key, path: string) {
 
 @(private = "file")
 test_udisks_reply :: proc() -> dbus.Writer {
-	drive_path := "/org/freedesktop/UDisks2/drives/Portable_drive"
-	disk_path := "/org/freedesktop/UDisks2/block_devices/sda"
+	drive_path     := "/org/freedesktop/UDisks2/drives/Portable_drive"
+	disk_path      := "/org/freedesktop/UDisks2/block_devices/sda"
 	partition_path := "/org/freedesktop/UDisks2/block_devices/sda2"
 	cleartext_path := "/org/freedesktop/UDisks2/block_devices/dm_2d0"
 	w := dbus.body_writer()
 	objects_length, objects_content := dbus.arg_dict_begin(&w)
 
 	ifaces_length, ifaces_content := test_udisks_entry(&w, drive_path)
-	props_length, props_content := test_udisks_entry(&w, "org.freedesktop.UDisks2.Drive")
+	props_length, props_content   := test_udisks_entry(&w, "org.freedesktop.UDisks2.Drive")
 	test_udisks_string(&w, "Model", "Portable drive")
 	test_udisks_string(&w, "ConnectionBus", "usb")
 	test_udisks_bool(&w, "Removable", true)
@@ -119,7 +120,7 @@ test_udisks_reply :: proc() -> dbus.Writer {
 	dbus.arg_dict_end(&w, ifaces_length, ifaces_content)
 
 	ifaces_length, ifaces_content = test_udisks_entry(&w, disk_path)
-	props_length, props_content = test_udisks_entry(&w, "org.freedesktop.UDisks2.Block")
+	props_length, props_content   = test_udisks_entry(&w, "org.freedesktop.UDisks2.Block")
 	test_udisks_device(&w, "Device", "/dev/sda")
 	test_udisks_path(&w, "Drive", drive_path)
 	test_udisks_path(&w, "CryptoBackingDevice", "/")
@@ -131,7 +132,7 @@ test_udisks_reply :: proc() -> dbus.Writer {
 	dbus.arg_dict_end(&w, ifaces_length, ifaces_content)
 
 	ifaces_length, ifaces_content = test_udisks_entry(&w, partition_path)
-	props_length, props_content = test_udisks_entry(&w, "org.freedesktop.UDisks2.Partition")
+	props_length, props_content   = test_udisks_entry(&w, "org.freedesktop.UDisks2.Partition")
 	dbus.arg_dict_entry(&w, "Number")
 	dbus.w_signature(&w, "u")
 	dbus.w_u32(&w, 2)
@@ -150,7 +151,7 @@ test_udisks_reply :: proc() -> dbus.Writer {
 	dbus.arg_dict_end(&w, ifaces_length, ifaces_content)
 
 	ifaces_length, ifaces_content = test_udisks_entry(&w, cleartext_path)
-	props_length, props_content = test_udisks_entry(&w, "org.freedesktop.UDisks2.Block")
+	props_length, props_content   = test_udisks_entry(&w, "org.freedesktop.UDisks2.Block")
 	test_udisks_device(&w, "Device", "/dev/dm-0")
 	test_udisks_device(&w, "PreferredDevice", "/dev/mapper/cryptroot")
 	test_udisks_path(&w, "Drive", "/")

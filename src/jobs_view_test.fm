@@ -14,186 +14,188 @@ fs :: #import "fs"
 @(test)
 test_jobs_menu_layout :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, {"Ivoire/", "Moanin-2-piano.flac", "Moanin-3-piano.flac", "Moanin-4-piano.flac"})
-		s, app := start(t, {dir})
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		dest := fs.join(dir, "Ivoire", context.temp_allocator)
-		finished := fs.join(dir, "Moanin-2-piano.flac", context.temp_allocator)
-		completed := job_add(app, .Move, {finished}, dest)
-		wait_jobs(s)
+			dir    := make_fixture(t, {"Ivoire/", "Moanin-2-piano.flac", "Moanin-3-piano.flac", "Moanin-4-piano.flac"})
+			s, app := start(t, {dir})
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			dest         := fs.join(dir, "Ivoire", context.temp_allocator)
+			finished     := fs.join(dir, "Moanin-2-piano.flac", context.temp_allocator)
+			completed    := job_add(app, .Move, {finished}, dest)
+			wait_jobs(s)
 
-		// Hold the transfer counters still so every window size shows the same progress.
-		sources := []string{fs.join(dir, "Moanin-3-piano.flac", context.temp_allocator), fs.join(dir, "Moanin-4-piano.flac", context.temp_allocator)}
-		running := Job{
-			id = 100, kind = .Move, state = .Running, sources = sources, dest = dest,
-			bytes_total = 600 * 1024 * 1024, bytes_done = 240 * 1024 * 1024, files_total = 2, files_done = 1,
-			rate = 12 * 1024 * 1024, rate_from_ms = -10000,
-		}
-		collections.append(&app.jobs.list, &running)
-		defer { app.jobs.list.count -= 1 }
+			// Hold the transfer counters still so every window size shows the same progress.
+			sources := []string {fs.join(dir, "Moanin-3-piano.flac", context.temp_allocator), fs.join(dir, "Moanin-4-piano.flac", context.temp_allocator)}
+			running := Job {
+				id = 100, kind = .Move, state = .Running, sources = sources, dest = dest,
+				bytes_total = 600 * 1024 * 1024, bytes_done = 240 * 1024 * 1024, files_total = 2, files_done = 1,
+				rate = 12 * 1024 * 1024, rate_from_ms = -10000,
+			}
+			collections.append(&app.jobs.list, &running)
+			defer { app.jobs.list.count -= 1 }
 
-		session.key(s, .J, {.Ctrl, .Alt})
-		sizes := [3][2]int{{350, 280}, {720, 440}, {1100, 680}}
-		for size in sizes {
-			session.resize(s, size)
-			menu := session.get(s, "jobs_view")
-			active := session.get(s, "job100", menu)
-			finished_row := session.get(s, fmt.temp("job{}", completed.id), menu)
-			name := session.get(s, "what", active)
-			detail := session.get(s, "detail", active)
-			progress := session.get(s, "progress_text", active)
-			bar := session.get(s, "bar", active)
-			cancel := session.get(s, "cancel", active)
-			testing.expect_value(t, name.text, "Moanin-3-piano.flac")
-			testing.expect_value(t, session.get(s, "items", active).text, "+1 more")
-			testing.expect_value(t, detail.text, "Moving · To Ivoire")
-			testing.expect_value(t, progress.text, "1 of 2 · 12 MB/s · 30 s left")
-			testing.expect_value(t, session.get(s, "detail", finished_row).text, "Moved · To Ivoire")
-			testing.expect(t, session.find(s, "bar", 0, finished_row) == nil)
-			testing.expect(t, name.rect.max.x > name.rect.min.x && name.rect.max.x <= cancel.rect.min.x)
-			testing.expect(t, detail.rect.max.y <= progress.rect.min.y && progress.rect.max.y <= bar.rect.min.y)
-			testing.expect(t, menu.rect.min.x >= 0 && menu.rect.max.x <= app.window_px.x)
-			testing.expect(t, menu.rect.min.y >= 0 && menu.rect.max.y <= app.window_px.y)
-			testing.expect(t, bar.a11y != nil && bar.a11y.numeric.? == 40)
-			testing.expect(t, .Draw_Border not_in menu.flags)
-			#if SHOTS { if size[0] == 720 { session.save_png(s, "operations-en.png") } }
-		}
-		testing.expect(t, session.focused(s) == session.get(s, "jobs_bg"))
-		session.key(s, .Tab)
-		testing.expect(t, session.focused(s) == session.get(s, "cancel"))
-		session.key(s, .Escape)
-		testing.expect(t, !app.jobs_view.open)
-	})
+			session.key(s, .J, {.Ctrl, .Alt})
+			sizes := [3][2]int {{350, 280}, {720, 440}, {1100, 680}}
+
+			for size in sizes {
+				session.resize(s, size)
+				menu         := session.get(s, "jobs_view")
+				active       := session.get(s, "job100", menu)
+				finished_row := session.get(s, fmt.temp("job{}", completed.id), menu)
+				name         := session.get(s, "what", active)
+				detail       := session.get(s, "detail", active)
+				progress     := session.get(s, "progress_text", active)
+				bar    := session.get(s, "bar", active)
+				cancel := session.get(s, "cancel", active)
+				testing.expect_value(t, name.text, "Moanin-3-piano.flac")
+				testing.expect_value(t, session.get(s, "items", active).text, "+1 more")
+				testing.expect_value(t, detail.text, "Moving · To Ivoire")
+				testing.expect_value(t, progress.text, "1 of 2 · 12 MB/s · 30 s left")
+				testing.expect_value(t, session.get(s, "detail", finished_row).text, "Moved · To Ivoire")
+				testing.expect(t, session.find(s, "bar", 0, finished_row) == nil)
+				testing.expect(t, name.rect.max.x > name.rect.min.x && name.rect.max.x <= cancel.rect.min.x)
+				testing.expect(t, detail.rect.max.y <= progress.rect.min.y && progress.rect.max.y <= bar.rect.min.y)
+				testing.expect(t, menu.rect.min.x >= 0 && menu.rect.max.x <= app.window_px.x)
+				testing.expect(t, menu.rect.min.y >= 0 && menu.rect.max.y <= app.window_px.y)
+				testing.expect(t, bar.a11y != nil && bar.a11y.numeric.? == 40)
+				testing.expect(t, .Draw_Border not_in menu.flags)
+				#if SHOTS { if size[0] == 720 { session.save_png(s, "operations-en.png") } }
+			}
+
+			testing.expect(t, session.focused(s) == session.get(s, "jobs_bg"))
+			session.key(s, .Tab)
+			testing.expect(t, session.focused(s) == session.get(s, "cancel"))
+			session.key(s, .Escape)
+			testing.expect(t, !app.jobs_view.open)
+		})
 }
 
 @(test)
 test_job_feedback_instant :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, {"Ivoire/", "Notes/"})
-		s, app := start(t, {dir}, size = {720, 440})
-		ui.set_animations(s.state, .Off)
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		dest := fs.join(dir, "Ivoire", context.temp_allocator)
-		source := fs.join(dir, "Notes", context.temp_allocator)
-		focus := session.focused(s)
-		job_add(app, .Move, {source}, dest)
-		session.frame(s)
-		card := session.get(s, "job_feedback")
-		footer := session.get(s, "footer")
-		// The panel never waits for the worker and the footer stays usable.
-		start := session.get(s, "status", card).text
-		testing.expect(t, strings.has_prefix(start, "Moving"))
-		testing.expect(t, card.rect.min.y >= footer.rect.min.y && card.rect.max.y <= footer.rect.max.y)
-		testing.expect(t, .Draw_Shadow not_in card.flags && card.rect.max.x - card.rect.min.x < (footer.rect.max.x - footer.rect.min.x) / 3)
-		testing.expect(t, .Draw_Border not_in card.flags && card.transparency == 0)
-		testing.expect(t, session.focused(s) == focus)
-		testing.expect(t, !app.jobs_view.open)
-		wait_jobs(s)
-		_ = session.wait_text(s, "Moved")
-		testing.expect(t, fs.exists(fs.join(dest, "Notes", context.temp_allocator)))
-		#if SHOTS { session.save_png(s, "job-folder-done.png") }
-		session.advance(s, JOB_FEEDBACK_DONE_MS / 2)
-		testing.expect(t, session.find(s, "job_feedback") != nil)
-		session.wait_until(s, proc(s: ^session.Session) -> bool { return session.find(s, "job_feedback") == nil }, "the result expires")
-		testing.expect(t, !app.jobs_view.open)
-	})
+			dir    := make_fixture(t, {"Ivoire/", "Notes/"})
+			s, app := start(t, {dir}, size = {720, 440})
+			ui.set_animations(s.state, .Off)
+			ctx := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			dest         := fs.join(dir, "Ivoire", context.temp_allocator)
+			source       := fs.join(dir, "Notes", context.temp_allocator)
+			focus        := session.focused(s)
+			job_add(app, .Move, {source}, dest)
+			session.frame(s)
+			card   := session.get(s, "job_feedback")
+			footer := session.get(s, "footer")
+			// The panel never waits for the worker and the footer stays usable.
+			start := session.get(s, "status", card).text
+			testing.expect(t, strings.has_prefix(start, "Moving"))
+			testing.expect(t, card.rect.min.y >= footer.rect.min.y && card.rect.max.y <= footer.rect.max.y)
+			testing.expect(t, .Draw_Shadow not_in card.flags && card.rect.max.x - card.rect.min.x < (footer.rect.max.x - footer.rect.min.x) / 3)
+			testing.expect(t, .Draw_Border not_in card.flags && card.transparency == 0)
+			testing.expect(t, session.focused(s) == focus)
+			testing.expect(t, !app.jobs_view.open)
+			wait_jobs(s)
+			_ = session.wait_text(s, "Moved")
+			testing.expect(t, fs.exists(fs.join(dest, "Notes", context.temp_allocator)))
+			#if SHOTS { session.save_png(s, "job-folder-done.png") }
+			session.advance(s, JOB_FEEDBACK_DONE_MS / 2)
+			testing.expect(t, session.find(s, "job_feedback") != nil)
+			session.wait_until(s, proc(s: ^session.Session) -> bool { return session.find(s, "job_feedback") == nil }, "the result expires")
+			testing.expect(t, !app.jobs_view.open)
+		})
 }
 
 @(test)
 test_job_feedback_burst :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, {"Ivoire/", "Notes/"})
-		s, app := start(t, {dir})
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		dest := fs.join(dir, "Ivoire", context.temp_allocator)
-		missing := fs.join(dir, "missing.txt", context.temp_allocator)
-		source := fs.join(dir, "Notes", context.temp_allocator)
-		job_add(app, .Copy, {missing}, dest)
-		job_add(app, .Move, {source}, dest)
-		session.frame(s)
-		_ = session.get(s, "job_feedback")
-		testing.expect(t, session.find(s, "job_feedback", 1) == nil)
-		wait_jobs(s)
-		_ = session.wait_text(s, "Copying · 1 failed")
-		testing.expect(t, fs.exists(fs.join(dest, "Notes", context.temp_allocator)))
-		testing.expect(t, !app.jobs_view.open)
-		session.click(s, "job_feedback")
-		testing.expect(t, app.jobs_view.open)
-		_ = session.get(s, "retry")
-	})
+			dir    := make_fixture(t, {"Ivoire/", "Notes/"})
+			s, app := start(t, {dir})
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			dest         := fs.join(dir, "Ivoire", context.temp_allocator)
+			missing      := fs.join(dir, "missing.txt", context.temp_allocator)
+			source       := fs.join(dir, "Notes", context.temp_allocator)
+			job_add(app, .Copy, {missing}, dest)
+			job_add(app, .Move, {source}, dest)
+			session.frame(s)
+			_ = session.get(s, "job_feedback")
+			testing.expect(t, session.find(s, "job_feedback", 1) == nil)
+			wait_jobs(s)
+			_ = session.wait_text(s, "Copying · 1 failed")
+			testing.expect(t, fs.exists(fs.join(dest, "Notes", context.temp_allocator)))
+			testing.expect(t, !app.jobs_view.open)
+			session.click(s, "job_feedback")
+			testing.expect(t, app.jobs_view.open)
+			_ = session.get(s, "retry")
+		})
 }
 
 @(test)
 test_job_feedback_progress :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, {"Notes/"})
-		s, app := start(t, {dir}, size = {720, 440})
-		ui.set_animations(s.state, .On)
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		attempt, ok := tasks.operation_begin(&app.jobs.operations, 1, {kind = "file.copy", unit = "bytes"})
-		if !testing.expect(t, ok) { return }
-		job := Job{app = app, attempt = attempt, id = attempt.serial, kind = .Copy, state = .Running, bytes_total = 600, bytes_done = 240}
-		collections.append(&app.jobs.list, &job)
-		defer { app.jobs.list.count -= 1 }
-		job_feedback_begin(app, &job)
-		session.frame(s)
-		card := session.get(s, "job_feedback")
-		testing.expect(t, card.transparency > 0)
-		bar := session.get(s, "progress", card)
-		testing.expect(t, bar.a11y != nil && bar.a11y.numeric.? == 40)
-		session.advance(s, 800)
-		testing.expect(t, !app.jobs_view.open)
-		testing.expect(t, session.get(s, "job_feedback").transparency == 0)
-		#if SHOTS { session.save_png(s, "job-running.png") }
-		job.bytes_total, job.bytes_done, job.files_total, job.files_done = 0, 0, 4, 3
-		session.frame(s)
-		bar = session.get(s, "progress", session.get(s, "job_feedback"))
-		testing.expect(t, bar.a11y != nil && bar.a11y.numeric.? == 75)
-		job.files_total = 0
-		session.frame(s)
-		testing.expect(t, session.find(s, "progress", 0, session.get(s, "job_feedback")) == nil)
-		session.click(s, "job_feedback")
-		testing.expect(t, app.jobs_view.open && session.find(s, "job_feedback") == nil)
-		_ = session.get(s, "cancel")
-	})
+			dir    := make_fixture(t, {"Notes/"})
+			s, app := start(t, {dir}, size = {720, 440})
+			ui.set_animations(s.state, .On)
+			ctx := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			attempt, ok  := tasks.operation_begin(&app.jobs.operations, 1, {kind = "file.copy", unit = "bytes"})
+			if !testing.expect(t, ok) { return }
+			job := Job {app = app, attempt = attempt, id = attempt.serial, kind = .Copy, state = .Running, bytes_total = 600, bytes_done = 240}
+			collections.append(&app.jobs.list, &job)
+			defer { app.jobs.list.count -= 1 }
+			job_feedback_begin(app, &job)
+			session.frame(s)
+			card := session.get(s, "job_feedback")
+			testing.expect(t, card.transparency > 0)
+			bar := session.get(s, "progress", card)
+			testing.expect(t, bar.a11y != nil && bar.a11y.numeric.? == 40)
+			session.advance(s, 800)
+			testing.expect(t, !app.jobs_view.open)
+			testing.expect(t, session.get(s, "job_feedback").transparency == 0)
+			#if SHOTS { session.save_png(s, "job-running.png") }
+			job.bytes_total, job.bytes_done, job.files_total, job.files_done = 0, 0, 4, 3
+			session.frame(s)
+			bar = session.get(s, "progress", session.get(s, "job_feedback"))
+			testing.expect(t, bar.a11y != nil && bar.a11y.numeric.? == 75)
+			job.files_total = 0
+			session.frame(s)
+			testing.expect(t, session.find(s, "progress", 0, session.get(s, "job_feedback")) == nil)
+			session.click(s, "job_feedback")
+			testing.expect(t, app.jobs_view.open && session.find(s, "job_feedback") == nil)
+			_ = session.get(s, "cancel")
+		})
 }
 
 @(test)
 test_job_feedback_zip :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, {})
-		path := fs.join(dir, "Sample.zip", context.temp_allocator)
-		testing.expect_value(t, os.write_entire_file(path, stored_zip({{"inside.txt", "zip entry"}})), .None)
-		s, app := start(t, {dir}, size = {720, 440})
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		tab := current_tab(app)
-		point_at(t, tab, "Sample.zip")
-		sessions_open := app.panels.data[app.focus].tabs.count
-		session.key(s, .Return)
-		wait_read(s)
-		testing.expect(t, current_tab(app).in_archive)
-		act_zip_test(app)
-		session.frame(s)
-		card := session.get(s, "job_feedback")
-		testing.expect_value(t, session.get(s, "status", card).text, "Testing ZIP archive")
-		wait_jobs(s)
-		_ = session.wait_text(s, "Tested ZIP archive")
-		testing.expect(t, session.find_text(s, "Extract selection…") != nil || session.find_text(s, "Extract all…") != nil, "the ZIP toolbar stays visible beside Jobs")
-		testing.expect(t, current_tab(app).in_archive)
-		testing.expect_value(t, app.panels.data[app.focus].tabs.count, sessions_open)
-		#if SHOTS {
-			session.wait_idle(s)
-			session.save_png(s, "job-zip-done.png")
-		}
-	})
+			dir  := make_fixture(t, {})
+			path := fs.join(dir, "Sample.zip", context.temp_allocator)
+			testing.expect_value(t, os.write_entire_file(path, stored_zip({{"inside.txt", "zip entry"}})), .None)
+			s, app := start(t, {dir}, size = {720, 440})
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			tab := current_tab(app)
+			point_at(t, tab, "Sample.zip")
+			sessions_open := app.panels.data[app.focus].tabs.count
+			session.key(s, .Return)
+			wait_read(s)
+			testing.expect(t, current_tab(app).in_archive)
+			act_zip_test(app)
+			session.frame(s)
+			card := session.get(s, "job_feedback")
+			testing.expect_value(t, session.get(s, "status", card).text, "Testing ZIP archive")
+			wait_jobs(s)
+			_ = session.wait_text(s, "Tested ZIP archive")
+			testing.expect(t, session.find_text(s, "Extract selection…") != nil || session.find_text(s, "Extract all…") != nil, "the ZIP toolbar stays visible beside Jobs")
+			testing.expect(t, current_tab(app).in_archive)
+			testing.expect_value(t, app.panels.data[app.focus].tabs.count, sessions_open)
+			#if SHOTS {
+				session.wait_idle(s)
+				session.save_png(s, "job-zip-done.png")
+			}
+		})
 }

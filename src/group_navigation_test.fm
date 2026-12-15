@@ -10,70 +10,70 @@ fs :: #import "fs"
 @(test)
 test_group_navigation :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, {"file.txt"})
-		s, app := start(t, {dir})
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		tab := current_tab(app)
-		session.key(s, .L, {.Ctrl})
-		session.frames(s, 1)
-		session.type_text(s, THIS_PC)
-		session.key(s, .Return)
-		wait_read(s)
-		if !testing.expect_value(t, tab.path, THIS_PC) { return }
-		crumbs := home_crumbs(app, tab)
-		testing.expect_value(t, len(crumbs), 1)
-		testing.expect_value(t, crumbs[0].name, tab_title(app, tab))
-		testing.expect(t, !tab_can_up(tab) && goto_root(app) == "")
-		asked := app.places_asked
-		session.key(s, .F5)
-		wait_read(s)
-		testing.expect(t, app.places_asked > asked)
-		session.key(s, .Left, {.Alt})
-		wait_read(s)
-		testing.expect_value(t, tab.path, dir)
-		// Invalidate a read before the UI can take its answer.
-		act_flat(app)
-		serial := tab.serial
-		tab_forward(app, tab)
-		testing.expect(t, tab.serial > serial && tab.walk == nil && !tab.loading)
-		testing.expect(t, !tab.folder.loaded && len(folder_targets(&tab.folder)) == 0)
-		act_new_file(app)
-		act_terminal(app)
-		act_paste(app)
-		testing.expect(t, app.steps_due == 0 && app.opened.count == 0 && app.paste.dir == "")
-		testing.expect(t, drop_effect_for_test(app, {fs.join(dir, "file.txt", context.temp_allocator)}, THIS_PC) == nil)
-		panel_open(app, dir)
-		wait_read(s)
-		jobs := app.jobs.next_id
-		act_copy_to_other(app)
-		act_move_to_other(app)
-		testing.expect_value(t, app.jobs.next_id, jobs)
-		testing.expect_value(t, tab.path, THIS_PC)
-		testing.expect(t, !tab.folder.loaded)
-	})
+			dir    := make_fixture(t, {"file.txt"})
+			s, app := start(t, {dir})
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			tab := current_tab(app)
+			session.key(s, .L, {.Ctrl})
+			session.frames(s, 1)
+			session.type_text(s, THIS_PC)
+			session.key(s, .Return)
+			wait_read(s)
+			if !testing.expect_value(t, tab.path, THIS_PC) { return }
+			crumbs := home_crumbs(app, tab)
+			testing.expect_value(t, len(crumbs), 1)
+			testing.expect_value(t, crumbs[0].name, tab_title(app, tab))
+			testing.expect(t, !tab_can_up(tab) && goto_root(app) == "")
+			asked := app.places_asked
+			session.key(s, .F5)
+			wait_read(s)
+			testing.expect(t, app.places_asked > asked)
+			session.key(s, .Left, {.Alt})
+			wait_read(s)
+			testing.expect_value(t, tab.path, dir)
+			// Invalidate a read before the UI can take its answer.
+			act_flat(app)
+			serial := tab.serial
+			tab_forward(app, tab)
+			testing.expect(t, tab.serial > serial && tab.walk == nil && !tab.loading)
+			testing.expect(t, !tab.folder.loaded && len(folder_targets(&tab.folder)) == 0)
+			act_new_file(app)
+			act_terminal(app)
+			act_paste(app)
+			testing.expect(t, app.steps_due == 0 && app.opened.count == 0 && app.paste.dir == "")
+			testing.expect(t, drop_effect_for_test(app, {fs.join(dir, "file.txt", context.temp_allocator)}, THIS_PC) == nil)
+			panel_open(app, dir)
+			wait_read(s)
+			jobs := app.jobs.next_id
+			act_copy_to_other(app)
+			act_move_to_other(app)
+			testing.expect_value(t, app.jobs.next_id, jobs)
+			testing.expect_value(t, tab.path, THIS_PC)
+			testing.expect(t, !tab.folder.loaded)
+		})
 }
 
 @(test)
 test_group_session :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-		dir := make_fixture(t, {"file.txt"})
-		s, app := start(t, {THIS_PC, dir})
-		ctx := context
-		ctx.allocator = os.heap_allocator()
-		context = ctx
-		p := current_panel(app)
-		p.active = 0
-		tab := current_tab(app)
-		testing.expect_value(t, tab.path, THIS_PC)
-		testing.expect_value(t, tab.back.count, 0)
-		b := strings.builder_make(0, context.temp_allocator)
-		panels_text(app, &b)
-		testing.expect(t, panels_open(app, strings.to_string(&b)))
-		wait_read(s)
-		testing.expect_value(t, current_tab(app).path, THIS_PC)
-		testing.expect_value(t, current_panel(app).tabs.count, 2)
-		testing.expect(t, !current_tab(app).loading && !current_tab(app).folder.loaded)
-	})
+			dir    := make_fixture(t, {"file.txt"})
+			s, app := start(t, {THIS_PC, dir})
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			p       := current_panel(app)
+			p.active = 0
+			tab     := current_tab(app)
+			testing.expect_value(t, tab.path, THIS_PC)
+			testing.expect_value(t, tab.back.count, 0)
+			b := strings.builder_make(0, context.temp_allocator)
+			panels_text(app, &b)
+			testing.expect(t, panels_open(app, strings.to_string(&b)))
+			wait_read(s)
+			testing.expect_value(t, current_tab(app).path, THIS_PC)
+			testing.expect_value(t, current_panel(app).tabs.count, 2)
+			testing.expect(t, !current_tab(app).loading && !current_tab(app).folder.loaded)
+		})
 }

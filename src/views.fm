@@ -9,20 +9,20 @@ i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 ui :: #import "trame:ui"
 
-SIDEBAR_VIEW   :: "sidebar"
+SIDEBAR_VIEW :: "sidebar"
 INSPECTOR_VIEW :: "inspector"
-GOTO_VIEW      :: "goto"
-OPTIONS_VIEW   :: "options"
-CONFLICT_VIEW  :: "conflict"
-BATCH_VIEW     :: "batch"
+GOTO_VIEW :: "goto"
+OPTIONS_VIEW :: "options"
+CONFLICT_VIEW :: "conflict"
+BATCH_VIEW :: "batch"
 // The ready-made views of the toolkit that classeur opens.
 CONFIRM_DELETE_VIEW :: "confirm_delete"
-LAYOUT_NAME_VIEW    :: "layout_name"
+LAYOUT_NAME_VIEW :: "layout_name"
 
 // The panels' widths when first docked, and the least ones (ems).
-SIDEBAR_EM       :: 15
-SIDEBAR_MIN_EM   :: 11
-INSPECTOR_EM     :: 27
+SIDEBAR_EM :: 15
+SIDEBAR_MIN_EM :: 11
+INSPECTOR_EM :: 27
 INSPECTOR_MIN_EM :: 16
 
 // Once the window is made, before anything opens a view: the memory read, every view declared, the sidebar and the
@@ -33,12 +33,12 @@ views_start :: proc(app: ^App) {
 	ui.set_views(&h.state, &app.views)
 	ui.views_set_windows(&app.views, host.view_windows(h.shared))
 	vs := &app.views
-	ui.view_register(vs, SIDEBAR_VIEW, sidebar_view, ui.View_Options{title = i18n.later("Sidebar"), icon = lucide.PANEL_LEFT, home = .Panel,
-		panel = {place = {edge = .Left}, extent_em = SIDEBAR_EM, fold_below_em = SIDEBAR_MIN_EM},
-		dialog = {width_em = SIDEBAR_EM, min_width_em = SIDEBAR_MIN_EM}})
-	ui.view_register(vs, INSPECTOR_VIEW, inspector_view, ui.View_Options{title = i18n.later("Inspector"), icon = lucide.INFO, home = .Panel,
-		panel = {place = {edge = .Right}, extent_em = INSPECTOR_EM, fold_below_em = INSPECTOR_MIN_EM},
-		dialog = {width_em = INSPECTOR_EM, min_width_em = INSPECTOR_MIN_EM}})
+	ui.view_register(vs, SIDEBAR_VIEW, sidebar_view, ui.View_Options {title = i18n.later("Sidebar"), icon = lucide.PANEL_LEFT, home = .Panel,
+			panel = {place = {edge = .Left}, extent_em = SIDEBAR_EM, fold_below_em = SIDEBAR_MIN_EM},
+			dialog = {width_em = SIDEBAR_EM, min_width_em = SIDEBAR_MIN_EM}})
+	ui.view_register(vs, INSPECTOR_VIEW, inspector_view, ui.View_Options {title = i18n.later("Inspector"), icon = lucide.INFO, home = .Panel,
+			panel = {place = {edge = .Right}, extent_em = INSPECTOR_EM, fold_below_em = INSPECTOR_MIN_EM},
+			dialog = {width_em = INSPECTOR_EM, min_width_em = INSPECTOR_MIN_EM}})
 	goto_register(app)
 	options_register(app)
 	conflict_register(app)
@@ -49,6 +49,7 @@ views_start :: proc(app: ^App) {
 }
 
 sidebar_shown :: proc(app: ^App) -> bool { return ui.view_is_open(&app.views, SIDEBAR_VIEW) }
+
 inspector_shown :: proc(app: ^App) -> bool { return ui.view_is_open(&app.views, INSPECTOR_VIEW) }
 
 // Opens the view `id` on the App, or closes it when it is open (a command that shows or hides a pane).

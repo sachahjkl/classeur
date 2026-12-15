@@ -25,7 +25,7 @@ is_uri :: proc(text: string) -> bool {
 // The path `text` stands for; ok = false: a share being found or mounted (tab `tab` goes there when it is) or a place
 // this system does not reach (said). `history` is preserved across the async mount so tab_open leaves no bogus entry.
 location_path :: proc(app: ^App, text: string, tab: ^Tab, history := true) -> (path: string, ok: bool) {
-	trimmed := strings.trim_space(text)
+	trimmed   := strings.trim_space(text)
 	u, ok_uri := location.uri_parse(trimmed)
 	if ok_uri && u.scheme == "trash" {
 		p := fs.trash_path(u.path, context.temp_allocator)
@@ -35,7 +35,7 @@ location_path :: proc(app: ^App, text: string, tab: ^Tab, history := true) -> (p
 	// (gvfs aliases ssh:// to sftp://; normalize before handing off to trame:location so ssh:// works everywhere)
 	if ok_uri && u.scheme == "ssh" {
 		u.scheme = "sftp"
-		trimmed = location.uri_text(u, context.temp_allocator)
+		trimmed  = location.uri_text(u, context.temp_allocator)
 	}
 	// (a share: its folder is asked of the mounts, which this thread never reads)
 	if ok_uri && location.is_network_scheme(u.scheme) {
@@ -61,15 +61,15 @@ location_say :: proc(app: ^App, text: string, e: location.Error) {
 
 @(private = "file")
 Share_Open :: struct {
-	app:     ^App,
-	text:    string,   // owned: the URI asked
-	tab:     u64,
+	app:        ^App,
+	text:       string, // owned: the URI asked
+	tab:        u64,
 	navigation: u64,
-	history: bool,
-	path:    string,   // owned: its folder ("": not reached)
+	history:    bool,
+	path:       string, // owned: its folder ("": not reached)
 	e:       location.Error,
-	mounted: bool,     // mounted by this task (the sidebar's shares read again)
-	why:     string,   // owned: why the mount failed
+	mounted: bool, // mounted by this task (the sidebar's shares read again)
+	why:     string, // owned: why the mount failed
 }
 
 // Finds a share's folder on a worker, mounting it first when it is not, then brings tab `tab` there (one task per URI
@@ -77,30 +77,32 @@ Share_Open :: struct {
 @(private = "file")
 share_open_start :: proc(app: ^App, text: string, tab: ^Tab, history: bool) {
 	heap := os.heap_allocator()
+
 	for u in collections.to_slice(&app.mounting) { if u == text { return } }
+
 	collections.append(&app.mounting, (strings.clone(text, heap) or_else ""))
 	app.answers_due += 1
 	m := (memory.new(Share_Open, heap) or_else nil)
 	m^ = {app = app, text = (strings.clone(text, heap) or_else ""), tab = tab.id, navigation = tab.navigation, history = history}
 	tasks.add(&app.pool, proc(data: rawptr) {
-		m := (^Share_Open)(data)
-		heap := os.heap_allocator()
-		r, e := location.resolve(m.text, context.temp_allocator)
-		if e == .Not_Mounted {
-			// (the interface says it connects: a mount can take long, or wait for a password)
-			_ = ui.post(&m.app.main.state, share_connecting, m, 0)
-			ok, why := location.mount(r.uri, context.temp_allocator)
-			if ok {
-				m.mounted = true
-				r, e = location.resolve(m.text, context.temp_allocator)
-				if e == .Not_Mounted { why = i18n.tr("it is mounted, but Classeur finds no folder for it") }
+			m    := (^Share_Open)(data)
+			heap := os.heap_allocator()
+			r, e := location.resolve(m.text, context.temp_allocator)
+			if e == .Not_Mounted {
+				// (the interface says it connects: a mount can take long, or wait for a password)
+				_        = ui.post(&m.app.main.state, share_connecting, m, 0)
+				ok, why := location.mount(r.uri, context.temp_allocator)
+				if ok {
+					m.mounted = true
+					r, e      = location.resolve(m.text, context.temp_allocator)
+					if e == .Not_Mounted { why = i18n.tr("it is mounted, but Classeur finds no folder for it") }
+				}
+				m.why = (strings.clone(why, heap) or_else "")
 			}
-			m.why = (strings.clone(why, heap) or_else "")
-		}
-		m.path, m.e = (strings.clone(r.path, heap) or_else ""), e
-		// (the window gone meanwhile: nobody to tell)
-		if !ui.post(&m.app.main.state, share_opened, m, 0) { share_open_free(m) }
-	}, m)
+			m.path, m.e = (strings.clone(r.path, heap) or_else ""), e
+			// (the window gone meanwhile: nobody to tell)
+			if !ui.post(&m.app.main.state, share_opened, m, 0) { share_open_free(m) }
+		}, m)
 }
 
 @(private = "file")
@@ -124,11 +126,12 @@ share_connecting :: proc(data: rawptr, word: u64) {
 // why not.
 @(private = "file")
 share_opened :: proc(data: rawptr, word: u64) {
-	m := (^Share_Open)(data)
-	app := m.app
+	m    := (^Share_Open)(data)
+	app  := m.app
 	heap := os.heap_allocator()
 	defer share_open_free(m)
 	app.answers_due -= 1
+
 	for u, i in collections.to_slice(&app.mounting) {
 		if u == m.text {
 			memory.free(u, heap)
@@ -136,6 +139,7 @@ share_opened :: proc(data: rawptr, word: u64) {
 			break
 		}
 	}
+
 	if m.mounted { places_load(app) }
 	t := find_tab(app, m.tab)
 	if t == nil || t.navigation != m.navigation { return }

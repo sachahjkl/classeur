@@ -11,7 +11,7 @@ i18n :: #import "trame:i18n"
 // Only the provider interprets target. It never survives a refresh.
 @(private)
 Volume_Provider :: struct {
-	read: proc() -> []Block_Volume,
+	read:   proc() -> []Block_Volume,
 	change: proc(target: string, mount: bool, allocator: Allocator) -> (ok: bool, why: string),
 }
 
@@ -19,7 +19,7 @@ Volume_Provider :: struct {
 Block_Volume :: struct {
 	volume: Volume,
 	source, alias, number: string,
-	target: string,
+	target:  string,
 	mounted: bool,
 }
 
@@ -42,29 +42,33 @@ volume_mount :: proc(device, uuid: string, mount: bool, allocator: Allocator) ->
 change_mount :: proc(provider: Volume_Provider, info, device, uuid: string, mount: bool, allocator: Allocator) -> (ok: bool, why: string) {
 	// A refresh or unplug can invalidate the menu while it is open.
 	mounts := volume_mounts(info)
+
 	for block in provider.read() {
 		if block.volume.device != device || block.volume.uuid != uuid { continue }
 		v := block_volume(block, mounts)
-		if mount ? v.can_mount : v.can_unmount { return provider.change(block.target, mount, allocator) }
+		if mount ?v.can_mount: v.can_unmount { return provider.change(block.target, mount, allocator) }
 	}
+
 	return false, strings.clone(i18n.tr("The volume changed. Refresh and try again."), allocator) or_else ""
 }
 
 @(private)
 Volume_Mount :: struct {
 	path, source, number, filesystem: string,
-	read_only, matched, subtree: bool,
+	read_only, matched, subtree:      bool,
 }
 
 @(private)
 volume_mounts :: proc(info: string) -> []Volume_Mount {
-	out := collections.array_make(Volume_Mount, 16, context.temp_allocator)
+	out  := collections.array_make(Volume_Mount, 16, context.temp_allocator)
 	text := info
+
 	for line in strings.lines_iterator(&text) {
 		// id parent major:minor root mount-point options [optional fields] - type source options
 		m: Volume_Mount
-		rest := line
+		rest  := line
 		index := 0
+
 		for field in strings.fields_iterator(&rest) {
 			switch index {
 			case 2: m.number = field
@@ -78,10 +82,12 @@ volume_mounts :: proc(info: string) -> []Volume_Mount {
 			index += 1
 			if index == 9 { break }
 		}
+
 		if m.source != "" {
 			collections.append(&out, m)
 		}
 	}
+
 	return collections.to_slice(&out)
 }
 
@@ -94,7 +100,7 @@ mount_priority :: proc(path: string) -> int {
 	case "/persist": return 4
 	case "/nix", "/home": return 3
 	}
-	return is_person_mount(path) ? 2 : 1
+	return is_person_mount(path) ?2: 1
 }
 
 @(private)
@@ -103,23 +109,27 @@ block_volume :: proc(block: Block_Volume, mounts: []Volume_Mount) -> Volume {
 	if v.label == "" { v.label = base(v.device) }
 
 	// Btrfs uses anonymous device numbers per subvolume. Its source names the backing device.
-	count := 0
+	count   := 0
 	subtree := false
 	device_read_only := v.read_only
+
 	for &m in mounts {
 		if m.source != block.source && m.source != block.alias && (block.number == "" || m.number != block.number) { continue }
 		m.matched = true
-		count += 1
+		count    += 1
 		if mount_priority(m.path) > mount_priority(v.path) {
-			v.path = m.path
-			subtree = m.subtree
+			v.path      = m.path
+			subtree     = m.subtree
 			v.read_only = device_read_only || m.read_only
 			if v.filesystem == "" { v.filesystem = m.filesystem }
 		}
 	}
+
 	if block.target == "" || v.encrypted { return v }
 	root_seen := false
+
 	for m in mounts { if m.path == "/" { root_seen = true; break } }
+
 	if !root_seen { return v }
 	switch v.partition_type {
 	case "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "e3c9e316-0b5c-4db8-817d-f92df00215ae",
@@ -130,7 +140,7 @@ block_volume :: proc(block: Block_Volume, mounts: []Volume_Mount) -> Volume {
 	switch v.filesystem {
 	case "ext2", "ext3", "ext4", "vfat", "exfat", "ntfs", "ntfs3", "btrfs", "xfs", "f2fs", "udf", "iso9660":
 		if strings.has_prefix(v.device, "/dev/") {
-			v.can_mount = count == 0 && !block.mounted
+			v.can_mount   = count == 0 && !block.mounted
 			v.can_unmount = count == 1 && !subtree && is_person_mount(v.path)
 		}
 	}
@@ -140,71 +150,82 @@ block_volume :: proc(block: Block_Volume, mounts: []Volume_Mount) -> Volume {
 @(private)
 volume_snapshot :: proc(blocks: []Block_Volume, info: string, allocator: Allocator) -> []Volume {
 	mounts := volume_mounts(info)
-	root := Volume{path = "/", device = "/", disk_id = "/", label = i18n.tr("File system")}
+	root   := Volume {path = "/", device = "/", disk_id = "/", label = i18n.tr("File system")}
+
 	for m in mounts {
 		if m.path == "/" {
 			if strings.has_prefix(m.source, "/dev/") { root.device = m.source; root.disk_id = m.source }
 			root.filesystem = m.filesystem
-			root.read_only = m.read_only
+			root.read_only  = m.read_only
 		}
 	}
-	rows := collections.array_make(Volume, 8, context.temp_allocator)
+
+	rows       := collections.array_make(Volume, 8, context.temp_allocator)
 	first_disk := ""
+
 	for block in blocks {
 		v := block_volume(block, mounts)
 		if v.device == "" { continue }
 		if v.path == "/" {
-			root = v
+			root       = v
 			first_disk = v.disk_id
 			continue
 		}
 		if first_disk == "" && (v.path == "/boot" || v.path == "/persist") { first_disk = v.disk_id }
 		collections.append(&rows, v)
 	}
+
 	// The kernel still exposes mounted folders when the provider is unavailable.
 	for m in mounts {
 		if m.matched || !is_person_mount(m.path) || strings.has_prefix(m.source, "/dev/loop") ||
-			strings.has_prefix(m.source, "/dev/zram") { continue }
+		strings.has_prefix(m.source, "/dev/zram") {continue}
 		duplicate := false
+
 		for other in mounts {
 			if other.number == m.number && (other.path == "/" ||
-				(is_person_mount(other.path) && other.path < m.path)) { duplicate = true; break }
+				(is_person_mount(other.path) && other.path < m.path)) {duplicate = true; break}
 		}
+
 		if duplicate { continue }
-		collections.append(&rows, Volume{path = m.path, label = base(m.path), device = m.source,
-			disk_id = m.source, filesystem = m.filesystem, read_only = m.read_only, removable = true,
-			remote = !strings.has_prefix(m.source, "/dev/")})
+		collections.append(&rows, Volume {path = m.path, label = base(m.path), device = m.source,
+				disk_id = m.source, filesystem = m.filesystem, read_only = m.read_only, removable = true,
+				remote = !strings.has_prefix(m.source, "/dev/")})
 	}
+
 	all := collections.to_slice(&rows)
 	out := memory.make_slice(Volume, len(all) + 1, allocator) or_else nil
 	if len(out) == 0 { return nil }
 	out[0] = root
-	next := 1
-	for first in ([]bool{true, false}) {
+	next  := 1
+
+	for first in ([]bool { true, false }) {
 		for v in all {
 			if (v.disk_id == first_disk) != first { continue }
 			out[next] = v
-			next += 1
+			next     += 1
 		}
 	}
+
 	for &v in out {
-		for s in ([]^string{&v.path, &v.label, &v.device, &v.disk_id, &v.model, &v.transport,
-			&v.filesystem, &v.uuid, &v.partition_type, &v.scheme}) {
+		for s in ([]^string { &v.path, &v.label, &v.device, &v.disk_id, &v.model, &v.transport,
+				&v.filesystem, &v.uuid, &v.partition_type, &v.scheme}) {
 			s^ = strings.clone(s^, allocator) or_else ""
 		}
 	}
+
 	return out
 }
 
 @(private = "file")
 is_person_mount :: proc(at: string) -> bool {
-	for prefix in ([]string{"/media/", "/run/media/", "/mnt/"}) {
+	for prefix in ([]string { "/media/", "/run/media/", "/mnt/" }) {
 		if !strings.has_prefix(at, prefix) { continue }
 		rest := at[len(prefix):]
 		// /run/media/<user>/<volume>, /media/<user>/<volume> or /media/<volume>, /mnt/<volume>
 		depth := strings.count(rest, "/")
-		return prefix == "/mnt/" ? depth == 0 : depth <= 1
+		return prefix == "/mnt/" ?depth == 0: depth <= 1
 	}
+
 	return false
 }
 
@@ -213,14 +234,16 @@ is_person_mount :: proc(at: string) -> bool {
 unescape_octal :: proc(s: string, allocator: Allocator = context.allocator) -> string {
 	if strings.index_byte(s, '\\') < 0 { return s }
 	b := strings.builder_make(0, allocator)
+
 	for i := 0; i < len(s); i += 1 {
 		if s[i] == '\\' && i + 3 < len(s) && is_octal(s[i + 1]) && is_octal(s[i + 2]) && is_octal(s[i + 3]) {
-			_ = strings.builder_write_byte(&b, (s[i + 1] - '0') << 6 | (s[i + 2] - '0') << 3 | (s[i + 3] - '0'))
+			_  = strings.builder_write_byte(&b, (s[i + 1] - '0') << 6 | (s[i + 2] - '0') << 3 | (s[i + 3] - '0'))
 			i += 3
 			continue
 		}
 		_ = strings.builder_write_byte(&b, s[i])
 	}
+
 	return strings.to_string(&b)
 }
 
