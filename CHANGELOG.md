@@ -3,6 +3,19 @@
 All notable changes to classeur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.68.0] - 2026-12-16 19:40
+
+### Added
+- **Windows status overlays.** File and folder icons show the status badges supplied by the Windows Shell, including sync badges.
+- **Open tabs.** Use the chevron beside the window controls to switch to a tab in any panel.
+
+### Changed
+- **Toolbar hints.** See the active shortcut and navigation destination on hover. The panel and history menus open against their buttons.
+- **Sidebar icons.** Places and mounted drives use system icons. Labels sit closer to their icons.
+- **Bookmarks.** Adding or removing a bookmark updates the sidebar and button without a notification.
+- **Path bar.** Click a folder name to open it. Click its separator to choose a subfolder. Local Windows paths use backslashes.
+- **Formula diagnostics.** Builds now report all Formula diagnostics as errors in the project’s sources and tools.
+
 ## [0.67.0] - 2026-12-14 17:42
 
 ### Added
@@ -963,6 +976,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   window per person: a second `classeur <folder>` opens a tab in it.
 - Options (Ctrl+,): the theme, the font size, hidden files, extensions, folders first, single click, the measures.
 
+[0.68.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.68.0
 [0.67.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.67.0
 [0.66.1]: https://github.com/sachahjkl/classeur/releases/tag/v0.66.1
 [0.66.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.66.0
