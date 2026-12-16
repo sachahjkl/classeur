@@ -1,0 +1,68 @@
+#module classeur
+
+fmt :: #import "std:format"
+#import "std:testing"
+platform :: #import "trame:platform"
+session :: #import "trame:testkit/session"
+unwatched :: #import "trame:testkit/unwatched"
+fs :: #import "fs"
+
+@(test)
+test_window_tabs_menu :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			files  := FIXTURE
+			dir    := make_fixture(t, files)
+			s, app := start(t, []string {dir}, size = {900, 700})
+			top    := current_panel(app)
+			first  := current_tab(app)
+			platform.set_integrated_title(app.main.win, true)
+			session.frames(s, 1)
+			button := session.get(s, "window_tabs")
+			mini   := session.get(s, "wb_min")
+			testing.expect(t, button.rect.max.x <= mini.rect.min.x)
+			testing.expect_value(t, session.find(s, "window_tabs", index = 1), nil)
+
+			session.click(s, "window_tabs")
+			row := session.get(s, fmt.temp("mi_0_tl{}", first.id))
+			testing.expect(t, session.find(s, "chk", within = row) != nil)
+			testing.expect(t, row.rect.min.y >= session.get(s, "window_tabs").rect.max.y)
+			session.click(s, "window_tabs")
+			testing.expect_value(t, session.find(s, fmt.temp("mi_0_tl{}", first.id)), nil)
+
+			documents := fs.join(dir, "Documents", context.temp_allocator)
+
+			for _ in 0..<8 { tab_open(app, top, documents) }
+
+			shown  := panel_tab(top)
+			photos := fs.join(dir, "Photos", context.temp_allocator)
+			panel_open(app, photos, below = true)
+			lower  := current_panel(app)
+			target := current_tab(app)
+			tab_open(app, lower, documents)
+			app.focus = 0
+			session.resize(s, {640, 700})
+			wait_read(s)
+
+			top_strip   := session.get(s, "tab_view", within = session.get(s, "tabs0"))
+			scroll_left := session.get(s, "strip_left", within = top_strip)
+			testing.expect(t, scroll_left.rect.max.x > scroll_left.rect.min.x)
+			session.click(s, "window_tabs")
+			testing.expect_value(t, session.find(s, "tablist0"), nil)
+			hidden_row := session.get(s, fmt.temp("mi_0_tl{}", first.id))
+			shown_row  := session.get(s, fmt.temp("mi_{}_tl{}", top.active, shown.id))
+			target_row := fmt.temp("mi_{}_tl{}", top.tabs.count, target.id)
+			other_row  := session.get(s, fmt.temp("mi_{}_tl{}", top.tabs.count + lower.active, panel_tab(lower).id))
+			testing.expect_value(t, session.find(s, "chk", within = hidden_row), nil)
+			testing.expect(t, session.find(s, "chk", within = shown_row) != nil)
+			testing.expect_value(t, session.find(s, "chk", within = other_row), nil)
+
+			session.click(s, target_row)
+			testing.expect_value(t, app.focus, 1)
+			testing.expect_value(t, current_tab(app), target)
+			testing.expect_value(t, app.keys_at, Keys_At.List)
+			testing.expect_value(t, session.find(s, target_row), nil)
+
+			session.click(s, "window_tabs")
+			testing.expect(t, session.find(s, "chk", within = session.get(s, target_row)) != nil)
+		})
+}

@@ -27,8 +27,6 @@ TAB_MIN_EM :: 5
 TAB_ROW_END_EM :: 2 + ui.TOOL_GAP + 0.5
 // Room reserved for ui.tab_strip_start() and the chosen tab's trailing fillet before computing fixed tab widths, in ems.
 TAB_STRIP_LEAD_EM :: 0.8
-// The button of the list of the tabs, before the new tab's (a row with more tabs than it holds), in ems.
-TAB_LIST_EM :: 2
 
 view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	app     := (^App)(h.user)
@@ -133,25 +131,40 @@ control_look :: proc(em: f32) -> ui.Style_Mod { return { radius = em * CONTROL_R
 // A small flat button with a Lucide icon; its tooltip says what it does. `on`: lit in the accent (a toggle that is on).
 // `command`: the id of the command its click runs, and acts on what that command acts on (the palette's Shift+Enter on
 // the command comes to this button); "": it runs none.
-icon_action :: proc(app: ^App, id, g, tip: string, em: f32, enabled: bool = true, on: bool = false, command: string = "") -> bool {
-	side := em * 2.0
-	ui.next({width = ui.px(side), height = ui.px(side), text_pad = 0, fg = on ?ui.color("accent"): nil})
-	ui.next_merge(control_look(em))
-	sig := ui.button(id, icon = g, o = {.tip, icon_font = app.icons, disabled = !enabled})
-	if command != "" { ui.act_command(sig.box, command) }
+icon_action :: proc(app: ^App, id, g, tip: string, em: f32, enabled: bool = true, on: bool = false, command: string = "", detail: string = "", focused: bool = true) -> bool {
+	title, shortcut := tip, ""
+	if command != "" {
+		c := command_find(command)
+		if title == "" { title = i18n.tr(c.title) }
+		shortcut = command_keys(app, c)
+	}
+	sig := icon_button(app, id, g, title, em, enabled, on, detail, shortcut)
+	if command != "" && focused { ui.act_command(sig.box, command) }
 	return enabled && sig.clicked
 }
 
-// A tooltip after the pointer rests on `sig`'s box: its lines, one under the other.
-hover_tip :: proc(sig: ui.Signal, lines: ..string) {
-	if !ui.hovered_for(sig) || len(lines) == 0 do return
+icon_button :: proc(app: ^App, id, g, tip: string, em: f32, enabled: bool = true, on: bool = false, detail: string = "", shortcut: string = "") -> ui.Signal {
+	side := em * 2.0
+	ui.next({width = ui.px(side), height = ui.px(side), text_pad = 0, fg = on ?ui.color("accent"): nil})
+	ui.next_merge(control_look(em))
+	if detail == "" {
+		return ui.button(id, icon = g, o = {.tip, .shortcut, icon_font = app.icons, disabled = !enabled})
+	}
+	sig := ui.button(id, icon = g, o = {icon_font = app.icons, disabled = !enabled})
+	ui.a11y_set(sig.box, {name = tip, description = detail})
+	hover_tip(sig, tip, detail, shortcut = shortcut)
+	return sig
+}
+
+hover_tip :: proc(sig: ui.Signal, title: string, detail: string = "", extra: string = "", shortcut: string = "") {
+	if !ui.hovered_for(sig) do return
 	if ui.tooltip() {
-		for l, i in lines {
-			if l == "" do continue
-			if i > 0 { ui.push_tags("weak") }
-			ui.tooltip_text(fmt.temp("{}###tip{}", ui.text_shown(l), i))
-			if i > 0 { ui.pop_tags() }
+		ui.tooltip_text(ui.text_shown(title))
+		if ui.tags("weak") {
+			if detail != "" { ui.tooltip_text(fmt.temp("{}###detail", ui.text_shown(detail))) }
+			if extra != "" { ui.tooltip_text(fmt.temp("{}###extra", ui.text_shown(extra))) }
 		}
+		ui.tooltip_shortcut(shortcut)
 	}
 }
 
@@ -216,7 +229,7 @@ build_top :: proc(app: ^App, em: f32) {
 				ui.space(ui.SPACE_2)
 				if with_logo { ui.logo("logo", em * 1.8) }
 				ui.spacer(ui.fill())
-				if icon_action(app, "sidebar", sidebar_shown(app) ?lucide.PANEL_LEFT: lucide.PANEL_RIGHT, command_tip(app, "sidebar"), em, command = "sidebar") { act_toggle_sidebar(app) }
+				if icon_action(app, "sidebar", sidebar_shown(app) ?lucide.PANEL_LEFT: lucide.PANEL_RIGHT, "", em, command = "sidebar") { act_toggle_sidebar(app) }
 				ui.space(ui.SPACE_1)
 			}
 
@@ -237,6 +250,8 @@ build_top :: proc(app: ^App, em: f32) {
 				ui.next({height = ui.px(ui.dense(em * 1.9))})
 				if prefs_page.update_badge(app.updates.updater, proc(user: rawptr) { updates_restart((^App)(user)) }, app) != nil { ui.space(ui.CONTROL_GAP) }
 			}
+			tabs := icon_button(app, "window_tabs", lucide.CHEVRON_DOWN, i18n.tr("Open tabs"), em)
+			if tabs.clicked { toolbar_menu_toggle(TABS_MENU, tabs, align = .End) }
 			ui.window_buttons()
 		}
 	}
@@ -248,7 +263,7 @@ tab_radius :: proc(em: f32) -> f32 { return em * TAB_RADIUS_EM * ui.rounding(ui.
 
 // A panel's tabs, at the top of the window over it: as wide as TAB_EM, narrower when they do not fit; drawn with the
 // toolkit's Folder face. More tabs than the row holds at TAB_MIN_EM scroll on the toolkit's strip (its
-// arrows, the wheel), the shown one brought into view, and a chevron lists them.
+// arrows, the wheel), with the shown one brought into view.
 tab_region :: proc(app: ^App, p: ^Panel, index: int, width: ui.Size, room: f32, em: f32) {
 	if ui.tabs_over(.Folder, { ground = draw.hex(surfaces(app).list), edge = draw.hex(surfaces(app).edge) }) {
 		focused := index == app.focus
@@ -265,10 +280,7 @@ tab_region :: proc(app: ^App, p: ^Panel, index: int, width: ui.Size, room: f32, 
 			source    := (d.active || returning) && d.panel_now == index ?d.index: -1
 			incoming  := slot >= 0 && source < 0
 			n         := p.tabs.count + (incoming ?1: 0)
-			// (too many even at their least width: the list's button takes its room from theirs)
-			over := room > 0 && n > 0 && avail < f32(n) * em * TAB_MIN_EM
-			if over { avail -= em * TAB_LIST_EM }
-			tab_w := em * TAB_EM
+			tab_w     := em * TAB_EM
 			if room > 0 && n > 0 { tab_w = clamp(avail / f32(n), em * TAB_MIN_EM, em * TAB_EM) }
 			// the tabs on the toolkit's strip: hugs its tabs (children_sum(0)) and gives way first when the row is short,
 			// scrolling with arrows and leaving the Folder bottom line showing under the arrows (Strip_Options.edge)
@@ -308,7 +320,8 @@ tab_region :: proc(app: ^App, p: ^Panel, index: int, width: ui.Size, room: f32, 
 							if !incoming && !lifted && (on || ui.hot_within(tab.key)) {
 								ui.next({width = ui.px(em * 1.6), height = ui.px(em * 1.6), font = app.icons, font_size = em * 0.85, text_pad = 0})
 								ui.next_merge(control_look(em))
-								if ui.button("close", icon = lucide.X, o = { icon_font = app.icons }).clicked { close = i }
+								c := command_find("tab_close")
+								if ui.button("close", icon = lucide.X, o = { icon_font = app.icons, tip = i18n.tr(c.title), shortcut = on && focused ?command_keys(app, c): "" }).clicked { close = i }
 							} else if !incoming {
 								ui.spacer(ui.px(em * 1.6))
 							}
@@ -348,13 +361,9 @@ tab_region :: proc(app: ^App, p: ^Panel, index: int, width: ui.Size, room: f32, 
 					tab_insert_mark(app, start + f32(gap) * tab_w, tab_w, em)
 				}
 			}
-			if over && icon_action(app, fmt.temp("tablist{}", index), lucide.CHEVRON_DOWN, i18n.tr("Every tab of the panel"), em) {
-				app.focus = index
-				tabs_menu_open(app, p)
-			}
 			ui.space(ui.TOOL_GAP)
 			// (New tab acts on the panel with the keyboard: its button is that panel's)
-			if icon_action(app, fmt.temp("newtab{}", index), lucide.PLUS, command_tip(app, "tab_new"), em, command = focused ?"tab_new": "") {
+			if icon_action(app, fmt.temp("newtab{}", index), lucide.PLUS, "", em, command = "tab_new", focused = focused) {
 				app.focus = index
 				act_tab_new(app)
 			}

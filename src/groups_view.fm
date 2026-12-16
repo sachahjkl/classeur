@@ -26,9 +26,9 @@ custom_sidebar :: proc(app: ^App, t: ^Tab, query, here: string, em: f32) {
 			sig = ui.signal(ui.parent_box())
 			if cursor { side_cursor_mark(app, sig.box, em) }
 			ui.space(ui.SPACE_2)
-			glyph(app, lucide.FOLDER, em * 1.6, active ?ui.color("accent"): ui.color("weak text"))
-			ui.space(ui.ICON_GAP)
-			ui.next({width = ui.fill(), height = ui.pct(1)})
+			glyph(app, lucide.FOLDER, em * SIDE_ICON_EM, active ?ui.color("accent"): ui.color("weak text"))
+			ui.spacer(ui.px(em * SIDE_ICON_GAP_EM))
+			ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0})
 			ui.label(fmt.temp("{}###name", ui.text_shown(g.name)))
 			if icon_action(app, "fold", g.folded ?lucide.CHEVRON_RIGHT: lucide.CHEVRON_DOWN, g.folded ?i18n.tr("Open the section"): i18n.tr("Close the section"), em) { g.folded = !g.folded }
 			ui.space(ui.SPACE_2)

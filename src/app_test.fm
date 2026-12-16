@@ -2102,7 +2102,27 @@ test_settings_look :: proc(t: ^testing.T) {
 		})
 }
 
-// The palette opens with Ctrl+K, as in the other programs, and the "…" menu offers it with its keys.
+@(test)
+test_toolbar_bookmark_tip :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			files  := FIXTURE
+			dir    := make_fixture(t, files)
+			s, app := start(t, []string {dir})
+			wait_read(s)
+			before := strings.clone(app.status, context.temp_allocator) or_else ""
+			session.click(s, "bookmark")
+			session.hover(s, "bookmark")
+			session.wait_until(s, proc(s: ^session.Session) -> bool {
+					return session.find_text(s, "Remove the bookmark") != nil && session.find_text(s, "Ctrl") != nil && session.find_text(s, "D") != nil
+				}, "the next action and its shortcut")
+			testing.expect_value(t, app.status, before)
+			#if SHOTS { session.save_png(s, "bookmark-tip.png") }
+			session.click(s, "bookmark")
+			testing.expect_value(t, app.status, before)
+			testing.expect_value(t, app.bookmarks.count, 0)
+		})
+}
+
 @(test)
 test_palette_keys :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
@@ -2114,8 +2134,12 @@ test_palette_keys :: proc(t: ^testing.T) {
 			testing.expect(t, ui.palette_is_open(&app.palette.pal), "Ctrl+K")
 			session.key(s, .Escape)
 			session.frames(s, 2)
-			panel_menu_open(app, {300, 120})
+			button := session.get(s, "panelmenu0")
+			session.click_at(s, button.rect.min + ui.Vec2 {3, 3})
 			session.frames(s, 3)
+			menu := session.get(s, fmt.temp("menu_{}", u64(ui.key_from_string(0, PANEL_MENU))))
+			testing.expect(t, menu.rect.min.y >= button.rect.max.y, "the menu clears the entire button")
+			#if SHOTS { session.save_png(s, "panel-menu.png") }
 			testing.expect(t, session.find_text(s, "Command palette") != nil && session.find_text(s, "Ctrl+K") != nil, "the menu's line and its keys")
 			session.key(s, .Escape)
 		})

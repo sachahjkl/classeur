@@ -1,0 +1,65 @@
+#module classeur
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+session :: #import "trame:testkit/session"
+unwatched :: #import "trame:testkit/unwatched"
+ui :: #import "trame:ui"
+fs :: #import "fs"
+
+@(test)
+test_sidebar_native_icons :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"Music/", "Volume/"})
+			s, app := start(t, {dir}, size = {950, 620})
+			heap   := os.heap_allocator()
+			ctx    := context
+			ctx.allocator = heap
+			context       = ctx
+
+			music  := fs.join(dir, "Music", heap)
+			volume := fs.join(dir, "Volume", heap)
+			defer memory.free(music, heap)
+			defer memory.free(volume, heap)
+
+			places, volumes, spaces := app.places, app.volumes, app.volume_space
+			app.places = collections.array_make(Place, 1, heap)
+			collections.append(&app.places, Place {name = "Music", path = music})
+			mounted         := [1]fs.Volume {{label = "Volume", path = volume}}
+			app.volumes      = mounted[:]
+			app.volume_space = collections.array_make(fs.Space, 1, heap)
+			collections.append(&app.volume_space, fs.Space {total = 100, free = 50})
+			defer {
+				collections.destroy(&app.places)
+				collections.destroy(&app.volume_space)
+				app.places, app.volumes, app.volume_space = places, volumes, spaces
+			}
+
+			bookmark_toggle(app, music)
+			app.side_open[.Recents], app.side_open[.Network] = false, false
+			app.side_open[.Bookmarks], app.side_open[.Storage], app.side_open[.Places] = true, true, true
+			session.frames(s, 2)
+
+			bookmark      := session.get(s, "bookmark0")
+			bookmark_name := session.get(s, "n", bookmark)
+			bookmark_icon := session.get(s, "icon", bookmark)
+			place         := session.get(s, "place0")
+			disk := session.get(s, "vol0")
+			rows := [2]^ui.Box {place, disk}
+
+			for row in rows {
+				icon := session.get(s, "icon", row)
+				name := session.get(s, "n", row)
+				testing.expect_value(t, icon.rect.min.x, bookmark_icon.rect.min.x)
+				testing.expect_value(t, name.rect.min.x, bookmark_name.rect.min.x)
+				testing.expect(t, abs(session.center(icon).y - session.center(name).y) <= 1)
+				gap := name.rect.min.x - icon.rect.max.x
+				testing.expect(t, gap > 0 && gap < 6, "a compact gap separates the icon and the label")
+			}
+
+			bar := session.get(s, "bar", disk)
+			testing.expect(t, abs(bar.rect.min.x - bookmark_name.rect.min.x) <= 1)
+		})
+}

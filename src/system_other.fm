@@ -5,6 +5,7 @@ i18n :: #import "trame:i18n"
 
 // (Linux: `classeur install` integrates the copy where it is, and Nix installs it: no Setup at the start)
 SETUP_AT_START :: false
+PATH_ICONS :: false
 
 // What the inspector calls the file's mode (i18n.later: tr where it is shown).
 PERMISSIONS_WORD: string = i18n.later("Permissions")

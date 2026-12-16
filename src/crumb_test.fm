@@ -1,0 +1,57 @@
+#module classeur
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:testing"
+session :: #import "trame:testkit/session"
+unwatched :: #import "trame:testkit/unwatched"
+fs :: #import "fs"
+
+@(test)
+test_crumb_separator_navigates :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"Alpha/Deep/Leaf/", "Beta 10/", "Beta 2/", ".Hidden/", "notes.txt"})
+			alpha  := fs.join(dir, "Alpha", context.temp_allocator)
+			s, app := start(t, {alpha}, home = dir, size = {1100, 700})
+			testing.expect_value(t, session.get(s, "pb_sep_1").text, fs.SEPARATOR_STRING)
+			session.click(s, "pb_sep_1")
+			wait_read(s)
+			testing.expect_value(t, current_tab(app).path, alpha)
+			testing.expect(t, session.find_text(s, "Beta 2") != nil, "an immediate subfolder")
+			testing.expect(t, session.find_text(s, "Deep") != nil, "the current folder still shows its files")
+			testing.expect(t, session.find_text(s, "Leaf") == nil, "nested subfolders are absent")
+			testing.expect(t, session.find_text(s, ".Hidden") == nil, "hidden subfolders are absent")
+			testing.expect(t, session.find_text(s, "notes.txt") == nil, "files are absent")
+			#if SHOTS { session.save_png(s, "subfolders.png") }
+			session.click(s, "crumb_child_1")
+			wait_read(s)
+			testing.expect_value(t, current_tab(app).path, fs.join(dir, "Beta 2", context.temp_allocator))
+			session.click(s, "pb_sep_2")
+			wait_read(s)
+			testing.expect(t, session.find_text(s, "No subfolders") != nil, "the empty child list")
+			session.key(s, .Escape)
+			testing.expect(t, session.find_text(s, "No subfolders") == nil, "Escape closed the popup")
+			testing.expect(t, !current_tab(app).address_open, "the separator did not enter the path editor")
+		})
+}
+
+@(test)
+test_crumb_trailing_separator_keyboard :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"Parent/"})
+			parent := fs.join(dir, "Parent", context.temp_allocator)
+
+			for i in 1..=35 {
+				_ = os.make_directory_all(fs.join(parent, fmt.temp("Child {}", i), context.temp_allocator))
+			}
+
+			s, app := start(t, {parent}, home = dir, size = {1100, 700})
+			session.click(s, "pb_sep_2")
+			wait_read(s)
+			testing.expect(t, session.find(s, "crumb_child_34") == nil, "the popup builds only visible rows")
+			session.key(s, .End)
+			session.key(s, .Return)
+			wait_read(s)
+			testing.expect_value(t, current_tab(app).path, fs.join(parent, "Child 35", context.temp_allocator))
+		})
+}

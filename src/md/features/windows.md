@@ -22,6 +22,10 @@ second release before opening the item. Opening on press would discard the other
 The sidebar and inspector use Trame's default menu for a single docked view. The sidebar filter starts at the top.
 Its magnifier and left margin leave room for the panel menu. The text field keeps its own context menu.
 
+Keep one tab menu beside the window controls so tab switching does not depend on strip width.
+List the tabs in panel order, including panels below other panels. Mark only the tab shown in the focused panel.
+Selecting a tab gives its panel the keyboard. The strips keep their scroll controls when tabs do not fit.
+
 Use the unshifted layout for drop decisions. Slide neighbouring tabs with Trame's strip offsets.
 The dragged tab leaves one gap. Another window reserves room for one incoming tab, without a second title.
 When the pointer enters the strip, replace the floating card with a tinted tab in the exact slot.

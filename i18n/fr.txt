@@ -79,12 +79,6 @@ fr Ouvrez la corbeille (trash:///) pour la vider.
 en The trash is empty.
 fr La corbeille est vide.
 
-en Bookmark removed.
-fr Retiré des favoris.
-
-en {} is bookmarked.
-fr {} a été ajouté aux favoris.
-
 en {} name copied.
 en+ {} names copied.
 fr {} nom copié.
@@ -603,6 +597,27 @@ fr Réinitialiser la disposition
 en Clear thumbnails
 fr Effacer les miniatures
 
+en Show subfolders
+fr Afficher les sous-dossiers
+
+en Reading…
+fr Lecture…
+
+en No subfolders
+fr Aucun sous-dossier
+
+en Cannot read subfolders
+fr Impossible de lire les sous-dossiers
+
+en Path
+fr Chemin
+
+en A middle click opens it in a new tab
+fr Un clic du milieu l'ouvre dans un nouvel onglet
+
+en The folders above
+fr Dossiers parents
+
 en Delete {} for good?
 fr Supprimer définitivement « {} » ?
 
@@ -988,9 +1003,6 @@ en+ {} files
 fr {} fichier
 fr+ {} fichiers
 
-en Reading…
-fr Lecture…
-
 en The first {} are shown.
 fr Seuls les {} premiers sont affichés.
 
@@ -1309,6 +1321,9 @@ fr Toutes les dates
 en Every size
 fr Toutes les tailles
 
+en Panel {}
+fr Panneau {}
+
 en Group by
 fr Grouper par
 
@@ -1338,9 +1353,6 @@ fr Afficher
 
 en Open in a new tab
 fr Ouvrir dans un nouvel onglet
-
-en Panel {}
-fr Panneau {}
 
 en Home
 fr Dossier personnel
@@ -1708,11 +1720,11 @@ fr Le renommage ne peut pas être annulé.
 en {} is not empty now: it stays.
 fr {} n'est plus vide : il est conservé.
 
+en Open tabs
+fr Onglets ouverts
+
 en Locked: folders open in a new tab
 fr Verrouillé : les dossiers s'ouvrent dans un nouvel onglet
-
-en Every tab of the panel
-fr Tous les onglets du panneau
 
 en Type
 fr Type
@@ -1720,20 +1732,20 @@ fr Type
 en Size
 fr Taille
 
-en The folders before
-fr Dossiers précédents
+en Folder history
+fr Historique des dossiers
 
-en Unlock the tab: folders open in it
-fr Déverrouiller l'onglet : les dossiers s'y ouvrent
+en Unlock tab
+fr Déverrouiller l'onglet
 
-en Lock the tab: folders open in a new tab
-fr Verrouiller l'onglet : les dossiers s'ouvrent dans un nouvel onglet
+en Folders open in this tab
+fr Les dossiers s'ouvriront dans cet onglet
 
-en The panel's menu
+en Folders open in a new tab
+fr Les dossiers s'ouvriront dans un nouvel onglet
+
+en Panel menu
 fr Menu du panneau
-
-en A middle click opens it in a new tab
-fr Un clic du milieu l'ouvre dans un nouvel onglet
 
 en    and {} more: type a few more letters
 en+    and {} more: type a few more letters
@@ -1779,10 +1791,10 @@ fr Déplier le groupe
 en Fold the group
 fr Replier le groupe
 
-en The jobs: {} failed ({})
-en+ The jobs: {} failed ({})
-fr Tâches : {} en échec ({})
-fr+ Tâches : {} en échec ({})
+en The jobs: {} failed
+en+ The jobs: {} failed
+fr Tâches : {} en échec
+fr+ Tâches : {} en échec
 
 en Entries read so far
 fr Éléments lus jusqu'à présent
@@ -1796,8 +1808,11 @@ fr Dossiers affichés sur le total : un filtre en masque certains
 en Files shown, of all: a filter leaves some out
 fr Fichiers affichés sur le total : un filtre en masque certains
 
-en The view: a click shows the slider (Ctrl+wheel, Ctrl+= and Ctrl+- too)
-fr Affichage : cliquez pour afficher le curseur (ou Ctrl+molette, Ctrl+= et Ctrl+-)
+en Show the zoom slider
+fr Afficher le curseur de zoom
+
+en Hold Ctrl and scroll to zoom
+fr Maintenez Ctrl et tournez la molette pour zoomer
 
 en Details
 fr Détails
@@ -1823,8 +1838,8 @@ fr Très grandes cartes
 en The types shown: files, folders, extensions
 fr Types affichés : fichiers, dossiers, extensions
 
-en Clear the filter, leave the search (Escape)
-fr Effacer le filtre, quitter la recherche (Échap)
+en Clear the filter and leave the search
+fr Effacer le filtre et quitter la recherche
 
 en In {}
 fr Dans {}
@@ -1832,11 +1847,11 @@ fr Dans {}
 en Deleted from {}
 fr Supprimé de {}
 
-en Collapse here (Left)
-fr Replier ici (Gauche)
+en Collapse here
+fr Replier ce dossier
 
-en Expand here (Right)
-fr Déplier ici (Droite)
+en Expand here
+fr Déplier ce dossier
 
 en Extract
 fr Extraire

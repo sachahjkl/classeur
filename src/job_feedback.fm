@@ -127,8 +127,9 @@ job_feedback_build :: proc(app: ^App, job: ^Job, em: f32) -> bool {
 		}
 	}
 	if sig.clicked { act_jobs(app) }
-	if ui.hovered_for(sig) {
-		if ui.tooltip() { ui.label(command_tip(app, "jobs")) }
+	if sig.hovering {
+		c := command_find("jobs")
+		hover_tip(sig, i18n.tr(c.title), shortcut = command_keys(app, c))
 	}
 	return true
 }

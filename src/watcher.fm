@@ -103,6 +103,7 @@ changed_free :: proc(c: ^Changed) {
 folder_changed :: proc(data: rawptr, _: u64) {
 	c := (^Changed)(data)
 	defer changed_free(c)
+	c.app.icon_refresh += 1
 
 	for p in collections.to_slice(&c.app.panels) {
 		for t in collections.to_slice(&p.tabs) {

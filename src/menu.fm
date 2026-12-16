@@ -27,7 +27,7 @@ ENTRY_MENU :: "classeur_entry_menu"
 HISTORY_MENU :: "classeur_history_menu"
 PANEL_MENU :: "classeur_panel_menu"
 TAB_MENU :: "classeur_tab_menu"
-TABS_MENU :: "classeur_tabs_menu" // every tab of a panel (the chevron of a row too short for them)
+TABS_MENU :: "classeur_tabs_menu"
 TYPES_MENU :: "classeur_types_menu"
 RANKS_MENU :: "classeur_ranks_menu" // a column's filter: its dates or its sizes (rank_menu_open)
 LAYOUTS_MENU :: "classeur_layouts_menu"
@@ -222,7 +222,6 @@ zip_menu :: proc(app: ^App, t: ^Tab) {
 
 Panel_Menus :: struct {
 	history_tab:     u64,
-	tabs_tab:        u64, // a tab of that panel: the one shown when it opened
 	types_tab:       u64,
 	ranks_tab:       u64,
 	ranks_by:        Group_By,
@@ -356,48 +355,32 @@ tab_menu_build :: proc(app: ^App, _: f32) {
 	}
 }
 
-// Every tab of a panel, the shown one ticked: a click shows it (a row with more tabs than it holds hides some).
-tabs_menu_open :: proc(app: ^App, p: ^Panel) {
-	t := panel_tab(p)
-	if t == nil do return
-	m         := &app.panel_menus
-	m.tabs_tab = t.id
-	ui.menu_open(TABS_MENU, ui.mouse_pos())
-}
-
 @(private = "file")
 tabs_menu_build :: proc(app: ^App, em: f32) {
-	m := &app.panel_menus
 	if ui.menu(TABS_MENU, em * MENU_WIDTH_EM) {
-		// (the panel is the one that holds the tab noted: closed meanwhile, there is none)
+		active := current_tab(app)
+
 		for p, pi in collections.to_slice(&app.panels) {
-			holds := false
-
-			for t in collections.to_slice(&p.tabs) { if t.id == m.tabs_tab { holds = true } }
-
-			if !holds do continue
+			if app.panels.count > 1 { ui.menu_heading(fmt.temp(i18n.tr("Panel {}"), pi + 1)) }
 
 			for t, i in collections.to_slice(&p.tabs) {
-				if ui.menu_item(fmt.temp("{}###tl{}", ui.text_shown(tab_title(app, t)), t.id), checked = i == p.active).clicked {
+				row := ui.menu_item(fmt.temp("{}###tl{}", ui.text_shown(tab_title(app, t)), t.id), checked = t == active)
+				if row.hovering { hover_tip(row, home_path(app, t.path)) }
+				if row.clicked {
 					p.active, app.focus = i, pi
+					keys_to(app, .List)
 				}
 			}
-
-			return
 		}
-
-		ui.menu_close()
 	}
 }
 
-history_menu_open :: proc(app: ^App, t: ^Tab, _: ui.Rect) {
-	m := &app.panel_menus
-	m.history_tab = t.id
-	ui.menu_open(HISTORY_MENU, ui.mouse_pos())
-}
-
-panel_menu_open :: proc(_: ^App, pos: ui.Vec2) {
-	ui.menu_open(PANEL_MENU, pos)
+toolbar_menu_toggle :: proc(id: string, trigger: ui.Signal, align: ui.Menu_Align = .Start) {
+	if ui.menu_is_open(id) {
+		ui.menu_close()
+		return
+	}
+	ui.menu_open(id, trigger.box.rect, anchor = trigger.box.key, from_keyboard = ui.keyboard_focused(trigger), align = align)
 }
 
 panel_menus_build :: proc(app: ^App, em: f32) {

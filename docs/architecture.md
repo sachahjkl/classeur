@@ -24,12 +24,13 @@ The frame reads visible rows and follows parent indices for the selected path.
 | `src/actions.fm` | What the commands do, and the rename in place. |
 | `src/palette.fm` | The command palette (the toolkit's `ui.Command_Palette`): the commands source's table, the settings source, the choice, the sheet of the keys. The person's keys and aliases are the toolkit's (`ui.Keymap`, its recorder). |
 | `src/palette_sources.fm` | The palette's own sources: `@` the tabs, `/` the folders (listed on the workers, answered in an arena of their own). |
-| `src/menu.fm` | The menu of a row or of the folder (right click, Menu key). |
+| `src/menu.fm` | Entry and folder context menus. Toolbar menus follow their button. The window menu lists tabs by panel. |
+| `src/crumbs.fm`, `src/crumb_menu.fm` | Folder and separator targets. A worker reads and sorts the subfolders. The popup builds only visible rows. |
 | `src/view.fm` | The window: the top row (the sidebar's head, each panel's tabs as wide as the panel under them, from the last frame's boxes; the window's buttons), then the views' frame (`ui.views_frame`) around the panels; the keys of the commands and of the selection. |
 | `src/views.fm` | The views (trame's `ui.Views`, `app.views`): the sidebar and the inspector (home: docked at the left and the right of the frame), GoTo, the settings, the name-taken question, batch rename; the memory of where each is shown (`<state>/FromentSoftware/Classeur/views.txt`). |
 | `src/view_panel.fm` | A panel: toolbar (back, forward, up, history, lock, bookmark, the crumbs or the typed path, the panel's menu), the columns' header, the virtual list (a box per row, the measures of folders), the footer (the filter, the counts). |
 | `src/sidebar.fm`, `src/groups*.fm` | The sidebar, its built-in sections and the profile's shortcut groups. |
-| `src/icons.fm` | The entries' icons: drawn folders and pages, Lucide icons coloured by kind. |
+| `src/icons.fm` | The sidebar and file views share system icons. Linux caches theme icons by type or special location. Windows caches each path separately because Shell overlays can differ. |
 | `src/measure.fm` | Folder measures (folders, files, bytes all the way down) on a pool of their own. |
 | `src/thumbs.fm` | Two workers make grid thumbnails with `ui.file_thumbnail_make`. On Linux they check the desktop cache before decoding even small photos. Trame decodes JPEGs at reduced resolution when possible. The grid uses a 400-entry budget and protects visible cards. It skips stale requests before work starts. Tests disable the system cache unless they supply their own XDG folders. |
 | `src/goto.fm`, `src/deep_find.fm` | GoTo and the path field's rows (`goto_rows`): a path's entries, the places, and every entry below the current folder. The tree is walked on a worker into a `Deep_Index`, each text is matched on a worker, the best rows posted (`deep_rows`). |

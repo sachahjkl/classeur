@@ -124,7 +124,7 @@ test_rename_refused_and_tab :: proc(t: ^testing.T) {
 }
 
 // More tabs than a narrow panel holds: the row scrolls on the toolkit's strip (its arrow shows), the shown tab in view,
-// the new tab's button in the panel, and a chevron lists every tab.
+// the new tab's button in the panel, and the window's chevron lists every tab.
 @(test)
 test_tabs_overflow :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
@@ -151,8 +151,8 @@ test_tabs_overflow :: proc(t: ^testing.T) {
 			testing.expect(t, first.max.x <= view.rect.min.x + 1, "the first tab scrolled out")
 			testing.expect(t, session.find(s, "strip_left") != nil, "the toolkit's arrow at the start: tabs hidden there")
 
-			// the chevron's menu: every tab; a click shows it
-			session.click(s, "tablist0")
+			// The window menu can show a tab outside the visible strip.
+			session.click(s, "window_tabs")
 			session.frames(s, 2)
 			testing.expect(t, ui.menu_is_open(TABS_MENU), "the tabs' menu")
 

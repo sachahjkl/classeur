@@ -1,0 +1,51 @@
+#module classeur
+
+#import "std:os"
+#import "std:testing"
+i18n :: #import "trame:i18n"
+platform :: #import "trame:platform"
+session :: #import "trame:testkit/session"
+unwatched :: #import "trame:testkit/unwatched"
+fs :: #import "fs"
+
+@(test)
+test_navigation_french_layout :: proc(t: ^testing.T) {
+	#if !SHOTS { return }
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir      := make_fixture(t, {"Documents/Projets/Archives/", "Documents/Projets/Plan.pdf", "Documents/Projets/Notes.txt", "Documents/Factures/", "Documents/Voyages/", "Photos/"})
+			docs     := fs.join(dir, "Documents", context.temp_allocator)
+			projects := fs.join(docs, "Projets", context.temp_allocator)
+			photos   := fs.join(dir, "Photos", context.temp_allocator)
+			s, app   := start(t, {projects}, size = {930, 580}, home = dir)
+			ctx      := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			previous     := i18n.current()
+			fr, bad      := i18n.load("fr", CATALOGUES)
+			if !testing.expect(t, len(bad) == 0) do return
+			i18n.use(fr)
+			defer i18n.use(previous)
+			platform.set_integrated_title(app.main.win, true)
+			p := current_panel(app)
+			tab_open(app, p, photos)
+			tab_open(app, p, fs.join(docs, "Factures", context.temp_allocator))
+			p.active = 0
+			wait_read(s)
+			session.hover(s, "up")
+			_ = session.wait_text(s, "Aller au dossier parent")
+			_ = session.wait_box(s, "shortcut_footer")
+			session.wait_idle(s)
+			session.save_png(s, "raccourci.png")
+			session.click(s, "pb_sep_2")
+			wait_read(s)
+			_ = session.wait_box(s, "crumb_child_2")
+			session.wait_idle(s)
+			session.save_png(s, "sous-dossiers.png")
+			session.key(s, .Escape)
+			session.click(s, "window_tabs")
+			session.wait_idle(s)
+			chevron := session.get(s, "window_tabs")
+			testing.expect(t, chevron.rect.max.x <= session.get(s, "wb_min").rect.min.x)
+			session.save_png(s, "onglets.png")
+		})
+}

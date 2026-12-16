@@ -1,0 +1,218 @@
+#module classeur
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+draw :: #import "trame:draw"
+i18n :: #import "trame:i18n"
+lucide :: #import "trame:lucide"
+tasks :: #import "trame:tasks"
+ui :: #import "trame:ui"
+fs :: #import "fs"
+
+Crumb_Menu :: struct {
+	anchor: ui.Key,
+	tab, navigation, serial, seen: u64,
+	cursor:  int,
+	pending: collections.Map(u64, ^Crumb_Read),
+	result:  ^Crumb_Read,
+}
+
+@(private = "file")
+Crumb_Read :: struct {
+	app:         ^App,
+	serial:      u64,
+	arena:       memory.Growing_Arena,
+	path:        string,
+	show_hidden: bool,
+	names:       []string,
+	error:       fs.Error,
+}
+
+@(private = "file")
+CRUMB_POPUP :: "###crumb_subfolders"
+
+crumb_open :: proc(app: ^App, t: ^Tab, path: string, anchor: ui.Key) {
+	m      := &app.crumb_menu
+	toggle := m.anchor == anchor
+	crumb_close(app)
+	if toggle do return
+	heap := os.heap_allocator()
+	read := (memory.new(Crumb_Read, heap) or_else nil)
+	if read == nil do return
+	read.arena = memory.growing_arena_make(heap)
+	read.path  = strings.clone(path, memory.growing_arena_allocator(&read.arena)) or_else ""
+	m.serial  += 1
+	read.app, read.show_hidden, read.serial = app, app.show_hidden, m.serial
+	if m.pending.allocator.procedure == nil { m.pending = collections.map_make(u64, ^Crumb_Read, 0, heap) }
+	collections.set(&m.pending, read.serial, read)
+	if !tasks.add(&app.pool, crumb_read, read) {
+		_, _, _ = collections.remove_kv(&m.pending, read.serial)
+		crumb_read_free(read)
+		return
+	}
+	app.answers_due += 1
+	t.focus_due      = .None
+	m.anchor, m.tab, m.navigation = anchor, t.id, t.navigation
+}
+
+@(private = "file")
+crumb_read :: proc(data: rawptr) {
+	read := (^Crumb_Read)(data)
+	listing: fs.Listing
+	defer fs.listing_destroy(&listing)
+	read.error = fs.list(&listing, read.path)
+	if read.error == .None {
+		allocator := memory.growing_arena_allocator(&read.arena)
+		names     := collections.array_make(string, 0, allocator)
+
+		for e in fs.entries_slice(&listing) {
+			if e.kind == .Directory && (read.show_hidden || (.Hidden not_in e.flags && .System not_in e.flags)) {
+				collections.append(&names, strings.clone(e.name, allocator) or_else "")
+			}
+		}
+
+		read.names = collections.to_slice(&names)
+		slice.sort_by(read.names, proc(a, b: string) -> bool { return fs.name_compare(a, b) < 0 })
+	}
+	// The pending map still owns the job when the window closes before delivery.
+	_ = ui.post(&read.app.main.state, crumb_read_done, read)
+}
+
+@(private = "file")
+crumb_read_done :: proc(data: rawptr, _: u64) {
+	read := (^Crumb_Read)(data)
+	app  := read.app
+	m    := &app.crumb_menu
+	app.answers_due -= 1
+	_, _, _ = collections.remove_kv(&m.pending, read.serial)
+	if m.anchor == 0 || m.serial != read.serial {
+		crumb_read_free(read)
+		return
+	}
+	m.result = read
+}
+
+@(private = "file")
+crumb_read_free :: proc(read: ^Crumb_Read) {
+	if read == nil do return
+	memory.destroy(&read.arena)
+	memory.free(read, os.heap_allocator())
+}
+
+crumb_close :: proc(app: ^App) {
+	m := &app.crumb_menu
+	crumb_read_free(m.result)
+	m.anchor, m.result, m.seen, m.cursor = 0, nil, 0, -1
+}
+
+crumb_menu_free :: proc(app: ^App, reads_ended: bool) {
+	crumb_close(app)
+	if !reads_ended do return
+
+	// Stopping the pool can discard queued tasks, and closing the UI can discard queued replies.
+	for e in app.crumb_menu.pending.entries {
+		if e.state == .Occupied { crumb_read_free(e.value) }
+	}
+
+	collections.destroy(&app.crumb_menu.pending)
+}
+
+crumb_popup :: proc(app: ^App, t: ^Tab, anchor: ^ui.Box, em: f32) {
+	m := &app.crumb_menu
+	if m.tab != t.id || m.navigation != t.navigation || t != current_tab(app) || !app.no_dialog || ui.menu_any_open() ||
+	(m.seen != 0 && m.seen + 1 < app.frame) {
+		crumb_close(app)
+		return
+	}
+	first := m.seen == 0
+	m.seen = app.frame
+	if !first && (ui.mouse_pressed() || ui.mouse_pressed(.Right) || ui.mouse_pressed(.Middle)) {
+		popup, visible := ui.popover_rect(CRUMB_POPUP)
+		mouse := ui.mouse_pos()
+		if !draw.rect_contains(anchor.rect, mouse) && !(visible && draw.rect_contains(popup, mouse)) {
+			crumb_close(app)
+			return
+		}
+	}
+	if !first && ui.key_press(.Escape) {
+		crumb_close(app)
+		t.focus_due = .List
+		return
+	}
+
+	path  := ""
+	width := min(em * 19, max(em, app.window_px.x))
+	if ui.popover(CRUMB_POPUP, anchor.rect, width, .Below, false) {
+		result := m.result
+		names: []string
+		if result != nil { names = result.names }
+		row_h  := max(1, ui.dense(em * 2.1))
+		page   := clamp(int(app.window_px.y / (2 * row_h)), 1, 9)
+		count  := min(page, max(1, len(names)))
+		height := f32(count) * row_h
+		ui.next({width = ui.px(max(em, width - 2 * ui.scale())), height = ui.px(height), axis = .Y})
+		box := ui.build_box({.Clip, .View_Scroll_Y, .View_Clamp_Y, .Allow_Overflow_Y, .Focusable}, "###crumb_choices")
+		ui.a11y_default(box, {role = .List, name = i18n.tr("Show subfolders")})
+		_ = ui.signal(box)
+		if first {
+			ui.view_jump(box, 0)
+			ui.set_focus(box.key)
+		}
+		note_text_field(app, box.key)
+		if ui.parent(box) {
+			if len(names) == 0 {
+				message := i18n.tr("Reading…")
+				if result != nil {
+					message = result.error == .None ?i18n.tr("No subfolders"): i18n.tr("Cannot read subfolders")
+				}
+				ui.next({width = ui.fill(), height = ui.px(row_h), text_align = .Center})
+				if ui.tags("weak") { ui.label(message) }
+			} else if choice := crumb_choices(app, m, box, names, count, row_h); choice != "" {
+				path = fs.join(result.path, choice, context.temp_allocator)
+			}
+		}
+	}
+	if path != "" {
+		crumb_close(app)
+		t.focus_due = .List
+		tab_go(app, t, path)
+	}
+}
+
+@(private = "file")
+crumb_choices :: proc(app: ^App, m: ^Crumb_Menu, box: ^ui.Box, names: []string, count: int, row_h: f32) -> string {
+	if ui.focus_key() == box.key {
+		old := m.cursor
+		switch {
+		case ui.key_press(.Down): m.cursor = min(old + 1, len(names) - 1)
+		case ui.key_press(.Up): m.cursor = max(0, old - 1)
+		case ui.key_press(.Home): m.cursor = 0
+		case ui.key_press(.End): m.cursor = len(names) - 1
+		case ui.key_press(.Page_Down): m.cursor = min(old + count, len(names) - 1)
+		case ui.key_press(.Page_Up): m.cursor = max(0, old - count)
+		case ui.key_press(.Return): if old >= 0 do return names[old]
+		}
+		if m.cursor != old {
+			top := f32(m.cursor) * row_h
+			ui.view_jump(box, ui.view_reveal_offset(box.view_off.y, top, top + row_h, f32(count) * row_h))
+		}
+	}
+	first := clamp(int(box.view_off.y / row_h), 0, len(names) - 1)
+	last  := min(first + count + 1, len(names))
+	ui.spacer(ui.px(f32(first) * row_h), exact = true)
+
+	for i in first..<last {
+		ui.next({width = ui.fill(), height = ui.px(row_h)})
+		ui.a11y({position = i + 1, set_size = len(names), selected = i == m.cursor})
+		sig := ui.button(fmt.temp("crumb_child_{}", i), ui.text_shown(names[i]), lucide.FOLDER,
+			{face = .Row, left = true, icon_font = app.icons, selected = i == m.cursor})
+		if sig.clicked do return names[i]
+	}
+
+	ui.spacer(ui.px(f32(len(names) - last) * row_h), exact = true)
+	return ""
+}

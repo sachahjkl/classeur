@@ -77,6 +77,9 @@ Manual builds run their own checks. The Linux package uses Debian for its glibc 
 
 ## File Index
 
+- [features/crumbs.md](features/crumbs.md): separate targets for folders and their subfolders.
+- [features/toolbar.md](features/toolbar.md): action hints, menu anchors and system icon identity.
+
 - [features/zip.md](features/zip.md): ZIP navigation, member selection and queued operations.
 
 - [layers.md](layers.md): how the program grew layer by layer, and the decisions of each layer (jobs, the clipboard of

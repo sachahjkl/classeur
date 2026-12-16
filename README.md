@@ -29,10 +29,14 @@ Its site: [classeur.froment.software](https://classeur.froment.software/).
 
 - **Fast**: a folder is read on worker threads with the system's fastest calls, and only the rows in view are built. The
   window never waits for the disk.
-- **Tabs and panels**: each panel's tabs at the top of the window, panels side by side; tabs dragged along their row, to
-  another panel or to a new one. The session comes back at the next start; a second `classeur <folder>` opens a tab.
+- **Tabs and panels**: drag a tab along its row, to another panel or to a new one.
+  Use the chevron beside the window controls to search all open tabs in this window.
+  The next start restores the session. A second `classeur <folder>` opens a tab.
+- **Path bar**: click a folder name to open it. Click the separator after it to choose a subfolder.
+  The last separator lists subfolders of the current folder. Middle-click a name to open it in a new tab.
+- **Toolbar**: hover over a button to see its active shortcut. The navigation buttons also show the destination.
 - **Zoom** (Ctrl+wheel): the details, the names alone, the names in columns, then cards with thumbnails, ever larger.
-- **GoTo** (Ctrl+G) and the path field (Ctrl+L, or a click on the path): a path completed as you type, or a few
+- **GoTo** (Ctrl+G) and the path field (Ctrl+L, or click empty space in the path bar): a path completed as you type, or a few
   letters of any file or folder below the current one, at any depth, of a recent folder, a bookmark, a place.
 - **Search** (Ctrl+Shift+F): every file under a folder, flattened, filtered by a few letters in order (fuzzy). The types'
   popup keeps files or folders alone, or some extensions.

@@ -232,21 +232,27 @@ toolbar :: proc(app: ^App, _: ^Panel, t: ^Tab, index: int, em: f32) {
 	if ui.row(.Center, { .Draw_Side_Bottom, .Draw_Background }, "###toolbar") {
 		ui.space(ui.SPACE_1)
 		// (the commands act on the panel with the keyboard: its toolbar's buttons are theirs, the others' only look alike)
-		act :: proc(focused: bool, id: string) -> string { return focused ?id: "" }
 		focused := index == app.focus
 		if ui.tags("weak") {
-			if icon_action(app, "back", lucide.ARROW_LEFT, command_tip(app, "back"), em, t.back.count > 0, command = act(focused, "back")) { tab_back(app, t) }
-			if icon_action(app, "forward", lucide.ARROW_RIGHT, command_tip(app, "forward"), em, t.forward.count > 0, command = act(focused, "forward")) { tab_forward(app, t) }
-			if icon_action(app, "up", lucide.ARROW_UP, command_tip(app, "up"), em, tab_can_up(t), command = act(focused, "up")) { tab_up(app, t) }
-			if icon_action(app, "history", lucide.CHEVRON_DOWN, i18n.tr("The folders before"), em, t.back.count > 0) {
+			back    := t.back.count > 0 ?home_path(app, t.back.data[t.back.count - 1].path): ""
+			forward := t.forward.count > 0 ?home_path(app, t.forward.data[t.forward.count - 1].path): ""
+			up      := tab_can_up(t) ?home_path(app, fs.parent(t.path)): ""
+			if icon_action(app, "back", lucide.ARROW_LEFT, "", em, t.back.count > 0, command = "back", focused = focused, detail = back) { tab_back(app, t) }
+			if icon_action(app, "forward", lucide.ARROW_RIGHT, "", em, t.forward.count > 0, command = "forward", focused = focused, detail = forward) { tab_forward(app, t) }
+			if icon_action(app, "up", lucide.ARROW_UP, "", em, tab_can_up(t), command = "up", focused = focused, detail = up) { tab_up(app, t) }
+			history := icon_button(app, "history", lucide.CHEVRON_DOWN, i18n.tr("Folder history"), em, t.back.count > 0)
+			if history.clicked {
 				app.focus = index
-				history_menu_open(app, t, ui.parent_box().rect)
+				app.panel_menus.history_tab = t.id
+				toolbar_menu_toggle(HISTORY_MENU, history)
 			}
 			vrule(em)
-			if icon_action(app, "lock", lucide.LOCK, t.locked ?i18n.tr("Unlock the tab: folders open in it"): i18n.tr("Lock the tab: folders open in a new tab"), em, on = t.locked, command = act(focused, "lock")) { t.locked = !t.locked }
+			lock := t.locked ?i18n.tr("Unlock tab"): ""
+			if icon_action(app, "lock", lucide.LOCK, lock, em, on = t.locked, command = "lock", focused = focused, detail = t.locked ?i18n.tr("Folders open in this tab"): i18n.tr("Folders open in a new tab")) { t.locked = !t.locked }
 			if !is_group_page(t.path) {
 				marked := slice.contains(collections.to_slice(&app.bookmarks), t.path)
-				if icon_action(app, "bookmark", lucide.BOOKMARK, command_tip(app, "bookmark"), em, on = marked, command = act(focused, "bookmark")) { bookmark_toggle(app, t.path) }
+				title  := marked ?i18n.tr("Remove the bookmark"): ""
+				if icon_action(app, "bookmark", lucide.BOOKMARK, title, em, on = marked, command = "bookmark", focused = focused, detail = home_path(app, t.path)) { bookmark_toggle(app, t.path) }
 			}
 			vrule(em)
 		}
@@ -258,9 +264,10 @@ toolbar :: proc(app: ^App, _: ^Panel, t: ^Tab, index: int, em: f32) {
 		}
 		if focused && t.path == THIS_PC { jobs_cell(app, em) }
 		if ui.tags("weak") {
-			if icon_action(app, fmt.temp("panelmenu{}", index), lucide.ELLIPSIS, i18n.tr("The panel's menu"), em) {
+			panel := icon_button(app, fmt.temp("panelmenu{}", index), lucide.ELLIPSIS_VERTICAL, i18n.tr("Panel menu"), em)
+			if panel.clicked {
 				app.focus = index
-				panel_menu_open(app, ui.mouse_pos())
+				toolbar_menu_toggle(PANEL_MENU, panel, .End)
 			}
 		}
 		ui.space(ui.SPACE_1)
@@ -273,47 +280,16 @@ crumbs :: proc(app: ^App, t: ^Tab, em: f32) {
 	ui.next_merge({radius = 0})
 	if ui.row(.Center, { .Clickable, .Clip }, "###crumbs") {
 		frame := ui.parent_box()
-		parts := home_crumbs(app, t)
-		items := memory.make_slice(ui.Breadcrumb_Item, len(parts), context.temp_allocator) or_else nil
-
-		for c, i in parts {
-			items[i] = {id = c.path, label = ui.text_shown(c.name), omit_separator = strings.has_suffix(c.name, "/")}
-		}
-
-		// Trame fits the labels to the available width. Their previous widths must not push the panel menu out.
 		ui.next({width = ui.fill(), height = ui.pct(1), flags = {.Fits_Width}})
-		ev := ui.breadcrumb("###folders", items)
+		crumb_segments(app, t, em)
 		ui.spacer(ui.px(em * 2))
-
-		// Hidden ancestors keep their positions. Only visible buttons accept drops.
-		look := control_look(em)
-
-		for b := ev.box.first; b != nil; b = b.next {
-			if .Clickable in b.flags {
-				b.radius = look.radius.? or_else 0
-				b.flags += {.Fixed_Radius}
-			}
-			if b.a11y == nil || b.a11y.position == 0 do continue
-			at   := b.a11y.position - 1
-			path := parts[at].path
-			drop_zone(app, b.rect, path)
-			if app.drop_hover == path { drop_mark(b) }
-			if ui.current_state().hot_key == b.key {
-				hover_tip({box = b, hovering = true}, home_path(app, path), at == len(parts) - 1 ?"": i18n.tr("A middle click opens it in a new tab"))
-			}
-		}
-
-		if ev.id != "" {
-			if ev.elsewhere {
-				p := current_panel(app)
-				tab_open(app, p, ev.id, p.active + 1)
-			} else if ev.id != parts[len(parts) - 1].path {
-				tab_go(app, t, ev.id)
-			}
-		}
-		// (its empty part types the path in place, its rows dropping down under it: no dialog over the panel)
 		if current_tab(app) == t { ui.act_command(frame, "goto") }
-		if ui.signal(frame).clicked { address_open(app, t) }
+		sig := ui.signal(frame)
+		if sig.clicked { address_open(app, t) }
+		if sig.hovering && ui.hot_key() == frame.key {
+			c := command_find("goto")
+			hover_tip(sig, i18n.tr(c.title), shortcut = command_keys(app, c))
+		}
 	}
 }
 
@@ -1186,7 +1162,7 @@ jobs_cell :: proc(app: ^App, em: f32) {
 	for job in collections.to_slice(&app.jobs.list) { if intrinsics.atomic_load(&job.state) == .Failed { failed += 1 } }
 
 	if ui.tags("weak") {
-		jobs_tip := failed > 0 ?fmt.temp(i18n.tr(failed, "The jobs: {} failed ({})", "The jobs: {} failed ({})"), failed, command_keys(app, command_find("jobs"))): command_tip(app, "jobs")
+		jobs_tip := failed > 0 ?fmt.temp(i18n.tr(failed, "The jobs: {} failed", "The jobs: {} failed"), failed): ""
 		if icon_action(app, "jobs", lucide.LAYERS_2, jobs_tip, em, on = failed > 0, command = "jobs") { act_jobs(app) }
 	}
 	if b := ui.box_from_key(ui.key_from_string(ui.parent_box().key, "###jobs")); b != nil { app.jobs_view.anchor = b.rect }
@@ -1302,7 +1278,7 @@ zoom_pill :: proc(app: ^App, t: ^Tab, em: f32) {
 	sig := ui.signal(b)
 	if sig.clicked { zoom_slider_open(app, t, b.rect) }
 	if sig.right_clicked { tab_set_zoom(app, t, max(t.zoom - 1, 0)) }
-	hover_tip(sig, i18n.tr("The view: a click shows the slider (Ctrl+wheel, Ctrl+= and Ctrl+- too)"))
+	hover_tip(sig, i18n.tr("Show the zoom slider"), i18n.tr("Hold Ctrl and scroll to zoom"))
 }
 
 @(private = "file")
@@ -1480,17 +1456,17 @@ filter_field :: proc(app: ^App, t: ^Tab, focused: bool, em, width: f32) {
 		}
 		if res.committed { act_open(app) }
 		if ui.tags("weak") {
-			if icon_action(app, "types", lucide.FILTER, i18n.tr("The types shown: files, folders, extensions"), em, on = folder_types_filtered(&t.folder), command = focused ?"types": "") {
+			if icon_action(app, "types", lucide.FILTER, i18n.tr("The types shown: files, folders, extensions"), em, on = folder_types_filtered(&t.folder), command = "types", focused = focused) {
 				types_menu_open(app, t)
 			}
-			if icon_action(app, "flat", lucide.FOLDER_TREE, command_tip(app, "flat"), em, on = t.flat, command = focused ?"flat": "") {
+			if icon_action(app, "flat", lucide.FOLDER_TREE, "", em, on = t.flat, command = "flat", focused = focused) {
 				t.flat = !t.flat
 				tab_load(app, t)
 				t.focus_due = .Filter
 			}
 			// (the field's own cross empties it; this one leaves the search of every folder below, its letters with it)
 			if t.flat {
-				if icon_action(app, "filter_clear", lucide.X, i18n.tr("Clear the filter, leave the search (Escape)"), em) {
+				if icon_button(app, "filter_clear", lucide.X, i18n.tr("Clear the filter and leave the search"), em, shortcut = ui.chord_text({ .Escape, {} })).clicked {
 					ui.line_edit_clear(&t.filter)
 					if t.flat { t.flat = false; tab_load(app, t) }
 				}
@@ -1659,7 +1635,9 @@ tree_lead :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, row: int, selected, focused:
 		}
 		cb.custom, cb.custom_user = tree_chevron_draw, cd
 		sig := ui.signal(cb)
-		hover_tip(sig, open ?i18n.tr("Collapse here (Left)"): i18n.tr("Expand here (Right)"))
+		if sig.hovering {
+			hover_tip(sig, open ?i18n.tr("Collapse here"): i18n.tr("Expand here"), shortcut = ui.chord_text({open ? .Left: .Right, {}}))
+		}
 		if sig.clicked {
 			tab_tree_toggle(app, t, (strings.clone(e.name, context.temp_allocator) or_else ""))
 		}

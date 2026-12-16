@@ -1,0 +1,168 @@
+#module classeur
+
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:memory"
+#import "std:strings"
+draw :: #import "trame:draw"
+i18n :: #import "trame:i18n"
+lucide :: #import "trame:lucide"
+ui :: #import "trame:ui"
+fs :: #import "fs"
+
+@(private = "file")
+Crumb_Segment :: struct { label: string, width: f32, root_icon: bool }
+
+// Keep the current folder and its separator before spending space on ancestors.
+@(private = "file")
+crumb_fit :: proc(parts: []Crumb_Segment, room, separator, more: f32) -> (first, last: int, current_width: f32) {
+	current := len(parts) - 1
+	full: f32
+
+	for part in parts { full += part.width + separator }
+
+	if full <= room do return 0, 0, parts[current].width
+
+	if current == 0 do return 0, 0, max(0, room - separator)
+	remaining    := max(0, room - more - separator)
+	current_width = min(parts[current].width, remaining)
+	remaining    -= current_width
+	if current > 1 && parts[0].width + separator <= remaining {
+		first      = 1
+		remaining -= parts[0].width + separator
+	}
+	last = current
+
+	for last > first {
+		width := parts[last - 1].width + separator
+		if width > remaining do break
+		remaining -= width
+		last      -= 1
+	}
+
+	return
+}
+
+crumb_segments :: proc(app: ^App, t: ^Tab, em: f32) {
+	ui.next_merge({axis = .X, cross = .Center})
+	frame := ui.build_box({.Clip}, "###folders")
+	ui.a11y_default(frame, {role = .Navigation, name = i18n.tr("Path")})
+	if ui.parent(frame) {
+		parts := home_crumbs(app, t)
+		if len(parts) == 0 do return
+		seg       := memory.make_slice(Crumb_Segment, len(parts), context.temp_allocator) or_else nil
+		height    := math.round(ui.dense(em * 1.55))
+		pad       := math.round(em * 0.26)
+		share     := t.share_uri != "" && parts[0].name == t.share_uri && parts[0].path == t.share_root
+		sep       := share ?"/": fs.SEPARATOR_STRING
+		sep_width := math.round(em * 0.95)
+		if is_group_page(t.path) || fs.trash_title(t.path) != "" { sep_width = 0 }
+		style := ui.top_style()
+
+		for part, i in parts {
+			label := part.name
+			if (label == part.path && fs.is_root(part.path)) || (share && i == 0) {
+				label = strings.trim_suffix(label, sep)
+			}
+			seg[i] = {ui.text_shown(label), math.ceiling(ui.text_width(style.font, style.font_size, label)) + 2 * pad, label == ""}
+			if seg[i].root_icon { seg[i].width = height }
+		}
+
+		// The panel gives the row its width. The last build's width keeps the panel menu outside the clip.
+		room := frame.size.x
+		last := len(parts) - 1
+		if room <= 0 { room = seg[last].width + sep_width }
+		more     := min(height, room * 0.27)
+		sep_width = min(sep_width, room * 0.35)
+		hidden_first, hidden_last, current_width := crumb_fit(seg, room, sep_width, more)
+		ground := draw.hex(surfaces(app).list)
+		weak   := ui.readable(ui.color("weak text"), ground, 4.5)
+		normal := ui.readable(ui.color("text"), ground, 4.5)
+		anchor: ^ui.Box
+
+		for i := 0; i <= last; i += 1 {
+			if i == hidden_first && hidden_last > hidden_first {
+				crumb_more(app, t, parts, hidden_first, hidden_last, more, height, em)
+				i = hidden_last
+			}
+			part  := parts[i]
+			item  := seg[i]
+			final := i == last
+			width := final ?current_width: item.width
+			ui.next({width = ui.px(width), height = ui.px(height), text_pad = pad, fg = final ?normal: weak})
+			ui.next_merge(control_look(em))
+			text := item.label
+			if item.root_icon {
+				text = lucide.HARD_DRIVE
+				ui.next_merge({font = app.icons, text_align = .Center})
+			}
+			box     := ui.build_box({.Draw_Text, .Draw_Hot_Effects, .Clickable, .Middle_Click, .Focusable}, fmt.temp("{}###crumb_{}", text, part.path))
+			box.name = fmt.to_string("pb_part_{}", i, allocator = ui.frame_allocator())
+			ui.a11y_default(box, {role = .Button, name = part.name, current = final ? .Location: .False, position = i + 1, set_size = len(parts)})
+			sig := ui.signal(box)
+			drop_zone(app, box.rect, part.path)
+			if app.drop_hover == part.path { drop_mark(box) }
+			if sig.hovering {
+				hover_tip(sig, home_path(app, part.path), final ?"": i18n.tr("A middle click opens it in a new tab"))
+			}
+
+			if sig.clicked || sig.middle_clicked {
+				crumb_close(app)
+				crumb_go(app, t, part.path, sig.middle_clicked || .Ctrl in sig.mods)
+				return
+			}
+
+			if sep_width > 0 {
+				ui.next({width = ui.px(sep_width), height = ui.px(height), text_pad = 0, text_align = .Center, fg = weak})
+				ui.next_merge(control_look(em))
+				sep_box     := ui.build_box({.Draw_Text, .Draw_Hot_Effects, .Clickable, .Focusable}, fmt.temp("{}###separator_{}", sep, part.path))
+				sep_box.name = fmt.to_string("pb_sep_{}", i + 1, allocator = ui.frame_allocator())
+				tip         := i18n.tr("Show subfolders")
+				ui.a11y_default(sep_box, {role = .Button, name = fmt.temp("{}: {}", part.name, tip)})
+				sep_sig := ui.signal(sep_box)
+				if sep_sig.clicked { crumb_open(app, t, part.path, sep_box.key) }
+				if app.crumb_menu.anchor == sep_box.key {
+					anchor = sep_box
+				} else if sep_sig.hovering {
+					hover_tip(sep_sig, tip)
+				}
+			}
+		}
+
+		if anchor != nil && anchor.key == app.crumb_menu.anchor { crumb_popup(app, t, anchor, em) }
+	}
+}
+
+@(private = "file")
+crumb_more :: proc(app: ^App, t: ^Tab, parts: []fs.Crumb, first, last: int, width, height, em: f32) {
+	ui.next({width = ui.px(width), height = ui.px(height)})
+	ui.next_merge(control_look(em))
+	sig := ui.button("pb_more", icon = lucide.ELLIPSIS, o = {icon_font = app.icons, tip = i18n.tr("The folders above")})
+	id  := fmt.temp("###crumb_more{}", t.id)
+	if sig.clicked {
+		crumb_close(app)
+		ui.menu_open(id, sig.box.rect, sig.box.key, from_keyboard = !sig.pointer_clicked)
+	}
+	if ui.menu(id) {
+		#reverse for i in first..<last {
+			c := parts[i]
+			item := ui.menu_item(fmt.temp("{}###ancestor_{}", ui.text_shown(c.name), i),
+				icon = lucide.FOLDER, icon_font = app.icons)
+			if item.hovering { hover_tip(item, home_path(app, c.path)) }
+			if item.clicked || item.middle_clicked {
+				crumb_go(app, t, c.path, item.middle_clicked || .Ctrl in item.mods)
+				break
+			}
+		}
+	}
+}
+
+@(private = "file")
+crumb_go :: proc(app: ^App, t: ^Tab, path: string, new_tab: bool) {
+	if new_tab {
+		p := current_panel(app)
+		if p != nil { tab_open(app, p, path, p.active + 1) }
+	} else if path != t.path {
+		tab_go(app, t, path)
+	}
+}

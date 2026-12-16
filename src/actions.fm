@@ -255,6 +255,7 @@ act_refresh :: proc(app: ^App) {
 			return
 		}
 		app.inspector.refresh += 1
+		app.icon_refresh      += 1
 		tab_load(app, t)
 	}
 }
@@ -1010,13 +1011,11 @@ bookmark_toggle :: proc(app: ^App, path: string) {
 		if p == path {
 			memory.free(p, heap)
 			collections.ordered_remove(&app.bookmarks, i)
-			announce(app, .Good, i18n.tr("Bookmark removed."))
 			return
 		}
 	}
 
 	collections.append(&app.bookmarks, (strings.clone(path, heap) or_else ""))
-	announce(app, .Good, i18n.tr("{} is bookmarked."), fs.base(path))
 }
 
 act_bookmark :: proc(app: ^App) { if t := current_tab(app); t != nil { bookmark_toggle(app, t.path) } }

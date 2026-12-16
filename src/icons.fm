@@ -1,10 +1,7 @@
 #module classeur
 
-// The icons of files and folders are the system's (trame's desktop.file_icon): the person's icon theme on Linux,
-// the shell's on Windows, as their file manager shows them. A picture is made once per key and size, on a worker (an
-// SVG of the theme is rendered then), and kept as a texture; the rows ask for it each frame. A key: a file's extension
-// (its type decides its icon), a person's folder or a volume its path (they have icons of their own), any other folder
-// "folder". The logo alone is drawn.
+// The Shell can decorate a single path. Theme icons can share a texture by type.
+// Workers read the system icon; the UI thread owns its texture.
 
 #import "std:collections"
 fmt :: #import "std:format"
@@ -25,10 +22,12 @@ ICONS_KEPT :: 600
 Icon_State :: enum u8 { Asked, Ready, Failed }
 
 Sys_Icon :: struct {
-	state: Icon_State,
-	tex:   render.Texture,
-	size:  [2]int,
-	used:  u64,
+	state:   Icon_State,
+	tex:     render.Texture,
+	size:    [2]int,
+	used:    u64,
+	refresh: u64,
+	pending: bool,
 }
 
 @(private = "file")
@@ -42,17 +41,16 @@ Icon_Job :: struct {
 	ok:     bool,
 }
 
-// The key of the icon of `path`: what decides its picture. A file's is the toolkit's (desktop.file_icon_key: its type
-// from its name, or the file itself when it has an icon of its own), kept per name; a person's folder, a volume and the
-// root have their own icons, any other folder is "folder".
+// A Shell overlay belongs to a path. Theme icons use a file type or a special folder.
 @(private = "file")
 icon_key :: proc(app: ^App, path: string, folder: bool, px: int) -> string {
+	#if PATH_ICONS { return fmt.temp("path:{}@{}", path, px) }
 	if folder {
 		special := path == app.home || fs.is_root(path)
 
 		for p in collections.to_slice(&app.places) { if p.path == path { special = true } }
 
-		for v in app.volumes { if v.path == path { special = true } }
+		for v in app.volumes { if v.path == path { return fmt.temp("volume:{}@{}", path, px) } }
 
 		return special ?fmt.temp("dir:{}@{}", path, px): fmt.temp("dir@{}", px)
 	}
@@ -69,14 +67,8 @@ icon_key :: proc(app: ^App, path: string, folder: bool, px: int) -> string {
 		return ""
 	}
 	if key == "" do return ""
-	// (a file with an icon of its own, a program's on Windows: its key is its path, not kept by its name)
-	if key == ICON_OWN { return fmt.temp("file:{}@{}", (strings.to_lower(path, context.temp_allocator) or_else path), px) }
 	return fmt.temp("{}@{}", key, px)
 }
-
-// What icon_keys holds for a name whose files have icons of their own (the key is then made from each one's path).
-@(private = "file")
-ICON_OWN :: "file:"
 
 @(private = "file")
 Icon_Key_Job :: struct {
@@ -106,11 +98,11 @@ icon_key_job_free :: proc(job: ^Icon_Key_Job) {
 icon_key_done :: proc(data: rawptr, _: u64) {
 	job := (^Icon_Key_Job)(data)
 	defer icon_key_job_free(job)
-	app  := job.app
-	heap := os.heap_allocator()
+	app := job.app
 	// (still asked: the keys may have been let go meanwhile)
 	if k := collections.get_ptr(&app.icon_keys, job.name); k != nil && k^ == "" {
-		k^ = strings.has_prefix(job.key, ICON_OWN) ? (strings.clone(ICON_OWN, heap) or_else ""): (strings.clone(job.key, heap) or_else "")
+		k^      = job.key
+		job.key = ""
 		app_frames(app)
 	}
 }
@@ -148,17 +140,28 @@ sys_icon :: proc(app: ^App, path: string, folder: bool, px: int) -> (ic: ^Sys_Ic
 	if key == "" do return nil, false, false // (its key asked: no picture for a frame or two)
 	if c := collections.get_ptr(&app.icons_cache, key); c != nil {
 		c.used = app.frame
+		#if PATH_ICONS {
+			if !c.pending && c.refresh != app.icon_refresh {
+				c.refresh, c.pending = app.icon_refresh, true
+				icon_request(app, key, path, folder, made)
+			}
+		}
 		if c.state == .Ready do return c, true, false
 		stand, other_failed := icon_stand_in(app, key, made)
 		return stand, false, c.state == .Failed || other_failed
 	}
-	heap := os.heap_allocator()
-	collections.set(&app.icons_cache, (strings.clone(key, heap) or_else ""), Sys_Icon {state = .Asked, used = app.frame})
-	job := (memory.new(Icon_Job, heap) or_else nil)
-	job^ = {.app, key = (strings.clone(key, heap) or_else ""), path = (strings.clone(path, heap) or_else ""), .folder, px = made}
-	tasks.add(&app.thumb_pool, icon_run, job)
+	collections.set(&app.icons_cache, (strings.clone(key, os.heap_allocator()) or_else ""), Sys_Icon {state = .Asked, used = app.frame, refresh = app.icon_refresh, pending = true})
+	icon_request(app, key, path, folder, made)
 	stand, other_failed := icon_stand_in(app, key, made)
 	return stand, false, other_failed
+}
+
+@(private = "file")
+icon_request :: proc(app: ^App, key, path: string, folder: bool, made: int) {
+	heap := os.heap_allocator()
+	job  := (memory.new(Icon_Job, heap) or_else nil)
+	job^  = {.app, key = (strings.clone(key, heap) or_else ""), path = (strings.clone(path, heap) or_else ""), .folder, px = made}
+	tasks.add(&app.thumb_pool, icon_run, job)
 }
 
 // The picture of the same icon at the nearest size made already (nil: none).
@@ -184,8 +187,14 @@ icon_stand_in :: proc(app: ^App, key: string, made: int) -> (best: ^Sys_Icon, fa
 
 @(private = "file")
 icon_run :: proc(data: rawptr) {
-	job := (^Icon_Job)(data)
-	job.icon, job.ok = desktop.file_icon(job.path, job.folder, job.px, 0, os.heap_allocator())
+	job  := (^Icon_Job)(data)
+	heap := os.heap_allocator()
+	if strings.has_prefix(job.key, "volume:") {
+		job.icon, job.ok = desktop.theme_icon("drive-harddisk", job.px, heap)
+	} else if job.folder && job.path == fs.trash_files_dir() {
+		job.icon, job.ok = desktop.trash_icon(job.px, heap)
+	}
+	if !job.ok { job.icon, job.ok = desktop.file_icon(job.path, job.folder, job.px, 0, heap) }
 	if !ui.post(&job.app.main.state, icon_done, job) { icon_free(job) }
 }
 
@@ -205,11 +214,13 @@ icon_done :: proc(data: rawptr, _: u64) {
 	app := job.app
 	ic  := collections.get_ptr(&app.icons_cache, job.key)
 	if ic == nil do return
+	ic.pending = false
 	if !job.ok || job.icon.size.x <= 0 {
-		ic.state = .Failed
+		if ic.state != .Ready { ic.state = .Failed }
 		return
 	}
-	r     := &app.shared.r
+	r := &app.shared.r
+	if ic.state == .Ready { render.destroy_texture(r, ic.tex) }
 	ic.tex = render.create_texture_rgba(r, job.icon.size.x, job.icon.size.y)
 	render.update_texture_rgba(r, ic.tex, 0, 0, job.icon.size.x, job.icon.size.y, job.icon.rgba)
 	ic.size, ic.state = job.icon.size, .Ready
@@ -223,7 +234,7 @@ icons_tidy :: proc(app: ^App) {
 	all := collections.array_make(Old, app.icons_cache.count, context.temp_allocator)
 
 	for entry in app.icons_cache.entries {
-		if entry.state == .Occupied && entry.value.state != .Asked {
+		if entry.state == .Occupied && !entry.value.pending {
 			collections.append(&all, Old {entry.key, entry.value.used})
 		}
 	}

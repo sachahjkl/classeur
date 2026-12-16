@@ -211,7 +211,7 @@ group_page :: proc(app: ^App, t: ^Tab, em: f32) {
 				if ui.tags("weak") { ui.label(i18n.tr("Searching…")) }
 			}
 			ui.spacer(ui.fill())
-			if icon_action(app, id, c.icon, command_tip(app, id), em, !g.network || !app.devices_searching) {
+			if icon_action(app, id, c.icon, "", em, !g.network || !app.devices_searching, command = id, focused = current_tab(app) == t) {
 				c.run(app)
 				return
 			}

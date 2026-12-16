@@ -8,7 +8,6 @@
 #import "std:strings"
 i18n :: #import "trame:i18n"
 location :: #import "trame:location"
-lucide :: #import "trame:lucide"
 platform :: #import "trame:platform"
 tasks :: #import "trame:tasks"
 ui :: #import "trame:ui"
@@ -16,22 +15,21 @@ fs :: #import "fs"
 
 Place :: struct {
 	name, path: string, // owned
-	icon:       string,
 }
 
 @(private = "file")
-Known :: struct { folder: platform.Known_Folder, name, icon: string }
+Known :: struct { folder: platform.Known_Folder, name: string }
 
 // (a variable: i18n.later marks the names for the catalogue; tr as the worker names the places)
 @(private = "file")
 KNOWN := [7]Known {
-	{.Home, i18n.later("Home"), lucide.HOME},
-	{.Desktop, i18n.later("Desktop"), lucide.MONITOR},
-	{.Documents, i18n.later("Documents"), lucide.FILE_TEXT},
-	{.Downloads, i18n.later("Downloads"), lucide.DOWNLOAD},
-	{.Pictures, i18n.later("Pictures"), lucide.IMAGES},
-	{.Music, i18n.later("Music"), lucide.MUSIC},
-	{.Videos, i18n.later("Videos"), lucide.FILM},
+	{.Home, i18n.later("Home")},
+	{.Desktop, i18n.later("Desktop")},
+	{.Documents, i18n.later("Documents")},
+	{.Downloads, i18n.later("Downloads")},
+	{.Pictures, i18n.later("Pictures")},
+	{.Music, i18n.later("Music")},
+	{.Videos, i18n.later("Videos")},
 }
 
 // The places as a worker read them, on their way to the interface's thread.
@@ -75,13 +73,12 @@ places_run :: proc(data: rawptr) {
 			memory.free(path, heap)
 			continue
 		}
-		collections.append(&r.places, Place {name = (strings.clone(i18n.tr(k.name), heap) or_else ""), .path, icon = k.icon})
+		collections.append(&r.places, Place {name = (strings.clone(i18n.tr(k.name), heap) or_else ""), .path})
 	}
 
 	// the root of the system (File Pilot's This PC) and the trash, as the system has them
 	for sp in fs.system_places(context.temp_allocator) {
-		icon := fs.is_root(sp.path) ?lucide.HARD_DRIVE: lucide.TRASH_2
-		collections.append(&r.places, Place {name = (strings.clone(sp.name, heap) or_else ""), path = (strings.clone(sp.path, heap) or_else ""), .icon})
+		collections.append(&r.places, Place {name = (strings.clone(sp.name, heap) or_else ""), path = (strings.clone(sp.path, heap) or_else "")})
 	}
 
 	r.shares = location.shares(heap)

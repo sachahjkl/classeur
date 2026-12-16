@@ -6,6 +6,7 @@
 i18n :: #import "trame:i18n"
 
 SETUP_AT_START :: true
+PATH_ICONS :: true
 
 // What the inspector calls the file's attributes (i18n.later: tr where it is shown).
 PERMISSIONS_WORD: string = i18n.later("Attributes")

@@ -71,12 +71,13 @@ App :: struct {
 	steps_due:       int, // the changes on the edits' worker whose step of the undo is not there yet
 	places_asked:    u64, // the last read of the places asked (an older answer is dropped)
 	places_language: u32, // i18n.version() the places' names were asked in (app_frame reads them again)
-	thumbs:      ui.Thumb_Cache, // the grid's thumbnails, by path, size and date (ui.thumb_key)
-	icons_cache: collections.Map(string, Sys_Icon), // the system's icons by key and size
-	icon_keys:   collections.Map(string, string), // a file's name -> its icon's key (both owned)
-	type_names:  collections.Map(string, Type_Name), // an extension -> the system's name of its type (keys owned)
-	today:       time.Plain_Date, // the local date, read once a frame by date_text (Relative dates) ...
-	today_frame: u64, // ... in this frame
+	thumbs:       ui.Thumb_Cache, // the grid's thumbnails, by path, size and date (ui.thumb_key)
+	icons_cache:  collections.Map(string, Sys_Icon), // the system's icons by key and size
+	icon_refresh: u64, // shell overlays can change without a new name or file type
+	icon_keys:    collections.Map(string, string), // a file's name -> its icon's key (both owned)
+	type_names:   collections.Map(string, Type_Name), // an extension -> the system's name of its type (keys owned)
+	today:        time.Plain_Date, // the local date, read once a frame by date_text (Relative dates) ...
+	today_frame:  u64, // ... in this frame
 	vol_from, vol_to: string, // owned: the last pair asked whether on one volume (a drag), and the answer
 	vol_same:         bool,
 	vol_known:        bool, // vol_same is the worker's answer (else the guess is used: drag and drop handling)
@@ -164,6 +165,7 @@ App :: struct {
 	text_keys_before: collections.Array(ui.Key), // and in the last one
 	menu:        Entry_Menu, // the entries' menu
 	panel_menus: Panel_Menus, // the history and the panel's menu
+	crumb_menu:  Crumb_Menu,
 	watch:       Folder_Watch, // the folders of the tabs, watched
 	jobs:        Jobs, // copies, moves, the trash
 	confirm:     Confirm, // delete for good?
@@ -700,6 +702,7 @@ folders_show :: proc(app: ^App, folders: []string) {
 
 app_frame :: proc(app: ^App) {
 	host.host_frame(&app.main)
+	if app.crumb_menu.anchor != 0 && app.crumb_menu.seen != app.frame { crumb_close(app) }
 	session_autosave(app)
 	prefs_tidy(app) // (each round, a frame drawn or not: a change made with no frame is written too)
 	drag_run(app) // (between frames: it blocks until the drop)
@@ -765,6 +768,7 @@ app_close :: proc(app: ^App) {
 	// to the process's end. It still reads the App: then it is not freed.
 	until       := time.monotonic_advance(time.monotonic_now(), QUIT_WAIT_MS * time.Millisecond)
 	reads_ended := pool_stop_until(&app.pool, until)
+	crumb_menu_free(app, reads_ended)
 	edits_ended := pool_stop_until(&app.edit_pool, until)
 	if !app.headless && platform.is_window_visible(app.main.win) { prefs_page.placement_keep(&app.placement, &app.prefs, app.main.win) }
 	// (after the workers: a bookmark asked of one of them is in it; nothing while the start's read has not come)
