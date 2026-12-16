@@ -86,9 +86,9 @@ batch_clear :: proc(b: ^Batch) {
 // The clipboard's text came (clipboard_answer): a name per line, when the batch that asked is still open.
 batch_names_answer :: proc(app: ^App, r: platform.Clipboard_Reply) {
 	b := &app.batch
-	if r.id == 0 || r.id != b.list_asked { return }
+	if r.id == 0 || r.id != b.list_asked do return
 	b.list_asked = 0
-	if !ui.view_is_open(&app.views, BATCH_VIEW) { return }
+	if !ui.view_is_open(&app.views, BATCH_VIEW) do return
 	heap := os.heap_allocator()
 	if b.list.allocator.procedure == nil { b.list = collections.array_make(string, 0, heap) }
 
@@ -103,7 +103,7 @@ batch_names_answer :: proc(app: ^App, r: platform.Clipboard_Reply) {
 }
 
 batch_open :: proc(app: ^App, t: ^Tab) {
-	if read_only_here(app, t) { return }
+	if read_only_here(app, t) do return
 	heap := os.heap_allocator()
 	b    := &app.batch
 	if b.names.allocator.procedure == nil { b.names = collections.array_make(string, 0, heap) }
@@ -130,7 +130,7 @@ batch_open :: proc(app: ^App, t: ^Tab) {
 		collections.append(&b.names, (strings.clone(e.name, heap) or_else ""))
 		collections.append(&b.mtimes, e.mtime)
 		raw: [8]u8
-		crypto.rand_bytes(raw[:])
+		crypto.rand_bytes(raw)
 		id: [8]u8
 
 		for idx in 0..<8 { id[idx] = alphabet[int(raw[idx]) % len(alphabet)] }
@@ -270,7 +270,7 @@ batch_apply :: proc(app: ^App, news: []string) {
 	pairs := collections.array_make([2]string, len(news), heap)
 
 	for n, i in news {
-		if n == b.names.data[i] { continue }
+		if n == b.names.data[i] do continue
 		collections.append(&pairs, [2]string {fs.join(b.dir, b.names.data[i], heap), fs.join(b.dir, n, heap)})
 	}
 
@@ -280,7 +280,7 @@ batch_apply :: proc(app: ^App, news: []string) {
 		return
 	}
 	a := (memory.new(Batch_Ask, heap) or_else nil)
-	a^ = {app = app, tab = b.tab, pairs = pairs}
+	a^ = {.app, tab = b.tab, .pairs}
 	app.steps_due += 1
 	edit_submit(app, proc(data: rawptr) {
 			a     := (^Batch_Ask)(data)
@@ -304,7 +304,7 @@ batch_ask_free :: proc(a: ^Batch_Ask) {
 
 // On the interface's thread: the step of the undo, said; the folder read again, whatever came of the renames.
 @(private = "file")
-batch_done :: proc(data: rawptr, word: u64) {
+batch_done :: proc(data: rawptr, _: u64) {
 	a   := (^Batch_Ask)(data)
 	app := a.app
 	defer batch_ask_free(a)
@@ -361,7 +361,7 @@ batch_view :: proc(v: ^ui.View, app: ^App) {
 				for l in case_labels { widest = max(widest, ui.text_width(ui.top_style().font, em, l)) }
 
 				ui.next({width = ui.px(max(em * 18, 3 * (widest + em * 1.6) + em * 0.5)), height = ui.px(ui.dense(em * 2.2))})
-				ui.segmented("###case", case_labels[:], &casing, tips = []string {i18n.tr("The case of each name kept"), i18n.tr("Every letter in lower case"), i18n.tr("Every letter in upper case")})
+				ui.segmented("###case", case_labels, &casing, tips = []string {i18n.tr("The case of each name kept"), i18n.tr("Every letter in lower case"), i18n.tr("Every letter in upper case")})
 				b.casing = Batch_Case(casing)
 				ui.spacer(ui.fill())
 				ui.next({width = ui.text_size(em * 1.2), height = ui.px(ui.dense(em * 2.2))})
@@ -445,7 +445,7 @@ batch_view :: proc(v: ^ui.View, app: ^App) {
 }
 
 @(private = "file")
-batch_field_row :: proc(app: ^App, label, id: string, field: ^ui.Line_Edit, hint: string, em, pw: f32, focus := false) -> (committed: bool) {
+batch_field_row :: proc(_: ^App, label, id: string, field: ^ui.Line_Edit, hint: string, em, pw: f32, focus := false) -> (committed: bool) {
 	ui.next({width = ui.px(pw), height = ui.px(ui.dense(em * 2.6))})
 	if ui.row(.Center, id = fmt.temp("{}_row", id)) {
 		ui.space(ui.SPACE_4)

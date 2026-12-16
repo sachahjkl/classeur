@@ -21,7 +21,7 @@ test_group_navigation :: proc(t: ^testing.T) {
 			session.type_text(s, THIS_PC)
 			session.key(s, .Return)
 			wait_read(s)
-			if !testing.expect_value(t, tab.path, THIS_PC) { return }
+			if !testing.expect_value(t, tab.path, THIS_PC) do return
 			crumbs := home_crumbs(app, tab)
 			testing.expect_value(t, len(crumbs), 1)
 			testing.expect_value(t, crumbs[0].name, tab_title(app, tab))

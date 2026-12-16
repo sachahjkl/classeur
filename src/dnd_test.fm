@@ -35,14 +35,14 @@ wayland_file_drag_threshold :: proc(t: ^testing.T, zoom: int) {
 		if fs.base(z.path) == "Photos" { to = (z.rect.min + z.rect.max) * 0.5 }
 	}
 
-	if !testing.expect(t, to != {}, "Photos has a drop zone") { return }
+	if !testing.expect(t, to != {}, "Photos has a drop zone") do return
 	row := tab.cursor_rect
 	if tab_mode(tab) >= .Columns { row = session.get(s, fmt.temp("item{}", tab.folder.sel)).rect }
 	from := [2]f32 {row.min.x + 65, (row.min.y + row.max.y) * 0.5}
 	point_at(t, tab, "alpha.txt")
 	session.frames(s, 2)
 	Probe :: struct { app: ^App, session: ^session.Session, test: ^testing.T, enters: int }
-	probe := Probe {app = app, session = s, test = t}
+	probe := Probe {.app, session = s, test = t}
 	platform.drop_sync_set(app.main.win, proc(user: rawptr, w: ^platform.Window, ev: platform.Event) -> Maybe(platform.Drop_Effect) {
 			p      := (^Probe)(user)
 			app    := p.app

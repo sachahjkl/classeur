@@ -29,7 +29,7 @@ test_windows_partition_snapshot :: proc(t: ^testing.T) {
 	items := volume_snapshot(collections.to_slice(&rows), "c:\\", a)
 	defer volumes_destroy(items, a)
 	testing.expect(t, len(items) == 4)
-	if len(items) != 4 { return }
+	if len(items) != 4 do return
 	testing.expect(t, items[0].device == "system" && items[0].filesystem == "NTFS")
 	testing.expect(t, items[0].partition_type == "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7")
 	testing.expect(t, items[0].size == 8000 && items[0].disk_size == 10000)

@@ -27,7 +27,7 @@ test_jobs_menu_layout :: proc(t: ^testing.T) {
 			// Hold the transfer counters still so every window size shows the same progress.
 			sources := []string {fs.join(dir, "Moanin-3-piano.flac", context.temp_allocator), fs.join(dir, "Moanin-4-piano.flac", context.temp_allocator)}
 			running := Job {
-				id = 100, kind = .Move, state = .Running, sources = sources, dest = dest,
+				id = 100, kind = .Move, state = .Running, .sources, .dest,
 				bytes_total = 600 * 1024 * 1024, bytes_done = 240 * 1024 * 1024, files_total = 2, files_done = 1,
 				rate = 12 * 1024 * 1024, rate_from_ms = -10000,
 			}
@@ -141,8 +141,8 @@ test_job_feedback_progress :: proc(t: ^testing.T) {
 			ctx.allocator = os.heap_allocator()
 			context       = ctx
 			attempt, ok  := tasks.operation_begin(&app.jobs.operations, 1, {kind = "file.copy", unit = "bytes"})
-			if !testing.expect(t, ok) { return }
-			job := Job {app = app, attempt = attempt, id = attempt.serial, kind = .Copy, state = .Running, bytes_total = 600, bytes_done = 240}
+			if !testing.expect(t, ok) do return
+			job := Job {.app, .attempt, id = attempt.serial, kind = .Copy, state = .Running, bytes_total = 600, bytes_done = 240}
 			collections.append(&app.jobs.list, &job)
 			defer { app.jobs.list.count -= 1 }
 			job_feedback_begin(app, &job)

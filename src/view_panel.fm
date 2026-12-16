@@ -101,7 +101,7 @@ columns_save :: proc(app: ^App) {
 	b    := strings.builder_make(0, context.temp_allocator)
 
 	for k in l.order {
-		if k == 0 || !l.shown[k] { continue }
+		if k == 0 || !l.shown[k] do continue
 		if strings.builder_len(&b) > 0 { strings.builder_write_byte(&b, ',') }
 		strings.builder_write_string(&b, keys[Detail(k)])
 	}
@@ -115,7 +115,7 @@ columns_save :: proc(app: ^App) {
 columns_menu_build :: proc(app: ^App, em: f32) {
 	if ui.menu(COLUMNS_MENU, em * MENU_WIDTH_EM) {
 		t := find_tab(app, app.columns_menu_tab)
-		if t == nil { return }
+		if t == nil do return
 		// (the layout is every panel's; its sort, the tab's: shown as the tab sorts, given back to it when changed)
 		l := &app.columns
 		header_sort_show(l, &t.folder)
@@ -149,7 +149,7 @@ FILTER_EM :: 18
 // How much the contents of panel `index` are dimmed: nothing in the panel that has the keyboard or in a panel alone,
 // else what appearance.inactive_opacity takes away.
 panel_dim :: proc(app: ^App, index: int) -> f32 {
-	if index == app.focus || app.panels.count == 1 { return 0 }
+	if index == app.focus || app.panels.count == 1 do return 0
 	return 1 - app.settings.inactive_opacity
 }
 
@@ -167,7 +167,7 @@ panel_build :: proc(app: ^App, p: ^Panel, index: int, em: f32) -> ui.Rect {
 			if t != nil && t.focus_due == .None && !slice.contains(collections.to_slice(&app.text_keys_before), ui.hot_key()) { t.focus_due = .List }
 		}
 		t := panel_tab(p)
-		if t == nil { return box.rect }
+		if t == nil do return box.rect
 		// the mouse's side buttons: back and forward in the panel under it
 		if ui.hot_within(box.key) {
 			if ui.mouse_pressed(.Back) { app.focus = index; command_find("back").run(app) }
@@ -226,7 +226,7 @@ panel_build :: proc(app: ^App, p: ^Panel, index: int, em: f32) -> ui.Rect {
 // The toolbar
 
 @(private = "file")
-toolbar :: proc(app: ^App, p: ^Panel, t: ^Tab, index: int, em: f32) {
+toolbar :: proc(app: ^App, _: ^Panel, t: ^Tab, index: int, em: f32) {
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * TOOLBAR_EM))})
 	ui.next_merge({bg = draw.hex(surfaces(app).list)})
 	if ui.row(.Center, { .Draw_Side_Bottom, .Draw_Background }, "###toolbar") {
@@ -293,7 +293,7 @@ crumbs :: proc(app: ^App, t: ^Tab, em: f32) {
 				b.radius = look.radius.? or_else 0
 				b.flags += {.Fixed_Radius}
 			}
-			if b.a11y == nil || b.a11y.position == 0 { continue }
+			if b.a11y == nil || b.a11y.position == 0 do continue
 			at   := b.a11y.position - 1
 			path := parts[at].path
 			drop_zone(app, b.rect, path)
@@ -332,7 +332,7 @@ address_field :: proc(app: ^App, t: ^Tab, em: f32) {
 	frame: ui.Rect
 	popover_id       := fmt.temp("###addr_suggest{}", t.id)
 	over_suggestions := false
-	if r, shown := ui.popover_rect(popover_id); shown {
+	if r, visible := ui.popover_rect(popover_id); visible {
 		m := ui.mouse_pos()
 		over_suggestions = m.x >= r.min.x && m.x < r.max.x && m.y >= r.min.y && m.y < r.max.y
 	}
@@ -385,7 +385,7 @@ address_field :: proc(app: ^App, t: ^Tab, em: f32) {
 			t.address_moved = false
 		}
 	}
-	if !t.address_open || (n == 0 && (text == "" || text == shown)) { return }
+	if !t.address_open || (n == 0 && (text == "" || text == shown)) do return
 	if ui.popover(popover_id, frame, frame.max.x - frame.min.x, .Below, false) {
 		if n == 0 {
 			if ui.tags("weak") {
@@ -455,7 +455,7 @@ ADDRESS_ROWS :: 10
 @(private = "file")
 list_move :: proc(t: ^Tab, by: int) {
 	f := &t.folder
-	if f.shown.count == 0 { return }
+	if f.shown.count == 0 do return
 	folder_pick(f, clamp(f.sel + by, 0, f.shown.count - 1))
 	ui.list_select(&t.vl, f.sel / tab_row_items(t))
 }
@@ -475,7 +475,7 @@ header_lead_em :: proc(f: ^Folder) -> f32 {
 // The details' header: the toolkit's titles over the tab's columns, the tab's sort on them. Returns the box the titles
 // scroll in sideways (the rows' list follows it: folder_list).
 @(private = "file")
-header :: proc(app: ^App, t: ^Tab, em: f32) -> ui.Key {
+header :: proc(app: ^App, t: ^Tab, _: f32) -> ui.Key {
 	f := &t.folder
 	l := &app.columns
 	header_sort_show(l, f)
@@ -500,7 +500,7 @@ header :: proc(app: ^App, t: ^Tab, em: f32) -> ui.Key {
 			title = proc(user: rawptr, k: int, hot: bool, em: f32) {
 				h := (^Head)(user)
 				d := Detail(k)
-				if DETAIL_COLUMNS[d].unsorted { return }
+				if DETAIL_COLUMNS[d].unsorted do return
 				column_funnel(h.app, h.t, DETAIL_SORT[d], i18n.tr(DETAIL_COLUMNS[d].title), hot, em)
 			},
 		})
@@ -547,7 +547,7 @@ size_bar_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	// (its right end under the text's: the cell's padding on both sides)
 	right, left := r.max.x - b.text_pad, r.min.x + b.text_pad
 	w := (right - left) * clamp(d.share, 0, 1)
-	if w < 1 { return }
+	if w < 1 do return
 	y := r.max.y - d.em * 0.45
 	// (square at every rounding: a bar two pixels thick has no corner to round, as the toolkit squares one under 3 px)
 	draw.rect(dc, {{right - w, y - h}, {right, y}}, d.color)
@@ -606,7 +606,7 @@ check_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	draw.rect(dc, box, d.fill, radius = radius)
 	// the tick, drawn along its two strokes as a pen would
 	k := ui.ease_at(.In_Out, d.p)
-	if k <= 0 { return }
+	if k <= 0 do return
 	a      := ui.Vec2 {box.min.x + s * 0.22, c.y + s * 0.02}
 	m      := ui.Vec2 {box.min.x + s * 0.42, c.y + s * 0.22}
 	z      := ui.Vec2 {box.max.x - s * 0.2, c.y - s * 0.2}
@@ -632,7 +632,7 @@ check_key :: proc(t: ^Tab, row: int) -> ui.Key { return ui.key_from_u64(ui.key_f
 
 // The box of the header, `width` wide (the icons' column): clicked, it says so.
 @(private = "file")
-check_box :: proc(app: ^App, id: string, on, some: bool, width: f32) -> bool {
+check_box :: proc(_: ^App, id: string, on, some: bool, width: f32) -> bool {
 	d := ui.frame_new(Check_Draw)
 	d^ = {on ?1: 0, some, ui.color("text"), ui.color("accent"), ui.ink_on(ui.color("accent")), corner_k(), false}
 	ui.next({width = ui.px(width), height = ui.pct(1)})
@@ -671,7 +671,7 @@ icon_check :: proc(app: ^App, t: ^Tab, e: fs.Entry, row: int, selected, focused:
 // What the list says when it has no row (reading, an error, empty, all filtered out). True: it said it.
 empty_state :: proc(app: ^App, t: ^Tab, em: f32) -> bool {
 	f := &t.folder
-	if f.loaded && f.listing.error == .None && f.shown.count > 0 { return false }
+	if f.loaded && f.listing.error == .None && f.shown.count > 0 do return false
 	// what it is, and what can be done about it: each button runs a command's procedure (the toolkit's empty state)
 	Case :: enum { Reading, Error, Empty, Filter, Funnels, Hidden }
 	c: Case
@@ -728,11 +728,11 @@ empty_state :: proc(app: ^App, t: ^Tab, em: f32) -> bool {
 // columns scrolls), or of the names alone (`names_only`).
 folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32, head: ui.Key = 0) {
 	f := &t.folder
-	if empty_state(app, t, em) { return }
+	if empty_state(app, t, em) do return
 	// the cursor and the list's active row are the same row
 	t.vl.sel = f.sel
 	// (the details: each row as wide as their columns at least)
-	least: f32 = 0
+	least: f32
 	if !names_only { least = ui.table_min_width(&app.columns) }
 	t.vl.list.no_typeahead = true // (the letters typed go to the filter, File Pilot's: filter_field)
 	t.vl.end_space         = ui.dense(em * ROW_EM) * 0.5 // (a full list keeps an empty part: the rectangle, the folder's menu)
@@ -741,7 +741,7 @@ folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32
 	tree_active := f.tree && f.filter == ""
 	if tree_active { ui.a11y({ role = .Tree, multiselectable = true }) }
 	rows, ok := ui.vlist("###list", &t.vl, collections.to_slice(&f.ids), selectable = collections.to_slice(&f.selectable), ids_version = f.ids_version)
-	if !ok { return }
+	if !ok do return
 	// (the layout is the panels' together; each tab keeps its own sideways scroll)
 	defer if !names_only {
 		app.columns.scroll_x = t.scroll_x
@@ -793,9 +793,9 @@ folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32
 					name     = fs.base(e.name),
 					level    = int(f.tree_depths.data[row]) + 1,
 					position = int(f.tree_places.data[row]),
-					set_size = set_size,
-					expanded = expanded,
-					selected = selected,
+					.set_size,
+					.expanded,
+					.selected,
 				})
 		}
 		empty := ui.item_band_row_press(row, sig, selected, t.vl.pressed_empty)
@@ -924,10 +924,10 @@ row_look :: proc(app: ^App, focused: bool, em: f32) -> ^Row_Look {
 	sel  := selection_color(app)
 	look^ = {
 		inset = em * ROW_INSET_EM, radius = max(1, ui.scale()) * 2 * corner_k(),
-		line    = app.settings.rows.rules ?ui.color("border") * {1, 1, 1, 0.7}: ui.Color {},
-		fill    = focused ?sel: sel * {1, 1, 1, 0.35},
-		cursor  = ui.color("accent") * {1, 1, 1, 0.16},
-		focused = focused,
+		line   = app.settings.rows.rules ?ui.color("border") * {1, 1, 1, 0.7}: ui.Color {},
+		fill   = focused ?sel: sel * {1, 1, 1, 0.35},
+		cursor = ui.color("accent") * {1, 1, 1, 0.16},
+		.focused,
 		stripes = app.settings.rows.zebra,
 		// (opaque, mixed in sRGB: a few levels off the list; a tint of the text, blended in linear light, stood out)
 		stripe = draw.hex(srgb_mix(surfaces(app).list, surfaces(app).head, STRIPE_SHARE)),
@@ -1006,7 +1006,7 @@ entry_row :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, row: int, selected, focused:
 	{
 		// (each cell under its title: the toolkit's cells, their order and widths; a number at the right)
 		for k in l.order {
-			if k == int(Detail.Name) || !l.shown[k] { continue }
+			if k == int(Detail.Name) || !l.shown[k] do continue
 			switch Detail(k) {
 			case .Name:
 			case .Modified: ui.table_cell(l, k, date_text(app, e.mtime))
@@ -1035,9 +1035,9 @@ entry_row :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, row: int, selected, focused:
 // The Folders and Files cells of an entry: empty for a file; for a folder its counts once measured, "--" until then
 // (or when it is not measured: a link, the measures off).
 entry_counts_text :: proc(app: ^App, t: ^Tab, e: fs.Entry) -> (folders, files: string) {
-	if e.kind != .Directory { return "", "" }
+	if e.kind != .Directory do return "", ""
 	m, measured := measure_of(app, t, e)
-	if !measured { return "--", "--" }
+	if !measured do return "--", "--"
 	return count_text(m.folders), count_text(m.files)
 }
 
@@ -1128,7 +1128,7 @@ entry_name :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, selected: bool, em: f32) {
 match_text :: proc(text: string, ranges: []ui.Fuzzy_Range, offset: int, selected: bool) {
 	at := 0
 	piece :: proc(s: string, lit, selected: bool, n: int) {
-		if s == "" { return }
+		if s == "" do return
 		flags := ui.Box_Flags {.Draw_Text, .No_Text_Trunc}
 		if lit && !selected { flags += { .Draw_Background } }
 		ui.next({width = ui.text_size(0), height = ui.pct(1), text_pad = 0, fg = lit && !selected ?ui.color("match"): nil, bg = ui.color("match_bg"), radius = 0})
@@ -1138,7 +1138,7 @@ match_text :: proc(text: string, ranges: []ui.Fuzzy_Range, offset: int, selected
 
 	for r in ranges {
 		lo, hi := r[0] - offset, r[1] - offset
-		if hi <= 0 || lo >= len(text) { continue }
+		if hi <= 0 || lo >= len(text) do continue
 		lo, hi = max(lo, 0), min(hi, len(text))
 		if lo > at { piece(text[at:lo], false, selected, n); n += 1 }
 		piece(text[lo:hi], true, selected, n)
@@ -1170,7 +1170,7 @@ selection_actions :: proc(app: ^App, t: ^Tab, em: f32) {
 	if menu && target != p.selection_target { ui.menu_close() }
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * FOOTER_EM))})
 	// commands_keys owns the shortcuts, including the filter's text-editing exceptions.
-	ev := ui.command_bar(&p.actions, "selection_actions", items[:], active = false)
+	ev := ui.command_bar(&p.actions, "selection_actions", items, active = false)
 	if ev.id != "" && current_tab(app) == t && (inside || t.folder.selected.count > 1) && target == p.selection_target {
 		_ = ui.command_run(&p.actions, ev.id)
 	}
@@ -1179,8 +1179,8 @@ selection_actions :: proc(app: ^App, t: ^Tab, em: f32) {
 
 @(private = "file")
 jobs_cell :: proc(app: ^App, em: f32) {
-	if job_feedback_build(app, job_front(app), em) { return }
-	if app.jobs.list.count == 0 { return }
+	if job_feedback_build(app, job_front(app), em) do return
+	if app.jobs.list.count == 0 do return
 	failed := 0
 
 	for job in collections.to_slice(&app.jobs.list) { if intrinsics.atomic_load(&job.state) == .Failed { failed += 1 } }
@@ -1295,7 +1295,7 @@ zoom_pill :: proc(app: ^App, t: ^Tab, em: f32) {
 		fg: Maybe(ui.Color) = z.percent > 40 ?ui.ink_on(selection_color(app)): nil
 		ui.spacer(ui.fill())
 		glyph(app, ZOOM_ICONS[clamp(t.zoom, 0, len(ZOOMS) - 1)], em * 1.3, fg)
-		ui.next({width = ui.text_size(em * 0.15), height = ui.pct(1), fg = fg})
+		ui.next({width = ui.text_size(em * 0.15), height = ui.pct(1), .fg})
 		ui.label(fmt.temp("{}###pct", i18n.percent(f64(z.percent) / 100)))
 		ui.spacer(ui.fill())
 	}
@@ -1403,7 +1403,7 @@ zoom_slider_build :: proc(app: ^App, em: f32) {
 
 // A count of the footer: its number alone ("7"), or "3/7" when a filter leaves rows out.
 shown_count_text :: proc(shown, all: int) -> string {
-	if shown >= all { return count_text(i64(all)) }
+	if shown >= all do return count_text(i64(all))
 	return fmt.temp("{}/{}", shown, count_text(i64(all)))
 }
 
@@ -1411,9 +1411,9 @@ shown_count_text :: proc(shown, all: int) -> string {
 // selected: the selection's count at the right says how many and their size.
 footer_info :: proc(app: ^App, t: ^Tab) -> string {
 	f := &t.folder
-	if f.selected.count > 1 { return "" }
+	if f.selected.count > 1 do return ""
 	e := folder_cursor_entry(f)
-	if e == nil { return "" }
+	if e == nil do return ""
 	name := ui.text_shown(fs.base(shown_name(app, e^)))
 	if e.size < 0 { return fmt.temp("{} · {}", name, type_text(app, e^)) } // (a folder not measured)
 	return fmt.temp("{} · {} · {}", name, type_text(app, e^), timefmt.size(e.size))
@@ -1516,7 +1516,7 @@ home_crumbs :: proc(app: ^App, t: ^Tab) -> []fs.Crumb {
 	// (under a share: from its root, named by its URI, "smb://nas/docs"; both read with the folder, on the worker)
 	if t.share_root != "" {
 		for c, i in parts {
-			if c.path != t.share_root { continue }
+			if c.path != t.share_root do continue
 			out        := parts[i:]
 			out[0].name = t.share_uri
 			return out
@@ -1531,7 +1531,7 @@ home_crumbs :: proc(app: ^App, t: ^Tab) -> []fs.Crumb {
 
 // The name as the options show it: the extension of a file left out when they say so.
 shown_name :: proc(app: ^App, e: fs.Entry) -> string {
-	if app.settings.show_extensions || e.kind == .Directory { return e.name }
+	if app.settings.show_extensions || e.kind == .Directory do return e.name
 	ext := fs.extension(e.name)
 	return ext == "" ?e.name: e.name[:len(e.name) - len(ext) - 1]
 }
@@ -1563,7 +1563,7 @@ drop_mark :: proc(b: ^ui.Box) {
 // What a row says when the pointer rests on it: its whole name (cut short in the row), its type, size and date; in the
 // search of every folder below, the folder it is in.
 entry_tip :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, sig: ui.Signal) {
-	if !ui.hovered_for(sig) { return }
+	if !ui.hovered_for(sig) do return
 	name   := fs.base(e.name)
 	where_ := ""
 	if t.folder.flat && fs.parent(e.name) != "" { where_ = fmt.temp(i18n.tr("In {}"), home_path(app, fs.join(t.path, fs.parent(e.name), context.temp_allocator))) }
@@ -1625,7 +1625,7 @@ tree_chevron_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 // the tree, or while filtering.
 tree_lead :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, row: int, selected, focused: bool, active_branch: int, em: f32) {
 	f := &t.folder
-	if !f.tree || f.filter != "" { return }
+	if !f.tree || f.filter != "" do return
 	depth  := row >= 0 && row < f.tree_depths.count ?int(f.tree_depths.data[row]): tree_depth(e.name)
 	indent := math.round(em * ui.TREE_INDENT_EM)
 	chev   := math.round(em * ui.TREE_CHEVRON_EM)
@@ -1638,7 +1638,7 @@ tree_lead :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, row: int, selected, focused:
 		guide   := ui.color("border")
 		guide.a *= 0.9
 		gd      := ui.frame_new(Tree_Guides_Draw)
-		gd^      = {depth = depth, lit_level = lit_level, indent = indent, chevron = chev, line = line, guide = guide, guide_lit = ui.color("weak text")}
+		gd^      = {.depth, .lit_level, .indent, chevron = chev, .line, .guide, guide_lit = ui.color("weak text")}
 		ui.next({width = ui.px(f32(depth) * indent), height = ui.pct(1)})
 		gb := ui.build_box({}, "###tree_guides")
 		ui.a11y_default(gb, {ignore = true})
@@ -1654,8 +1654,8 @@ tree_lead :: proc(app: ^App, t: ^Tab, e: ^fs.Entry, row: int, selected, focused:
 		cd^ = {
 			turn = ui.anim(ui.key_from_u64(t.vl.key, row_id ~ 0x7ee_c4e7), open ?1: 0, 30),
 			arm  = em * 0.2,
-			line = line,
-			ink  = selected && focused ?ui.color("text"): ui.color("weak text"),
+			.line,
+			ink = selected && focused ?ui.color("text"): ui.color("weak text"),
 		}
 		cb.custom, cb.custom_user = tree_chevron_draw, cd
 		sig := ui.signal(cb)

@@ -31,7 +31,7 @@ test_empty_folder_state :: proc(t: ^testing.T) {
 test_filter_empty_state :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, []string {dir})
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
@@ -80,7 +80,7 @@ test_space_after_file_click :: proc(t: ^testing.T) {
 			}
 			space(s)
 			testing.expect(t, session.find(s, "inspector") != nil, "one press shows the preview")
-			if !inspector_shown(app) { return }
+			if !inspector_shown(app) do return
 			session.wait_box(s, "insp_text")
 			testing.expect(t, !current_tab(app).filter_open, "Space does not start filtering")
 			space(s)
@@ -93,7 +93,7 @@ test_space_after_file_click :: proc(t: ^testing.T) {
 test_space_in_empty_filter :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, []string {dir})
 			ctx    := context
 			ctx.allocator = os.heap_allocator()

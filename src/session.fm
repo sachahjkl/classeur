@@ -36,7 +36,7 @@ fs :: #import "fs"
 // Where the session is kept: <config>/FromentSoftware/Classeur/session, unless the tests gave theirs.
 session_file :: proc(app: ^App, allocator: Allocator = context.temp_allocator) -> string {
 	if app.session_path != "" { return (strings.clone(app.session_path, allocator) or_else "") }
-	if app.headless || app.standalone { return "" }
+	if app.headless || app.standalone do return ""
 	return strings.concatenate([]string {platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/session"}, allocator) or_else ""
 }
 
@@ -44,9 +44,9 @@ session_file :: proc(app: ^App, allocator: Allocator = context.temp_allocator) -
 // closes: whatever was pending is superseded by this one). Nothing while the start's read has not come: the start's
 // state written then would replace the last session before it is read.
 session_save :: proc(app: ^App, later: bool = false) {
-	if app.start_read == .Reading { return }
+	if app.start_read == .Reading do return
 	path := session_file(app)
-	if path == "" { return }
+	if path == "" do return
 	b := strings.builder_make(0, context.temp_allocator)
 	session_rest(app, &b)
 	store.writer_put(&app.session_writer, transmute([]u8) strings.to_string(&b))
@@ -127,13 +127,13 @@ panels_open :: proc(app: ^App, text: string) -> bool {
 			panel.active, _        = strconv.parse_int(active_text)
 			panel.below = flags == "below" && app.panels.count > first + 1
 		case "tab":
-			if panel == nil { continue }
+			if panel == nil do continue
 			parts: [4]string
 			dir := rest
 
 			for i in 0..<4 { parts[i], _, dir = strings.partition(dir, " ") }
 
-			if dir == "" { continue }
+			if dir == "" do continue
 			zoom, _ := strconv.parse_int(parts[0])
 			key, _  := strconv.parse_int(parts[2])
 			// (a folder gone since: the read, on a worker, goes up to the nearest one still there)
@@ -201,7 +201,7 @@ start_read_ask :: proc(app: ^App, folders: []string) {
 
 	app.answers_due += 1
 	r := (memory.new(Start_Read_Job, context.allocator) or_else nil)
-	r^ = {app = app, gate = app.start_gate, session_path = (strings.clone(session_path, context.allocator) or_else ""), layouts_path = (strings.clone(layouts_path, context.allocator) or_else "")}
+	r^ = {.app, gate = app.start_gate, session_path = (strings.clone(session_path, context.allocator) or_else ""), layouts_path = (strings.clone(layouts_path, context.allocator) or_else "")}
 	tasks.add(&app.pool, start_read_run, r)
 }
 
@@ -242,7 +242,7 @@ session_parse :: proc(r: ^Start_Read_Job, text: string) {
 // On the interface's thread: the session's panels in place of the start's, unless the person acted first (then theirs
 // stay: a tab they opened must not vanish under them); the bookmarks, the recents and the layouts merged either way.
 @(private = "file")
-start_read_done :: proc(data: rawptr, word: u64) {
+start_read_done :: proc(data: rawptr, _: u64) {
 	r   := (^Start_Read_Job)(data)
 	app := r.app
 	defer start_read_free(r)

@@ -26,7 +26,7 @@ network_find :: proc(app: ^App) {
 	app.devices_searching = true
 	app.answers_due      += 1
 	r := (memory.new(Devices_Found, heap) or_else nil)
-	r^ = {app = app, serial = app.devices_asked, offline = app.headless}
+	r^ = {.app, serial = app.devices_asked, offline = app.headless}
 	tasks.add(&app.pool, proc(data: rawptr) {
 			r := (^Devices_Found)(data)
 			if !r.offline { r.devices = fs.network_devices(os.heap_allocator(), cancel = &r.app.network_cancel) }
@@ -36,12 +36,12 @@ network_find :: proc(app: ^App) {
 }
 
 @(private = "file")
-devices_found :: proc(data: rawptr, word: u64) {
+devices_found :: proc(data: rawptr, _: u64) {
 	r   := (^Devices_Found)(data)
 	app := r.app
 	defer devices_found_free(r)
 	app.answers_due -= 1
-	if r.serial != app.devices_asked { return }
+	if r.serial != app.devices_asked do return
 	app.devices_searching  = false
 	app.devices, r.devices = r.devices, app.devices
 	app_frames(app)

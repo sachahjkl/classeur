@@ -22,15 +22,15 @@ local_datetime :: proc(tz_minutes: int, ns: i64) -> (dt: time.Plain_Date_Time, o
 	off, off_ok := time.utc_offset_from_seconds(i32(tz_minutes * 60))
 	if !off_ok { off = time.UTC }
 	odt, ook := time.offset_date_time_from_instant(time.Instant(ns), off)
-	if !ook { return {}, false }
+	if !ook do return {}, false
 	return odt.date_time, true
 }
 
 // A date in the local time, in the person's format.
 date_text :: proc(app: ^App, ns: i64, allocator: Allocator = context.temp_allocator) -> string {
-	if ns == 0 { return "" }
+	if ns == 0 do return ""
 	dt, ok := local_datetime(app.tz, ns)
-	if !ok { return "" }
+	if !ok do return ""
 	today: time.Plain_Date
 	if app.settings.date_format == .Relative {
 		// (today read once a frame, not for each row shown)
@@ -60,7 +60,7 @@ ms_to_midnight :: proc(at: time.Plain_Time) -> i64 {
 // `dt` (a local time) in `format`; `today` is what Relative counts from.
 date_format_text :: proc(dt: time.Plain_Date_Time, today: time.Plain_Date, format: Date_Format, allocator: Allocator = context.temp_allocator) -> string {
 	ms, ok := wall_ms(dt)
-	if !ok { return "" }
+	if !ok do return ""
 	switch format {
 	case .ISO:
 	case .Day_Month_Year:
@@ -77,7 +77,7 @@ date_format_text :: proc(dt: time.Plain_Date_Time, today: time.Plain_Date, forma
 @(private = "file")
 wall_ms :: proc(dt: time.Plain_Date_Time) -> (ms: f64, ok: bool) {
 	inst, iok := time.plain_date_time_to_instant_utc(dt)
-	if !iok { return 0, false }
+	if !iok do return 0, false
 	return f64(i64(inst)) / 1e6, true
 }
 

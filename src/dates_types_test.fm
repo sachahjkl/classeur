@@ -83,7 +83,7 @@ test_type_names :: proc(t: ^testing.T) {
 			first    := type_text(app, file)
 			_, asked := collections.get(&app.type_names, "zzqtype")
 			testing.expect(t, asked, "the type asked")
-			if !asked { return }
+			if !asked do return
 			testing.expect_value(t, first, "ZZQTYPE File")
 			session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { tn, _ := collections.get(&app.type_names, "zzqtype"); return tn.known }, "the type's name")
 			tn, _ := collections.get(&app.type_names, "zzqtype")

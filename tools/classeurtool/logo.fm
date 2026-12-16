@@ -10,9 +10,9 @@ toolbox :: #import "trame:toolbox"
 
 LOGO_DIR :: "assets"
 LOGO_MASTER :: 1024
-LOGO_SIZES := [5]int {16, 32, 64, 128, 256}
+LOGO_SIZES := [16, 32, 64, 128, 256]
 // The sizes of the .ico of classeur.exe (Explorer's lists and tiles, the taskbar, the window's corner, at every scale).
-ICO_SIZES := [10]int {16, 20, 24, 32, 40, 48, 64, 96, 128, 256}
+ICO_SIZES := [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
 ICO_FILE :: "assets/classeur.ico"
 // The drawing's own units: a square of LOGO_UNITS, scaled to the canvas.
 LOGO_UNITS :: 512.0
@@ -50,7 +50,7 @@ rounded :: proc(p: ^paint.Path, x0, y0, x1, y1, r: f32) {
 @(private = "file")
 cut :: proc(c: ^paint.Canvas, p: paint.Path, width: f32 = 0) {
 	if width > 0 {
-		ring := paint.widen(p, {width = width, join = .Round})
+		ring := paint.widen(p, {.width, join = .Round})
 		defer paint.path_destroy(&ring)
 		paint.set_clip(c, ring)
 	} else {

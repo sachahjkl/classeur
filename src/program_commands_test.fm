@@ -15,20 +15,20 @@ unwatched :: #import "trame:testkit/unwatched"
 ui :: #import "trame:ui"
 
 @(private = "file", rodata)
-PROGRAM_COMMANDS := [25]string {
+PROGRAM_COMMANDS := [
 	"app_quit", "app_restart", "app_new_window", "app_minimize", "app_maximize", "app_full_screen",
 	"app_update_check", "app_update_install", "app_update_restart", "app_about", "app_website", "app_report",
 	"app_changelog", "app_settings_folder", "app_version_copy", "app_theme_next", "app_theme_previous", "app_density",
 	"app_animations", "app_text_bigger", "app_text_smaller", "app_text_reset", "app_reload_all", "app_layout_reset",
 	"app_thumbs_clear",
-}
+]
 
 @(test)
 test_program_commands_listed :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			for id in PROGRAM_COMMANDS {
 				c := command_find(id)
-				if !testing.expectf(t, c != nil, "{} is a command", id) { continue }
+				if !testing.expectf(t, c != nil, "{} is a command", id) do continue
 				testing.expectf(t, len(c.tags) > 0, "{} has tags", id)
 				testing.expectf(t, len(c.keys) > 0 && c.keys[0].key != .None, "{} has a key", id)
 				testing.expectf(t, command_group(id) == len(COMMAND_GROUPS) - 1, "{} is in the Program group", id)
@@ -41,7 +41,7 @@ test_program_commands_listed :: proc(t: ^testing.T) {
 test_palette_finds_program_commands :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, {dir}, home = dir)
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
@@ -70,13 +70,13 @@ test_palette_finds_program_commands :: proc(t: ^testing.T) {
 test_theme_commands :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, {dir}, home = dir)
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
 			context       = ctx
 			list         := themes(app)
-			if len(list) < 2 { return } // (one theme: nothing to step to)
+			if len(list) < 2 do return // (one theme: nothing to step to)
 			before := (strings.clone(app.settings.theme, context.temp_allocator) or_else "") // (the theme in effect: the preference may say none)
 			at     := -1
 
@@ -97,7 +97,7 @@ test_theme_commands :: proc(t: ^testing.T) {
 test_look_commands :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, {dir}, home = dir)
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
@@ -124,7 +124,7 @@ test_look_commands :: proc(t: ^testing.T) {
 test_window_commands :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, {dir}, home = dir)
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
@@ -152,7 +152,7 @@ test_window_commands :: proc(t: ^testing.T) {
 test_layout_commands :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, {dir}, home = dir)
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
@@ -184,7 +184,7 @@ test_layout_commands :: proc(t: ^testing.T) {
 test_quit :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, {dir}, home = dir)
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
@@ -203,7 +203,7 @@ test_quit :: proc(t: ^testing.T) {
 test_quit_message :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, {dir}, home = dir)
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
@@ -225,7 +225,7 @@ test_quit_message :: proc(t: ^testing.T) {
 test_restart :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, {dir}, home = dir)
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
@@ -243,7 +243,7 @@ test_restart :: proc(t: ^testing.T) {
 test_about_modal :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, {dir}, home = dir)
 			ctx    := context
 			ctx.allocator = os.heap_allocator()

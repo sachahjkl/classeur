@@ -72,7 +72,7 @@ storage_refresh :: proc(app: ^App) {
 	if app.storage.reading { app.storage.pending = true; return }
 	a := os.heap_allocator()
 	r := memory.new(Storage_Read, a) or { return }
-	r^ = {app = app}
+	r^ = {.app}
 	if !tasks.add(&app.pool, storage_run, r) { memory.free(r, a); return }
 	app.storage.reading = true
 	app.answers_due    += 1
@@ -104,7 +104,7 @@ storage_read_free :: proc(r: ^Storage_Read) {
 }
 
 @(private = "file")
-storage_done :: proc(data: rawptr, word: u64) {
+storage_done :: proc(data: rawptr, _: u64) {
 	r   := (^Storage_Read)(data)
 	app := r.app
 	app.answers_due       -= 1
@@ -133,16 +133,16 @@ is_group_page :: proc(path: string) -> bool {
 }
 
 group_page_title :: proc(app: ^App, path: string) -> string {
-	if path == THIS_PC { return i18n.tr("This PC") }
+	if path == THIS_PC do return i18n.tr("This PC")
 
-	for title, s in SECTION_TITLES { if side_page(s) == path { return i18n.tr(title) } }
+	for title, s in SECTION_TITLES { if side_page(s) == path do return i18n.tr(title) }
 
 	name := custom_group_name(app, path)
 	return name != "" ?name: i18n.tr("Group not found")
 }
 
 storage_select :: proc(t: ^Tab, device: string) {
-	if t.storage_device == device { return }
+	if t.storage_device == device do return
 	a    := os.heap_allocator()
 	copy := strings.clone(device, a) or_else ""
 	memory.free(t.storage_device, a)
@@ -151,10 +151,10 @@ storage_select :: proc(t: ^Tab, device: string) {
 
 storage_show :: proc(app: ^App, v: fs.Volume, new_tab: bool) {
 	p := current_panel(app)
-	if p == nil { return }
+	if p == nil do return
 	if new_tab { tab_open(app, p, THIS_PC, p.active + 1) }
 	t := panel_tab(p)
-	if t == nil { return }
+	if t == nil do return
 	if t.path != THIS_PC { tab_go(app, t, THIS_PC) }
 	storage_select(t, volume_id(v))
 	t.storage_details, t.storage_scroll = true, true
@@ -165,14 +165,14 @@ act_this_pc :: proc(app: ^App) {
 }
 
 storage_selected :: proc(app: ^App, t: ^Tab) -> int {
-	if t == nil || t.path != THIS_PC || len(app.volumes) == 0 { return -1 }
-	if t.storage_device == "" { return 0 }
+	if t == nil || t.path != THIS_PC || len(app.volumes) == 0 do return -1
+	if t.storage_device == "" do return 0
 	return collections.get(&app.storage.index.by_device, t.storage_device) or_else -1
 }
 
 act_volume_properties :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil { return }
+	if t == nil do return
 	if t.path != THIS_PC {
 		if is_group_page(t.path) { group_page_properties(app, t); return }
 		found := -1
@@ -190,13 +190,13 @@ act_volume_properties :: proc(app: ^App) {
 
 act_volume_open :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil { return }
+	if t == nil do return
 	if t.path != THIS_PC {
 		if is_group_page(t.path) { group_page_open(app, t) } else { act_this_pc(app) }
 		return
 	}
 	i := storage_selected(app, t)
-	if i < 0 { return }
+	if i < 0 do return
 	v := app.volumes[i]
 	if v.path != "" { tab_go(app, t, v.path); return }
 	t.storage_details, t.storage_scroll = true, true
@@ -205,7 +205,7 @@ act_volume_open :: proc(app: ^App) {
 storage_new_tab :: proc(app: ^App, t: ^Tab) {
 	if t.path != THIS_PC { group_page_new_tab(app, t); return }
 	i := storage_selected(app, t)
-	if i < 0 || app.volumes[i].path == "" { return }
+	if i < 0 || app.volumes[i].path == "" do return
 	p := current_panel(app)
 	tab_open(app, p, app.volumes[i].path, p.active + 1)
 }
@@ -242,7 +242,7 @@ storage_mount :: proc(app: ^App, mount: bool) {
 	v := app.volumes[storage_selected(app, current_tab(app))]
 	a := os.heap_allocator()
 	r := memory.new(Mount_Request, a) or { return }
-	r^ = {app = app, device = strings.clone(v.device, a) or_else "", uuid = strings.clone(v.uuid, a) or_else "", mount = mount}
+	r^ = {.app, device = strings.clone(v.device, a) or_else "", uuid = strings.clone(v.uuid, a) or_else "", .mount}
 	if !tasks.add(&app.pool, mount_run, r) { mount_free(r); return }
 	app.storage.busy = strings.clone(v.device, a) or_else ""
 	app.answers_due += 1
@@ -265,7 +265,7 @@ mount_free :: proc(r: ^Mount_Request) {
 }
 
 @(private = "file")
-mount_done :: proc(data: rawptr, word: u64) {
+mount_done :: proc(data: rawptr, _: u64) {
 	r := (^Mount_Request)(data)
 	defer mount_free(r)
 	app := r.app

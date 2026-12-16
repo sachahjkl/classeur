@@ -63,7 +63,7 @@ confirm_delete :: proc(app: ^App, paths: []string, trash := false, names: []stri
 
 	c.trash, c.records = trash, trash || records
 	n := c.paths.count
-	if n == 0 { return }
+	if n == 0 do return
 	// the toolkit's question: what is deleted named, Enter cancels
 	shown := collections.to_slice(&c.names)
 	title := n == 1 ?fmt.temp(i18n.tr("Delete {} for good?"), shown[0]): fmt.temp(i18n.tr(n, "Delete {} item for good?", "Delete {} items for good?"), n)
@@ -73,7 +73,7 @@ confirm_delete :: proc(app: ^App, paths: []string, trash := false, names: []stri
 		title, act = i18n.tr("Empty the trash?"), i18n.tr("Empty the trash")
 		note       = n == 1 ?i18n.tr("Its item is deleted for good: this cannot be undone."): fmt.temp(i18n.tr(n, "Its {} item is deleted for good: this cannot be undone.", "Its {} items are deleted for good: this cannot be undone."), n)
 	}
-	ui.confirm_open(CONFIRM_DELETE_VIEW, {title = title, note = note, lines = shown, act = act})
+	ui.confirm_open(CONFIRM_DELETE_VIEW, {.title, .note, lines = shown, .act})
 }
 
 confirm_empty_trash :: proc(app: ^App, paths: []string, names: []string = nil) { confirm_delete(app, paths, trash = true, names = names) }
@@ -104,7 +104,7 @@ about_diagnostics :: proc(app: ^App) -> string {
 // and non-blocking diagnostics.
 @(private = "file")
 about_build :: proc(app: ^App) {
-	if !app.about_open { return }
+	if !app.about_open do return
 	ui.about_modal("classeur_about", &app.about_open, {
 			name         = APP_TITLE,
 			version      = APP_VERSION,
@@ -174,7 +174,7 @@ conflict_follow :: proc(app: ^App) {
 conflict_view :: proc(view: ^ui.View, app: ^App) {
 	v   := &app.conflict
 	job := job_asking(app)
-	if job == nil || job.id != v.job { return }
+	if job == nil || job.id != v.job do return
 	em     := ui.font_size()
 	answer := Conflict.Ask
 	ui.view_title(view, fmt.temp(i18n.tr("{} is already in {}"), ui.text_shown(fs.base(job.ask_name)), ui.text_shown(fs.base(fs.parent(job.ask_name)))))

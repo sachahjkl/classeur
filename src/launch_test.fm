@@ -18,7 +18,7 @@ fs :: #import "fs"
 test_tab_window_in_process :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, {dir})
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
@@ -94,7 +94,7 @@ test_tab_window_in_process :: proc(t: ^testing.T) {
 test_tab_window_fails :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, {dir})
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
@@ -123,7 +123,7 @@ test_tab_window_fails :: proc(t: ^testing.T) {
 test_setup_not_read_by_tests :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, {dir})
 			ctx    := context
 			ctx.allocator = os.heap_allocator()

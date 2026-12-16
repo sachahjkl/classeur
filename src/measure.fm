@@ -77,14 +77,14 @@ measures_cancel :: proc(app: ^App) {
 
 // Asks the measures of the folders shown in `t` that are not known (or whose date changed).
 measure_tab :: proc(app: ^App, t: ^Tab) {
-	if !t.folder.loaded || t.folder.flat { return } // (a flat listing holds its folders' content already)
+	if !t.folder.loaded || t.folder.flat do return // (a flat listing holds its folders' content already)
 	measure_forget_asked(app) // (an ask of the tab's folder before: not this one's)
 	ask, _  := collections.get(&app.measure_asks, t.id)
 	entries := fs.entries_slice(&t.folder.listing)
 
 	for i in collections.to_slice(&t.folder.shown) {
 		e := entries[i]
-		if e.kind != .Directory || .Link in e.flags { continue }
+		if e.kind != .Directory || .Link in e.flags do continue
 		path := fs.join(t.path, e.name, context.temp_allocator)
 		if m, ok := collections.get(&app.measures, path); ok && m.mtime == e.mtime { continue }
 		if old_key, _, _ := collections.remove_kv(&app.measures, path); old_key != "" {
@@ -98,7 +98,7 @@ measure_tab :: proc(app: ^App, t: ^Tab) {
 		}
 		intrinsics.atomic_add(&ask.refs, 1)
 		job := (memory.new(Measure_Job, context.allocator) or_else nil)
-		job^ = {app = app, path = (strings.clone(path, context.allocator) or_else ""), mtime = e.mtime, ask = ask}
+		job^ = {.app, path = (strings.clone(path, context.allocator) or_else ""), mtime = e.mtime, .ask}
 		tasks.add(&app.measure_pool, measure_run, job)
 	}
 }
@@ -109,13 +109,13 @@ measure_forget_asked :: proc(app: ^App) {
 	gone := collections.array_make(u64, 0, context.temp_allocator)
 
 	for entry in app.measure_asks.entries {
-		if entry.state != .Occupied { continue }
+		if entry.state != .Occupied do continue
 		id, a := entry.key, entry.value
 		t     := find_tab(app, id)
 		if t == nil || t.path != a.path { collections.append(&gone, id) }
 	}
 
-	if gone.count == 0 { return }
+	if gone.count == 0 do return
 	gone_slice := collections.to_slice(&gone)
 
 	for id in gone_slice {
@@ -127,7 +127,7 @@ measure_forget_asked :: proc(app: ^App) {
 	keys := collections.array_make(string, 0, context.temp_allocator)
 
 	for entry in app.measures.entries {
-		if entry.state != .Occupied { continue }
+		if entry.state != .Occupied do continue
 		if !entry.value.done && slice.contains(gone_slice, entry.value.tab) { collections.append(&keys, entry.key) }
 	}
 
@@ -147,7 +147,7 @@ measure_forget_asked :: proc(app: ^App) {
 // Each frame: the measures of the tabs shown, once per read of their folder.
 measure_update :: proc(app: ^App) {
 	measure_forget_asked(app)
-	if !app.settings.measure_folders { return }
+	if !app.settings.measure_folders do return
 
 	for p in collections.to_slice(&app.panels) {
 		t := panel_tab(p)
@@ -159,7 +159,7 @@ measure_update :: proc(app: ^App) {
 
 measure_of :: proc(app: ^App, t: ^Tab, e: fs.Entry) -> (Measure, bool) {
 	m := collections.get_ptr(&app.measures, fs.join(t.path, e.name, context.temp_allocator))
-	if m == nil || !m.done { return {}, false }
+	if m == nil || !m.done do return {}, false
 	m.used = app.frame
 	return m^, true
 }
@@ -216,11 +216,11 @@ measure_free :: proc(job: ^Measure_Job) {
 }
 
 @(private = "file")
-measure_done :: proc(data: rawptr, word: u64) {
+measure_done :: proc(data: rawptr, _: u64) {
 	job := (^Measure_Job)(data)
 	defer measure_free(job)
 	app := job.app
-	if intrinsics.atomic_load(&job.ask.cancel) { return } // (its tab went elsewhere: what it found may be stale)
+	if intrinsics.atomic_load(&job.ask.cancel) do return // (its tab went elsewhere: what it found may be stale)
 	if m := collections.get_ptr(&app.measures, job.path); m != nil && m.mtime == job.mtime {
 		job.m.mtime, job.m.tab, job.m.used = job.mtime, m.tab, app.frame
 		m^ = job.m
@@ -233,11 +233,11 @@ measure_done :: proc(data: rawptr, word: u64) {
 		for p in collections.to_slice(&app.panels) {
 			for t in collections.to_slice(&p.tabs) {
 				f := &t.folder
-				if f.listing.path != parent { continue }
+				if f.listing.path != parent do continue
 				at := folder_find_name(f, name)
-				if at < 0 { continue }
+				if at < 0 do continue
 				e := &f.listing.entries.data[at]
-				if e.kind != .Directory || e.mtime != job.mtime { continue }
+				if e.kind != .Directory || e.mtime != job.mtime do continue
 				e.size     = job.m.bytes
 				f.size_max = max(f.size_max, e.size)
 				if f.sort.key == .Size { t.resort_due = true }
@@ -262,7 +262,7 @@ measures_trim :: proc(app: ^App) {
 	slice.sort_by(collections.to_slice(&old), proc(a, b: Kept) -> bool { return a.used < b.used })
 
 	for x in collections.to_slice(&old) {
-		if app.measures.count <= MEASURES_KEEP || x.used >= app.frame { break }
+		if app.measures.count <= MEASURES_KEEP || x.used >= app.frame do break
 		key, _, _ := collections.remove_kv(&app.measures, x.key)
 		memory.free(key, context.allocator)
 	}
@@ -271,13 +271,13 @@ measures_trim :: proc(app: ^App) {
 // A listing come: the sizes of its folders measured already, in their entries (measure_done's, for a new read).
 // True when it changed one. (Nothing measured: no pass; each folder's path made in one buffer, not one allocation each.)
 measures_apply :: proc(app: ^App, l: ^fs.Listing) -> (changed: bool) {
-	if app.measures.count == 0 { return }
+	if app.measures.count == 0 do return
 	key := collections.array_make(u8, 0, context.temp_allocator)
 	collections.append_slice(&key, transmute([]u8) fs.join(l.path, "x", context.temp_allocator))
 	parent := key.count - 1 // (fs.join's own separator kept: the folder's path, then the name)
 
 	for &e in fs.entries_slice(l) {
-		if e.kind != .Directory { continue }
+		if e.kind != .Directory do continue
 		_ = collections.resize(&key, parent)
 		collections.append_slice(&key, transmute([]u8) e.name)
 		m, ok := collections.get(&app.measures, string(collections.to_slice(&key)))
@@ -309,7 +309,7 @@ measures_resort :: proc(app: ^App) {
 
 	for p in collections.to_slice(&app.panels) {
 		for t in collections.to_slice(&p.tabs) {
-			if !t.resort_due { continue }
+			if !t.resort_due do continue
 			app.measures_sorted_at = now
 			t.resort_due = false
 			folder_resort(&t.folder)

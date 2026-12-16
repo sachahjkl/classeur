@@ -184,7 +184,7 @@ job_add :: proc(app: ^App, kind: Job_Kind, sources: []string, dest: string = "",
 	} else {
 		attempt, ok = tasks.operation_retry(&j.operations, previous.attempt)
 	}
-	if !ok { return nil }
+	if !ok do return nil
 	job        := (memory.new(Job, context.allocator) or_else nil)
 	job.attempt = attempt
 	job.zip     = zip_options_clone(previous != nil ?previous.zip: zip, context.allocator)
@@ -240,7 +240,7 @@ job_free :: proc(job: ^Job) {
 }
 
 job_cancel :: proc(job: ^Job) {
-	if !tasks.operation_cancel(&job.app.jobs.operations, job.attempt) { return }
+	if !tasks.operation_cancel(&job.app.jobs.operations, job.attempt) do return
 	intrinsics.atomic_store(&job.cancel, true)
 	if intrinsics.atomic_load(&job.state) == .Asking {
 		job.answer = .Skip
@@ -251,7 +251,7 @@ job_cancel :: proc(job: ^Job) {
 // The worker and its posted replies both preserve queue order.
 job_front :: proc(app: ^App) -> ^Job {
 	j := &app.jobs
-	if j.operations.active.count == 0 { return nil }
+	if j.operations.active.count == 0 do return nil
 	return j.list.data[j.list.count - j.operations.active.count]
 }
 
@@ -275,9 +275,9 @@ JOB_RATE_AFTER_MS :: 1000
 
 // The speed after `seconds` that did `bytes`: an average that forgets at the same pace whatever the steps.
 rate_step :: proc(prev: f64, bytes: i64, seconds: f64) -> f64 {
-	if seconds <= 0 { return prev }
+	if seconds <= 0 do return prev
 	now := f64(max(bytes, 0)) / seconds
-	if prev <= 0 { return now }
+	if prev <= 0 do return now
 	k := 1 - math.exp(-seconds / JOB_RATE_TAU)
 	return prev + (now - prev) * k
 }
@@ -358,10 +358,10 @@ jobs_tidy :: proc(app: ^App) {
 
 job_progress :: proc(job: ^Job) {
 	state := intrinsics.atomic_load(&job.state)
-	if state == .Waiting { return }
+	if state == .Waiting do return
 	ops := &job.app.jobs.operations
 	op  := tasks.operation_find(ops, job.attempt.id)
-	if op == nil || op.attempt != job.attempt { return }
+	if op == nil || op.attempt != job.attempt do return
 	done, total := intrinsics.atomic_load(&job.bytes_done), intrinsics.atomic_load(&job.bytes_total)
 	p := tasks.Progress {completed = u64(max(0, done))}
 	if state != .Counting && total >= 0 && done <= total { p.total = u64(total) }
@@ -406,7 +406,7 @@ job_run :: proc(job: ^Job) {
 		intrinsics.atomic_store(&job.state, Job_State.Running)
 
 		for s, i in job.sources {
-			if cancelled(job) { break }
+			if cancelled(job) do break
 			target := job.targets != nil ?job.targets[i]: fs.join(job.dest, fs.base(s), context.temp_allocator)
 			// (a folder merged into one that was there: no step, its undo would take what was there before)
 			merged := fs.exists(target) && is_folder(s) && is_folder(target) && target != s
@@ -420,7 +420,7 @@ job_run :: proc(job: ^Job) {
 		intrinsics.atomic_store(&job.state, Job_State.Running)
 
 		for s in job.sources {
-			if cancelled(job) { break }
+			if cancelled(job) do break
 			set_current(job, fs.base(s))
 			restore_one(job, s)
 			intrinsics.atomic_add(&job.files_done, 1)
@@ -430,7 +430,7 @@ job_run :: proc(job: ^Job) {
 		intrinsics.atomic_store(&job.state, Job_State.Running)
 
 		for s in job.sources {
-			if cancelled(job) { break }
+			if cancelled(job) do break
 			set_current(job, fs.base(s))
 			if job.kind == .Trash {
 				in_trash, e := fs.trash(s, context.temp_allocator)
@@ -472,7 +472,7 @@ set_current :: proc(job: ^Job, name: string) {
 }
 
 job_error :: proc(job: ^Job, path: string, e: fs.Error) {
-	if e == .None || e == .Cancelled { return }
+	if e == .None || e == .Cancelled do return
 	job_error_reason(job, fs.base(path), i18n.tr(fs.ERROR_REASON[e]))
 }
 
@@ -496,9 +496,9 @@ job_error_reason :: proc(job: ^Job, name, reason: string) {
 // The files and bytes under `path` (what the progress counts to).
 @(private = "file")
 count_tree :: proc(job: ^Job, path: string) {
-	if cancelled(job) { return }
+	if cancelled(job) do return
 	info, ok := fs.stat(path)
-	if !ok { return }
+	if !ok do return
 	if info.kind != .Directory || .Link in info.flags {
 		intrinsics.atomic_add(&job.files_total, 1)
 		if info.size > 0 { intrinsics.atomic_add(&job.bytes_total, info.size) }
@@ -506,7 +506,7 @@ count_tree :: proc(job: ^Job, path: string) {
 	}
 	l: fs.Listing
 	defer fs.listing_destroy(&l)
-	if fs.list(&l, path) != .None { return }
+	if fs.list(&l, path) != .None do return
 
 	for e in fs.entries_slice(&l) { count_tree(job, fs.join(path, e.name, context.temp_allocator)) }
 }
@@ -520,7 +520,7 @@ on_cancelled :: proc(user: rawptr) -> bool { return cancelled((^Job)(user)) }
 // What to do with `target`, taken: the job's policy, else the person's answer (asked through the interface). `there`
 // and `coming`: the two files as read here (the interface reads no disk).
 resolve :: proc(job: ^Job, target: string, there, coming: fs.Info) -> Conflict {
-	if job.policy != .Ask { return job.policy }
+	if job.policy != .Ask do return job.policy
 	memory.free(job.ask_name, context.allocator)
 	job.ask_name = (strings.clone(target, context.allocator) or_else "")
 	sync.mutex_lock(&job.mutex)
@@ -542,7 +542,7 @@ resolve :: proc(job: ^Job, target: string, there, coming: fs.Info) -> Conflict {
 // `at`: where the copy is (target, or the free name kept beside it).
 @(private = "file")
 copy_one :: proc(job: ^Job, from, target: string) -> (at: string, ok: bool) {
-	if cancelled(job) { return }
+	if cancelled(job) do return
 	info, found := fs.stat(from)
 	if !found && !fs.exists(from) { job_error(job, from, .Not_Found); return }
 	to     := target
@@ -586,7 +586,7 @@ copy_one :: proc(job: ^Job, from, target: string) -> (at: string, ok: bool) {
 	if .Link in info.flags || !found {
 		e = fs.copy_link(from, to)
 	} else {
-		p := fs.Progress {user = job, on_bytes = on_bytes, cancelled = on_cancelled}
+		p := fs.Progress {user = job, .on_bytes, cancelled = on_cancelled}
 		e  = fs.copy_file(from, to, &p)
 	}
 	intrinsics.atomic_add(&job.files_done, 1)
@@ -672,14 +672,14 @@ append_line :: proc(job: ^Job, line: string) {
 
 // A job asks: a frame shows its question.
 @(private = "file")
-job_asks :: proc(data: rawptr, word: u64) {
+job_asks :: proc(data: rawptr, _: u64) {
 	job := (^Job)(data)
 	app_frames(job.app)
 }
 
 // Refresh the folders the job changed and publish its result.
 @(private = "file")
-job_ended :: proc(data: rawptr, word: u64) {
+job_ended :: proc(data: rawptr, _: u64) {
 	job         := (^Job)(data)
 	app         := job.app
 	touched     := collections.array_make(string, 0, context.temp_allocator)

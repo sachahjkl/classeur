@@ -15,7 +15,7 @@ fs :: #import "fs"
 test_sidebar_panel_menu :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files := FIXTURE
-			s, _  := start(t, {make_fixture(t, files[:])})
+			s, _  := start(t, {make_fixture(t, files)})
 			band  := session.get(s, "side_filter")
 			zone  := session.get(s, "view_zone_Left")
 			testing.expect(t, band.rect.min.y <= zone.rect.min.y + 1, "the filter starts at the top")
@@ -33,7 +33,7 @@ test_sidebar_panel_menu :: proc(t: ^testing.T) {
 test_keys_stops :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, {dir})
 			testing.expect_value(t, app.keys_at, Keys_At.List)
 			// (the sidebar, the list: F6 goes round them)
@@ -62,7 +62,7 @@ test_keys_stops :: proc(t: ^testing.T) {
 test_keys_zoom :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, {dir})
 			before := current_tab(app).zoom
 			session.key(s, .Equal, {.Ctrl, .Shift})
@@ -78,7 +78,7 @@ test_keys_zoom :: proc(t: ^testing.T) {
 test_properties_in_the_item_menu :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, {dir})
 			testing.expect(t, !inspector_shown(app), "no inspector at first")
 			ctx := context
@@ -89,7 +89,7 @@ test_properties_in_the_item_menu :: proc(t: ^testing.T) {
 			entry_menu_open(app, current_tab(app), {300, 200})
 			session.frames(s, 3)
 			item := session.find_text(s, "Properties")
-			if !testing.expect(t, item != nil, "Properties in the item's menu") { return }
+			if !testing.expect(t, item != nil, "Properties in the item's menu") do return
 			// (the menu is taller than the test's window: typed, as a person picks a line of a long menu)
 			session.type_text(s, "Proper")
 			session.frames(s, 2)
@@ -106,7 +106,7 @@ test_properties_in_the_item_menu :: proc(t: ^testing.T) {
 test_keys_sidebar :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, {dir}, home = dir)
 			ctx    := context
 			ctx.allocator = os.heap_allocator()

@@ -73,22 +73,21 @@ statx_time :: proc(t: linux.Statx_Timestamp) -> i64 { return t.tv_sec * 1_000_00
 list_native :: proc(l: ^Listing, path: string) -> Error {
 	cpath, _  := strings.clone_to_cstring(path, context.temp_allocator)
 	dfd, oerr := linux.open(cpath, {.DIRECTORY, .CLOEXEC})
-	if oerr != .NONE { return errno_error(oerr) }
+	if oerr != .NONE do return errno_error(oerr)
 	defer _ = linux.close(dfd)
 
 	buf, _ := memory.make_slice(u8, DIRENT_BUFFER, context.temp_allocator)
 
 	for {
 		n, gerr := linux.getdents(dfd, buf)
-		if gerr != .NONE { return errno_error(gerr) }
-		if n == 0 { break }
+		if gerr != .NONE do return errno_error(gerr)
+		if n == 0 do break
 		offset := 0
 
 		for {
-			d, ok := linux.dirent_iterate_buf(buf[:n], &offset)
-			if !ok { break }
+			d    := linux.dirent_iterate_buf(buf[:n], &offset) or_break
 			name := linux.dirent_name(d)
-			if name == "." || name == ".." { continue }
+			if name == "." || name == ".." do continue
 			e := Entry {size = -1}
 			stat_entry(dfd, cstring(raw_data(name)), &e)
 			if len(name) > 0 && name[0] == '.' { e.flags += { .Hidden } }
@@ -126,7 +125,7 @@ stat_entry :: proc(dfd: i32, name: cstring, e: ^Entry) -> bool {
 stat_native :: proc(path: string) -> (info: Info, ok: bool) {
 	e        := Entry {size = -1}
 	cpath, _ := strings.clone_to_cstring(path, context.temp_allocator)
-	if !stat_entry(linux.AT_FDCWD, cpath, &e) { return }
+	if !stat_entry(linux.AT_FDCWD, cpath, &e) do return
 	return Info {kind = e.kind, size = e.size, mtime = e.mtime, flags = e.flags}, true
 }
 
@@ -134,7 +133,7 @@ space :: proc(path: string) -> (s: Space, ok: bool) {
 	st: Stat_FS
 	cpath, _ := strings.clone_to_cstring(path, context.temp_allocator)
 	ret      := i64(intrinsics.syscall(SYS_STATFS, uintptr(rawptr(cpath)), uintptr(&st)))
-	if ret < 0 { return }
+	if ret < 0 do return
 	unit := st.f_frsize > 0 ?st.f_frsize: st.f_bsize
 	return Space {free = st.f_bavail * unit, total = st.f_blocks * unit}, true
 }
@@ -169,7 +168,7 @@ id_name :: proc(file: string, id: u32) -> string {
 
 		for line in strings.lines_iterator(&text) {
 			parts, _ := strings.split(line, ":", context.temp_allocator)
-			if len(parts) >= 3 && parts[2] == id_str { return parts[0] }
+			if len(parts) >= 3 && parts[2] == id_str do return parts[0]
 		}
 	}
 	return id_str

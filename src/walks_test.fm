@@ -80,7 +80,7 @@ test_batches_merged :: proc(t: ^testing.T) {
 			context       = ctx
 			N :: 1200
 			BATCH :: 100
-			exts := [4]string {"txt", "pdf", "png", "md"}
+			exts := ["txt", "pdf", "png", "md"]
 			all  := (memory.make_slice(fs.Entry, N, context.temp_allocator) or_else nil)
 
 			for &e, k in all {
@@ -161,8 +161,8 @@ test_close_during_walk :: proc(t: ^testing.T) {
 			dir := make_fixture(t, {})
 			write_tree(dir, 200, 100)
 			folders := []string {dir}
-			app     := app_open({folders = folders, headless = true})
-			if !testing.expect(t, app != nil, "classeur opens") { return }
+			app     := app_open({.folders, headless = true})
+			if !testing.expect(t, app != nil, "classeur opens") do return
 			tab     := current_tab(app)
 			tab.flat = true
 			tab_load(app, tab)
@@ -170,7 +170,7 @@ test_close_during_walk :: proc(t: ^testing.T) {
 			job := tab.walk
 
 			for _ in 0..<2000 {
-				if intrinsics.atomic_load(&job.count) > 0 { break }
+				if intrinsics.atomic_load(&job.count) > 0 do break
 				thread.sleep(1 * time.Millisecond)
 			}
 
@@ -209,7 +209,7 @@ test_measures_of_other_panel :: proc(t: ^testing.T) {
 
 					for i in collections.to_slice(&right.folder.shown) {
 						e := right.folder.listing.entries.data[i]
-						if e.kind != .Directory { continue }
+						if e.kind != .Directory do continue
 						if _, ok := measure_of(app, right, e); !ok { return false }
 					}
 

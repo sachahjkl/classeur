@@ -41,14 +41,14 @@ band_free :: proc(b: ^Band) {
 band_update :: proc(app: ^App, t: ^Tab, pressed_row: bool, pressed_empty := false, right_empty := false, layout: ui.Item_Band_Layout = ui.Item_Band_Layout {}, row_press: ui.Item_Band_Press = ui.Item_Band_Press {}) {
 	f   := &t.folder
 	box := band_box(t)
-	if box == nil { return }
+	if box == nil do return
 	b   := &app.band
 	sig := ui.signal(box)
 	// (a right click on the empty part: the folder's menu, what makes and pastes)
 	if (sig.right_clicked || right_empty) && !pressed_row { entry_menu_open(app, t, ui.mouse_pos(), on_entry = false) }
 	// (one band for the window: while it runs in another tab, this one's list starts none and is left as it is)
 	if (b.active || b.pending) && b.tab != t.id {
-		if b.frame + 1 >= u64(app.frame) { return }
+		if b.frame + 1 >= u64(app.frame) do return
 		b.active, b.pending = false, false // (its list is shown no more)
 	}
 	lay := layout
@@ -59,7 +59,7 @@ band_update :: proc(app: ^App, t: ^Tab, pressed_row: bool, pressed_empty := fals
 	running := ui.item_band_update(&b.band, &f.selection, folder_rows(f), box, lay, pressed_row, pressed_empty, fmt.temp("###band{}", t.id), row_press)
 	band_bytes_end(b, &bytes)
 	if running || b.pending { b.tab, b.frame = t.id, u64(app.frame) }
-	if !running { return }
+	if !running do return
 	t.cols_cursor = f.sel // (the rectangle moves the cursor: the columns scroll by the pointer, not to the cursor)
 	app_frames(app)
 }
@@ -90,7 +90,7 @@ Band_Bytes :: struct {
 // (the band's `user` points to the caller's Band_Bytes for the one call: it is told nothing outside it)
 @(private = "file")
 band_bytes_begin :: proc(b: ^Band, bb: ^Band_Bytes, f: ^Folder) {
-	bb^ = {f = f, known = f.bytes_known && f.bytes_of == f.version}
+	bb^ = {.f, known = f.bytes_known && f.bytes_of == f.version}
 	b.changed, b.user = band_row_changed, bb
 }
 
@@ -104,7 +104,7 @@ band_bytes_end :: proc(b: ^Band, bb: ^Band_Bytes) {
 @(private = "file")
 band_row_changed :: proc(user: rawptr, row: int, now_selected: bool) {
 	bb := (^Band_Bytes)(user)
-	if bb == nil || !bb.known { return }
+	if bb == nil || !bb.known do return
 	f := bb.f
 	folder_selection_tally(f, int(f.shown.data[row]), now_selected ?1: -1)
 }

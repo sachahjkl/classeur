@@ -14,7 +14,7 @@ ui :: #import "trame:ui"
 test_controls_follow_the_rounding :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, {dir})
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
@@ -39,7 +39,7 @@ test_controls_follow_the_rounding :: proc(t: ^testing.T) {
 			session.frames(s, 2)
 			crumb = first_crumb(s)
 			back  = session.find(s, "back")
-			if !testing.expect(t, crumb != nil && back != nil) { return }
+			if !testing.expect(t, crumb != nil && back != nil) do return
 			testing.expect_value(t, ui.box_drawn_radius(st, crumb), f32(0))
 			testing.expect_value(t, ui.box_drawn_radius(st, back), f32(0))
 
@@ -56,14 +56,14 @@ test_controls_follow_the_rounding :: proc(t: ^testing.T) {
 test_focused_panel_stands_out :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, {dir}, size = {1200, 700})
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
 			context       = ctx
 			session.key(s, .D, {.Ctrl, .Shift})
 			wait_read(s)
-			if !testing.expect_value(t, app.panels.count, 2) { return }
+			if !testing.expect_value(t, app.panels.count, 2) do return
 			testing.expect_value(t, app.focus, 1)
 
 			focused := session.find(s, fmt.temp("tab{}", panel_tab(app.panels.data[1]).id))

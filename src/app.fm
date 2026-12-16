@@ -239,7 +239,7 @@ App :: struct {
 	window_fails: bool, // the tests: a tab's window of its own fails to start (tab_window)
 }
 
-WINDOW_SIZE :: [2]int {1180, 720}
+WINDOW_SIZE :: [1180, 720]
 // Rounds a parked cross-window tab survives before an unclaimed drop (to another process) is freed: two rounds ensure
 // a target window earlier in hub.windows still claims it on the next round.
 HANDOFF_TTL_ROUNDS :: 2
@@ -262,7 +262,7 @@ hub_open_window :: proc(hub: ^App_Hub, o: Open_Options, show := true) -> ^App {
 	opts    := o
 	opts.hub = hub
 	app     := app_open(opts)
-	if app == nil { return nil }
+	if app == nil do return nil
 	{
 		sync.mutex_lock(&hub.lock)
 		if hub.windows.allocator.procedure == nil { hub.windows = collections.array_make(^App, 2, os.heap_allocator()) }
@@ -303,14 +303,14 @@ hub_close_window :: proc(hub: ^App_Hub, index: int, server: ^^instance.Server = 
 
 // Discards an unclaimed detached tab parked during a cross-window drag (e.g. dropped on another process).
 hub_handoff_clear :: proc(hub: ^App_Hub) {
-	if hub == nil || hub.handoff == nil { return }
+	if hub == nil || hub.handoff == nil do return
 	tab_destroy(hub.handoff)
 	hub.handoff, hub.handoff_id, hub.handoff_from, hub.handoff_ttl = nil, 0, 0, 0
 }
 
 // Counts down a parked handoff tab so a target window earlier in hub.windows still claims it on the next round.
 hub_handoff_tick :: proc(hub: ^App_Hub) {
-	if hub == nil || hub.handoff == nil { return }
+	if hub == nil || hub.handoff == nil do return
 	hub.handoff_ttl -= 1
 	if hub.handoff_ttl <= 0 { hub_handoff_clear(hub) }
 }
@@ -334,7 +334,7 @@ app_run :: proc(folders: []string, setup_asked := false, standalone := false, pr
 		// (its launcher's activation token first: the first start's window comes up with it on Wayland)
 		message       := instance.launch_encode({token = platform.activation_token_from_env(context.temp_allocator), args = folders})
 		outcome, owner = instance.acquire({name = app_instance_name()}, message)
-		if outcome == .Forwarded { return .Done }
+		if outcome == .Forwarded do return .Done
 	}
 	// Start loading the graphics driver on a worker thread while user dirs, logging, time zone and window setup run.
 	_ = render.preload_device()
@@ -348,7 +348,7 @@ app_run :: proc(folders: []string, setup_asked := false, standalone := false, pr
 	ctx.logger = program.logger
 	context    = ctx
 	if moved_why != "" { log.warnf("classeur: the settings' folder stays under its old name: {}", moved_why) }
-	result        := run_windows(&program, &owner, outcome, {folders = folders, standalone = standalone, pref_args = pref_args}, setup_asked)
+	result        := run_windows(&program, &owner, outcome, {.folders, .standalone, .pref_args}, setup_asked)
 	ctx.logger     = {}
 	context        = ctx
 	program_logger = {}
@@ -428,25 +428,25 @@ Message_Open :: struct {
 // to the interface's. (Not private: the tests deliver messages to it.)
 app_message :: proc(user: rawptr, message: []byte) {
 	hub := (^App_Hub)(user)
-	if hub == nil { return }
+	if hub == nil do return
 	switch string(message) {
 	case instance.MESSAGE_PING: return // (the answer alone tells --status that classeur runs)
 	case instance.MESSAGE_QUIT:
 		sync.mutex_lock(&hub.lock)
 		defer sync.mutex_unlock(&hub.lock)
-		if hub.windows.count == 0 { return }
+		if hub.windows.count == 0 do return
 		// The windows belong to the interface's thread: Quit runs there, so the end saves the session as Ctrl+Q does.
 		_ = ui.post(&hub.windows.data[0].main.state, app_message_quit, hub)
 		return
 	}
 	sync.mutex_lock(&hub.lock)
 	defer sync.mutex_unlock(&hub.lock)
-	if hub.windows.count == 0 { return }
+	if hub.windows.count == 0 do return
 	heap := os.heap_allocator()
 	msg  := (memory.new(Message_Open, heap) or_else nil)
 	buf  := (memory.make_slice(byte, len(message), heap) or_else nil)
 	copy(buf, message)
-	msg^ = {hub = hub, data = buf}
+	msg^ = {.hub, data = buf}
 	if !ui.post(&hub.windows.data[0].main.state, app_message_open, msg) {
 		memory.free(msg.data, heap)
 		memory.free(msg, heap)
@@ -455,7 +455,7 @@ app_message :: proc(user: rawptr, message: []byte) {
 
 // An installer's --quit: closes every window in the process so it exits cleanly with its session saved.
 @(private = "file")
-app_message_quit :: proc(data: rawptr, word: u64) {
+app_message_quit :: proc(data: rawptr, _: u64) {
 	hub := (^App_Hub)(data)
 
 	for w in collections.to_slice(&hub.windows) { act_app_quit(w) }
@@ -463,7 +463,7 @@ app_message_quit :: proc(data: rawptr, word: u64) {
 
 // The folders of a second start, each in a new tab of the active (or first) window; the window comes to the front.
 @(private = "file")
-app_message_open :: proc(data: rawptr, word: u64) {
+app_message_open :: proc(data: rawptr, _: u64) {
 	msg  := (^Message_Open)(data)
 	heap := os.heap_allocator()
 	defer {
@@ -471,9 +471,9 @@ app_message_open :: proc(data: rawptr, word: u64) {
 		memory.free(msg, heap)
 	}
 	hub := msg.hub
-	if hub == nil || hub.windows.count == 0 { return }
+	if hub == nil || hub.windows.count == 0 do return
 	launch, ok := instance.launch_decode(msg.data)
-	if !ok { return }
+	if !ok do return
 	app := hub.windows.data[0]
 
 	for w in collections.to_slice(&hub.windows) { if w.main.win != nil && w.main.win.active { app = w; break } }
@@ -509,7 +509,7 @@ app_open :: proc(o: Open_Options) -> ^App {
 
 	platform.set_app_id(APP_NAME)
 	size := o.size != [2]int {}?o.size: WINDOW_SIZE
-	if !host.host_open(&app.main, app.shared, { title = APP_TITLE, size = size, integrated_title = !o.headless, headless = o.headless }, view_build, app) {
+	if !host.host_open(&app.main, app.shared, { title = APP_TITLE, .size, integrated_title = !o.headless, headless = o.headless }, view_build, app) {
 		log.error("classeur: no window")
 		memory.free(app.session_path, heap)
 		memory.free(app.exe, heap)
@@ -651,7 +651,7 @@ selecting_items :: proc(args: []string) -> bool {
 // after the shown tab when the panel has none on it.
 folders_show :: proc(app: ^App, folders: []string) {
 	p := current_panel(app)
-	if p == nil { return }
+	if p == nil do return
 	if selecting_items(folders) {
 		// A browser can finish a download before the folder watcher reports it.
 		parents := collections.map_make(string, ^Tab, 4, context.temp_allocator)
@@ -790,7 +790,7 @@ app_close :: proc(app: ^App) {
 	// Flush the live profile even if a blocked worker prevents app_free from running.
 	_ = config.user_writer_stop(&app.prefs_writer, &app.prefs)
 	host.host_close(&app.main)
-	if !reads_ended || !edits_ended || !measures_ended || !thumbs_ended { return }
+	if !reads_ended || !edits_ended || !measures_ended || !thumbs_ended do return
 	app_free(app)
 	memory.free(app, os.heap_allocator())
 }
@@ -917,7 +917,7 @@ corner_k :: proc() -> f32 { return ui.rounding(ui.current_state()) }
 DENSITY_COMPACT :: 0.82
 
 // The selection's fill: the theme's (its accent, a tint), as in the toolkit's lists.
-selection_color :: proc(app: ^App) -> ui.Color { return ui.color("selection") }
+selection_color :: proc(_: ^App) -> ui.Color { return ui.color("selection") }
 
 // The themes the window can show: the toolkit's (trame docs/themes.md), the same as its other programs', then the
 // person's own (themes.txt).
@@ -949,7 +949,7 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 		}
 		if e.kind == .Scroll && .Ctrl in e.mods {
 			for r, i in collections.to_slice(&app.panel_rects) {
-				if i >= app.panels.count { break }
+				if i >= app.panels.count do break
 				if e.pos.x < r.min.x || e.pos.x >= r.max.x || e.pos.y < r.min.y || e.pos.y >= r.max.y { continue }
 				if t := panel_tab(app.panels.data[i]); t != nil && e.delta.y != 0 {
 					tab_set_zoom(app, t, t.zoom + (e.delta.y < 0 ?1: -1))

@@ -82,8 +82,8 @@ deep_free :: proc(app: ^App) {
 
 deep_ensure_index :: proc(app: ^App, root: string) {
 	files := &app.palette.files
-	if root == "" || is_group_page(root) || !filesearch.available() { return }
-	if files.root == root && (files.opening || files.index != 0) { return }
+	if root == "" || is_group_page(root) || !filesearch.available() do return
+	if files.root == root && (files.opening || files.index != 0) do return
 	deep_clear_matches(&app.deep)
 	ui.palette_files_root(files, &app.main.state, root, {
 			frecency_dir = app.headless ?"": ui.palette_files_frecency_dir(),
@@ -103,11 +103,11 @@ deep_ready :: proc(app: ^App) -> bool {
 }
 
 deep_rows :: proc(app: ^App, root, query: string) -> (rows: []Deep_Row, reading: bool, read: int) {
-	if root == "" || is_group_page(root) || query == "" { return }
+	if root == "" || is_group_page(root) || query == "" do return
 	deep_ensure_index(app, root)
 	files := &app.palette.files
-	if files.opening { return nil, true, 0 }
-	if files.index == 0 { return }
+	if files.opening do return nil, true, 0
+	if files.index == 0 do return
 
 	d     := &app.deep
 	now   := ui.now_ms()
@@ -117,7 +117,7 @@ deep_rows :: proc(app: ^App, root, query: string) -> (rows: []Deep_Row, reading:
 	}
 	if d.reading { ui.wake_within(&app.main.state, DEEP_POLL_MS) }
 	// Never let Enter open a match from a different query or visibility setting.
-	if stale || d.rows_for != query { return nil, true, d.read }
+	if stale || d.rows_for != query do return nil, true, d.read
 	return collections.to_slice(&d.rows), d.reading, d.read
 }
 
@@ -163,7 +163,7 @@ deep_match_ask :: proc(app: ^App, query: string, now: f64) {
 	d.in_flight     = true
 	m := (memory.new(Deep_Match, heap) or_else nil)
 	m^ = {
-		app    = app,
+		.app,
 		idx    = app.palette.files.index,
 		root   = (strings.clone(app.palette.files.root, heap) or_else ""),
 		query  = (strings.clone(query, heap) or_else ""),
@@ -180,10 +180,10 @@ deep_match_ask :: proc(app: ^App, query: string, now: f64) {
 // Whether `rel` is hidden itself or sits inside a hidden folder (starts with '.').
 @(private = "file")
 deep_hidden :: proc(rel: string) -> bool {
-	if strings.has_prefix(rel, ".") { return true }
+	if strings.has_prefix(rel, ".") do return true
 
 	for i in 0..<len(rel) - 1 {
-		if fs.is_separator(rel[i]) && rel[i + 1] == '.' { return true }
+		if fs.is_separator(rel[i]) && rel[i + 1] == '.' do return true
 	}
 
 	return false
@@ -200,7 +200,7 @@ deep_ranges :: proc(query, rel: string, hit_ranges: []filesearch.Match_Range, by
 	}
 	hay := by_path ?rel: fs.base(rel)
 	_, ranges, ok := ui.fuzzy_score(query, hay, allocator)
-	if !ok { return nil }
+	if !ok do return nil
 	if !by_path {
 		at := len(rel) - len(hay)
 
@@ -231,7 +231,7 @@ deep_match_run :: proc(data: rawptr) {
 		if info, ok := fs.stat(fs.join(m.root, rel, context.temp_allocator)); ok {
 			exact         = fs.clean(rel, context.temp_allocator)
 			_, ranges, _ := ui.fuzzy_score(query, exact, heap)
-			collections.append(&m.rows, Deep_Row {path = (strings.clone(exact, heap) or_else ""), kind = info.kind, ranges = ranges, score = max(int)})
+			collections.append(&m.rows, Deep_Row {path = (strings.clone(exact, heap) or_else ""), kind = info.kind, .ranges, score = max(int)})
 		}
 	}
 
@@ -241,16 +241,16 @@ deep_match_run :: proc(data: rawptr) {
 			defer filesearch.page_destroy(&page, context.temp_allocator)
 
 			for hit in page.hits {
-				if m.rows.count >= DEEP_ROWS { break }
-				if !show_hidden && deep_hidden(hit.path) { continue }
+				if m.rows.count >= DEEP_ROWS do break
+				if !show_hidden && deep_hidden(hit.path) do continue
 				if exact != "" && fs.clean(hit.path, context.temp_allocator) == exact { continue }
 				ranges       := deep_ranges(query, hit.path, hit.ranges, by_path, heap)
 				kind: fs.Kind = hit.dir ? .Directory: .File
 				collections.append(&m.rows, Deep_Row {
-						path   = (strings.clone(hit.path, heap) or_else ""),
-						kind   = kind,
-						ranges = ranges,
-						score  = int(hit.score),
+						path = (strings.clone(hit.path, heap) or_else ""),
+						.kind,
+						.ranges,
+						score = int(hit.score),
 					})
 			}
 		}
@@ -259,12 +259,12 @@ deep_match_run :: proc(data: rawptr) {
 }
 
 @(private = "file")
-deep_match_done :: proc(data: rawptr, word: u64) {
+deep_match_done :: proc(data: rawptr, _: u64) {
 	m   := (^Deep_Match)(data)
 	app := m.app
 	d   := &app.deep
 	defer deep_match_free(m)
-	if m.serial != d.serial { return }
+	if m.serial != d.serial do return
 	heap       := os.heap_allocator()
 	d.in_flight = false
 	d.reading   = m.scanning

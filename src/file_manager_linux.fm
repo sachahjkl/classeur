@@ -28,7 +28,7 @@ manager_call :: proc(_: rawptr, c: ^dbus.Conn, msg: ^dbus.Message) -> bool {
 		dbus.reply_return(c, msg, "s", collections.to_slice(&w.buf))
 		return true
 	}
-	if msg.iface != MANAGER || msg.signature != "ass" { return false }
+	if msg.iface != MANAGER || msg.signature != "ass" do return false
 	args := collections.array_make(string, 0, context.temp_allocator)
 	collections.append(&args, process.executable_path())
 	switch msg.member {
@@ -76,16 +76,16 @@ file_manager_service :: proc() -> cli.Exit {
 	defer memory.destroy(&scratch)
 	context = Context {allocator = heap, temp_allocator = memory.allocator(&scratch)}
 	c      := dbus.connect_bus(.Session, heap)
-	if c == nil { return .Failed }
+	if c == nil do return .Failed
 	defer dbus.conn_close(c)
 	dbus.export_object(c, "/org/freedesktop/FileManager1", manager_call, nil)
-	if !dbus.request_name(c, MANAGER, 6) { return .Failed } // Replace a willing owner; never queue.
+	if !dbus.request_name(c, MANAGER, 6) do return .Failed // Replace a willing owner; never queue.
 	fd := Poll_Fd {fd = dbus.conn_fd(c), events = 1}
 
 	for dbus.conn_alive(c) {
 		dbus.dispatch(c)
 		memory.clear(&scratch)
-		if !dbus.conn_alive(c) { break }
+		if !dbus.conn_alive(c) do break
 		_ = manager_poll(&fd, 1, -1)
 	}
 

@@ -13,7 +13,7 @@ ui :: #import "trame:ui"
 test_check_animates :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, []string {dir}, size = [2]int {1000, 700})
 			ctx    := context
 			ctx.allocator = os.heap_allocator()

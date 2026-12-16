@@ -20,7 +20,7 @@ test_zip_editor :: proc(t: ^testing.T) {
 			context       = ctx
 			tab := current_tab(app)
 			point_at(t, tab, "notes.txt")
-			if !testing.expect(t, folder_cursor_to_name(&tab.folder, "Tree")) { return }
+			if !testing.expect(t, folder_cursor_to_name(&tab.folder, "Tree")) do return
 			folder_pick(&tab.folder, tab.folder.sel, {.Ctrl})
 			id := app.jobs.next_id
 
@@ -88,7 +88,7 @@ test_zip_editor :: proc(t: ^testing.T) {
 			testing.expect_value(t, app.jobs.next_id, id + 1)
 			path     := fs.join(dir, "Exports/bundle.zip", context.temp_allocator)
 			idx, err := archive.open(path)
-			if !testing.expect_value(t, err, .None) { return }
+			if !testing.expect_value(t, err, .None) do return
 			defer archive.index_destroy(&idx)
 			testing.expect_value(t, idx.zip_comment, "Données 2026")
 			testing.expect(t, fs.exists(fs.join(path, "notes.txt", context.temp_allocator)))
@@ -184,7 +184,7 @@ test_zip_editor_update :: proc(t: ^testing.T) {
 				testing.expect_value(t, job.state, .Done)
 			}
 			idx, err := archive.open_as(path, .Zip, strict = true)
-			if !testing.expect_value(t, err, .None) { return }
+			if !testing.expect_value(t, err, .None) do return
 			defer archive.index_destroy(&idx)
 			zip_update_test_member(t, &idx, "notes.txt", "the file notes.txt\n")
 			zip_update_test_member(t, &idx, "shared.txt", "notes.txt")

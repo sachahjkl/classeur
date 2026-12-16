@@ -29,9 +29,9 @@ udisks_blocks :: proc(objects: []UDisks_Object) -> []Block_Volume {
 	partitions := collections.array_make(int, 8, a)
 
 	for o, i in objects {
-		if o.object == "" { continue }
+		if o.object == "" do continue
 		collections.set(&by_path, o.object, i)
-		if !o.is_block || o.loop || !strings.has_prefix(o.device, "/dev/") { continue }
+		if !o.is_block || o.loop || !strings.has_prefix(o.device, "/dev/") do continue
 		if o.backing != "" {
 			collections.set(&unlocked, o.backing, i)
 		} else if o.is_partition {
@@ -46,13 +46,13 @@ udisks_blocks :: proc(objects: []UDisks_Object) -> []Block_Volume {
 	for i in collections.to_slice(&disks) {
 		disk        := objects[i]
 		drive_index := collections.get(&by_path, disk.drive) or_else -1
-		if drive_index < 0 || !objects[drive_index].is_drive { continue }
+		if drive_index < 0 || !objects[drive_index].is_drive do continue
 		drive := objects[drive_index]
 		first := rows.count
 
 		for j in collections.to_slice(&partitions) {
 			part := objects[j]
-			if part.table != disk.object { continue }
+			if part.table != disk.object do continue
 			inner := collections.get(&unlocked, part.object) or_else j
 			collections.append(&rows, udisks_block(drive, disk, part, objects[inner]))
 		}
@@ -75,7 +75,7 @@ udisks_block :: proc(drive, disk, part, content: UDisks_Object) -> Block_Volume 
 	if transport == "" && strings.has_prefix(disk.device, "/dev/nvme") { transport = "nvme" }
 	v := Volume {
 		device = part.device, disk_id = disk.device, model = strings.trim_space(drive.model),
-		transport = transport, size = part.size, disk_size = disk.size,
+		.transport, size = part.size, disk_size = disk.size,
 		scheme = disk.scheme, partition_type = part.partition_type,
 		filesystem = content.filesystem, uuid = content.uuid,
 		encrypted = part.encrypted || part.object != content.object || part.usage == "crypto",
@@ -106,7 +106,7 @@ udisks_change :: proc(target: string, mount: bool, allocator: Allocator) -> (ok:
 	// Authorization can require a password dialog. Let the system service handle it.
 	reply, received := dbus.call(bus, "org.freedesktop.UDisks2", target, "org.freedesktop.UDisks2.Filesystem",
 		mount ?"Mount": "Unmount", "a{sv}", collections.to_slice(&options.buf), timeout_ms = 120000, interactive = true)
-	if received && reply.type == .Method_Return { return true, "" }
+	if received && reply.type == .Method_Return do return true, ""
 	reason := reply.error_name
 	if reply.type == .Error && reply.signature == "s" {
 		reader := dbus.msg_reader(&reply)

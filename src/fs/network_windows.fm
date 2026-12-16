@@ -43,14 +43,14 @@ system_devices_add :: proc(list: ^collections.Array(Network_Device), allocator: 
 	for {
 		count := win.DWORD(0xFFFFFFFF)
 		size  := win.DWORD(size_of(buf))
-		if WNetEnumResourceW(handle, &count, &buf[0], &size) != 0 { return } // (ERROR_NO_MORE_ITEMS, or a failure)
+		if WNetEnumResourceW(handle, &count, &buf[0], &size) != 0 do return // (ERROR_NO_MORE_ITEMS, or a failure)
 		records := ([^]NETRESOURCEW)(rawptr(&buf[0]))[:int(count)]
 
 		for r in records {
 			if r.dwDisplayType != RESOURCEDISPLAYTYPE_SERVER || r.lpRemoteName == nil { continue }
 			remote, _ := trame_base.wstring_to_utf8(win.wstring(r.lpRemoteName), -1, context.temp_allocator)
 			name      := strings.trim_prefix(remote, "\\\\")
-			if name == "" { continue }
+			if name == "" do continue
 			uri := location.uri_text({scheme = "smb", host = name, path = "/"}, context.temp_allocator)
 			device_add(list, name, name, "", "smb", uri, allocator)
 		}

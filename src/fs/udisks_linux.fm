@@ -25,23 +25,23 @@ UDISKS_OBJECTS_SIGNATURE :: "a{oa{sa{sv}}}"
 @(private)
 udisks_objects :: proc() -> []UDisks_Object {
 	conn := dbus.connect_bus(.System, os.heap_allocator())
-	if conn == nil { return nil }
+	if conn == nil do return nil
 	defer dbus.conn_close(conn)
 	msg, ok := dbus.call(conn, "org.freedesktop.UDisks2", "/org/freedesktop/UDisks2",
 		"org.freedesktop.DBus.ObjectManager", "GetManagedObjects", "", nil, 5000)
-	if !ok { return nil }
+	if !ok do return nil
 	return udisks_decode(&msg)
 }
 
 @(private)
 udisks_decode :: proc(msg: ^dbus.Message) -> []UDisks_Object {
-	if msg.signature != UDISKS_OBJECTS_SIGNATURE { return nil }
+	if msg.signature != UDISKS_OBJECTS_SIGNATURE do return nil
 	// Strings borrow from the reply body, which the connection frees on close.
 	body := memory.make_slice(u8, len(msg.body_bytes), context.temp_allocator) or_else nil
 	copy(body, msg.body_bytes)
 	r   := dbus.reader_make(body, msg.big)
 	end := udisks_array_end(&r, "{oa{sa{sv}}}")
-	if r.err || end != len(body) { return nil }
+	if r.err || end != len(body) do return nil
 
 	objects := collections.array_make(UDisks_Object, 0, context.temp_allocator)
 
@@ -52,7 +52,7 @@ udisks_decode :: proc(msg: ^dbus.Message) -> []UDisks_Object {
 		collections.append(&objects, object)
 	}
 
-	if r.err { return nil }
+	if r.err do return nil
 	return collections.to_slice(&objects)
 }
 
@@ -66,7 +66,7 @@ udisks_array_end :: proc(r: ^dbus.Reader, elem: string) -> int {
 @(private = "file")
 udisks_read_interfaces :: proc(r: ^dbus.Reader, object: ^UDisks_Object) {
 	end := udisks_array_end(r, "{sa{sv}}")
-	if r.err { return }
+	if r.err do return
 	// Keep the body-relative alignment but bound every read by its containing array.
 	body := r.buf
 	defer r.buf = body
@@ -98,7 +98,7 @@ udisks_read_interfaces :: proc(r: ^dbus.Reader, object: ^UDisks_Object) {
 @(private = "file")
 udisks_read_properties :: proc(r: ^dbus.Reader, iface: string, object: ^UDisks_Object, size: ^u64) {
 	end := udisks_array_end(r, "{sv}")
-	if r.err { return }
+	if r.err do return
 	body := r.buf
 	defer r.buf = body
 	r.buf = body[:end]
@@ -107,7 +107,7 @@ udisks_read_properties :: proc(r: ^dbus.Reader, iface: string, object: ^UDisks_O
 		dbus.r_align_entry(r)
 		key := dbus.r_string(r)
 		sig := dbus.r_variant_sig(r)
-		if r.err { return }
+		if r.err do return
 		udisks_read_property(r, iface, key, sig, object, size)
 	}
 }
@@ -158,7 +158,7 @@ udisks_read_property :: proc(r: ^dbus.Reader, iface, key, sig: string, object: ^
 		if key == "MountPoints" {
 			if sig != "aay" { r.err = true; return }
 			end := udisks_array_end(r, "ay")
-			if r.err { return }
+			if r.err do return
 			object.mounted = r.pos < end
 
 			for r.pos < end && !r.err {
@@ -195,7 +195,7 @@ udisks_read_property :: proc(r: ^dbus.Reader, iface, key, sig: string, object: ^
 @(private = "file")
 udisks_read_device :: proc(r: ^dbus.Reader) -> string {
 	end := udisks_array_end(r, "y")
-	if r.err { return "" }
+	if r.err do return ""
 	bytes := r.buf[r.pos:end]
 	r.pos  = end
 

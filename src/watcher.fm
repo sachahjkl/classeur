@@ -23,7 +23,7 @@ Folder_Watch :: struct {
 watcher_start :: proc(app: ^App) {
 	w    := &app.watch
 	w.app = app
-	if !fsx.watch_open(&w.watch) { return }
+	if !fsx.watch_open(&w.watch) do return
 	w.on     = true
 	w.thread = thread.create_and_start_with_data(w, watcher_work)
 }
@@ -46,7 +46,7 @@ watcher_stop :: proc(app: ^App) {
 // The folders of every tab, given to the watcher when they are not what it has.
 watcher_update :: proc(app: ^App) {
 	w := &app.watch
-	if !w.on { return }
+	if !w.on do return
 	paths := collections.array_make(string, 8, context.temp_allocator)
 
 	for p in collections.to_slice(&app.panels) {
@@ -57,7 +57,7 @@ watcher_update :: proc(app: ^App) {
 
 	ps := collections.to_slice(&paths)
 	slice.sort(ps)
-	if slice.equal(ps, collections.to_slice(&w.given)) { return }
+	if slice.equal(ps, collections.to_slice(&w.given)) do return
 
 	for p in collections.to_slice(&w.given) { memory.free(p, context.allocator) }
 
@@ -74,7 +74,7 @@ watcher_work :: proc(data: rawptr) {
 
 	for {
 		changed, closed := fsx.watch_wait(&w.watch)
-		if closed { return }
+		if closed do return
 
 		for p in changed {
 			c := (memory.new(Changed, context.allocator) or_else nil)
@@ -100,13 +100,13 @@ changed_free :: proc(c: ^Changed) {
 
 // On the interface's thread: the tabs on that folder read it again (a tab reading it: once its read comes, load_done).
 @(private = "file")
-folder_changed :: proc(data: rawptr, word: u64) {
+folder_changed :: proc(data: rawptr, _: u64) {
 	c := (^Changed)(data)
 	defer changed_free(c)
 
 	for p in collections.to_slice(&c.app.panels) {
 		for t in collections.to_slice(&p.tabs) {
-			if t.path != c.path { continue }
+			if t.path != c.path do continue
 			if t.loading { t.reload_due = true } else { tab_load(c.app, t) }
 		}
 	}

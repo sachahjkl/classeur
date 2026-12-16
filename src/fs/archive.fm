@@ -37,13 +37,13 @@ archives: struct {
 is_archive_name :: proc(name: string) -> bool {
 	// (in place, any case: asked at each separator of every path the program reads)
 	ends :: proc(s, suffix: string) -> bool {
-		if len(s) < len(suffix) { return false }
+		if len(s) < len(suffix) do return false
 		tail := s[len(s) - len(suffix):]
 
 		for i in 0..<len(suffix) {
 			c := tail[i]
 			if c >= 'A' && c <= 'Z' { c += 'a' - 'A' }
-			if c != suffix[i] { return false }
+			if c != suffix[i] do return false
 		}
 
 		return true
@@ -55,11 +55,11 @@ is_archive_name :: proc(name: string) -> bool {
 // path named as an archive are looked at on the disk (a file, not a folder named so).
 archive_split :: proc(path: string) -> (file, inner: string, ok: bool) {
 	for i := 0; i < len(path); i += 1 {
-		if i + 1 < len(path) && !is_separator(path[i + 1]) { continue }
+		if i + 1 < len(path) && !is_separator(path[i + 1]) do continue
 		head := path[:i + 1]
-		if !is_archive_name(head) { continue }
+		if !is_archive_name(head) do continue
 		info, found := stat_native(head)
-		if !found || info.kind != .File { continue }
+		if !found || info.kind != .File do continue
 		rest := path[i + 1:]
 
 		for len(rest) > 0 && is_separator(rest[0]) { rest = rest[1:] }
@@ -82,7 +82,7 @@ archive_holds :: proc(path: string) -> bool {
 @(private = "file")
 with_index :: proc(file: string, body: proc(idx: ^archive.Index, user: rawptr) -> Error, user: rawptr) -> Error {
 	info, found := stat_native(file)
-	if !found { return .Not_Found }
+	if !found do return .Not_Found
 	sync.mutex_lock(&archives.lock)
 	defer sync.mutex_unlock(&archives.lock)
 	heap := os.heap_allocator()
@@ -91,7 +91,7 @@ with_index :: proc(file: string, body: proc(idx: ^archive.Index, user: rawptr) -
 	kept_slice    := collections.to_slice(&archives.kept)
 
 	for &k in kept_slice {
-		if k.path != file { continue }
+		if k.path != file do continue
 		if k.mtime == info.mtime && k.size == info.size {
 			k.used = archives.tick
 			return body(&k.idx, user)
@@ -99,7 +99,7 @@ with_index :: proc(file: string, body: proc(idx: ^archive.Index, user: rawptr) -
 		// (the file changed: read again)
 		archive.index_destroy(&k.idx)
 		idx, err := archive.open(file, heap)
-		if err != .None { return .Other }
+		if err != .None do return .Other
 		k.idx, k.mtime, k.size, k.used = idx, info.mtime, info.size, archives.tick
 		return body(&k.idx, user)
 	}
@@ -115,7 +115,7 @@ with_index :: proc(file: string, body: proc(idx: ^archive.Index, user: rawptr) -
 		archive.index_destroy(&kept_slice[oldest].idx)
 		collections.unordered_remove(&archives.kept, oldest)
 	}
-	collections.append(&archives.kept, Kept {path = strings.clone(file, heap) or_else "", mtime = info.mtime, size = info.size, idx = idx, used = archives.tick})
+	collections.append(&archives.kept, Kept {path = strings.clone(file, heap) or_else "", mtime = info.mtime, size = info.size, .idx, used = archives.tick})
 	kept_slice = collections.to_slice(&archives.kept)
 	return body(&kept_slice[len(kept_slice) - 1].idx, user)
 }
@@ -125,7 +125,7 @@ archive_list :: proc(l: ^Listing, path, file, inner: string) -> Error {
 	listing_reset(l)
 	l.path = keep_name(l, path)
 	Ask :: struct { l: ^Listing, inner: string, found: bool }
-	ask := Ask {l = l, inner = inner}
+	ask := Ask {.l, .inner}
 	err := with_index(file, proc(idx: ^archive.Index, user: rawptr) -> Error {
 			a := (^Ask)(user)
 			if a.inner != "" {
@@ -137,9 +137,9 @@ archive_list :: proc(l: ^Listing, path, file, inner: string) -> Error {
 
 					for x in collections.to_slice(&idx.entries) { if strings.has_prefix(x.name, prefix) { is_dir = true; break } }
 
-					if !is_dir { return .Not_Found }
+					if !is_dir do return .Not_Found
 				}
-				if !is_dir { return .Not_A_Folder }
+				if !is_dir do return .Not_A_Folder
 			}
 			list := collections.array_make(archive.Entry, 16, context.temp_allocator)
 			archive.children(idx, a.inner, &list)
@@ -161,7 +161,7 @@ archive_list :: proc(l: ^Listing, path, file, inner: string) -> Error {
 archive_stat :: proc(file, inner: string) -> (info: Info, ok: bool) {
 	if inner == "" { return Info { kind = .Directory, size = -1 }, true }
 	Ask :: struct { inner: string, info: Info, ok: bool }
-	ask := Ask {inner = inner}
+	ask := Ask {.inner}
 	_ = with_index(file, proc(idx: ^archive.Index, user: rawptr) -> Error {
 			a := (^Ask)(user)
 			if e := archive.find(idx, a.inner); e != nil {
@@ -203,7 +203,7 @@ take_out_root: string
 
 @(private = "file")
 take_out_folder :: proc() -> string {
-	if take_out_root != "" { return take_out_root }
+	if take_out_root != "" do return take_out_root
 	return join(platform.user_dir(.Runtime, "", context.temp_allocator), "classeur-archives", context.temp_allocator)
 }
 
@@ -212,15 +212,15 @@ take_out_folder :: proc() -> string {
 // (temp memory), "" when it cannot be.
 archive_take_out :: proc(path: string) -> string {
 	file, inner, ok := archive_split(path)
-	if !ok || inner == "" { return "" }
+	if !ok || inner == "" do return ""
 	root := take_out_folder()
 	// (the person's alone: made readable by them only, and a folder of another's at that name is not used)
 	_ = os.make_directory_all(root)
-	if !os.is_dir(root) { return "" }
+	if !os.is_dir(root) do return ""
 	joined := strings.concatenate([]string {file, "\x00", inner}, context.temp_allocator) or_else ""
 	key    := fmt.temp("{:016x}", hash.fnv64a(transmute([]u8) joined))
 	out    := join(join(root, key, context.temp_allocator), base(inner), context.temp_allocator)
-	if archive_copy(file, inner, out) != .None { return "" }
+	if archive_copy(file, inner, out) != .None do return ""
 	return out
 }
 

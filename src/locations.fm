@@ -78,12 +78,12 @@ Share_Open :: struct {
 share_open_start :: proc(app: ^App, text: string, tab: ^Tab, history: bool) {
 	heap := os.heap_allocator()
 
-	for u in collections.to_slice(&app.mounting) { if u == text { return } }
+	for u in collections.to_slice(&app.mounting) { if u == text do return }
 
 	collections.append(&app.mounting, (strings.clone(text, heap) or_else ""))
 	app.answers_due += 1
 	m := (memory.new(Share_Open, heap) or_else nil)
-	m^ = {app = app, text = (strings.clone(text, heap) or_else ""), tab = tab.id, navigation = tab.navigation, history = history}
+	m^ = {.app, text = (strings.clone(text, heap) or_else ""), tab = tab.id, navigation = tab.navigation, .history}
 	tasks.add(&app.pool, proc(data: rawptr) {
 			m    := (^Share_Open)(data)
 			heap := os.heap_allocator()
@@ -116,7 +116,7 @@ share_open_free :: proc(m: ^Share_Open) {
 
 // The share is not mounted: the worker mounts it.
 @(private = "file")
-share_connecting :: proc(data: rawptr, word: u64) {
+share_connecting :: proc(data: rawptr, _: u64) {
 	m := (^Share_Open)(data)
 	say(m.app, i18n.tr("Connecting to {}…"), m.text)
 	app_frames(m.app)
@@ -125,7 +125,7 @@ share_connecting :: proc(data: rawptr, word: u64) {
 // Back on the interface's thread: the share's folder (its tab goes there, the sidebar lists it when it was mounted) or
 // why not.
 @(private = "file")
-share_opened :: proc(data: rawptr, word: u64) {
+share_opened :: proc(data: rawptr, _: u64) {
 	m    := (^Share_Open)(data)
 	app  := m.app
 	heap := os.heap_allocator()
@@ -142,7 +142,7 @@ share_opened :: proc(data: rawptr, word: u64) {
 
 	if m.mounted { places_load(app) }
 	t := find_tab(app, m.tab)
-	if t == nil || t.navigation != m.navigation { return }
+	if t == nil || t.navigation != m.navigation do return
 	if m.why != "" {
 		say(app, "{}: {}", m.text, m.why)
 		return

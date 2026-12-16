@@ -69,7 +69,7 @@ run :: proc(given: []string) -> cli.Exit {
 		}
 		switch a {
 		case "--select", "--properties":
-			if folders.count != 0 || i + 1 == len(args) { return .Usage }
+			if folders.count != 0 || i + 1 == len(args) do return .Usage
 			collections.append(&folders, a)
 			continue
 		case "--window":

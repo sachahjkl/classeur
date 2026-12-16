@@ -56,7 +56,7 @@ thumb_ask :: proc(user: rawptr, path: string, side: int, ticket: u64) {
 	app := (^App)(user)
 	a   := os.heap_allocator()
 	job := (memory.new(Thumb_Job, a) or_else nil)
-	job^ = {app = app, ticket = ticket, path = (strings.clone(path, a) or_else ""), side = side, system = app.system_thumbs}
+	job^ = {.app, .ticket, path = (strings.clone(path, a) or_else ""), .side, system = app.system_thumbs}
 	if !tasks.add(&app.thumb_pool, thumb_run, job) { thumb_free(job) }
 }
 
@@ -78,7 +78,7 @@ thumb_free :: proc(job: ^Thumb_Job) {
 
 // The answer, on the interface's thread: the pixels (copied by the cache), or none (the card keeps its icon).
 @(private = "file")
-thumb_done :: proc(data: rawptr, word: u64) {
+thumb_done :: proc(data: rawptr, _: u64) {
 	job := (^Thumb_Job)(data)
 	defer thumb_free(job)
 	app := job.app

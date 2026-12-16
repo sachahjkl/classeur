@@ -14,8 +14,8 @@ fs :: #import "fs"
 
 volume_icon :: proc(v: fs.Volume) -> string {
 	if v.encrypted { return v.path == "" ?lucide.LOCK_KEYHOLE: lucide.LOCK_KEYHOLE_OPEN }
-	if v.removable { return lucide.USB }
-	if v.path == "" { return lucide.DISC_3 }
+	if v.removable do return lucide.USB
+	if v.path == "" do return lucide.DISC_3
 	return lucide.HARD_DRIVE
 }
 
@@ -42,16 +42,16 @@ volume_title :: proc(v: fs.Volume) -> string {
 		if name := system_partition(v); name != "" { return name }
 	}
 	if v.path == "/" { return v.model != "" ?i18n.tr("System (/)"): v.label }
-	if v.path != "" && v.label == fs.base(v.device) { return v.path }
-	if v.label != "" { return v.label }
-	if v.partition_type != "" { return v.partition_type }
+	if v.path != "" && v.label == fs.base(v.device) do return v.path
+	if v.label != "" do return v.label
+	if v.partition_type != "" do return v.partition_type
 	return v.device
 }
 
 volume_status :: proc(v: fs.Volume) -> string {
-	if v.path != "" { return v.path }
-	if v.encrypted { return i18n.tr("Locked") }
-	if v.filesystem == "" { return i18n.tr("No mount point") }
+	if v.path != "" do return v.path
+	if v.encrypted do return i18n.tr("Locked")
+	if v.filesystem == "" do return i18n.tr("No mount point")
 	return i18n.tr("Not mounted")
 }
 
@@ -61,7 +61,7 @@ storage_keys :: proc(app: ^App, t: ^Tab, page: int) {
 	slice.contains(collections.to_slice(&app.text_keys_before), ui.focus_key()) {return}
 
 	for key in ([6]platform.Key { .Up, .Down, .Home, .End, .Page_Up, .Page_Down }) {
-		if !ui.key_press(key) { continue }
+		if !ui.key_press(key) do continue
 		to, ok := ui.item_move_target(key, storage_selected(app, t), len(app.volumes), 1, .Lines, page)
 		if ok {
 			storage_select(t, volume_id(app.volumes[to]))
@@ -174,7 +174,7 @@ volume_line :: proc(app: ^App, t: ^Tab, i: int, selected: bool, em, height, widt
 
 @(private = "file")
 storage_property :: proc(title, value: string, em: f32) {
-	if value == "" { return }
+	if value == "" do return
 	ui.next({width = ui.fill(), height = ui.px(em * 1.65)})
 	if ui.row(.Center) {
 		ui.spacer(ui.px(em * 1.4))
@@ -268,7 +268,7 @@ storage_page :: proc(app: ^App, t: ^Tab, em: f32) {
 			if entry.heading {
 				disk_heading(app, app.volumes[i], i, em, height, scroll.size.x)
 			} else {
-				if volume_line(app, t, i, i == chosen, em, height, scroll.size.x) { return }
+				if volume_line(app, t, i, i == chosen, em, height, scroll.size.x) do return
 				if i == chosen && t.storage_details { storage_properties(app, t, i, em) }
 			}
 		}

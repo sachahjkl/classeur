@@ -15,7 +15,7 @@ platform :: #import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
 ui :: #import "trame:ui"
 
-@(private = "file") DATE_FORMAT_CHOICES := [3]string {"ISO", "relative", "day month year"}
+@(private = "file") DATE_FORMAT_CHOICES := ["ISO", "relative", "day month year"]
 @(private = "file") DATE_FORMAT_LABELS := [3]string {i18n.later("ISO"), i18n.later("Relative"), i18n.later("Day month year")}
 
 // classeur's own preferences. The look, the text, the scrolling, the hand's feel, the updates and the desktop are the
@@ -72,14 +72,14 @@ prefs_open :: proc(app: ^App, pref_args: []string = nil) {
 	// (the toolkit's standard preferences first: their descriptions live in prefs_words, as long as the registry)
 	app.prefs_words = memory.growing_arena_make(os.page_allocator())
 	defs := [1][]config.Def {PREF_DEFS[:]}
-	_, pref_problems := prefs_page.prefs_open(&app.prefs, app.files, prefs_page.STANDARD_ALL + {.Rows}, standard_defaults(), defs[:], pref_args, memory.allocator(&app.prefs_words))
+	_, pref_problems := prefs_page.prefs_open(&app.prefs, app.files, prefs_page.STANDARD_ALL + {.Rows}, standard_defaults(), defs, pref_args, memory.allocator(&app.prefs_words))
 
 	for p in collections.to_slice(&pref_problems) { log.warn(p) }
 
 	// A move in another window can still be queued on the profile writer.
 	if app.hub != nil {
 		for other in collections.to_slice(&app.hub.windows) {
-			if other.files.prefs != app.files.prefs { continue }
+			if other.files.prefs != app.files.prefs do continue
 
 			for key in ([]string { "side.order", "side.groups" }) {
 				value := config.string_of(&other.prefs, key)
@@ -98,10 +98,10 @@ prefs_open :: proc(app: ^App, pref_args: []string = nil) {
 	if !app.headless {
 		// (general.language read, before any text is formatted for the window; the tests stay in English whatever the
 		// machine's language: they compare the texts)
-		prefs_page.language_start(&app.prefs, CATALOGUES[:])
+		prefs_page.language_start(&app.prefs, CATALOGUES)
 	}
 	// (the person's own themes, beside the preferences; none in the tests)
-	prefs_page.themes_file_init(&app.themes_file, app.files.themes, ui.THEMES[:])
+	prefs_page.themes_file_init(&app.themes_file, app.files.themes, ui.THEMES)
 	emoji_apply(app)
 	groups_read(app, config.string_of(&app.prefs, "side.groups"))
 	settings_apply(app)
@@ -122,7 +122,7 @@ prefs_close :: proc(app: ^App) {
 // The emoji file the person named, read at the start. (The families are the toolkit's: standard_watch.)
 @(private = "file")
 emoji_apply :: proc(app: ^App) {
-	if app.headless { return } // (the tests' fonts are compiled in)
+	if app.headless do return // (the tests' fonts are compiled in)
 	if path := config.string_of(&app.prefs, prefs_page.EMOJI_FONT_PREF); path != "" { font.set_emoji_source(&app.shared.fonts, path) }
 }
 

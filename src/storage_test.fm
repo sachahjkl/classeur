@@ -13,7 +13,7 @@ test_storage_selection :: proc(t: ^testing.T) {
 		{device = "b", disk_id = "one", can_mount = true},
 		{device = "c", disk_id = "two"},
 	}
-	app := App {volumes = volumes}
+	app := App {.volumes}
 	tab := Tab {path = THIS_PC, storage_device = "b"}
 	app.storage.index = storage_index(volumes, context.temp_allocator)
 	testing.expect_value(t, app.storage.index.rows.count, 5)

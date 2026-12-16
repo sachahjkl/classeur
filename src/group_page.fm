@@ -52,7 +52,7 @@ group_item :: proc(app: ^App, g: Group_Items, i: int) -> (path, name: string, de
 			return sh.path, sh.label, nil
 		}
 		device = &app.devices[i - len(app.shares)]
-		if device.services.count == 0 { return }
+		if device.services.count == 0 do return
 		return device.services.data[0].uri, device.name, device
 	}
 	if len(g.places) > 0 { return g.places[i].path, g.places[i].name, nil }
@@ -63,16 +63,16 @@ group_item :: proc(app: ^App, g: Group_Items, i: int) -> (path, name: string, de
 // An index can change when a bookmark moves or a worker replaces the network devices.
 @(private = "file")
 group_cursor :: proc(app: ^App, t: ^Tab, g: Group_Items) -> int {
-	if g.count == 0 { return -1 }
-	if t.storage_device == "" { return 0 }
+	if g.count == 0 do return -1
+	if t.storage_device == "" do return 0
 	if t.group_cursor >= 0 && t.group_cursor < g.count {
 		path, _, _ := group_item(app, g, t.group_cursor)
-		if path == t.storage_device { return t.group_cursor }
+		if path == t.storage_device do return t.group_cursor
 	}
 
 	for i in 0..<g.count {
 		path, _, _ := group_item(app, g, i)
-		if path == t.storage_device { return i }
+		if path == t.storage_device do return i
 	}
 
 	return -1
@@ -82,7 +82,7 @@ group_cursor :: proc(app: ^App, t: ^Tab, g: Group_Items) -> int {
 group_target :: proc(app: ^App, t: ^Tab) -> string {
 	g := group_items(app, t.path)
 	i := group_cursor(app, t, g)
-	if i < 0 { return "" }
+	if i < 0 do return ""
 	path, _, _ := group_item(app, g, i)
 	return path
 }
@@ -138,7 +138,7 @@ group_empty :: proc(app: ^App, t: ^Tab) {
 @(private = "file")
 group_row :: proc(app: ^App, t: ^Tab, g: Group_Items, i: int, look: ^Row_Look, em, width, height: f32) -> bool {
 	path, name, device := group_item(app, g, i)
-	if path == "" { return false }
+	if path == "" do return false
 	if name == "" { name = path }
 	grid := tab_mode(t) == .Grid
 	ui.next({width = ui.px(width), height = ui.px(height), axis = grid ?ui.Axis.Y: ui.Axis.X, cross = .Center, radius = 0})
@@ -147,7 +147,7 @@ group_row :: proc(app: ^App, t: ^Tab, g: Group_Items, i: int, look: ^Row_Look, e
 	sig := ui.signal(b)
 	if ui.parent(b) {
 		if grid {
-			entry := fs.Entry {name = name, kind = .Directory, size = -1}
+			entry := fs.Entry {.name, kind = .Directory, size = -1}
 			card_body(app, t, &entry, false, look.focused, width, height, em, path)
 		} else {
 			ui.space(ui.SPACE_2)
@@ -243,9 +243,8 @@ group_page :: proc(app: ^App, t: ^Tab, em: f32) {
 		if current_tab(app) == t && app.no_dialog && app.keys_at == .List && !focus_in_view(app) && !jobs_view_focused(app) &&
 		!slice.contains(collections.to_slice(&app.text_keys_before), ui.focus_key()) {
 			for key in ([8]platform.Key { .Left, .Right, .Up, .Down, .Home, .End, .Page_Up, .Page_Down }) {
-				if !ui.key_press(key) { continue }
-				to, ok := ui.item_move_target(key, t.group_cursor, g.count, cols, .Lines, int(scroll.size.y / step))
-				if !ok { continue }
+				if !ui.key_press(key) do continue
+				to := ui.item_move_target(key, t.group_cursor, g.count, cols, .Lines, int(scroll.size.y / step)) or_continue
 				t.group_cursor = to
 				path, _, _    := group_item(app, g, to)
 				storage_select(t, path)
@@ -268,9 +267,9 @@ group_page :: proc(app: ^App, t: ^Tab, em: f32) {
 
 				for col in 0..<cols {
 					i := row * cols + col
-					if i >= g.count { break }
+					if i >= g.count do break
 					if col > 0 { ui.spacer(ui.px(gap)) }
-					if group_row(app, t, g, i, look, em, width, height) { return }
+					if group_row(app, t, g, i, look, em, width, height) do return
 				}
 			}
 			ui.spacer(ui.px(gap))

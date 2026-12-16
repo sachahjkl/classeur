@@ -46,7 +46,7 @@ test_eta_text :: proc(t: ^testing.T) {
 test_job_status_rate :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			_, app := start(t, {dir})
 			ctx    := context
 			ctx.allocator = os.heap_allocator()

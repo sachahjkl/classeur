@@ -8,12 +8,19 @@
 // to its original path and removes its record (untrash); emptying deletes both, as Explorer leaves the bin.
 
 #import "std:collections"
+#import "std:os"
 fmt :: #import "std:format"
 #import "std:strings"
 win :: #import "std:sys/windows"
 trame_base :: #import "trame:base"
 fsx :: #import "trame:fsx"
 i18n :: #import "trame:i18n"
+
+@(private = "file")
+listing_append_trashed :: proc(l: ^Listing, t: Trashed) {
+	if l.trashed.allocator.procedure == nil { l.trashed.allocator = os.heap_allocator() }
+	collections.append(&l.trashed, t)
+}
 
 @(private = "file")
 #foreign _ {
@@ -29,17 +36,17 @@ i18n :: #import "trame:i18n"
 RECYCLE_BIN :: `\\?\Recycle Bin`
 
 // The Recycle Bin, read from every drive.
-trash_files_dir :: proc(allocator: Allocator = context.temp_allocator) -> string { return RECYCLE_BIN }
+trash_files_dir :: proc(_: Allocator = context.temp_allocator) -> string { return RECYCLE_BIN }
 
 // trash:///<rest>: the Recycle Bin itself (no folder of it is a path to go to).
-trash_path :: proc(rest: string, allocator: Allocator = context.allocator) -> string { return strings.clone(RECYCLE_BIN, allocator) or_else "" }
+trash_path :: proc(_: string, allocator: Allocator = context.allocator) -> string { return strings.clone(RECYCLE_BIN, allocator) or_else "" }
 
 // The folders read in place of each drive's $Recycle.Bin\<SID>: a test's own, never the person's. nil: the drives'.
 recycle_bins_override: []string
 
 // The Recycle Bin is no folder: its items are read from every drive.
 list_trash :: proc(l: ^Listing, path: string) -> (e: Error, done: bool) {
-	if path != RECYCLE_BIN { return .None, false }
+	if path != RECYCLE_BIN do return .None, false
 	recycle_list(l)
 	return .None, true
 }
@@ -56,7 +63,7 @@ recycle_list :: proc(l: ^Listing) {
 	for bin in recycle_bins() {
 		items: Listing
 		defer listing_destroy(&items)
-		if list_native(&items, bin) != .None { continue }
+		if list_native(&items, bin) != .None do continue
 		// (each $R item by its id: the listing already holds its kind, size and flags, no call per item)
 		entries := collections.to_slice(&items.entries)
 		by_id   := collections.map_make(string, int, len(entries), context.temp_allocator)
@@ -66,20 +73,16 @@ recycle_list :: proc(l: ^Listing) {
 		}
 
 		for it in entries {
-			if !strings.has_prefix(it.name, "$I") { continue }
+			if !strings.has_prefix(it.name, "$I") do continue
 			// (a record whose item is gone shows nothing: Explorer shows none either)
-			i, found := collections.get(&by_id, name_key(it.name[2:], context.temp_allocator))
-			if !found { continue }
-			data, rok := fsx.read_all(join(bin, it.name, context.temp_allocator), context.temp_allocator)
-			if !rok { continue }
-			r, ok := recycle_record_parse(data)
-			if !ok { continue }
+			i    := collections.get(&by_id, name_key(it.name[2:], context.temp_allocator)) or_continue
+			data := fsx.read_all(join(bin, it.name, context.temp_allocator), context.temp_allocator) or_continue
+			r    := recycle_record_parse(data) or_continue
 			item := entries[i]
 			name := base(r.from)
 
 			for n := 2;; n += 1 {
-				_, exists_taken := collections.get(&taken, name_key(name, context.temp_allocator))
-				if !exists_taken { break }
+				_   := collections.get(&taken, name_key(name, context.temp_allocator)) or_break
 				name = numbered_name(base(r.from), n, context.temp_allocator)
 			}
 
@@ -96,17 +99,17 @@ recycle_list :: proc(l: ^Listing) {
 // The person's folder of each drive's Recycle Bin (fixed and removable drives: the network's have none).
 @(private = "file")
 recycle_bins :: proc() -> []string {
-	if recycle_bins_override != nil { return recycle_bins_override }
+	if recycle_bins_override != nil do return recycle_bins_override
 	out := collections.array_make(string, 8, context.temp_allocator)
 	sid := user_sid()
-	if sid == "" { return collections.to_slice(&out) }
+	if sid == "" do return collections.to_slice(&out)
 	mask := GetLogicalDrives()
 
 	for i in 0..<26 {
-		if mask & (1 << uint(i)) == 0 { continue }
+		if mask & (1 << uint(i)) == 0 do continue
 		root := fmt.temp("{:c}:\\", rune('A' + i))
 		kind := GetDriveTypeW(trame_base.utf8_to_wstring(root, context.temp_allocator))
-		if kind != DRIVE_FIXED && kind != DRIVE_REMOVABLE { continue }
+		if kind != DRIVE_FIXED && kind != DRIVE_REMOVABLE do continue
 		collections.append(&out, strings.concatenate([]string {root, "$Recycle.Bin\\", sid}, context.temp_allocator) or_else "")
 	}
 
@@ -126,7 +129,7 @@ user_sid :: proc() -> string {
 	TOKEN_USER :: struct { User: SID_AND_ATTRIBUTES }
 	user := (^TOKEN_USER)(&buf[0])
 	text: ^u16
-	if !bool(ConvertSidToStringSidW(user.User.Sid, &text)) { return "" }
+	if !bool(ConvertSidToStringSidW(user.User.Sid, &text)) do return ""
 	defer _ = win.LocalFree(win.HLOCAL(text))
 	s, _ := trame_base.wstring_to_utf8(win.wstring(text), -1, context.temp_allocator)
 	return s

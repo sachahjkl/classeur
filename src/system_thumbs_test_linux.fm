@@ -19,13 +19,13 @@ ui :: #import "trame:ui"
 fs :: #import "fs"
 
 @(private = "file")
-SYSTEM_THUMBS_ENV :: [3]string {"XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_CACHE_HOME"}
+SYSTEM_THUMBS_ENV :: ["XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_CACHE_HOME"]
 
 // The PNG files a folder of the cache holds (not the temporary ones, whose names start with a dot).
 @(private = "file")
 cached_count :: proc(dir: string) -> int {
 	entries, err := os.read_directory(dir, context.temp_allocator)
-	if err != .None { return 0 }
+	if err != .None do return 0
 	n := 0
 
 	for e in entries { if strings.has_suffix(e.name, ".png") && !strings.has_prefix(e.name, ".") { n += 1 } }
@@ -38,9 +38,9 @@ cp_on_path :: proc() -> bool {
 	parts, _ := strings.split(os.get_env("PATH", context.temp_allocator), ":", context.temp_allocator)
 
 	for d in parts {
-		if d == "" { continue }
+		if d == "" do continue
 		p := strings.concatenate([]string {d, "/cp"}, context.temp_allocator) or_else ""
-		if os.exists(p) && !os.is_dir(p) { return true }
+		if os.exists(p) && !os.is_dir(p) do return true
 	}
 
 	return false
@@ -53,8 +53,8 @@ test_system_thumbnails :: proc(t: ^testing.T) {
 				log.info("cp is not on the PATH: the system's thumbnails are not checked")
 				return
 			}
-			files := [5]string {"report 2.pdf", "report 10.pdf", "notes.txt", "photo.avif", "scan.tiff"}
-			dir   := make_fixture(t, files[:])
+			files := ["report 2.pdf", "report 10.pdf", "notes.txt", "photo.avif", "scan.tiff"]
+			dir   := make_fixture(t, files)
 			// Only PDF and TIFF have a thumbnailer. Both use a red page as their output.
 			data  := fs.join(dir, ".xdg/data", context.temp_allocator)
 			cache := fs.join(dir, ".xdg/cache", context.temp_allocator)
@@ -143,21 +143,21 @@ test_system_thumbnails :: proc(t: ^testing.T) {
 			testing.expect_value(t, tab_mode(tab), View_Mode.Grid)
 			session.wait_until(s, proc(s: ^session.Session) -> bool {
 					app := (^App)(s.user)
-					if app.thumbs.entries.count == 0 { return false }
+					if app.thumbs.entries.count == 0 do return false
 
 					for _me in app.thumbs.entries.entries {
-						if _me.state != .Occupied { continue }
+						if _me.state != .Occupied do continue
 						th := _me.value
-						if th.state == .Waiting || th.state == .Asked { return false }
+						if th.state == .Waiting || th.state == .Asked do return false
 					}
 
 					return true
 				}, "the thumbnails")
 			state_of :: proc(app: ^App, tab: ^Tab, name: string) -> (ui.Thumb, bool) {
 				for e in fs.entries_slice(&tab.folder.listing) {
-					if e.name != name { continue }
+					if e.name != name do continue
 					th, found := collections.get(&app.thumbs.entries, ui.thumb_key(fs.join(tab.path, name, context.temp_allocator), e.size, e.mtime))
-					if !found { return {}, false }
+					if !found do return {}, false
 					return th^, true
 				}
 

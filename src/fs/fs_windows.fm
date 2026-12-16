@@ -65,7 +65,7 @@ list_native :: proc(l: ^Listing, path: string) -> Error {
 	h := FindFirstFileExW(pattern, FIND_EX_INFO_BASIC, &data, FIND_EX_SEARCH_NAME_MATCH, nil, FIND_FIRST_EX_LARGE_FETCH)
 	if h == win.INVALID_HANDLE_VALUE {
 		code := win.GetLastError()
-		if code == win.ERROR_FILE_NOT_FOUND { return .None } // (an empty root: not even "." is there)
+		if code == win.ERROR_FILE_NOT_FOUND do return .None // (an empty root: not even "." is there)
 		return win_error(code)
 	}
 	defer _ = win.FindClose(h)
@@ -80,7 +80,7 @@ list_native :: proc(l: ^Listing, path: string) -> Error {
 			if len(name) > 0 && name[0] == '.' { e.flags += { .Hidden } }
 			listing_append_entry(l, e)
 		}
-		if !bool(win.FindNextFileW(h, &data)) { break }
+		if !bool(win.FindNextFileW(h, &data)) do break
 	}
 
 	return .None

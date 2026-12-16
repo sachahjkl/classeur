@@ -30,7 +30,7 @@ is_folder :: #force_inline proc(e: Entry) -> bool { return e.kind == .Directory 
 
 // a before b in the order `s`.
 entry_less :: proc(a, b: Entry, s: Sort) -> bool {
-	if !s.mixed && is_folder(a) != is_folder(b) { return is_folder(a) }
+	if !s.mixed && is_folder(a) != is_folder(b) do return is_folder(a)
 	c := 0
 	switch s.key {
 	case .Name:
@@ -46,7 +46,7 @@ entry_less :: proc(a, b: Entry, s: Sort) -> bool {
 
 // Sorts `order` (indices into `entries`) by `s`: a merge sort, stable, n log n comparisons whatever the order it starts in.
 sort_order :: proc(entries: []Entry, order: []u32, s: Sort) {
-	if len(order) < 2 { return }
+	if len(order) < 2 do return
 	tmp, _ := memory.make_slice(u32, len(order), context.temp_allocator)
 	merge_sort(entries, order, tmp, s)
 }
@@ -75,7 +75,7 @@ merge_sort :: proc(entries: []Entry, a, tmp: []u32, s: Sort) {
 	mid := n / 2
 	merge_sort(entries, a[:mid], tmp[:mid], s)
 	merge_sort(entries, a[mid:], tmp[mid:], s)
-	if !entry_less(entries[a[mid]], entries[a[mid - 1]], s) { return } // (already in order)
+	if !entry_less(entries[a[mid]], entries[a[mid - 1]], s) do return // (already in order)
 	copy(tmp, a)
 	i, j, k := 0, mid, 0
 

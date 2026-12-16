@@ -15,11 +15,11 @@ toolbox :: #import "trame:toolbox"
 
 SHOTS_OUT :: "docs/screenshots"
 SHOTS_FROM :: "build/session/test_shots"
-SHOTS_NAMES := [8]string {"main", "panels", "palette", "search", "options", "inspector", "goto", "batch"}
+SHOTS_NAMES := ["main", "panels", "palette", "search", "options", "inspector", "goto", "batch"]
 
 run_timed :: proc(_: []string) -> cli.Exit {
 	p := project()
-	if !classeur_prepare(p) { return .Failed }
+	if !classeur_prepare(p) do return .Failed
 	exe  := fmt.temp("{}/test_timed{}", toolbox.BUILD_DIR, toolbox.EXE_SUFFIX)
 	defs := collections.array_make(string, 12, context.temp_allocator)
 	collections.append_slice(&defs, toolbox.project_defines(p, target.OS, linked = false, lucide = lucide_subset_abs()))
@@ -34,7 +34,7 @@ run_timed :: proc(_: []string) -> cli.Exit {
 		link_native = true,
 		link_fontconfig = target.OS == .Linux,
 	}
-	if !toolbox.formula_build_exe(opts, { echo = true }) { return .Failed }
+	if !toolbox.formula_build_exe(opts, { echo = true }) do return .Failed
 	return toolbox.ended(toolbox.run({exe}, {echo = true, env = test_env()}))
 }
 
@@ -42,7 +42,7 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	out := SHOTS_OUT
 	if len(args) == 2 && args[0] == "--out" { out = args[1] }
 	p := project()
-	if !classeur_prepare(p) { return .Failed }
+	if !classeur_prepare(p) do return .Failed
 	exe  := fmt.temp("{}/test_shots{}", toolbox.BUILD_DIR, toolbox.EXE_SUFFIX)
 	defs := collections.array_make(string, 12, context.temp_allocator)
 	collections.append_slice(&defs, toolbox.project_defines(p, target.OS, linked = false, lucide = lucide_subset_abs()))
@@ -57,8 +57,8 @@ run_shots :: proc(args: []string) -> cli.Exit {
 		link_native = true,
 		link_fontconfig = target.OS == .Linux,
 	}
-	if !toolbox.formula_build_exe(opts, { echo = true }) { return .Failed }
-	if !toolbox.run({ exe }, { echo = true, env = test_env() }) { return .Failed }
+	if !toolbox.formula_build_exe(opts, { echo = true }) do return .Failed
+	if !toolbox.run({ exe }, { echo = true, env = test_env() }) do return .Failed
 	_ = os.make_directory_all(out)
 
 	for name in SHOTS_NAMES {

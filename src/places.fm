@@ -53,7 +53,7 @@ places_load :: proc(app: ^App) {
 	app.answers_due    += 1
 	r := (memory.new(Places_Read, heap) or_else nil)
 	r^ = {
-		app    = app,
+		.app,
 		serial = app.places_asked,
 		home   = (strings.clone(app.home, heap) or_else ""),
 		places = collections.array_make(Place, 8, heap),
@@ -75,13 +75,13 @@ places_run :: proc(data: rawptr) {
 			memory.free(path, heap)
 			continue
 		}
-		collections.append(&r.places, Place {name = (strings.clone(i18n.tr(k.name), heap) or_else ""), path = path, icon = k.icon})
+		collections.append(&r.places, Place {name = (strings.clone(i18n.tr(k.name), heap) or_else ""), .path, icon = k.icon})
 	}
 
 	// the root of the system (File Pilot's This PC) and the trash, as the system has them
 	for sp in fs.system_places(context.temp_allocator) {
 		icon := fs.is_root(sp.path) ?lucide.HARD_DRIVE: lucide.TRASH_2
-		collections.append(&r.places, Place {name = (strings.clone(sp.name, heap) or_else ""), path = (strings.clone(sp.path, heap) or_else ""), icon = icon})
+		collections.append(&r.places, Place {name = (strings.clone(sp.name, heap) or_else ""), path = (strings.clone(sp.path, heap) or_else ""), .icon})
 	}
 
 	r.shares = location.shares(heap)
@@ -90,12 +90,12 @@ places_run :: proc(data: rawptr) {
 
 // On the interface's thread: the new places take the place of the old ones, when they are the last asked.
 @(private = "file")
-places_done :: proc(data: rawptr, word: u64) {
+places_done :: proc(data: rawptr, _: u64) {
 	r   := (^Places_Read)(data)
 	app := r.app
 	defer places_read_free(r)
 	app.answers_due -= 1
-	if r.serial != app.places_asked { return }
+	if r.serial != app.places_asked do return
 	places_free(app)
 	app.places, r.places = r.places, app.places
 	app.shares, r.shares = r.shares, nil

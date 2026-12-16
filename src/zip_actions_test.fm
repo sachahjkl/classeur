@@ -154,7 +154,7 @@ test_zip_compress_menu :: proc(t: ^testing.T) {
 			testing.expect_value(t, app.jobs.next_id, n)
 
 			point_at(t, tab, "Docs")
-			if !testing.expect(t, folder_cursor_to_name(&tab.folder, "notes.txt")) { return }
+			if !testing.expect(t, folder_cursor_to_name(&tab.folder, "notes.txt")) do return
 			folder_pick(&tab.folder, tab.folder.sel, {.Ctrl})
 			zip_menu_click(s, "notes.txt", "Add to archive…")
 			_ = session.wait_box(s, "zip_name_field")
@@ -175,7 +175,7 @@ test_zip_compress_menu :: proc(t: ^testing.T) {
 			testing.expect(t, !fs.exists(fs.join(path, "unselected.txt", context.temp_allocator)), "later selections do not change the job")
 
 			point_at(t, tab, "Docs")
-			if !testing.expect(t, folder_cursor_to_name(&tab.folder, "notes.txt")) { return }
+			if !testing.expect(t, folder_cursor_to_name(&tab.folder, "notes.txt")) do return
 			folder_pick(&tab.folder, tab.folder.sel, {.Ctrl})
 			folder_cursor_entry(&tab.folder).flags += {.Link}
 			testing.expect(t, can_zip_compress(app), "command state does not inspect a multiple selection")
@@ -213,11 +213,11 @@ zip_menu_expect_entry :: proc(t: ^testing.T, dir, name, contents: string) {
 zip_menu_keep_both :: proc(t: ^testing.T, s: ^session.Session, path: string, loc := #caller_location) {
 	session.wait_until(s, proc(s: ^session.Session) -> bool {
 			button := session.find(s, "both")
-			if button == nil { return false }
+			if button == nil do return false
 
 			// During measurement, the button exists at a provisional position. A click there can hit the scrim.
 			for box := button; box != nil; box = box.parent {
-				if box.transparency > 0 { return false }
+				if box.transparency > 0 do return false
 			}
 
 			return true

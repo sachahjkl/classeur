@@ -123,7 +123,7 @@ tab_mode :: proc(t: ^Tab) -> View_Mode { return ZOOMS[clamp(t.zoom, 0, len(ZOOMS
 tab_row_items :: proc(t: ^Tab) -> int { return tab_mode(t) >= .Columns ?max(t.grid_cols, 1): 1 }
 
 tab_set_zoom :: proc(app: ^App, t: ^Tab, zoom: int) {
-	if t.path == THIS_PC { return }
+	if t.path == THIS_PC do return
 	t.zoom = clamp(zoom, 0, len(ZOOMS) - 1)
 	app.default_zoom = t.zoom
 	if is_group_page(t.path) { t.storage_scroll = true; return }
@@ -189,10 +189,10 @@ tab_destroy :: proc(t: ^Tab) {
 }
 
 tab_title :: proc(app: ^App, t: ^Tab) -> string {
-	if is_group_page(t.path) { return group_page_title(app, t.path) }
-	if t.path == app.home { return i18n.tr("Home") }
+	if is_group_page(t.path) do return group_page_title(app, t.path)
+	if t.path == app.home do return i18n.tr("Home")
 	// (a share's root is named by its URI's label, asked with the folder's read: never here, each frame)
-	if t.share_root != "" && t.share_root == t.path { return t.share_label }
+	if t.share_root != "" && t.share_root == t.path do return t.share_label
 	if n := fs.trash_title(t.path); n != "" { return n }
 	b := fs.base(t.path)
 	return b != "" ?b: t.path
@@ -201,8 +201,8 @@ tab_title :: proc(app: ^App, t: ^Tab) -> string {
 // What the path field shows for a tab: the share's URI (with its subpath) when under a share, else its path.
 // Pure, from what the folder's read cached (t.share_root, t.share_uri): never reads the mounts on this thread.
 tab_display_path :: proc(t: ^Tab, allocator: Allocator = context.temp_allocator) -> string {
-	if t.share_root == "" || t.share_uri == "" { return t.path }
-	if t.path == t.share_root { return t.share_uri }
+	if t.share_root == "" || t.share_uri == "" do return t.path
+	if t.path == t.share_root do return t.share_uri
 	if strings.has_prefix(t.path, t.share_root) && len(t.path) > len(t.share_root) && fs.is_separator(t.path[len(t.share_root)]) {
 		rest := t.path[len(t.share_root) + 1:]
 		if fs.SEPARATOR != '/' { rest, _ = strings.replace_all(rest, fs.SEPARATOR_STRING, "/", context.temp_allocator) }
@@ -218,7 +218,7 @@ tab_go :: proc(app: ^App, t: ^Tab, path: string, history: bool = true) {
 	path         := path
 	if is_uri(path) && !is_group_page(path) {
 		p, ok := location_path(app, path, t, history)
-		if !ok { return }
+		if !ok do return
 		path = p
 	}
 	clean := tab_path(path)
@@ -289,19 +289,19 @@ tab_go :: proc(app: ^App, t: ^Tab, path: string, history: bool = true) {
 
 // Whether the tab has a parent folder to go up to (stops at a share's root, never escaping into gvfs's mount folder).
 tab_can_up :: proc(t: ^Tab) -> bool {
-	if is_group_page(t.path) { return false }
-	if t.share_root != "" && t.path == t.share_root { return false }
+	if is_group_page(t.path) do return false
+	if t.share_root != "" && t.path == t.share_root do return false
 	return fs.parent(t.path) != ""
 }
 
 tab_up :: proc(app: ^App, t: ^Tab) {
-	if !tab_can_up(t) { return }
+	if !tab_can_up(t) do return
 	p := fs.parent(t.path)
 	if p != "" { tab_go(app, t, p) }
 }
 
 tab_back :: proc(app: ^App, t: ^Tab) {
-	if t.back.count == 0 { return }
+	if t.back.count == 0 do return
 	to, _ := collections.pop(&t.back)
 	collections.append(&t.forward, tab_visit(t))
 	t.path = ""
@@ -309,7 +309,7 @@ tab_back :: proc(app: ^App, t: ^Tab) {
 }
 
 tab_forward :: proc(app: ^App, t: ^Tab) {
-	if t.forward.count == 0 { return }
+	if t.forward.count == 0 do return
 	to, _ := collections.pop(&t.forward)
 	collections.append(&t.back, tab_visit(t))
 	t.path = ""
@@ -366,7 +366,7 @@ tab_load :: proc(app: ^App, t: ^Tab) {
 		return
 	}
 	job := (memory.new(Load_Job, context.allocator) or_else nil)
-	job^ = {app = app, tab = t.id, serial = t.serial, path = (strings.clone(t.path, context.allocator) or_else ""), flat = t.flat}
+	job^ = {.app, tab = t.id, serial = t.serial, path = (strings.clone(t.path, context.allocator) or_else ""), flat = t.flat}
 	// (the worker sorts and filters the listing as the tab will show it: load_done sets the same flat, tree and groups)
 	folder_view_copy(&job.view, &t.folder)
 	job.view.flat, job.view.tree = t.flat, t.tree && !t.flat
@@ -443,11 +443,11 @@ load_progress :: proc(user: rawptr, batch: ^fs.Listing) {
 // On the interface's thread: a walk's batch shown in its tab, when the tab still waits for that walk. The first one
 // takes the place of what the tab showed; the next ones are added (the full listing still comes at the end: load_done).
 @(private = "file")
-load_batch :: proc(data: rawptr, word: u64) {
+load_batch :: proc(data: rawptr, _: u64) {
 	b := (^Walk_Batch)(data)
 	defer { fs.listing_destroy(&b.listing); memory.free(b, context.allocator) }
 	t := find_tab(b.app, b.tab)
-	if t == nil || t.serial != b.serial || t.walk == nil { return }
+	if t == nil || t.serial != b.serial || t.walk == nil do return
 	f := &t.folder
 	if t.walk_shown != b.serial {
 		t.walk_shown   = b.serial
@@ -481,12 +481,12 @@ load_free :: proc(data: rawptr) {
 
 // On the interface's thread: the folder read, given to its tab when it is still the read the tab waits for.
 @(private = "file")
-load_done :: proc(data: rawptr, word: u64) {
+load_done :: proc(data: rawptr, _: u64) {
 	job := (^Load_Job)(data)
 	defer load_free(job)
 	t := find_tab(job.app, job.tab)
 	if t != nil && t.walk == job { t.walk = nil }
-	if t == nil || t.serial != job.serial { return }
+	if t == nil || t.serial != job.serial do return
 	l := &job.view.listing // (prepared on the worker: folder_prepare)
 	// a path that is not a folder (asked on the worker, never on this thread): a file's path is its folder with the file
 	// at the cursor; a folder that is gone (a session's tab, a folder removed) is the nearest folder above it still there
@@ -565,7 +565,7 @@ tab_select_apply :: proc(t: ^Tab) -> bool {
 	// (each name by the names' index: a paste of thousands is not thousands of passes over the rows)
 	for name in collections.to_slice(&t.select_names) {
 		i := folder_find_name(f, name)
-		if i < 0 || i >= f.row_of.count || f.row_of.data[i] < 0 { continue }
+		if i < 0 || i >= f.row_of.count || f.row_of.data[i] < 0 do continue
 		row := int(f.row_of.data[i])
 		if first < 0 {
 			folder_select_none(f)
@@ -574,7 +574,7 @@ tab_select_apply :: proc(t: ^Tab) -> bool {
 		folder_set_row(f, row, true)
 	}
 
-	if first < 0 { return false }
+	if first < 0 do return false
 	folder_cursor_place(f, first)
 	return true
 }
@@ -588,7 +588,7 @@ tab_select_forget :: proc(t: ^Tab) {
 find_tab :: proc(app: ^App, id: u64) -> ^Tab {
 	for p in collections.to_slice(&app.panels) {
 		for t in collections.to_slice(&p.tabs) {
-			if t.id == id { return t }
+			if t.id == id do return t
 		}
 	}
 
@@ -596,7 +596,7 @@ find_tab :: proc(app: ^App, id: u64) -> ^Tab {
 }
 
 panel_tab :: proc(p: ^Panel) -> ^Tab {
-	if p.tabs.count == 0 { return nil }
+	if p.tabs.count == 0 do return nil
 	return p.tabs.data[clamp(p.active, 0, p.tabs.count - 1)]
 }
 
@@ -609,12 +609,12 @@ panel_destroy :: proc(p: ^Panel) {
 
 // The tab the keyboard works in: the active tab of the focused panel.
 current_tab :: proc(app: ^App) -> ^Tab {
-	if app.panels.count == 0 { return nil }
+	if app.panels.count == 0 do return nil
 	return panel_tab(app.panels.data[clamp(app.focus, 0, app.panels.count - 1)])
 }
 
 current_panel :: proc(app: ^App) -> ^Panel {
-	if app.panels.count == 0 { return nil }
+	if app.panels.count == 0 do return nil
 	return app.panels.data[clamp(app.focus, 0, app.panels.count - 1)]
 }
 
@@ -651,7 +651,7 @@ tab_adopt :: proc(app: ^App, p: ^Panel, t: ^Tab, at: int = -1) {
 
 // Detaches tab `i` from panel `p` without destroying it, closing `p` if it was its last tab and another panel exists.
 tab_detach :: proc(app: ^App, p: ^Panel, i: int) -> ^Tab {
-	if i < 0 || i >= p.tabs.count { return nil }
+	if i < 0 || i >= p.tabs.count do return nil
 	t := p.tabs.data[i]
 	collections.ordered_remove(&p.tabs, i)
 	if p.active >= p.tabs.count { p.active = p.tabs.count - 1 }
@@ -661,7 +661,7 @@ tab_detach :: proc(app: ^App, p: ^Panel, i: int) -> ^Tab {
 }
 
 tab_close :: proc(app: ^App, p: ^Panel, i: int) {
-	if i < 0 || i >= p.tabs.count { return }
+	if i < 0 || i >= p.tabs.count do return
 	t := p.tabs.data[i]
 	// (kept to open again: Ctrl+Shift+T)
 	collections.append(&app.closed_tabs, (strings.clone(t.path, context.allocator) or_else ""))
@@ -700,7 +700,7 @@ column_end :: proc(app: ^App, i: int) -> int {
 
 panel_close :: proc(app: ^App, p: ^Panel) {
 	for q, i in collections.to_slice(&app.panels) {
-		if q != p { continue }
+		if q != p do continue
 		// (the panel under it, the top of its column now)
 		if !p.below && i + 1 < app.panels.count && app.panels.data[i + 1].below { app.panels.data[i + 1].below = false }
 		collections.ordered_remove(&app.panels, i)
@@ -730,7 +730,7 @@ recent_add :: proc(app: ^App, path: string) {
 
 // One step back with no read (several steps of the history menu: the last one reads).
 tab_back_quiet :: proc(t: ^Tab) {
-	if t.back.count == 0 { return }
+	if t.back.count == 0 do return
 	to, _ := collections.pop(&t.back)
 	collections.append(&t.forward, tab_visit(t))
 	t.path = to.path
@@ -740,7 +740,7 @@ tab_back_quiet :: proc(t: ^Tab) {
 // The tree view on or off (off: the folders opened are closed).
 act_tree :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil || is_group_page(t.path) { return }
+	if t == nil || is_group_page(t.path) do return
 	t.tree = !t.tree
 	if !t.tree {
 		for p in collections.to_slice(&t.tree_open) { memory.free(p, context.allocator) }
@@ -753,7 +753,7 @@ act_tree :: proc(app: ^App) {
 // The folder `rel` (its path from the tab's folder) opened in the tree, or closed with what is open below it.
 tab_tree_toggle :: proc(app: ^App, t: ^Tab, rel: string) {
 	for p, i in collections.to_slice(&t.tree_open) {
-		if p != rel { continue }
+		if p != rel do continue
 		prefix := strings.concatenate([]string {rel, fs.SEPARATOR_STRING}, context.temp_allocator) or_else ""
 
 		for k := t.tree_open.count - 1; k >= 0; k -= 1 {
@@ -774,7 +774,7 @@ tab_tree_toggle :: proc(app: ^App, t: ^Tab, rel: string) {
 }
 
 tab_tree_is_open :: proc(t: ^Tab, rel: string) -> bool {
-	for p in collections.to_slice(&t.tree_open) { if p == rel { return true } }
+	for p in collections.to_slice(&t.tree_open) { if p == rel do return true }
 
 	return false
 }
@@ -782,7 +782,7 @@ tab_tree_is_open :: proc(t: ^Tab, rel: string) -> bool {
 // The rows grouped by `g` (again: no groups).
 tab_group :: proc(app: ^App, g: Group_By) {
 	t := current_tab(app)
-	if t == nil || is_group_page(t.path) { return }
+	if t == nil || is_group_page(t.path) do return
 	t.group = t.group == g ? .None: g
 	folder_set_group(&t.folder, t.group, i64(time.instant_to_unix_nanoseconds(time.instant_now())), app.tz)
 }

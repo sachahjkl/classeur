@@ -41,7 +41,7 @@ layouts_free :: proc(l: ^Layouts) {
 
 layouts_file :: proc(app: ^App) -> string {
 	if app.session_path != "" { return strings.concatenate([]string { app.session_path, ".layouts" }, context.temp_allocator) or_else "" }
-	if app.headless { return "" }
+	if app.headless do return ""
 	return strings.concatenate([]string {platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/layouts"}, context.temp_allocator) or_else ""
 }
 
@@ -102,7 +102,7 @@ layouts_merge :: proc(app: ^App, read: ^collections.Array(Layout)) {
 // writes it then).
 @(private = "file")
 layouts_save :: proc(app: ^App) {
-	if app.start_read == .Reading { return }
+	if app.start_read == .Reading do return
 	b := strings.builder_make(0, context.temp_allocator)
 
 	for x in collections.to_slice(&app.layouts.list) { _, _ = fmt.write(&b, "layout {}\n{}", x.name, x.text) }
@@ -139,7 +139,7 @@ layout_open :: proc(app: ^App, name: string) -> bool {
 	heap := os.heap_allocator()
 
 	for x in collections.to_slice(&app.layouts.list) {
-		if x.name != name { continue }
+		if x.name != name do continue
 		text := (strings.clone(x.text, context.temp_allocator) or_else "")
 
 		for p in collections.to_slice(&app.panels) { panel_destroy(p) }
@@ -161,7 +161,7 @@ layout_delete :: proc(app: ^App, name: string) {
 	l    := &app.layouts
 
 	for x, i in collections.to_slice(&l.list) {
-		if x.name != name { continue }
+		if x.name != name do continue
 		memory.free(x.name, heap)
 		memory.free(x.text, heap)
 		collections.ordered_remove(&l.list, i)

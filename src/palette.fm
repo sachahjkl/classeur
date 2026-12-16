@@ -66,19 +66,19 @@ palette_start :: proc(app: ^App) {
 
 	for g in 0..<len(COMMAND_GROUPS) {
 		for c, i in COMMANDS {
-			if command_group(c.id) != g { continue }
+			if command_group(c.id) != g do continue
 			collections.append(&p.sheet_table, app.commands[i])
-			if tab_pick_command(c.id) { continue }
+			if tab_pick_command(c.id) do continue
 			collections.append(&p.table, app.commands[i])
 			collections.append(&p.order, i)
 		}
 	}
 
 	p.actions = {
-		app = app,
+		.app,
 		state = proc(app: ^App, i: int) -> ui.Command_State {
 			c := &COMMANDS[app.palette.order.data[i]]
-			if c.id == "rename" { return { reason = rename_reason(app) } }
+			if c.id == "rename" do return { reason = rename_reason(app) }
 			return {disabled = c.enabled != nil && !c.enabled(app)}
 		},
 		run = proc(app: ^App, i: int) { COMMANDS[app.palette.order.data[i]].run(app) },
@@ -144,7 +144,7 @@ palette_disabled_keep :: proc(app: ^App) {
 	for c, bit in collections.to_slice(&p.gated) { if COMMANDS[c].enabled(app) { enabled |= 1 << u64(bit) } }
 
 	reason := rename_reason(app)
-	if p.made && enabled == p.enabled && reason == p.rename_reason { return }
+	if p.made && enabled == p.enabled && reason == p.rename_reason do return
 	p.made, p.enabled, p.rename_reason = true, enabled, reason
 	p.actions.version += 1
 }
@@ -181,7 +181,7 @@ palette_keys_read :: proc(app: ^App) {
 @(private = "file")
 palette_choices :: proc(app: ^App, index: int, argument: string) -> (labels, values: []string) {
 	p := &app.palette
-	if index < 0 || index >= p.order.count { return nil, nil }
+	if index < 0 || index >= p.order.count do return nil, nil
 	if COMMANDS[p.order.data[index]].id == "layout_open" && argument == "layout" {
 		names := layout_choices(app, &p.layout_names)
 		return names, names
@@ -216,7 +216,7 @@ palette_recording :: proc(app: ^App) -> bool { return app.palette.pal.recorder.i
 palette_row_command :: proc(app: ^App, k: int) -> int {
 	p := &app.palette
 	src, id, ok := ui.palette_row(&p.pal, k)
-	if !ok || src != &p.pal.commands.source { return -1 }
+	if !ok || src != &p.pal.commands.source do return -1
 	c := command_find(id)
 	return c != nil ?command_index(c): -1
 }

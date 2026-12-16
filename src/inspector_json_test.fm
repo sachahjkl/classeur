@@ -27,7 +27,7 @@ test_inspector_json :: proc(t: ^testing.T) {
 			session.wait_until(s, json_ready, "JSON preview")
 			session.frames(s, 2)
 			tree := &app.inspector.json.tree
-			if !testing.expect_value(t, len(tree.rows), 4) { return }
+			if !testing.expect_value(t, len(tree.rows), 4) do return
 			testing.expect_value(t, tree.rows[2].label, `"version": 9007199254740993`)
 			session.key(s, .F6)
 			testing.expect_value(t, app.keys_at, Keys_At.Inspector)
@@ -35,12 +35,12 @@ test_inspector_json :: proc(t: ^testing.T) {
 			session.key(s, .Right)
 			session.wait_until(s, json_ready, "open array")
 			session.frames(s, 2)
-			if !testing.expect_value(t, len(tree.rows), 5) { return }
+			if !testing.expect_value(t, len(tree.rows), 5) do return
 			session.key(s, .Right)
 			session.key(s, .Right)
 			session.wait_until(s, json_ready, "open object")
 			session.frames(s, 2)
-			if !testing.expect_value(t, len(tree.rows), 7) { return }
+			if !testing.expect_value(t, len(tree.rows), 7) do return
 			testing.expect_value(t, tree.rows[3].label, `"name": "Classeur"`)
 			testing.expect_value(t, tree.rows_derived, 0)
 			testing.expect_value(t, folder_cursor_entry(&tab.folder).name, "catalog.JSON")
@@ -91,7 +91,7 @@ test_inspector_json_cancel :: proc(t: ^testing.T) {
 			session.wait_until(s, json_ready, "closed array")
 			session.frames(s, 2)
 			tree := &app.inspector.json.tree
-			if !testing.expect_value(t, len(tree.rows), 2) { return }
+			if !testing.expect_value(t, len(tree.rows), 2) do return
 			ui.tree_set_open(tree, 2, true)
 			session.frames(s, 1)
 			// Cancel before the next frame can deliver the worker's answer.

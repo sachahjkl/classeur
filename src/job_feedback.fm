@@ -52,12 +52,12 @@ job_feedback_progress :: proc(job: ^Job) -> (progress: f32, measured: bool) {
 
 job_feedback_build :: proc(app: ^App, job: ^Job, em: f32) -> bool {
 	f := &app.jobs_view.feedback
-	if !f.active { return false }
+	if !f.active do return false
 	now   := ui.now_ms()
 	state := Job_State.Waiting
 	if job != nil { state = intrinsics.atomic_load(&job.state) }
 	// The conflict question owns its space and input. The open Jobs menu already shows the operation.
-	if !app.no_dialog || state == .Asking { return false }
+	if !app.no_dialog || state == .Asking do return false
 	if f.start_until == 0 { f.start_until = now + JOB_FEEDBACK_START_MS }
 	kind   := f.kind
 	update := Zip_Update.Create
@@ -118,7 +118,7 @@ job_feedback_build :: proc(app: ^App, job: ^Job, em: f32) -> bool {
 			ui.a11y({hidden = true})
 			ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###icon", icon))
 			ui.a11y({role = .Status, name = title, live = .Polite})
-			ui.next({width = ui.fill(), height = ui.pct(1), font_size = font_size, text_pad = 0, transparency = text_fade})
+			ui.next({width = ui.fill(), height = ui.pct(1), .font_size, text_pad = 0, transparency = text_fade})
 			ui.label(fmt.temp("{}###status", title))
 		}
 		if measured {

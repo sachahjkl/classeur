@@ -30,11 +30,11 @@ act_jobs :: proc(app: ^App) {
 
 // Route keys to a focused operation button before the file list reads them.
 jobs_view_focused :: proc(app: ^App) -> bool {
-	if !app.jobs_view.open { return false }
+	if !app.jobs_view.open do return false
 	menu := ui.box_at("###jobs_view")
 
 	for box := ui.box_from_key(ui.focus_key()); box != nil; box = box.parent {
-		if box == menu { return true }
+		if box == menu do return true
 	}
 
 	return false
@@ -43,17 +43,17 @@ jobs_view_focused :: proc(app: ^App) -> bool {
 // The same job again.
 job_retry :: proc(app: ^App, job: ^Job) {
 	retry := job_add(app, job.kind, job.sources, job.dest, targets = job.targets, previous = job)
-	if retry == nil { return }
+	if retry == nil do return
 	retry.undoing, retry.redoing = job.undoing, job.redoing
 	jobs_tidy(app)
 }
 
 job_view_verb :: proc(kind: Job_Kind, state: Job_State, outputs: int, update: Zip_Update) -> string {
 	if kind == .Compress && update != .Create {
-		if state != .Done { return i18n.tr("Updating ZIP archive") }
+		if state != .Done do return i18n.tr("Updating ZIP archive")
 		return zip_update_result(outputs)
 	}
-	if state != .Done { return i18n.tr(JOB_VERB[kind]) }
+	if state != .Done do return i18n.tr(JOB_VERB[kind])
 	// A conflict can end with every output skipped.
 	if outputs == 0 && (kind == .Extract || kind == .Compress) { return fmt.temp(job_done_text(kind, 0), 0) }
 	switch kind {
@@ -92,7 +92,7 @@ job_view_subject :: proc(job: ^Job) -> (name, destination: string, more: int) {
 	dest := job.dest
 	if job.kind == .Compress { return job_view_name(dest), job_view_name(fs.parent(dest)), 0 }
 	if len(job.targets) == 1 { dest = fs.parent(job.targets[0]) }
-	if len(job.sources) == 0 { return "", job_view_name(dest), 0 }
+	if len(job.sources) == 0 do return "", job_view_name(dest), 0
 	return job_view_name(job.sources[0]), job_view_name(dest), len(job.sources) - 1
 }
 
@@ -123,7 +123,7 @@ job_view_detail :: proc(row: Job_View_Row, destination: string) -> string {
 @(private = "file")
 jobs_view_label :: proc(id, text: string, height, font_size: f32, color: string, selectable: bool = false) {
 	flags := selectable ?ui.Box_Flags {.Selectable}: ui.Box_Flags {}
-	ui.next({width = ui.fill(), height = ui.px(height), font_size = font_size, text_pad = 0, fg = ui.color(color), flags = flags})
+	ui.next({width = ui.fill(), height = ui.px(height), .font_size, text_pad = 0, fg = ui.color(color), .flags})
 	ui.label_tip(fmt.temp("{}###{}", text, id))
 }
 
@@ -207,7 +207,7 @@ jobs_view_build :: proc(app: ^App, em: f32) {
 		// The worker publishes counters without posting a frame for every update.
 		if intrinsics.atomic_load(&job.state) != .Asking { ui.wake_within(&app.main.state, JOBS_PROGRESS_MS) }
 	}
-	if !v.open { return }
+	if !v.open do return
 	w      := min(em * 32, app.window_px.x * 0.94)
 	list   := collections.to_slice(&app.jobs.list)
 	n      := len(list)
@@ -242,11 +242,11 @@ jobs_view_build :: proc(app: ^App, em: f32) {
 		height: f32
 
 		for i in 0..<shown {
-			job    := list[n - 1 - i]
-			st     := intrinsics.atomic_load(&job.state)
-			errors := st == .Failed || st == .Cancelled ?job.errors.count: 0
-			rows[i] = {job, st, errors}
-			height += 2 * pad + action_height + line * f32(1 + min(errors, JOBS_VIEW_ERRORS + 1))
+			listed_job := list[n - 1 - i]
+			st         := intrinsics.atomic_load(&listed_job.state)
+			errors     := st == .Failed || st == .Cancelled ?listed_job.errors.count: 0
+			rows[i]     = {listed_job, st, errors}
+			height     += 2 * pad + action_height + line * f32(1 + min(errors, JOBS_VIEW_ERRORS + 1))
 			if st == .Running { height += line + bar }
 		}
 

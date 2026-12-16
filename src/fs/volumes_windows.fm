@@ -82,7 +82,7 @@ volume_paths :: proc(root: string, mask: ^u32, system: string) -> string {
 	paths, _ := memory.make_slice(u16, 512, context.temp_allocator)
 	needed: u32
 	if !bool(GetVolumePathNamesForVolumeNameW(wide(root), win.LPWSTR(&paths[0]), u32(len(paths)), &needed)) {
-		if needed <= u32(len(paths)) { return "" }
+		if needed <= u32(len(paths)) do return ""
 		paths, _ = memory.make_slice(u16, int(needed), context.temp_allocator)
 		if !bool(GetVolumePathNamesForVolumeNameW(wide(root), win.LPWSTR(&paths[0]), needed, &needed)) { return "" }
 	}
@@ -154,7 +154,7 @@ logical_volume :: proc(root, path: string, remote: bool) -> Windows_Volume {
 
 @(private)
 disk_product :: proc(data: []u8, offset: u32) -> string {
-	if offset == 0 || int(offset) >= len(data) { return "" }
+	if offset == 0 || int(offset) >= len(data) do return ""
 	product, _, _ := strings.cut_byte(transmute(string) data[int(offset):], 0)
 	return strings.trim_space(product)
 }
@@ -173,18 +173,18 @@ disk_details :: proc(h: win.HANDLE, disk: ^Volume) {
 	query: [3]u32
 	data, _ := memory.make_slice(u8, 4096, context.temp_allocator)
 	size    := volume_query(h, IOCTL_STORAGE_QUERY_PROPERTY, &data[0], u32(len(data)), &query, size_of(query))
-	if size < 36 { return }
+	if size < 36 do return
 	// STORAGE_DEVICE_DESCRIPTOR contains byte offsets into the returned buffer.
 	disk.removable = data[10] != 0
 	disk.model     = disk_product(data[:size], (^u32)(&data[16])^)
 	bus   := (^u32)(&data[28])^
-	buses := string.["", "SCSI", "ATAPI", "ATA", "IEEE 1394", "SSA", "Fibre Channel", "USB", "RAID", "iSCSI", "SAS", "SATA", "SD", "MMC", "Virtual", "VHD", "Spaces", "NVMe", "SCM", "UFS", "NVMe-oF"]
+	buses := ["", "SCSI", "ATAPI", "ATA", "IEEE 1394", "SSA", "Fibre Channel", "USB", "RAID", "iSCSI", "SAS", "SATA", "SD", "MMC", "Virtual", "VHD", "Spaces", "NVMe", "SCM", "UFS", "NVMe-oF"]
 	if int(bus) < len(buses) { disk.transport = buses[bus] }
 }
 
 @(private)
 disk_partition :: proc(rows: ^collections.Array(Windows_Volume), disk: Volume, p: ^Windows_Partition) {
-	if p.number == 0 || p.length <= 0 { return }
+	if p.number == 0 || p.length <= 0 do return
 	row: ^Windows_Volume
 
 	for &item in collections.to_slice(rows) {
@@ -229,7 +229,7 @@ partition_details :: proc(v: ^Volume, p: ^Windows_Partition) {
 @(private)
 physical_disk :: proc(rows: ^collections.Array(Windows_Volume), id: string) {
 	h := volume_handle(fmt.temp("\\\\.\\{}", id))
-	if h == win.INVALID_HANDLE_VALUE { return }
+	if h == win.INVALID_HANDLE_VALUE do return
 	defer _ = win.CloseHandle(h)
 	disk := Volume {disk_id = id}
 	disk_details(h, &disk)
@@ -237,7 +237,7 @@ physical_disk :: proc(rows: ^collections.Array(Windows_Volume), id: string) {
 
 	for &row in collections.to_slice(rows) {
 		v := &row.info
-		if v.disk_id != id { continue }
+		if v.disk_id != id do continue
 		found = true
 		v.model, v.transport, v.disk_size = disk.model, disk.transport, disk.disk_size
 		v.removable = v.removable || disk.removable
@@ -247,7 +247,7 @@ physical_disk :: proc(rows: ^collections.Array(Windows_Volume), id: string) {
 	IOCTL_DISK_GET_DRIVE_LAYOUT_EX :: 0x70050
 	layout: Windows_Layout
 	n := volume_query(h, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, &layout, size_of(layout))
-	if n < 48 || int(layout.count) > (n - 48) / size_of(Windows_Partition) { return }
+	if n < 48 || int(layout.count) > (n - 48) / size_of(Windows_Partition) do return
 	if !found && layout.count == 0 && disk.disk_size > 0 {
 		disk.device = fmt.temp("\\\\.\\{}", id)
 		disk.label  = id
@@ -266,7 +266,7 @@ physical_disk :: proc(rows: ^collections.Array(Windows_Volume), id: string) {
 @(private)
 volume_snapshot :: proc(rows: []Windows_Volume, system: string, allocator: Allocator) -> []Volume {
 	out := memory.make_slice(Volume, len(rows), allocator) or_else nil
-	if len(out) == 0 { return nil }
+	if len(out) == 0 do return nil
 
 	for row, i in rows {
 		v := row.info
@@ -308,13 +308,13 @@ volumes :: proc(allocator: Allocator = context.allocator) -> []Volume {
 			root := volume_text(&name[0])
 			path := volume_paths(root, &mask, system)
 			collections.append(&rows, logical_volume(root, path, false))
-			if !bool(FindNextVolumeW(search, win.LPWSTR(&name[0]), len(name))) { break }
+			if !bool(FindNextVolumeW(search, win.LPWSTR(&name[0]), len(name))) do break
 		}
 	}
 
 	// Mapped drives have no local volume GUID. Never ask a share for metadata.
 	for i in 0..<26 {
-		if mask & (1 << uint(i)) == 0 { continue }
+		if mask & (1 << uint(i)) == 0 do continue
 		root := fmt.temp("{:c}:\\", rune('A' + i))
 		collections.append(&rows, logical_volume(root, root, GetDriveTypeW(wide(root)) == 4))
 	}
@@ -333,6 +333,6 @@ volumes :: proc(allocator: Allocator = context.allocator) -> []Volume {
 	return volume_snapshot(collections.to_slice(&rows), system, allocator)
 }
 
-volume_mount :: proc(device, uuid: string, mount: bool, allocator: Allocator) -> (ok: bool, why: string) {
+volume_mount :: proc(_, _: string, _: bool, _: Allocator) -> (ok: bool, why: string) {
 	return false, ""
 }

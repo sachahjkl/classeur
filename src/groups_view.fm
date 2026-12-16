@@ -36,13 +36,13 @@ custom_sidebar :: proc(app: ^App, t: ^Tab, query, here: string, em: f32) {
 		if sig.clicked && t != nil { tab_go(app, t, g.path) }
 		if sig.middle_clicked { tab_open(app, current_panel(app), g.path, current_panel(app).active + 1) }
 		if sig.right_clicked { group_menu_open(app, g.id, "") }
-		if g.folded { continue }
+		if g.folded do continue
 		filter := keeps(query, g.name) ?"": query
 
 		for p, i in collections.to_slice(&g.paths) {
 			name := fs.base(p)
 			if name == "" { name = p }
-			if !keeps(filter, name) { continue }
+			if !keeps(filter, name) do continue
 			row := side_folder(app, fmt.temp("###shortcut{}_{}", g.id, i), p, name, "", here, side_next(app, p), em)
 			if row.right_clicked { group_menu_open(app, g.id, p) } else { go_from(app, t, row, p) }
 		}
@@ -96,7 +96,7 @@ group_menu :: proc(app: ^App) {
 
 custom_group_tools :: proc(app: ^App, t: ^Tab, em: f32) {
 	g := group_by_path(app, t.path)
-	if g == nil { return }
+	if g == nil do return
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.6))})
 	if ui.row(.Center) {
 		ui.space(ui.SPACE_2)
@@ -118,13 +118,13 @@ act_group_add :: proc(app: ^App) { group_action(app, .Add) }
 
 act_group_forget :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil { return }
+	if t == nil do return
 	if g := group_by_path(app, t.path); g != nil { group_forget(app, g, t.storage_device) }
 }
 
 group_action :: proc(app: ^App, edit: Group_Edit) {
 	t := current_tab(app)
-	if t == nil { return }
+	if t == nil do return
 	g := group_by_path(app, t.path)
 	if g == nil { say(app, i18n.tr("Open a custom group first.")); return }
 	group_begin(app, g, edit, t)
@@ -150,7 +150,7 @@ group_begin :: proc(app: ^App, g: ^Folder_Group, edit: Group_Edit, t: ^Tab) {
 
 group_prompt :: proc(app: ^App, note: string) {
 	s := &app.groups
-	o := ui.Prompt_Options {title = i18n.tr("New group"), placeholder = i18n.tr("Group name"), act = i18n.tr("Create"), note = note}
+	o := ui.Prompt_Options {title = i18n.tr("New group"), placeholder = i18n.tr("Group name"), act = i18n.tr("Create"), .note}
 	if s.edit == .Rename { o.title, o.act = i18n.tr("Rename group"), i18n.tr("Rename") }
 	if s.edit == .Add {
 		o.title, o.placeholder, o.act = i18n.tr("Add folder to group"), i18n.tr("Absolute folder path"), i18n.tr("Add")
@@ -158,12 +158,12 @@ group_prompt :: proc(app: ^App, note: string) {
 	ui.prompt_open(GROUP_PROMPT, &s.field, o)
 }
 
-groups_overlay :: proc(app: ^App, em: f32) {
+groups_overlay :: proc(app: ^App, _: f32) {
 	group_menu(app)
 	s := &app.groups
-	if s.edit == .None { return }
+	if s.edit == .None do return
 	answer := s.edit == .Remove ?ui.confirm_answer(GROUP_DELETE): ui.prompt_answer(GROUP_PROMPT)
-	if answer == .None { return }
+	if answer == .None do return
 	if answer == .Confirmed {
 		error := group_apply(app, s.edit, s.target, ui.line_edit_string(&s.field))
 		if error != "" {

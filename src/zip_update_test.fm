@@ -52,7 +52,7 @@ test_zip_update_add_and_refresh :: proc(t: ^testing.T) {
 			testing.expect_value(t, job.bytes_done, job.bytes_total)
 			{
 				idx, e := archive.open_as(dest, .Zip, strict = true)
-				if !testing.expect_value(t, e, .None) { return }
+				if !testing.expect_value(t, e, .None) do return
 				defer archive.index_destroy(&idx)
 				zip_update_test_member(t, &idx, "change.txt", "a")
 				zip_update_test_member(t, &idx, "stay/data.txt", "the file tree/stay/data.txt\n")
@@ -67,7 +67,7 @@ test_zip_update_add_and_refresh :: proc(t: ^testing.T) {
 			testing.expect_value(t, job.files_done, job.files_total)
 			testing.expect_value(t, job.bytes_done, job.bytes_total)
 			idx, e := archive.open_as(dest, .Zip, strict = true)
-			if !testing.expect_value(t, e, .None) { return }
+			if !testing.expect_value(t, e, .None) do return
 			defer archive.index_destroy(&idx)
 			testing.expect_value(t, idx.zip_comment, "Original")
 			zip_update_test_member(t, &idx, "change.txt", "b")
@@ -110,11 +110,11 @@ test_zip_update_paths_and_masks :: proc(t: ^testing.T) {
 			modes  := []Zip_Paths {.Contents, .Flat}
 
 			for paths in modes {
-				job := job_add(app, .Compress, {tree}, dest, policy = .Replace, zip = {paths = paths, skip_hidden = true, exclude = "*.tmp; cache; log-?.txt"})
+				job := job_add(app, .Compress, {tree}, dest, policy = .Replace, zip = {.paths, skip_hidden = true, exclude = "*.tmp; cache; log-?.txt"})
 				wait_jobs(s)
 				zip_update_test_state(t, job, .Done)
 				idx, e := archive.open_as(dest, .Zip, strict = true)
-				if !testing.expect_value(t, e, .None) { return }
+				if !testing.expect_value(t, e, .None) do return
 				defer archive.index_destroy(&idx)
 				zip_update_test_member(t, &idx, paths == .Flat ?"yes.txt": "keep/yes.txt", "the file tree/keep/yes.txt\n")
 				testing.expect_value(t, idx.entries.count, paths == .Flat ?1: 2)
@@ -128,7 +128,7 @@ test_zip_update_paths_and_masks :: proc(t: ^testing.T) {
 			wait_jobs(s)
 			zip_update_test_state(t, job, .Failed)
 			idx, e := archive.open_as(dest, .Zip, strict = true)
-			if !testing.expect_value(t, e, .None) { return }
+			if !testing.expect_value(t, e, .None) do return
 			defer archive.index_destroy(&idx)
 			testing.expect_value(t, idx.entries.count, 1)
 		})
@@ -147,10 +147,10 @@ test_zip_update_rejects_bad_original :: proc(t: ^testing.T) {
 			testing.expect_value(t, archive.zip_add(&w, "change.txt", []u8 {'a'}, compression = .Store), .None)
 			testing.expect_value(t, archive.zip_end(&w), .None)
 			f, err := os.open(dest, {.Write})
-			if !testing.expect_value(t, err, .None) { return }
+			if !testing.expect_value(t, err, .None) do return
 			_, err = os.write_at(f, []u8 {'b'}, 30 + len("change.txt"))
 			_      = os.close(f)
-			if !testing.expect_value(t, err, .None) { return }
+			if !testing.expect_value(t, err, .None) do return
 
 			s, app := start(t, {dir})
 			names  := []string {"damaged.zip", "invalid.zip", "missing.zip"}
@@ -202,11 +202,11 @@ zip_update_test_publish_worker :: proc(t: ^testing.T) {
 	testing.expect_value(t, os.write_entire_file(snapshot, []u8 {'a'}), .None)
 	testing.expect_value(t, os.write_entire_file(draft, []u8 {'c'}), .None)
 	stamp, err := zip_update_stamp(dest)
-	if !testing.expect_value(t, err, .None) { return }
+	if !testing.expect_value(t, err, .None) do return
 	ctx := context
 	ctx.allocator = context.temp_allocator
 	context       = ctx
-	job := Job {kind = .Compress, dest = dest, errors = collections.array_make(string, 0, context.allocator)}
+	job := Job {kind = .Compress, .dest, errors = collections.array_make(string, 0, context.allocator)}
 	testing.expect(t, !zip_update_publish(&job, dest, draft, draft, snapshot, stamp))
 	testing.expect_value(t, job.errors.count, 1)
 	testing.expect_value(t, os.write_entire_file(snapshot, []u8 {'b'}), .None)

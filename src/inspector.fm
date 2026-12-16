@@ -150,15 +150,15 @@ act_properties :: proc(app: ^App) {
 // Each frame: the inspector closed (its command, its close button, the view's own close) lets go of what it showed.
 inspector_follow :: proc(app: ^App) {
 	insp := &app.inspector
-	if insp.path == "" || inspector_shown(app) { return }
+	if insp.path == "" || inspector_shown(app) do return
 	inspector_clear(app)
 }
 
 // The view: what the cursor of the panel with the keyboard is on, as the last frame left it (a view is built before the
 // panels).
-inspector_view :: proc(v: ^ui.View, app: ^App) {
+inspector_view :: proc(_: ^ui.View, app: ^App) {
 	t := current_tab(app)
-	if t == nil { return }
+	if t == nil do return
 	inspector_build(app, t, ui.font_size())
 }
 
@@ -167,7 +167,7 @@ inspector_view :: proc(v: ^ui.View, app: ^App) {
 inspector_ask :: proc(app: ^App, path: string, e: fs.Entry) {
 	insp     := &app.inspector
 	revision := Inspect_Revision {insp.refresh, e.size, e.mtime, e.kind, e.flags, app.default_sort, app.system_thumbs}
-	if insp.path == path && insp.revision == revision { return }
+	if insp.path == path && insp.revision == revision do return
 	inspector_clear(app)
 	insp.path     = (strings.clone(path, context.allocator) or_else "")
 	insp.revision = revision
@@ -203,15 +203,15 @@ preview_caption :: proc(name: string) -> string {
 
 // A name whose content reads as text (the content decides at last: a zero byte, or no valid UTF-8, is no text).
 @(private = "file")
-looks_textual :: proc(name: string, flags: fs.Flags) -> bool {
-	binary := [40]string {
+looks_textual :: proc(name: string, _: fs.Flags) -> bool {
+	binary := [
 		"mp3", "flac", "wav", "ogg",
 		"m4a", "opus", "mp4", "mkv", "webm", "mov", "avi", "zip", "tar", "gz", "xz", "bz2", "7z", "rar", "zst", "iso", "pdf", "doc",
 		"docx", "odt", "xls", "xlsx", "ods", "ppt", "pptx", "exe", "dll", "so", "o", "a", "bin", "class", "jar", "ttf", "otf", "woff2",
-	}
+	]
 	ext := (strings.to_lower(fs.extension(name), context.temp_allocator) or_else "")
 
-	for b in binary { if b == ext { return false } }
+	for b in binary { if b == ext do return false }
 
 	return true
 }
@@ -224,11 +224,11 @@ inspect_run :: proc(data: rawptr, read: ^ui.Shared_Read) {
 		job.props     = {created = p.created, accessed = p.accessed, permissions = (strings.clone(p.permissions, context.allocator) or_else ""), owner = (strings.clone(p.owner, context.allocator) or_else "")}
 		job.has_props = true
 	}
-	if ui.read_cancelled(read) { return }
+	if ui.read_cancelled(read) do return
 	switch job.kind {
 	case .Folder:
 		_ = fs.list(&job.listing, job.path)
-		if ui.read_cancelled(read) { return }
+		if ui.read_cancelled(read) do return
 		// (sorted here, and the entries not hidden found here: not on the interface's thread)
 		entries := fs.entries_slice(&job.listing)
 		order   := (memory.make_slice(u32, len(entries), context.temp_allocator) or_else nil)
@@ -272,10 +272,10 @@ inspect_run :: proc(data: rawptr, read: ^ui.Shared_Read) {
 
 		for n < len(buf) {
 			count, status := os.read(f, buf[n:])
-			if ui.read_cancelled(read) { return }
+			if ui.read_cancelled(read) do return
 			n  += count
 			eof = status == .EOF
-			if !is_json || status != .None || count == 0 { break }
+			if !is_json || status != .None || count == 0 do break
 		}
 
 		job.cut = n > INSPECTOR_TEXT_BYTES
@@ -307,7 +307,7 @@ inspect_release :: proc(data: rawptr) {
 }
 
 inspect_free :: proc(job: ^Inspect_Job) {
-	if intrinsics.atomic_sub(&job.refs, 1) != 1 { return }
+	if intrinsics.atomic_sub(&job.refs, 1) != 1 do return
 	ui.json_release(job.document)
 	memory.free(job.path, context.allocator)
 	memory.free(job.text, context.allocator)
@@ -368,7 +368,7 @@ inspector_build :: proc(app: ^App, t: ^Tab, em: f32) {
 	insp.moved_by = .None
 	if app.keys_at == .Inspector && app.no_dialog {
 		// The tree otherwise consumes Space before the inspector command sees it.
-		if structured && ui.command_key(&app.palette.actions, INSPECTOR_VIEW) { return }
+		if structured && ui.command_key(&app.palette.actions, INSPECTOR_VIEW) do return
 		if ui.key_press(.Escape) { keys_to(app, .List) }
 		if !structured {
 			for k in ([8]platform.Key { .Page_Down, .Page_Up, .Down, .Up, .Home, .End, .Left, .Right }) {
@@ -628,7 +628,7 @@ summary_update :: proc(app: ^App, t: ^Tab) -> ^Summary {
 	s   := &app.inspector.summary
 	f   := &t.folder
 	key := Summary_Key {t.id, f.version, f.ids_version, app.measures_serial, f.listing.entries.count}
-	if s.made > 0 && s.key == key { return s }
+	if s.made > 0 && s.key == key do return s
 	s.key   = key
 	s.made += 1
 	s.count, s.folders, s.files, s.bytes = 0, 0, 0, 0
@@ -646,12 +646,12 @@ summary_update :: proc(app: ^App, t: ^Tab) -> ^Summary {
 		s.count += 1
 	}
 	// (the selected rows, as folder_targets has them: shown only for several, never the cursor's entry alone)
-	if f.selected.count == 0 { return s }
+	if f.selected.count == 0 do return s
 
 	for i, row in collections.to_slice(&f.shown) {
-		if !collections.has(&f.selected, f.ids.data[row]) { continue }
+		if !collections.has(&f.selected, f.ids.data[row]) do continue
 		add(app, t, s, i)
-		if s.count == f.selected.count { break }
+		if s.count == f.selected.count do break
 	}
 
 	return s
@@ -659,11 +659,11 @@ summary_update :: proc(app: ^App, t: ^Tab) -> ^Summary {
 
 // Its properties (File Pilot's): where it is, its dates, its permissions and its owner (Linux) or attributes (Windows).
 @(private = "file")
-inspector_props :: proc(app: ^App, t: ^Tab, e: fs.Entry, em: f32) {
+inspector_props :: proc(app: ^App, _: ^Tab, e: fs.Entry, em: f32) {
 	insp := &app.inspector
 	p    := insp.props
 	line :: proc(app: ^App, id, key, value: string, em: f32, mono: bool = false) {
-		if value == "" { return }
+		if value == "" do return
 		ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 1.8))})
 		if ui.row(.Center, {}, id) {
 			ui.space(ui.SPACE_3)

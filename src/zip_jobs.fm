@@ -35,7 +35,7 @@ zip_path_close :: proc(p: ^Zip_Path) {
 }
 
 zip_path_open :: proc(p: ^Zip_Path, path: string, create: bool = false) -> fs.Error {
-	if !zip_absolute(path) { return .Denied }
+	if !zip_absolute(path) do return .Denied
 	p.folders = collections.array_make(Zip_Folder, 0, context.temp_allocator)
 
 	for crumb, i in fs.crumbs(path) {
@@ -44,10 +44,10 @@ zip_path_open :: proc(p: ^Zip_Path, path: string, create: bool = false) -> fs.Er
 		folder, err := zip_open_folder(next)
 		if err == .Not_Found && create && i > 0 {
 			e := fs.make_folder(next)
-			if e != .None && e != .Exists { return e }
+			if e != .None && e != .Exists do return e
 			folder, err = zip_open_folder(next)
 		}
-		if err != .None { return err }
+		if err != .None do return err
 		collections.append(&p.folders, folder)
 		p.path = folder.path
 	}
@@ -60,7 +60,7 @@ zip_absolute :: proc(path: string) -> bool {
 	if !fs.zip_root_allowed(path[:root]) || strings.contains_rune(path, '\x00') { return false }
 
 	for crumb, i in fs.crumbs(path) {
-		if i == 0 { continue }
+		if i == 0 do continue
 		if crumb.name == "." || crumb.name == ".." || !fs.zip_path_name_allowed(crumb.name) { return false }
 	}
 
@@ -71,7 +71,7 @@ zip_component :: proc(name: string) -> bool {
 	if name == "" || name == "." || name == ".." || utf8.validate_prefix(name) != len(name) { return false }
 
 	for b in transmute([]u8) name {
-		if b < 32 || b == '/' || b == '\\' || b == ':' { return false }
+		if b < 32 || b == '/' || b == '\\' || b == ':' do return false
 	}
 
 	return fs.zip_path_name_allowed(name)
@@ -88,8 +88,8 @@ zip_stage_open :: proc(parent: string) -> (Zip_Stage, fs.Error) {
 		crypto.rand_bytes(transmute([]u8) id[:])
 		path := fs.join(parent, fmt.temp(".classeur-zip-{:016x}{:016x}", id[0], id[1]), context.temp_allocator)
 		e    := fs.zip_make_stage(path)
-		if e == .Exists { continue }
-		if e != .None { return {}, e }
+		if e == .Exists do continue
+		if e != .None do return {}, e
 		folder := zip_open_folder(path) or err { _ = fs.remove(path); return {}, err }
 		return {folder, path}, .None
 	}
@@ -125,7 +125,7 @@ zip_archive_error :: proc(job: ^Job, name: string, e: archive.Error) {
 }
 
 zip_job_run :: proc(job: ^Job) {
-	if cancelled(job) { return }
+	if cancelled(job) do return
 	intrinsics.atomic_store(&job.state, Job_State.Counting)
 	if job.kind == .Compress { zip_compress(job) } else { zip_read_job(job) }
 }
@@ -142,7 +142,7 @@ zip_same_entry :: proc(a, b: string) -> bool {
 
 // Rename complete entries to their destinations. File replacement must preserve the old file if the rename fails.
 zip_publish :: proc(job: ^Job, from, folder, display_folder, name, source: string) -> bool {
-	if cancelled(job) { return false }
+	if cancelled(job) do return false
 	target        := fs.join(folder, name, context.temp_allocator)
 	display       := fs.join(display_folder, name, context.temp_allocator)
 	coming, found := fs.stat(from)
@@ -164,7 +164,7 @@ zip_publish :: proc(job: ^Job, from, folder, display_folder, name, source: strin
 			if e != .None { job_error(job, display, e); return false }
 		}
 		choice := resolve(job, display, there, coming)
-		if cancelled(job) { return false }
+		if cancelled(job) do return false
 		switch choice {
 		case .Ask, .Skip: return true
 		case .Keep_Both:
@@ -177,7 +177,7 @@ zip_publish :: proc(job: ^Job, from, folder, display_folder, name, source: strin
 				return false
 			}
 			protected := zip_batch_protects(job, display, target) || source != "" && zip_same_entry(source, target)
-			if cancelled(job) { return false }
+			if cancelled(job) do return false
 			if protected {
 				job_error_reason(job, name, i18n.tr("it is a source archive"))
 				return false
@@ -189,7 +189,7 @@ zip_publish :: proc(job: ^Job, from, folder, display_folder, name, source: strin
 					return false
 				}
 			}
-			if cancelled(job) { return false }
+			if cancelled(job) do return false
 			if e := fs.zip_replace_file(from, target); e != .None { job_error(job, display, e); return false }
 			job_did(job, job.sources[0], display)
 			return true
@@ -199,7 +199,7 @@ zip_publish :: proc(job: ^Job, from, folder, display_folder, name, source: strin
 		job_error_reason(job, name, i18n.tr("it is a source archive"))
 		return false
 	}
-	if cancelled(job) { return false }
+	if cancelled(job) do return false
 	if e := fs.rename(from, target); e != .None { job_error(job, display, e); return false }
 	job_did(job, job.sources[0], display)
 	return true

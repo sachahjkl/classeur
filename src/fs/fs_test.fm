@@ -48,14 +48,14 @@ test_sort_order :: proc(t: ^testing.T) {
 		{name = "alpha", size = -1, mtime = 4, kind = .Directory},
 	}
 	order := [5]u32 {0, 1, 2, 3, 4}
-	sort_order(entries[:], order[:], {})
-	testing.expect_value(t, order_str(order[:]), "[4, 1, 3, 2, 0]")
-	sort_order(entries[:], order[:], {key = .Size, descending = true})
-	testing.expect_value(t, order_str(order[:]), "[1, 4, 0, 3, 2]")
-	sort_order(entries[:], order[:], {key = .Modified, mixed = true})
-	testing.expect_value(t, order_str(order[:]), "[0, 3, 2, 4, 1]")
-	sort_order(entries[:], order[:], {key = .Type})
-	testing.expect_value(t, order_str(order[:]), "[4, 1, 3, 2, 0]")
+	sort_order(entries, order, {})
+	testing.expect_value(t, order_str(order), "[4, 1, 3, 2, 0]")
+	sort_order(entries, order, {key = .Size, descending = true})
+	testing.expect_value(t, order_str(order), "[1, 4, 0, 3, 2]")
+	sort_order(entries, order, {key = .Modified, mixed = true})
+	testing.expect_value(t, order_str(order), "[0, 3, 2, 4, 1]")
+	sort_order(entries, order, {key = .Type})
+	testing.expect_value(t, order_str(order), "[4, 1, 3, 2, 0]")
 
 	// a larger run: the merge, against the insertion sort of each half
 	many, _ := memory.make_slice(Entry, 500, context.temp_allocator)
@@ -230,7 +230,7 @@ test_recycle_bin :: proc(t: ^testing.T) {
 	testing.expect_value(t, err, Error.None)
 	// (found by its record: the item put back below, the person's bin left as it was)
 	testing.expect(t, in_trash != "", "found in the Recycle Bin")
-	if in_trash == "" { return }
+	if in_trash == "" do return
 	testing.expect(t, !exists(file), "gone")
 	from, uerr := untrash(in_trash, context.temp_allocator)
 	testing.expect_value(t, uerr, Error.None)

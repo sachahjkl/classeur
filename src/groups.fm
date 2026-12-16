@@ -51,19 +51,19 @@ groups_free :: proc(app: ^App) {
 }
 
 group_at :: proc(app: ^App, id: int) -> int {
-	for g, i in collections.to_slice(&app.groups.list) { if g.id == id { return i } }
+	for g, i in collections.to_slice(&app.groups.list) { if g.id == id do return i }
 
 	return -1
 }
 
 group_by_id :: proc(app: ^App, id: int) -> ^Folder_Group {
 	at := group_at(app, id)
-	if at < 0 { return nil }
+	if at < 0 do return nil
 	return &app.groups.list.data[at]
 }
 
 group_by_path :: proc(app: ^App, path: string) -> ^Folder_Group {
-	for &g in collections.to_slice(&app.groups.list) { if g.path == path { return &g } }
+	for &g in collections.to_slice(&app.groups.list) { if g.path == path do return &g }
 
 	return nil
 }
@@ -81,7 +81,7 @@ custom_group_paths :: proc(app: ^App, path: string) -> []string {
 group_append :: proc(s: ^Groups, id: int, name: string) -> ^Folder_Group {
 	heap := os.heap_allocator()
 	g := Folder_Group {
-		id    = id,
+		.id,
 		path  = (strings.clone(fmt.temp("group://custom/{}", id), heap) or_else ""),
 		name  = (strings.clone(name, heap) or_else ""),
 		paths = collections.array_make(string, 0, heap),
@@ -94,9 +94,9 @@ group_append :: proc(s: ^Groups, id: int, name: string) -> ^Folder_Group {
 @(private = "file")
 group_number :: proc(text: ^string) -> int {
 	i := strings.index_byte(text^, ':')
-	if i <= 0 { return -1 }
+	if i <= 0 do return -1
 	n, ok := strconv.parse_int(text^[:i])
-	if !ok || n < 0 { return -1 }
+	if !ok || n < 0 do return -1
 	text^ = text^[i + 1:]
 	return n
 }
@@ -104,7 +104,7 @@ group_number :: proc(text: ^string) -> int {
 @(private = "file")
 group_word :: proc(text: ^string) -> string {
 	n := group_number(text)
-	if n <= 0 || n > len(text^) { return "" }
+	if n <= 0 || n > len(text^) do return ""
 	value := text^[:n]
 	text^  = text^[n:]
 	return value
@@ -139,7 +139,7 @@ groups_read :: proc(app: ^App, value: string) {
 
 		for _ in 0..<count {
 			p := group_word(&text)
-			if !group_absolute(p) { return }
+			if !group_absolute(p) do return
 			collections.append(&g.paths, (strings.clone(p, os.heap_allocator()) or_else ""))
 		}
 	}
@@ -158,10 +158,10 @@ groups_save :: proc(app: ^App) {
 	value := strings.to_string(&b)
 	config.set_string(&app.prefs, "side.groups", value)
 	app_frames(app)
-	if app.hub == nil { return }
+	if app.hub == nil do return
 
 	for other in collections.to_slice(&app.hub.windows) {
-		if other == app || other.files.prefs != app.files.prefs { continue }
+		if other == app || other.files.prefs != app.files.prefs do continue
 		config.set_string(&other.prefs, "side.groups", value)
 		groups_read(other, value)
 		app_frames(other)
@@ -170,7 +170,7 @@ groups_save :: proc(app: ^App) {
 
 group_path_index :: proc(g: ^Folder_Group, path: string) -> int {
 	for p, i in collections.to_slice(&g.paths) {
-		if p == path || fs.SEPARATOR == '\\' && strings.equal_fold(p, path) { return i }
+		if p == path || fs.SEPARATOR == '\\' && strings.equal_fold(p, path) do return i
 	}
 
 	return -1
@@ -178,7 +178,7 @@ group_path_index :: proc(g: ^Folder_Group, path: string) -> int {
 
 group_forget :: proc(app: ^App, g: ^Folder_Group, path: string) {
 	i := group_path_index(g, path)
-	if i < 0 { return }
+	if i < 0 do return
 	memory.free(g.paths.data[i], os.heap_allocator())
 	collections.ordered_remove(&g.paths, i)
 	groups_save(app)
@@ -193,7 +193,7 @@ group_apply :: proc(app: ^App, edit: Group_Edit, id: int, input: string) -> stri
 	heap  := os.heap_allocator()
 	switch edit {
 	case .New, .Rename:
-		if value == "" { return i18n.tr("Enter a group name.") }
+		if value == "" do return i18n.tr("Enter a group name.")
 
 		for c in transmute([]u8) value {
 			if c < 32 || c == 127 { return i18n.tr("Use a single line for the group name.") }

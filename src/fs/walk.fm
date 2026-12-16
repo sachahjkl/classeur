@@ -45,13 +45,13 @@ Walk :: struct {
 walk :: proc(l: ^Listing, root: string, count: ^int = nil, stop: proc(user: rawptr) -> bool = nil, user: rawptr = nil, progress: Walk_Progress = nil) -> Error {
 	listing_reset(l)
 	l.path    = keep_name(l, root)
-	w        := Walk {l = l, root = root, count = count, stop = stop, user = user, first = true}
+	w        := Walk {.l, .root, .count, .stop, .user, first = true}
 	w.pending = collections.array_make(string, 16, os.heap_allocator())
 	defer collections.destroy(&w.pending)
 	collections.append(&w.pending, "")
 	// the root first, alone: its error is the walk's, and the threads start with its folders
 	walk_one(&w)
-	if l.error != .None { return l.error }
+	if l.error != .None do return l.error
 	threads: [WALK_THREADS]^thread.Thread
 	// (each thread with a context of its own: its temporary memory is not the caller's)
 	started := 0
@@ -71,17 +71,17 @@ walk :: proc(l: ^Listing, root: string, count: ^int = nil, stop: proc(user: rawp
 		if !w.done { _ = sync.cond_wait_with_timeout(&w.wake, &w.lock, WALK_PROGRESS_MS * time.Millisecond) }
 		finished := w.done
 		sync.mutex_unlock(&w.lock)
-		if finished { break }
+		if finished do break
 		if progress != nil { given = walk_progress(&w, given, progress) }
 	}
 
 	for th in threads {
-		if th == nil { continue }
+		if th == nil do continue
 		thread.join(th)
 		thread.destroy(th)
 	}
 
-	if stop != nil && stop(user) { return .Cancelled }
+	if stop != nil && stop(user) do return .Cancelled
 	return .None
 }
 

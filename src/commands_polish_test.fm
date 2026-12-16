@@ -46,14 +46,14 @@ test_command_icons_distinct :: proc(t: ^testing.T) {
 				{"refresh", "app_reload_all"},
 			}
 			family :: proc(families: [][]string, id: string) -> int {
-				for f, i in families { for x in f { if x == id { return i } } }
+				for f, i in families { for x in f { if x == id do return i } }
 
 				return -1
 			}
 
 			for a, i in COMMANDS {
 				for b in COMMANDS[i + 1:] {
-					if a.icon != b.icon { continue }
+					if a.icon != b.icon do continue
 					fa := family(families, a.id)
 					testing.expectf(t, fa >= 0 && fa == family(families, b.id), "{} and {} share an icon", a.id, b.id)
 				}
@@ -66,7 +66,7 @@ test_command_icons_distinct :: proc(t: ^testing.T) {
 test_palette_finds_by_tag :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, []string {dir})
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
@@ -86,7 +86,7 @@ test_palette_finds_by_tag :: proc(t: ^testing.T) {
 test_palette_tabs :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, []string {dir})
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
@@ -132,7 +132,7 @@ test_palette_tabs :: proc(t: ^testing.T) {
 test_palette_folders :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, []string {dir})
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
@@ -157,7 +157,7 @@ test_palette_folders :: proc(t: ^testing.T) {
 test_shortcuts_sheet :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, []string {dir}, size = [2]int {1100, 800})
 			testing.expect(t, session.find_text(s, "Keyboard shortcuts") == nil, "no sheet at first")
 			session.key(s, .F1)

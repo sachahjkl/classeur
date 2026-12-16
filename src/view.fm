@@ -120,7 +120,7 @@ note_text_field :: proc(app: ^App, key: ui.Key) { collections.append(&app.text_k
 
 // An icon of Lucide, `width` wide.
 glyph :: proc(app: ^App, g: string, width: f32, fg: Maybe(ui.Color) = nil) {
-	ui.next({width = ui.px(width), height = ui.pct(1), font = app.icons, text_align = .Center, fg = fg})
+	ui.next({width = ui.px(width), height = ui.pct(1), font = app.icons, text_align = .Center, .fg})
 	ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###g{}", g, ui.parent_box().child_count))
 }
 
@@ -137,17 +137,17 @@ icon_action :: proc(app: ^App, id, g, tip: string, em: f32, enabled: bool = true
 	side := em * 2.0
 	ui.next({width = ui.px(side), height = ui.px(side), text_pad = 0, fg = on ?ui.color("accent"): nil})
 	ui.next_merge(control_look(em))
-	sig := ui.button(id, icon = g, o = {tip = tip, icon_font = app.icons, disabled = !enabled})
+	sig := ui.button(id, icon = g, o = {.tip, icon_font = app.icons, disabled = !enabled})
 	if command != "" { ui.act_command(sig.box, command) }
 	return enabled && sig.clicked
 }
 
 // A tooltip after the pointer rests on `sig`'s box: its lines, one under the other.
 hover_tip :: proc(sig: ui.Signal, lines: ..string) {
-	if !ui.hovered_for(sig) || len(lines) == 0 { return }
+	if !ui.hovered_for(sig) || len(lines) == 0 do return
 	if ui.tooltip() {
 		for l, i in lines {
-			if l == "" { continue }
+			if l == "" do continue
 			if i > 0 { ui.push_tags("weak") }
 			ui.tooltip_text(fmt.temp("{}###tip{}", ui.text_shown(l), i))
 			if i > 0 { ui.pop_tags() }
@@ -166,7 +166,7 @@ vrule :: proc(em: f32, height: f32 = 1.3) {
 // The tooltip of a command: its title and its keys in effect, the person's own when they set some.
 command_tip :: proc(app: ^App, id: string) -> string {
 	c := command_find(id)
-	if c == nil { return id }
+	if c == nil do return id
 	return ui.command_tip(app.commands[command_index(c)])
 }
 
@@ -222,7 +222,7 @@ build_top :: proc(app: ^App, em: f32) {
 
 			// (a column's top panel has its tabs here; a panel below another has them at its own top: panel_build)
 			for p, i in panels {
-				if p.below { continue }
+				if p.below do continue
 				last := true
 
 				for q in panels[i + 1:] { if !q.below { last = false; break } }
@@ -257,7 +257,7 @@ tab_region :: proc(app: ^App, p: ^Panel, index: int, width: ui.Size, room: f32, 
 		// (the last panel's row ends at the window's buttons, short of the panel's width)
 		avail := room - em * (4.5 + TAB_STRIP_LEAD_EM)
 		if pb := ui.prev_box(id); pb != nil && pb.size.x > 0 { avail = pb.size.x - em * (TAB_ROW_END_EM + TAB_STRIP_LEAD_EM) }
-		ui.next({width = width, height = ui.pct(1)})
+		ui.next({.width, height = ui.pct(1)})
 		if ui.row(.Center, { .Clip }, id) {
 			slot      := tab_ghost_slot(app, index)
 			d         := &app.tab_drag
@@ -404,10 +404,10 @@ build_body :: proc(app: ^App, em: f32) {
 @(private = "file")
 list_keys :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil || is_group_page(t.path) { return }
+	if t == nil || is_group_page(t.path) do return
 	f := &t.folder
 	n := f.shown.count
-	if n == 0 { return }
+	if n == 0 do return
 	grid := tab_mode(t) >= .Columns
 	// the item each key takes the cursor to is the toolkit's (item_move_target): by rows of the list (one item a line),
 	// by rows of cards (the grid's cards a line), down a column of the columns view (its names a column)
@@ -421,12 +421,12 @@ list_keys :: proc(app: ^App) {
 	for mods in ([4]platform.Modifiers { {}, { .Shift }, { .Ctrl }, { .Ctrl, .Shift } }) {
 		for key in keys {
 			vertical := mods == {} && (key == .Down || key == .Up)
-			if mods == {} && !grid && !vertical { continue }
+			if mods == {} && !grid && !vertical do continue
 			// (Ctrl+Page Up and Page Down go to the tabs)
-			if .Ctrl in mods && (key == .Page_Up || key == .Page_Down) { continue }
+			if .Ctrl in mods && (key == .Page_Up || key == .Page_Down) do continue
 			// (a key that is no move here, Left and Right in the details, stays for the tree below)
 			to, ok := ui.item_move_target(key, f.sel, n, per, flow, page)
-			if !ok || !ui.key_press(key, mods) { continue }
+			if !ok || !ui.key_press(key, mods) do continue
 			if vertical {
 				// A folder can remember a cursor even when no file is selected.
 				if f.selected.count == 0 || f.sel < 0 || to == f.sel {
@@ -485,7 +485,7 @@ gesture_running :: proc(app: ^App) -> bool {
 // or the tab's drag given up, the rectangle's selection undone, the jobs' view closed. A press still held starts nothing
 // more till its release (gesture_cancelled).
 gesture_escape :: proc(app: ^App) {
-	if !gesture_running(app) || !ui.key_press(.Escape) { return }
+	if !gesture_running(app) || !ui.key_press(.Escape) do return
 	switch {
 	case app.file_drag:
 		file_drag_end(app)
@@ -511,8 +511,8 @@ gesture_escape :: proc(app: ^App) {
 
 // The path with "~" for the home folder.
 home_path :: proc(app: ^App, path: string) -> string {
-	if is_group_page(path) { return group_page_title(app, path) }
-	if path == app.home { return "~" }
+	if is_group_page(path) do return group_page_title(app, path)
+	if path == app.home do return "~"
 	if strings.has_prefix(path, app.home) && fs.is_separator(path[len(app.home)]) { return fmt.temp("~{}", path[len(app.home):]) }
 	return path
 }

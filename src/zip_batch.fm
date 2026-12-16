@@ -16,13 +16,13 @@ Zip_Batch :: struct {
 }
 
 zip_extract_batch_add :: proc(app: ^App, sources, destinations: []string) {
-	if len(sources) == 0 || len(sources) != len(destinations) { return }
+	if len(sources) == 0 || len(sources) != len(destinations) do return
 	if len(sources) == 1 {
 		_ = job_add(app, .Extract, {sources[0]}, destinations[0])
 		return
 	}
 	batch := (memory.new(Zip_Batch, os.heap_allocator()) or_else nil)
-	if batch == nil { return }
+	if batch == nil do return
 	batch.refs  = 1
 	batch.arena = memory.growing_arena_make(os.heap_allocator())
 	allocator  := memory.growing_arena_allocator(&batch.arena)
@@ -38,29 +38,28 @@ zip_extract_batch_add :: proc(app: ^App, sources, destinations: []string) {
 }
 
 zip_batch_release :: proc(batch: ^Zip_Batch) {
-	if batch == nil { return }
+	if batch == nil do return
 	batch.refs -= 1
-	if batch.refs != 0 { return }
+	if batch.refs != 0 do return
 	memory.destroy(&batch.arena)
 	memory.free(batch, os.heap_allocator())
 }
 
 zip_batch_protects :: proc(job: ^Job, path, target: string) -> bool {
 	batch := job.zip_batch
-	if batch == nil { return false }
+	if batch == nil do return false
 	if collections.has(&batch.paths, fs.name_key(path, context.temp_allocator)) { return true }
-	volume, index, found := fsx.entry_identity(target)
-	if !found { return false }
+	volume, index := fsx.entry_identity(target) or_return
 	if batch.entries.allocator.procedure == nil {
 		allocator    := memory.growing_arena_allocator(&batch.arena)
 		batch.entries = collections.map_make([2]u64, bool, batch.paths.count, allocator)
 	}
 
 	for batch.scan_at < len(batch.paths.entries) {
-		if cancelled(job) { return false }
+		if cancelled(job) do return false
 		entry         := batch.paths.entries[batch.scan_at]
 		batch.scan_at += 1
-		if entry.state != .Occupied { continue }
+		if entry.state != .Occupied do continue
 		if v, i, ok := fsx.entry_identity(entry.value); ok { collections.set(&batch.entries, [2]u64 { v, i }, true) }
 	}
 

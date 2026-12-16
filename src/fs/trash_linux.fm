@@ -15,11 +15,11 @@ platform :: #import "trame:platform"
 
 // Moves `path` to the trash; `in_trash` is its path in the trash (files/<name>: what untrash puts back).
 trash_native :: proc(path: string, allocator: Allocator = context.allocator) -> (in_trash: string, e: Error) {
-	if !exists_native(path) { return "", .Not_Found }
+	if !exists_native(path) do return "", .Not_Found
 	// Ensure nested XDG_DATA_HOME parents exist (platform.move_to_trash calls single-level mkdir on data dir).
 	_ = os.make_directory_all(parent(home_trash(context.temp_allocator)))
 	in_trash, ok := platform.move_to_trash(path, allocator)
-	if !ok { return "", .Denied }
+	if !ok do return "", .Denied
 	return in_trash, .None
 }
 
@@ -28,9 +28,9 @@ trash_native :: proc(path: string, allocator: Allocator = context.allocator) -> 
 untrash :: proc(in_trash: string, allocator: Allocator = context.allocator, to := "") -> (original: string, e: Error) {
 	info_path := trash_record(in_trash)
 	data, rok := fsx.read_all(info_path, context.temp_allocator)
-	if !rok { return "", .Not_Found }
+	if !rok do return "", .Not_Found
 	target := to != "" ?to: info_origin(string(data))
-	if target == "" { return "", .Other }
+	if target == "" do return "", .Other
 	_ = os.make_directory_all(parent(target))
 	if re := rename(in_trash, target); re != .None { return "", re }
 	_ = linux.unlink(cpath_t(info_path))
@@ -40,9 +40,9 @@ untrash :: proc(in_trash: string, allocator: Allocator = context.allocator, to :
 // Where untrash puts `in_trash` back, as its .trashinfo says.
 trash_origin :: proc(in_trash: string, allocator: Allocator = context.temp_allocator) -> (original: string, ok: bool) {
 	data, rok := fsx.read_all(trash_record(in_trash), context.temp_allocator)
-	if !rok { return }
+	if !rok do return
 	from := info_origin(string(data))
-	if from == "" { return }
+	if from == "" do return
 	return strings.clone(from, allocator) or_else "", true
 }
 
@@ -60,10 +60,10 @@ info_origin :: proc(text: string) -> string {
 }
 
 // The trash of Linux is a folder: read as any other.
-list_trash :: proc(l: ^Listing, path: string) -> (e: Error, done: bool) { return .None, false }
+list_trash :: proc(_: ^Listing, _: string) -> (e: Error, done: bool) { return .None, false }
 
 // The trash's folder is named as a folder is.
-trash_title :: proc(path: string) -> string { return "" }
+trash_title :: proc(_: string) -> string { return "" }
 
 // The record beside an item of the trash (<trash>/files/<name>): its info/<name>.trashinfo, which goes with the item
 // when the trash is emptied.
@@ -88,6 +88,6 @@ trash_files_dir :: proc(allocator: Allocator = context.temp_allocator) -> string
 // The folder trash:///<rest> stands for: `rest` under the trash's files.
 trash_path :: proc(rest: string, allocator: Allocator = context.allocator) -> string {
 	r := strings.trim(rest, "/")
-	if r == "" { return trash_files_dir(allocator) }
+	if r == "" do return trash_files_dir(allocator)
 	return join(trash_files_dir(), r, allocator)
 }

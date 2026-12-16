@@ -17,7 +17,7 @@ fs :: #import "fs"
 test_tidy_keeps_shown :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			_, app := start(t, []string {dir})
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
@@ -25,7 +25,7 @@ test_tidy_keeps_shown :: proc(t: ^testing.T) {
 
 			// more pictures used in this frame than are kept: none goes
 			for &me in app.icons_cache.entries {
-				if me.state != .Occupied { continue }
+				if me.state != .Occupied do continue
 				me.value.used = app.frame
 			}
 
@@ -62,7 +62,7 @@ test_tidy_keeps_shown :: proc(t: ^testing.T) {
 			app.frame += 100
 
 			for &me in app.icons_cache.entries {
-				if me.state != .Occupied { continue }
+				if me.state != .Occupied do continue
 				me.value.used = app.frame
 			}
 
@@ -78,7 +78,7 @@ test_tidy_keeps_shown :: proc(t: ^testing.T) {
 test_thumb_stale :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files := FIXTURE
-			dir   := make_fixture(t, files[:])
+			dir   := make_fixture(t, files)
 			write_pictures(dir, []string {"a.png"})
 			s, app := start(t, []string {dir})
 			ctx    := context
@@ -108,9 +108,9 @@ test_thumb_stale :: proc(t: ^testing.T) {
 			testing.expect_value(t, app.thumbs.sent, sent + 1)
 			session.wait_until(s, proc(s: ^session.Session) -> bool {
 					for me in (^App)(s.user).thumbs.entries.entries {
-						if me.state != .Occupied { continue }
+						if me.state != .Occupied do continue
 						th := me.value
-						if th.state == .Waiting || th.state == .Asked { return false }
+						if th.state == .Waiting || th.state == .Asked do return false
 					}
 
 					return true
@@ -126,7 +126,7 @@ test_thumb_stale :: proc(t: ^testing.T) {
 test_icon_key_on_a_worker :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, []string {dir})
 			ctx    := context
 			ctx.allocator = os.heap_allocator()

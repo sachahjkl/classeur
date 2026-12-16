@@ -19,7 +19,7 @@ test_group_dialogs :: proc(t: ^testing.T) {
 			app.side_open = {}
 			session.frames(s, 2)
 			session.click(s, "side_group_new")
-			if !testing.expect(t, app.groups.edit == .New) { return }
+			if !testing.expect(t, app.groups.edit == .New) do return
 			session.frames(s, 2)
 			session.type_text(s, "Projects")
 			session.key(s, .Return)
@@ -64,9 +64,9 @@ test_group_profile :: proc(t: ^testing.T) {
 			testing.expect(t, group_apply(app, .Add, 1, fs.join(a, ".", context.temp_allocator)) != "")
 			testing.expect_value(t, group_apply(app, .Add, 1, b), "")
 			other := hub_open_window(app.hub, {folders = []string {dir}, headless = true}, show = false)
-			if !testing.expect(t, other != nil) { return }
+			if !testing.expect(t, other != nil) do return
 			paths := custom_group_paths(other, path)
-			if !testing.expect_value(t, len(paths), 2) { return }
+			if !testing.expect_value(t, len(paths), 2) do return
 			testing.expect_value(t, paths[0], a)
 			testing.expect_value(t, paths[1], b)
 			testing.expect_value(t, group_apply(other, .Rename, 1, "Été : 1"), "")

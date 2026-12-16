@@ -34,7 +34,7 @@ test_back_keeps_the_place :: proc(t: ^testing.T) {
 			session.advance(s, 600)
 			testing.expect_value(t, folder_cursor_entry(&tab.folder).name, "file 195.txt")
 			list := ui.box_from_key(tab.vl.key)
-			if !testing.expect(t, list != nil, "the list") { return }
+			if !testing.expect(t, list != nil, "the list") do return
 			scroll := list.view_target.y
 			testing.expect(t, scroll > 0, "the list scrolled down to the cursor")
 
@@ -47,7 +47,7 @@ test_back_keeps_the_place :: proc(t: ^testing.T) {
 			testing.expect_value(t, tab.path, dir)
 			testing.expect_value(t, folder_cursor_entry(&tab.folder).name, "file 195.txt")
 			list = ui.box_from_key(tab.vl.key)
-			if !testing.expect(t, list != nil, "the list again") { return }
+			if !testing.expect(t, list != nil, "the list again") do return
 			testing.expectf(t, abs(list.view_off.y - scroll) < 1, "the list where it was left: {}, then {}", scroll, list.view_off.y)
 
 			// Forward then Back again: the same place

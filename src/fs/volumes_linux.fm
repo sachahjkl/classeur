@@ -44,7 +44,7 @@ change_mount :: proc(provider: Volume_Provider, info, device, uuid: string, moun
 	mounts := volume_mounts(info)
 
 	for block in provider.read() {
-		if block.volume.device != device || block.volume.uuid != uuid { continue }
+		if block.volume.device != device || block.volume.uuid != uuid do continue
 		v := block_volume(block, mounts)
 		if mount ?v.can_mount: v.can_unmount { return provider.change(block.target, mount, allocator) }
 	}
@@ -75,12 +75,12 @@ volume_mounts :: proc(info: string) -> []Volume_Mount {
 			case 3: m.subtree = field != "/"
 			case 4: m.path = unescape_octal(field, context.temp_allocator)
 			case 5: m.read_only = field == "ro" || strings.has_prefix(field, "ro,")
-			case 6: if field != "-" { continue }
+			case 6: if field != "-" do continue
 			case 7: m.filesystem = field
 			case 8: m.source = unescape_octal(field, context.temp_allocator)
 			}
 			index += 1
-			if index == 9 { break }
+			if index == 9 do break
 		}
 
 		if m.source != "" {
@@ -125,12 +125,12 @@ block_volume :: proc(block: Block_Volume, mounts: []Volume_Mount) -> Volume {
 		}
 	}
 
-	if block.target == "" || v.encrypted { return v }
+	if block.target == "" || v.encrypted do return v
 	root_seen := false
 
 	for m in mounts { if m.path == "/" { root_seen = true; break } }
 
-	if !root_seen { return v }
+	if !root_seen do return v
 	switch v.partition_type {
 	case "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "e3c9e316-0b5c-4db8-817d-f92df00215ae",
 		"de94bba4-06d1-4d40-a16a-bfd50179d6ac", "0xef":
@@ -165,7 +165,7 @@ volume_snapshot :: proc(blocks: []Block_Volume, info: string, allocator: Allocat
 
 	for block in blocks {
 		v := block_volume(block, mounts)
-		if v.device == "" { continue }
+		if v.device == "" do continue
 		if v.path == "/" {
 			root       = v
 			first_disk = v.disk_id
@@ -186,7 +186,7 @@ volume_snapshot :: proc(blocks: []Block_Volume, info: string, allocator: Allocat
 				(is_person_mount(other.path) && other.path < m.path)) {duplicate = true; break}
 		}
 
-		if duplicate { continue }
+		if duplicate do continue
 		collections.append(&rows, Volume {path = m.path, label = base(m.path), device = m.source,
 				disk_id = m.source, filesystem = m.filesystem, read_only = m.read_only, removable = true,
 				remote = !strings.has_prefix(m.source, "/dev/")})
@@ -194,13 +194,13 @@ volume_snapshot :: proc(blocks: []Block_Volume, info: string, allocator: Allocat
 
 	all := collections.to_slice(&rows)
 	out := memory.make_slice(Volume, len(all) + 1, allocator) or_else nil
-	if len(out) == 0 { return nil }
+	if len(out) == 0 do return nil
 	out[0] = root
 	next  := 1
 
 	for first in ([]bool { true, false }) {
 		for v in all {
-			if (v.disk_id == first_disk) != first { continue }
+			if (v.disk_id == first_disk) != first do continue
 			out[next] = v
 			next     += 1
 		}
@@ -219,7 +219,7 @@ volume_snapshot :: proc(blocks: []Block_Volume, info: string, allocator: Allocat
 @(private = "file")
 is_person_mount :: proc(at: string) -> bool {
 	for prefix in ([]string { "/media/", "/run/media/", "/mnt/" }) {
-		if !strings.has_prefix(at, prefix) { continue }
+		if !strings.has_prefix(at, prefix) do continue
 		rest := at[len(prefix):]
 		// /run/media/<user>/<volume>, /media/<user>/<volume> or /media/<volume>, /mnt/<volume>
 		depth := strings.count(rest, "/")
@@ -232,7 +232,7 @@ is_person_mount :: proc(at: string) -> bool {
 // mountinfo writes a space as \040, a tab as \011, a backslash as \134.
 // (the locations linux module reads mountinfo too)
 unescape_octal :: proc(s: string, allocator: Allocator = context.allocator) -> string {
-	if strings.index_byte(s, '\\') < 0 { return s }
+	if strings.index_byte(s, '\\') < 0 do return s
 	b := strings.builder_make(0, allocator)
 
 	for i := 0; i < len(s); i += 1 {

@@ -19,12 +19,12 @@ ui :: #import "trame:ui"
 fs :: #import "fs"
 
 @(private = "file")
-FILES :: [6]string {"Documents/", "Photos/", "notes.txt", "report.pdf", "archive.zip", "Documents/letter.odt"}
+FILES :: ["Documents/", "Photos/", "notes.txt", "report.pdf", "archive.zip", "Documents/letter.odt"]
 
 @(private = "file")
 fixture :: proc(t: ^testing.T) -> string {
 	files := FILES
-	return make_fixture(t, files[:])
+	return make_fixture(t, files)
 }
 
 // The row's menu with three items selected: Rename stays on, says how many, and opens the batch rename (as F2 does).
@@ -255,7 +255,7 @@ test_shell_context_menu_async :: proc(t: ^testing.T) {
 
 			// A stale answer (wrong serial) is dropped cleanly without showing or leaking.
 			stale_raw := [1]desktop.Context_Item {{id = 99, label = "Stale Action"}}
-			ui.shell_menu_apply(&app.menu.shell, 6, desktop.context_items_clone(stale_raw[:], os.heap_allocator()))
+			ui.shell_menu_apply(&app.menu.shell, 6, desktop.context_items_clone(stale_raw, os.heap_allocator()))
 			session.frames(s, 2)
 			testing.expect(t, session.find_text(s, "Stale Action") == nil, "stale serial ignored")
 
@@ -265,7 +265,7 @@ test_shell_context_menu_async :: proc(t: ^testing.T) {
 				{label = "7-Zip", children = sub_raw[:]},
 				{id = 42, label = "Open with Code"},
 			}
-			ui.shell_menu_apply(&app.menu.shell, 7, desktop.context_items_clone(fresh_raw[:], os.heap_allocator()))
+			ui.shell_menu_apply(&app.menu.shell, 7, desktop.context_items_clone(fresh_raw, os.heap_allocator()))
 			session.frames(s, 2)
 			testing.expect(t, session.find_text(s, "7-Zip") != nil, "shell submenu appears")
 			testing.expect(t, session.find_text(s, "Open with Code") != nil, "shell item appears")
@@ -309,7 +309,7 @@ test_open_with_no_application :: proc(t: ^testing.T) {
 
 			for rank in 0..<64 { if row = session.find(s, fmt.temp("mi_{}_open_with", rank)); row != nil { break } }
 
-			if !testing.expect(t, row != nil, "the submenu's row") { return }
+			if !testing.expect(t, row != nil, "the submenu's row") do return
 			session.move(s, session.center(row))
 			session.advance(s, f64(s.state.feel.menu_hover_ms) + 40)
 			session.wait_until(s, proc(s: ^session.Session) -> bool { return session.find_text(s, "Choose an application…") != nil }, "Choose an application…")

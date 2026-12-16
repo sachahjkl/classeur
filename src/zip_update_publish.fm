@@ -14,10 +14,10 @@ Zip_Update_Stamp :: struct {
 
 zip_update_stamp :: proc(path: string) -> (Zip_Update_Stamp, fs.Error) {
 	info, found := fs.stat(path)
-	if !found { return {}, .Not_Found }
-	if info.kind != .File || .Link in info.flags { return {}, .Denied }
+	if !found do return {}, .Not_Found
+	if info.kind != .File || .Link in info.flags do return {}, .Denied
 	volume, index, ok := fsx.entry_identity(path)
-	if !ok { return {}, .Other }
+	if !ok do return {}, .Other
 	return {volume, index, info.size, info.mtime, info.flags}, .None
 }
 
@@ -25,7 +25,7 @@ zip_update_stamp :: proc(path: string) -> (Zip_Update_Stamp, fs.Error) {
 zip_snapshot_read :: proc(file: os.File, at: i64, data: []u8) -> bool {
 	for filled := 0; filled < len(data); {
 		n, err := os.read_at(file, data[filled:], at + i64(filled))
-		if err != .None || n <= 0 { return false }
+		if err != .None || n <= 0 do return false
 		filled += n
 	}
 
@@ -47,7 +47,7 @@ zip_update_snapshot :: proc(job: ^Job, path, snapshot: string, size: i64) -> boo
 	if buffer == nil { _ = os.close(dst); job_error(job, job.dest, .Other); return false }
 	ok := true
 
-	for at: i64 = 0; at < size; {
+	for at: i64; at < size; {
 		if cancelled(job) { ok = false; break }
 		chunk := buffer[:int(min(i64(len(buffer)), size - at))]
 		if !zip_snapshot_read(src, at, chunk) { ok = false; break }
@@ -64,7 +64,7 @@ zip_update_snapshot :: proc(job: ^Job, path, snapshot: string, size: i64) -> boo
 @(private = "file")
 zip_update_unchanged :: proc(job: ^Job, output, snapshot: string, expected: Zip_Update_Stamp) -> bool {
 	before := zip_update_stamp(output) or { return false }
-	if before != expected { return false }
+	if before != expected do return false
 	current := fs.zip_open_file(output) or { return false }
 	defer _ = os.close(current)
 	saved := fs.zip_open_file(snapshot) or { return false }
@@ -72,28 +72,28 @@ zip_update_unchanged :: proc(job: ^Job, output, snapshot: string, expected: Zip_
 	a := memory.make_slice(u8, ZIP_IO_CHUNK, context.temp_allocator) or { return false }
 	b := memory.make_slice(u8, ZIP_IO_CHUNK, context.temp_allocator) or { return false }
 
-	for at: i64 = 0; at < expected.size; {
-		if cancelled(job) { return false }
+	for at: i64; at < expected.size; {
+		if cancelled(job) do return false
 		n := int(min(i64(len(a)), expected.size - at))
 		if !zip_snapshot_read(current, at, a[:n]) || !zip_snapshot_read(saved, at, b[:n]) { return false }
-		if string(a[:n]) != string(b[:n]) { return false }
+		if string(a[:n]) != string(b[:n]) do return false
 		at += i64(n)
 	}
 
 	size, err := os.file_size(current)
-	if err != .None || size != expected.size { return false }
+	if err != .None || size != expected.size do return false
 	after := zip_update_stamp(output) or { return false }
 	return after == expected
 }
 
 zip_update_publish :: proc(job: ^Job, output, draft, visible_draft, snapshot: string, stamp: Zip_Update_Stamp) -> bool {
-	if cancelled(job) { return false }
+	if cancelled(job) do return false
 	if !zip_update_unchanged(job, output, snapshot, stamp) ||
 	!zip_same_entry(draft, visible_draft) || !zip_same_entry(output, job.dest) {
 		if !cancelled(job) { job_error_reason(job, fs.base(job.dest), i18n.tr("the original archive changed or is unreadable")) }
 		return false
 	}
-	if cancelled(job) { return false }
+	if cancelled(job) do return false
 	if e := fs.zip_replace_file(draft, output); e != .None { job_error(job, job.dest, e); return false }
 	return true
 }

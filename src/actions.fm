@@ -26,7 +26,7 @@ fs :: #import "fs"
 // application.
 act_open :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil { return }
+	if t == nil do return
 	if is_group_page(t.path) { act_volume_open(app); return }
 	targets := folder_targets(&t.folder)
 	folders := 0
@@ -67,13 +67,13 @@ open_entry :: proc(app: ^App, t: ^Tab, dir: string, e: fs.Entry) {
 
 act_open_new_tab :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil { return }
+	if t == nil do return
 	if is_group_page(t.path) { storage_new_tab(app, t); return }
 	p  := current_panel(app)
 	at := p.active
 
 	for e in folder_targets(&t.folder) {
-		if e.kind != .Directory { continue }
+		if e.kind != .Directory do continue
 		at += 1
 		tab_open(app, p, fs.join(t.path, e.name, context.temp_allocator), at)
 	}
@@ -83,10 +83,10 @@ act_open_new_tab :: proc(app: ^App) {
 
 act_open_other_panel :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil { return }
+	if t == nil do return
 	if is_group_page(t.path) { storage_other_panel(app, t); return }
 	e := folder_cursor_entry(&t.folder)
-	if e == nil || e.kind != .Directory { return }
+	if e == nil || e.kind != .Directory do return
 	open_other_panel_at(app, fs.join(t.path, e.name, context.temp_allocator))
 }
 
@@ -103,7 +103,7 @@ open_other_panel_at :: proc(app: ^App, path: string) {
 
 act_open_system :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil { return }
+	if t == nil do return
 
 	for e in folder_targets(&t.folder) { open_system(app, entry_path(t, e), t.in_archive) }
 }
@@ -116,7 +116,7 @@ open_system :: proc(app: ^App, path: string, in_archive: bool) {
 		Take_Out :: struct { app: ^App, path: string, out: string }
 		heap := os.heap_allocator()
 		job  := (memory.new(Take_Out, heap) or_else nil)
-		job^  = {app = app, path = (strings.clone(path, heap) or_else "")}
+		job^  = {.app, path = (strings.clone(path, heap) or_else "")}
 		tasks.add(&app.pool, proc(data: rawptr) {
 				job    := (^Take_Out)(data)
 				heap   := os.heap_allocator()
@@ -160,7 +160,7 @@ Launch :: struct {
 // Starts a program on a worker: the portal is asked, or a process spawned, and either may wait. A failure comes back
 // and is said. Headless (the tests), nothing starts: it is noted in `app.opened` at once, the worker runs all the same.
 launch :: proc(app: ^App, kind: Launch_Kind, path: string, id := "", name := "") {
-	if is_group_page(path) { return }
+	if is_group_page(path) do return
 	heap := os.heap_allocator()
 	if app.headless {
 		switch kind {
@@ -170,7 +170,7 @@ launch :: proc(app: ^App, kind: Launch_Kind, path: string, id := "", name := "")
 		}
 	}
 	l := (memory.new(Launch, heap) or_else nil)
-	l^ = {app = app, kind = kind, path = (strings.clone(path, heap) or_else ""), id = (strings.clone(id, heap) or_else ""), name = (strings.clone(name, heap) or_else ""), headless = app.headless}
+	l^ = {.app, .kind, path = (strings.clone(path, heap) or_else ""), id = (strings.clone(id, heap) or_else ""), name = (strings.clone(name, heap) or_else ""), headless = app.headless}
 	if kind == .Terminal && !app.headless && platform.request_activation_token(app.main.win, launch_ready, l) { return }
 	launch_ready(l, "")
 }
@@ -212,7 +212,7 @@ launch_run :: proc(data: rawptr) {
 
 // On the interface's thread: why nothing started.
 @(private = "file")
-launch_failed :: proc(data: rawptr, word: u64) {
+launch_failed :: proc(data: rawptr, _: u64) {
 	l := (^Launch)(data)
 	defer launch_free(l)
 	// (an elevated classeur opens nothing with the person's programs: the toolkit refused, and it is no missing application)
@@ -263,7 +263,7 @@ act_goto :: proc(app: ^App) { if t := current_tab(app); t != nil { address_open(
 
 act_filter :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil || is_group_page(t.path) { return }
+	if t == nil || is_group_page(t.path) do return
 	t.filter_open = true
 	ui.line_edit_select_all(&t.filter)
 	t.focus_due = .Filter
@@ -303,7 +303,7 @@ act_tab_close_left :: proc(app: ^App) { tabs_close_where(app, proc(i, a: int) ->
 act_tab_close_right :: proc(app: ^App) { tabs_close_where(app, proc(i, a: int) -> bool { return i > a }) }
 
 act_tab_reopen :: proc(app: ^App) {
-	if app.closed_tabs.count == 0 { return }
+	if app.closed_tabs.count == 0 do return
 	path, _ := collections.pop(&app.closed_tabs)
 	defer memory.free(path, os.heap_allocator())
 	p := current_panel(app)
@@ -322,7 +322,7 @@ act_tab_previous :: proc(app: ^App) {
 
 act_tab_duplicate :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil { return }
+	if t == nil do return
 	p := current_panel(app)
 	tab_open(app, p, t.path, p.active + 1)
 }
@@ -338,7 +338,7 @@ act_panel_split_below :: proc(app: ^App) {
 }
 
 act_panel_close :: proc(app: ^App) {
-	if app.panels.count < 2 { return }
+	if app.panels.count < 2 do return
 	panel_close(app, current_panel(app))
 }
 
@@ -355,7 +355,7 @@ keys_step :: proc(app: ^App, by: int) {
 	side, insp := sidebar_shown(app), inspector_shown(app)
 	first      := side ?1: 0
 	n := first + app.panels.count + (insp ?1: 0)
-	if n == 0 { return }
+	if n == 0 do return
 	at := first + app.focus
 	switch app.keys_at {
 	case .List:
@@ -442,7 +442,7 @@ rename_free :: proc(r: ^Rename) {
 
 rename_reason :: proc(app: ^App) -> string {
 	t := current_tab(app)
-	if t == nil { return "" }
+	if t == nil do return ""
 	if t.in_archive { return i18n.tr(fs.ERROR_TEXT[.Read_Only]) }
 	if t.folder.flat { return i18n.tr("Rename from the item's own folder: the search lists items of several folders.") }
 	return ""
@@ -450,7 +450,7 @@ rename_reason :: proc(app: ^App) -> string {
 
 act_rename :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil { return }
+	if t == nil do return
 	if reason := rename_reason(app); reason != "" { say(app, "{}", reason); return }
 	// several items: batch rename
 	if t.folder.selected.count > 1 {
@@ -458,7 +458,7 @@ act_rename :: proc(app: ^App) {
 		return
 	}
 	e := folder_cursor_entry(&t.folder)
-	if e == nil { return }
+	if e == nil do return
 	rename_begin(app, t, e.name)
 }
 
@@ -485,7 +485,7 @@ rename_end :: proc(app: ^App) {
 // itself is the edits' worker's: the field stays open until its answer (rename_done).
 rename_commit :: proc(app: ^App, step := 0) {
 	r := &app.rename
-	if r.waiting != 0 { return } // (the worker has the name typed: its answer decides)
+	if r.waiting != 0 do return // (the worker has the name typed: its answer decides)
 	t := find_tab(app, r.tab)
 	if t == nil || is_group_page(t.path) { rename_end(app); return }
 	f := &t.folder
@@ -493,7 +493,7 @@ rename_commit :: proc(app: ^App, step := 0) {
 	next := ""
 	if step != 0 {
 		for i, row in collections.to_slice(&f.shown) {
-			if f.listing.entries.data[i].name != r.name { continue }
+			if f.listing.entries.data[i].name != r.name do continue
 			if e := folder_row_entry(f, row + step); e != nil { next = (strings.clone(e.name, context.temp_allocator) or_else "") }
 			break
 		}
@@ -557,7 +557,7 @@ rename_ask :: proc(app: ^App, t: ^Tab, to, next: string) {
 	from_path := fs.join(t.path, r.name, context.temp_allocator)
 	a         := (memory.new(Rename_Ask, heap) or_else nil)
 	a^ = {
-		app = app, tab = t.id, serial = r.asked,
+		.app, tab = t.id, serial = r.asked,
 		name = (strings.clone(r.name, heap) or_else ""), to = (strings.clone(to, heap) or_else ""), next = (strings.clone(next, heap) or_else ""),
 		from_path = (strings.clone(from_path, heap) or_else ""), to_path = fs.join(fs.parent(from_path), to, heap),
 		listed = folder_find_name(&t.folder, fs.join(fs.parent(r.name), to, context.temp_allocator)) >= 0,
@@ -609,7 +609,7 @@ rename_run :: proc(data: rawptr) {
 // On the interface's thread: the rename done (its step of the undo, the folder read again, the cursor on the new name,
 // the next row in the field after Tab) or refused (said why; the field stays, what was typed selected).
 @(private = "file")
-rename_done :: proc(data: rawptr, word: u64) {
+rename_done :: proc(data: rawptr, _: u64) {
 	a    := (^Rename_Ask)(data)
 	app  := a.app
 	heap := os.heap_allocator()
@@ -669,11 +669,11 @@ act_new_file :: proc(app: ^App) { make_ask(app, folder = false) }
 @(private = "file")
 make_ask :: proc(app: ^App, folder: bool) {
 	t := current_tab(app)
-	if t == nil { return }
-	if read_only_here(app, t) { return }
+	if t == nil do return
+	if read_only_here(app, t) do return
 	heap := os.heap_allocator()
 	a    := (memory.new(Make_Ask, heap) or_else nil)
-	a^    = {app = app, tab = t.id, dir = (strings.clone(t.path, heap) or_else ""), folder = folder}
+	a^    = {.app, tab = t.id, dir = (strings.clone(t.path, heap) or_else ""), .folder}
 	app.steps_due += 1
 	edit_submit(app, make_run, a)
 }
@@ -696,7 +696,7 @@ make_run :: proc(data: rawptr) {
 
 		for n := 2; n <= fsx.CREATE_UNIQUE_TRIES + 1; n += 1 {
 			a.err = fs.make_folder(fs.join(a.dir, name, context.temp_allocator))
-			if a.err != .Exists { break }
+			if a.err != .Exists do break
 			name = fmt.temp(i18n.tr("New folder {}"), n)
 		}
 
@@ -716,7 +716,7 @@ make_run :: proc(data: rawptr) {
 // On the interface's thread: its step of the undo; in its tab (still on its folder), the cursor on it and its name in
 // the field once the read comes.
 @(private = "file")
-made_done :: proc(data: rawptr, word: u64) {
+made_done :: proc(data: rawptr, _: u64) {
 	a   := (^Make_Ask)(data)
 	app := a.app
 	defer make_ask_free(a)
@@ -729,7 +729,7 @@ made_done :: proc(data: rawptr, word: u64) {
 	path := fs.join(a.dir, a.name, context.temp_allocator)
 	undo_push(app, a.folder ?Undo_Kind.New_Folder: Undo_Kind.New_File, [][2]string {{"", path}})
 	t := find_tab(app, a.tab)
-	if t == nil || t.path != a.dir { return }
+	if t == nil || t.path != a.dir do return
 	heap := os.heap_allocator()
 	memory.free(t.reveal_name, heap)
 	t.reveal_name = (strings.clone(a.name, heap) or_else "")
@@ -739,14 +739,14 @@ made_done :: proc(data: rawptr, word: u64) {
 
 act_terminal :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil { return }
+	if t == nil do return
 	terminal_at(app, t.path)
 }
 
 // A terminal in the folder under the cursor (the folder shown when the cursor is on a file).
 act_terminal_in :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil { return }
+	if t == nil do return
 	dir := t.path
 	if e := folder_cursor_entry(&t.folder); e != nil && e.kind == .Directory { dir = fs.join(t.path, e.name, context.temp_allocator) }
 	terminal_at(app, dir)
@@ -758,7 +758,7 @@ terminal_at :: proc(app: ^App, dir: string) { launch(app, .Terminal, dir) }
 
 act_copy_path :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil || is_group_page(t.path) { return }
+	if t == nil || is_group_page(t.path) do return
 	b       := strings.builder_make(0, context.temp_allocator)
 	targets := folder_targets(&t.folder)
 
@@ -828,9 +828,9 @@ entry_path :: proc(t: ^Tab, e: ^fs.Entry, allocator: Allocator = context.temp_al
 @(private = "file")
 clipboard_put :: proc(app: ^App, cut: bool) {
 	t := current_tab(app)
-	if t == nil { return }
+	if t == nil do return
 	paths := target_paths(t)
-	if len(paths) == 0 { return }
+	if len(paths) == 0 do return
 	platform.clipboard_set(app.main.win, {files = paths, files_cut = cut, text = strings.join(paths, "\n", context.temp_allocator) or_else ""})
 	// (what is cut is drawn dimmed until it is pasted: what was cut before is not any more)
 	cut_forget(app)
@@ -875,9 +875,9 @@ act_paste :: proc(app: ^App) {
 // The same into the folder at the cursor (a folder row's menu), not the one shown.
 act_paste_into :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil { return }
+	if t == nil do return
 	e := folder_cursor_entry(&t.folder)
-	if e == nil || e.kind != .Directory { return }
+	if e == nil || e.kind != .Directory do return
 	paste_to(app, t, fs.join(t.path, e.name, context.temp_allocator))
 }
 
@@ -891,7 +891,7 @@ Paste_Asked :: struct {
 // another program, slow or hung, and the window does not wait for it. The job starts when they come (paste_answer).
 @(private = "file")
 paste_to :: proc(app: ^App, t: ^Tab, dir: string) {
-	if is_group_page(dir) || read_only_here(app, t) { return }
+	if is_group_page(dir) || read_only_here(app, t) do return
 	heap := os.heap_allocator()
 	memory.free(app.paste.dir, heap) // (a paste asked again: the last one's answer is not waited for)
 	app.paste = {id = platform.clipboard_request(app.main.win, .Files), dir = (strings.clone(dir, heap) or_else "")}
@@ -933,25 +933,25 @@ act_move_to_other :: proc(app: ^App) { to_other_panel(app, .Move) }
 
 act_trash :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil { return }
-	if read_only_here(app, t) { return }
+	if t == nil do return
+	if read_only_here(app, t) do return
 	// (an item of the trash goes nowhere else: deleted for good, after the question, as a file manager's trash does)
 	if shows_trash(t) {
 		act_delete(app)
 		return
 	}
 	paths := target_paths(t)
-	if len(paths) == 0 { return }
+	if len(paths) == 0 do return
 	job_add(app, .Trash, paths)
 }
 
 // Deleting for good asks first.
 act_delete :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil { return }
-	if read_only_here(app, t) { return }
+	if t == nil do return
+	if read_only_here(app, t) do return
 	paths := target_paths(t)
-	if len(paths) == 0 { return }
+	if len(paths) == 0 do return
 	// (named as the rows are: an item of the Recycle Bin by its original name, not its $R file's)
 	targets := folder_targets(&t.folder)
 	names   := (memory.make_slice(string, len(targets), context.temp_allocator) or_else nil)
@@ -970,17 +970,17 @@ shows_trash :: proc(t: ^Tab) -> bool {
 // The items of the trash selected go back where they were (each one's record says where), on the jobs' thread.
 act_put_back :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil { return }
+	if t == nil do return
 	if !shows_trash(t) { say(app, i18n.tr("Put back works in the trash (trash:///).")); return }
 	paths := target_paths(t)
-	if len(paths) == 0 { return }
+	if len(paths) == 0 do return
 	job_add(app, .Restore, paths)
 }
 
 // Every item of the trash deleted for good, after the question. Its items are the ones the tab read.
 act_empty_trash :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil { return }
+	if t == nil do return
 	if !shows_trash(t) { say(app, i18n.tr("Open the trash (trash:///) to empty it.")); return }
 	entries := fs.entries_slice(&t.folder.listing)
 	if len(entries) == 0 { say(app, i18n.tr("The trash is empty.")); return }
@@ -1003,7 +1003,7 @@ act_jobs_cancel :: proc(app: ^App) {
 // Bookmarks and the lock
 
 bookmark_toggle :: proc(app: ^App, path: string) {
-	if is_group_page(path) { return }
+	if is_group_page(path) do return
 	heap := os.heap_allocator()
 
 	for p, i in collections.to_slice(&app.bookmarks) {
@@ -1024,14 +1024,14 @@ act_bookmark :: proc(app: ^App) { if t := current_tab(app); t != nil { bookmark_
 // The folder at the cursor bookmarked (or its bookmark removed); on a file, the folder shown.
 act_bookmark_folder :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil { return }
+	if t == nil do return
 	path := t.path
 	if e := folder_cursor_entry(&t.folder); e != nil && e.kind == .Directory { path = fs.join(t.path, e.name, context.temp_allocator) }
 	bookmark_toggle(app, path)
 }
 
 bookmarked :: proc(app: ^App, path: string) -> bool {
-	for p in collections.to_slice(&app.bookmarks) { if p == path { return true } }
+	for p in collections.to_slice(&app.bookmarks) { if p == path do return true }
 
 	return false
 }
@@ -1064,7 +1064,7 @@ act_zoom_out :: proc(app: ^App) { if t := current_tab(app); t != nil { tab_set_z
 // the folder alone.
 act_flat :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil || is_group_page(t.path) { return }
+	if t == nil || is_group_page(t.path) do return
 	t.flat = !t.flat
 	tab_load(app, t)
 	if t.flat { t.focus_due = .Filter }
@@ -1090,7 +1090,7 @@ act_every_type :: proc(app: ^App) {
 // The names of the selection (or of the cursor's row), one per line.
 act_copy_name :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil { return }
+	if t == nil do return
 	b       := strings.builder_make(0, context.temp_allocator)
 	targets := folder_targets(&t.folder)
 
@@ -1099,7 +1099,7 @@ act_copy_name :: proc(app: ^App) {
 		strings.builder_write_string(&b, fs.base(e.name))
 	}
 
-	if len(targets) == 0 { return }
+	if len(targets) == 0 do return
 	platform.set_clipboard(app.main.win, strings.to_string(&b))
 	if len(targets) > 1 {
 		announce(app, .Good, i18n.tr(len(targets), "{} name copied.", "{} names copied."), len(targets))
@@ -1111,9 +1111,9 @@ act_copy_name :: proc(app: ^App) {
 // In the search of every folder below: the folder of the item at the cursor, the item at the cursor there.
 act_open_folder :: proc(app: ^App) {
 	t := current_tab(app)
-	if t == nil { return }
+	if t == nil do return
 	e := folder_cursor_entry(&t.folder)
-	if e == nil { return }
+	if e == nil do return
 	full := fs.join(t.path, e.name, context.temp_allocator)
 	tab_go(app, t, fs.parent(full))
 	heap := os.heap_allocator()
@@ -1131,7 +1131,7 @@ act_network_find :: proc(app: ^App) {
 // The tab `i` of the current panel (-1: the last).
 tab_pick :: proc(app: ^App, i: int) {
 	p := current_panel(app)
-	if p == nil || p.tabs.count == 0 { return }
+	if p == nil || p.tabs.count == 0 do return
 	at := i < 0 ?p.tabs.count - 1: i
 	if at < p.tabs.count { p.active = at }
 }
@@ -1139,8 +1139,8 @@ tab_pick :: proc(app: ^App, i: int) {
 // In an archive (a folder of one, or its top): what writes is refused at once, said (the read's answer: no stat on this
 // thread).
 read_only_here :: proc(app: ^App, t: ^Tab) -> bool {
-	if is_group_page(t.path) { return true }
-	if !t.in_archive { return false }
+	if is_group_page(t.path) do return true
+	if !t.in_archive do return false
 	say(app, "{}", i18n.tr(fs.ERROR_TEXT[.Read_Only]))
 	return true
 }

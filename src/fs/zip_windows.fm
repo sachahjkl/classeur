@@ -7,14 +7,14 @@ ascii :: #import "std:text/ascii"
 win :: #import "std:sys/windows"
 
 zip_root_allowed :: proc(root: string) -> bool {
-	if len(root) < 3 { return false }
+	if len(root) < 3 do return false
 	if root[1] == ':' {
 		c := root[0] | 32
 		return c >= 'a' && c <= 'z' && is_separator(root[2])
 	}
 	if !is_separator(root[0]) || !is_separator(root[1]) || root[2] == '?' || root[2] == '.' { return false }
 
-	for i in 3..<len(root) - 1 { if is_separator(root[i]) { return true } }
+	for i in 3..<len(root) - 1 { if is_separator(root[i]) do return true }
 
 	return false
 }
@@ -41,7 +41,7 @@ zip_path_name_allowed :: proc(name: string) -> bool {
 }
 
 // The open handles deny deletion and renames of the directories that make up this path.
-zip_guard_path :: proc(file: os.File, path: string) -> string { return path }
+zip_guard_path :: proc(_: os.File, path: string) -> string { return path }
 
 @(private = "file")
 zip_open_entry :: proc(path: string, directory: bool) -> (os.File, Error) {
@@ -49,7 +49,7 @@ zip_open_entry :: proc(path: string, directory: bool) -> (os.File, Error) {
 	share  := directory ?win.FILE_SHARE_READ | win.FILE_SHARE_WRITE: win.FILE_SHARE_READ
 	flags  := win.FILE_FLAG_BACKUP_SEMANTICS | win.FILE_FLAG_OPEN_REPARSE_POINT
 	h      := win.CreateFileW(wide(path), access, share, nil, win.OPEN_EXISTING, flags, nil)
-	if h == win.INVALID_HANDLE_VALUE { return {}, op_error(win.GetLastError()) }
+	if h == win.INVALID_HANDLE_VALUE do return {}, op_error(win.GetLastError())
 	info: win.BY_HANDLE_FILE_INFORMATION
 	if !bool(win.GetFileInformationByHandle(h, &info)) ||
 	info.dwFileAttributes & win.FILE_ATTRIBUTE_REPARSE_POINT != 0 ||

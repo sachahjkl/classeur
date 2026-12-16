@@ -129,12 +129,12 @@ test_network_answer_read :: proc(t: ^testing.T) {
 	defer fs.devices_destroy(collections.to_slice(&list))
 	fs.devices_from_records(&list, collections.to_slice(&records))
 	// (one device: the two services of one host; the printer's is no file service)
-	if !testing.expect_value(t, list.count, 1) { return }
+	if !testing.expect_value(t, list.count, 1) do return
 	d := list.data[0]
 	testing.expect_value(t, d.name, "NAS")
 	testing.expect_value(t, d.host, "nas.local")
 	testing.expect_value(t, d.address, "192.168.1.10")
-	if !testing.expect_value(t, d.services.count, 2) { return }
+	if !testing.expect_value(t, d.services.count, 2) do return
 	testing.expect_value(t, d.services.data[0].uri, "smb://nas.local/")
 	testing.expect_value(t, d.services.data[1].uri, "dav://nas.local:8080/dav")
 	testing.expect_value(t, fs.device_kind(d), fs.Device_Kind.File_Server)
@@ -180,11 +180,11 @@ test_network_devices_merged :: proc(t: ^testing.T) {
 	// (its SMB announced by multicast DNS too: one service, two spellings of its host)
 	fs.device_add(&list, "Shelf", "shelf.local", "", "smb", "smb://shelf.local/")
 	fs.device_add(&list, "", "pc.local", "", "smb", "smb://pc.local/")
-	if !testing.expect_value(t, list.count, 2) { return }
+	if !testing.expect_value(t, list.count, 2) do return
 	d := list.data[0]
 	testing.expect_value(t, d.name, "Shelf")
 	testing.expect_value(t, d.address, "10.0.0.2")
-	if !testing.expect_value(t, d.services.count, 2) { return }
+	if !testing.expect_value(t, d.services.count, 2) do return
 	testing.expect_value(t, d.services.data[0].uri, "smb://SHELF/")
 	testing.expect_value(t, d.services.data[1].uri, "sftp://shelf.local/")
 	// (no name announced: the host's, without .local)
@@ -197,7 +197,7 @@ test_network_devices_merged :: proc(t: ^testing.T) {
 test_network_section :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, {dir}, size = {1200, 900})
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
@@ -243,7 +243,7 @@ test_network_device_opens :: proc(t: ^testing.T) {
 			defer { _ = os.set_env("XDG_RUNTIME_DIR", before); memory.free(before, context.allocator) }
 			_       = os.set_env("XDG_RUNTIME_DIR", run)
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, {dir}, size = {1200, 900})
 			ctx2   := context
 			ctx2.allocator = os.heap_allocator()
@@ -283,7 +283,7 @@ test_address_uri :: proc(t: ^testing.T) {
 			defer { _ = os.set_env("XDG_RUNTIME_DIR", before); memory.free(before, context.allocator) }
 			_       = os.set_env("XDG_RUNTIME_DIR", run)
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, {dir}, size = {1100, 700})
 			ctx2   := context
 			ctx2.allocator = os.heap_allocator()
@@ -323,7 +323,7 @@ test_sftp_ssh_uri_navigation :: proc(t: ^testing.T) {
 			defer { _ = os.set_env("XDG_RUNTIME_DIR", before); memory.free(before, context.allocator) }
 			_       = os.set_env("XDG_RUNTIME_DIR", run)
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, {dir}, size = {1100, 700})
 			ctx2   := context
 			ctx2.allocator = os.heap_allocator()

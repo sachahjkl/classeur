@@ -19,13 +19,13 @@ test_volume_root_and_fallback :: proc(t: ^testing.T) {
 	v := volume_snapshot(blocks, info, a)
 	defer volumes_destroy(v, a)
 	testing.expect(t, len(v) == 3)
-	if len(v) != 3 { return }
+	if len(v) != 3 do return
 	testing.expect(t, v[0].device == "/dev/sdb2" && v[0].path == "/" && !v[0].can_unmount)
 	testing.expect(t, v[1].device == "/dev/sdb1" && v[2].can_unmount && v[2].read_only)
 	fallback := volume_snapshot(nil, info, a)
 	defer volumes_destroy(fallback, a)
 	testing.expect(t, len(fallback) == 2 && fallback[0].path == "/" && fallback[1].path == "/run/media/user/My Disk")
-	if len(fallback) != 2 { return }
+	if len(fallback) != 2 do return
 	testing.expect(t, !fallback[1].can_unmount)
 	unknown := volume_snapshot(blocks, "", a)
 	defer volumes_destroy(unknown, a)

@@ -22,7 +22,7 @@ test_recycle_bin_tab :: proc(t: ^testing.T) {
 	#if target.OS == .Windows {
 		unwatched.run(t, proc(t: ^testing.T) {
 				files := FIXTURE
-				dir   := make_fixture(t, files[:])
+				dir   := make_fixture(t, files)
 				bin   := fs.clean(testkit.temp_folder(t, "classeur_bin"), context.temp_allocator)
 				// what Windows lays: the item ($R<id>) and its record ($I<id>), which says where it was
 				lay :: proc(bin, id, from, text: string, folder := false) {

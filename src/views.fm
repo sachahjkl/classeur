@@ -59,7 +59,7 @@ view_toggle :: proc(app: ^App, id: string) {
 
 // The sidebar's view: it fills its place.
 @(private = "file")
-sidebar_view :: proc(v: ^ui.View, app: ^App) {
+sidebar_view :: proc(_: ^ui.View, app: ^App) {
 	ui.next({width = ui.fill(), height = ui.fill()})
 	sidebar_build(app, ui.font_size())
 }

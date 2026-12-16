@@ -22,7 +22,7 @@ zip_claim_name :: proc(names: ^Zip_Names, name: string, dir: bool) -> bool {
 
 	for {
 		slash := strings.last_index_byte(path, '/')
-		if slash < 0 { return true }
+		if slash < 0 do return true
 		path    = path[:slash]
 		parent := fs.name_key(path, context.temp_allocator)
 		if previous, found := collections.get(names, parent); found { return previous.dir && previous.name == path }
@@ -54,7 +54,7 @@ zip_mask_match :: proc(mask, name: string) -> bool {
 				continue
 			}
 		}
-		if star < 0 { return false }
+		if star < 0 do return false
 		retry         = next(name, retry)
 		pattern, text = star + 1, retry
 	}

@@ -26,7 +26,7 @@ grid_card_em :: proc(t: ^Tab, z: Zoom) -> f32 {
 
 grid_list :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 	f := &t.folder
-	if empty_state(app, t, em) { return }
+	if empty_state(app, t, em) do return
 	z     := ZOOMS[clamp(t.zoom, 0, len(ZOOMS) - 1)]
 	lines := z.mode == .Columns
 	// an item's size: a line of a column, or a card of the zoom's size, which goes from step to step smoothly (File
@@ -50,7 +50,7 @@ grid_list :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 	t.vl.list.no_typeahead = true // (the letters typed go to the filter: filter_field)
 	t.vl.end_space         = 0 // (the details' list is the same Virtual_List)
 	rows, ok := ui.vlist("###grid", &t.vl, collections.to_slice(&t.grid_ids), ids_version = t.grid_ids_version)
-	if !ok { return }
+	if !ok do return
 	if t.focus_due == .List && t.vl.key != 0 {
 		ui.set_focus(t.vl.key)
 		t.focus_due = .None
@@ -70,18 +70,18 @@ grid_list :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 
 			for c in 0..<cols {
 				at := r * cols + c
-				if at >= n { break }
+				if at >= n do break
 				open, pressed := item(app, t, at, look, active_branch, lines, item_w, item_h, em)
 				if pressed { pressed_item = true }
 				if open { opened = true; break }
 				ui.space(gap_step)
 			}
 		}
-		if opened { return }
+		if opened do return
 	}
 
 	// (a press on the empty part, between the cards or under them: the rectangle selection, as in the list)
-	band_update(app, t, pressed_item, pressed_empty, right_empty, {kind = .Grid, count = cols, item_w = item_w, gap = gap})
+	band_update(app, t, pressed_item, pressed_empty, right_empty, {kind = .Grid, count = cols, .item_w, .gap})
 }
 
 // The identities of the grid's rows (a row: `cols` cards, named by its first card and their number), made again only
@@ -90,7 +90,7 @@ grid_list :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 grid_ids_update :: proc(t: ^Tab, cols: int) {
 	f       := &t.folder
 	version := (u64(1) << 63) | (f.ids_version << 16) | u64(cols & 0xffff)
-	if t.grid_ids_made > 0 && t.grid_ids_version == version { return }
+	if t.grid_ids_made > 0 && t.grid_ids_version == version do return
 	rows_n := (f.shown.count + cols - 1) / cols
 	_       = collections.resize(&t.grid_ids, rows_n)
 
@@ -231,7 +231,7 @@ big_icon :: proc(app: ^App, dir: string, e: fs.Entry, size: f32, on_selection: b
 // 100 000 names costs what is shown.
 columns_list :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 	f := &t.folder
-	if empty_state(app, t, em) { return }
+	if empty_state(app, t, em) do return
 	row_h := ui.dense(em * ROW_EM)
 	col_w := em * COLUMN_EM
 	size  := [2]f32 {col_w * 3, row_h * 12}
@@ -271,10 +271,10 @@ columns_list :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 			if ui.column(.Start, {}, fmt.temp("###col{}", c)) {
 				for r in 0..<per {
 					at := c * per + r
-					if at >= n { break }
+					if at >= n do break
 					open, pressed := item(app, t, at, look, active_branch, true, col_w - em * ROW_INSET_EM, row_h, em)
 					if pressed { pressed_item = true }
-					if open { return }
+					if open do return
 				}
 			}
 		}
@@ -282,5 +282,5 @@ columns_list :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 		ui.spacer(ui.px(f32(ncols - last) * col_w))
 	}
 	// (a press on the empty part: the rectangle selection; a right click: the folder's menu, by band_update)
-	band_update(app, t, pressed_item, layout = {kind = .Columns, count = per, item_w = col_w - em * ROW_INSET_EM, step = col_w, row_h = row_h})
+	band_update(app, t, pressed_item, layout = {kind = .Columns, count = per, item_w = col_w - em * ROW_INSET_EM, step = col_w, .row_h})
 }

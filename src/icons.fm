@@ -64,11 +64,11 @@ icon_key :: proc(app: ^App, path: string, folder: bool, px: int) -> string {
 		if app.icon_keys.count > ICON_KEYS_KEPT { icon_keys_free(app) }
 		collections.set(&app.icon_keys, (strings.clone(name, heap) or_else ""), "")
 		job := (memory.new(Icon_Key_Job, heap) or_else nil)
-		job^ = {app = app, name = (strings.clone(name, heap) or_else ""), path = (strings.clone(path, heap) or_else "")}
+		job^ = {.app, name = (strings.clone(name, heap) or_else ""), path = (strings.clone(path, heap) or_else "")}
 		tasks.add(&app.thumb_pool, icon_key_run, job, {urgent = true})
 		return ""
 	}
-	if key == "" { return "" }
+	if key == "" do return ""
 	// (a file with an icon of its own, a program's on Windows: its key is its path, not kept by its name)
 	if key == ICON_OWN { return fmt.temp("file:{}@{}", (strings.to_lower(path, context.temp_allocator) or_else path), px) }
 	return fmt.temp("{}@{}", key, px)
@@ -103,7 +103,7 @@ icon_key_job_free :: proc(job: ^Icon_Key_Job) {
 }
 
 @(private = "file")
-icon_key_done :: proc(data: rawptr, word: u64) {
+icon_key_done :: proc(data: rawptr, _: u64) {
 	job := (^Icon_Key_Job)(data)
 	defer icon_key_job_free(job)
 	app  := job.app
@@ -132,10 +132,10 @@ icon_keys_free :: proc(app: ^App) {
 
 // The sizes the pictures are made at: a size asked is the next one up, drawn smaller. A zoom that moves smoothly asks
 // every size on its way: made at these alone, a step reuses the pictures of the last and asks a few new ones.
-ICON_SIZES := [11]int {16, 20, 24, 32, 40, 48, 64, 96, 128, 192, 256}
+ICON_SIZES := [16, 20, 24, 32, 40, 48, 64, 96, 128, 192, 256]
 
 icon_size_for :: proc(px: int) -> int {
-	for s in ICON_SIZES { if s >= px { return s } }
+	for s in ICON_SIZES { if s >= px do return s }
 
 	return ICON_SIZES[len(ICON_SIZES) - 1]
 }
@@ -145,17 +145,17 @@ icon_size_for :: proc(px: int) -> int {
 sys_icon :: proc(app: ^App, path: string, folder: bool, px: int) -> (ic: ^Sys_Icon, ready: bool, failed: bool) {
 	made := icon_size_for(px)
 	key  := icon_key(app, path, folder, made)
-	if key == "" { return nil, false, false } // (its key asked: no picture for a frame or two)
+	if key == "" do return nil, false, false // (its key asked: no picture for a frame or two)
 	if c := collections.get_ptr(&app.icons_cache, key); c != nil {
 		c.used = app.frame
-		if c.state == .Ready { return c, true, false }
+		if c.state == .Ready do return c, true, false
 		stand, other_failed := icon_stand_in(app, key, made)
 		return stand, false, c.state == .Failed || other_failed
 	}
 	heap := os.heap_allocator()
 	collections.set(&app.icons_cache, (strings.clone(key, heap) or_else ""), Sys_Icon {state = .Asked, used = app.frame})
 	job := (memory.new(Icon_Job, heap) or_else nil)
-	job^ = {app = app, key = (strings.clone(key, heap) or_else ""), path = (strings.clone(path, heap) or_else ""), folder = folder, px = made}
+	job^ = {.app, key = (strings.clone(key, heap) or_else ""), path = (strings.clone(path, heap) or_else ""), .folder, px = made}
 	tasks.add(&app.thumb_pool, icon_run, job)
 	stand, other_failed := icon_stand_in(app, key, made)
 	return stand, false, other_failed
@@ -165,16 +165,16 @@ sys_icon :: proc(app: ^App, path: string, folder: bool, px: int) -> (ic: ^Sys_Ic
 @(private = "file")
 icon_stand_in :: proc(app: ^App, key: string, made: int) -> (best: ^Sys_Icon, failed: bool) {
 	at := strings.last_index_byte(key, '@')
-	if at < 0 { return }
+	if at < 0 do return
 	best_gap := max(int)
 
 	for s in ICON_SIZES {
-		if s == made { continue }
+		if s == made do continue
 		c := collections.get_ptr(&app.icons_cache, fmt.temp("{}@{}", key[:at], s))
-		if c == nil { continue }
+		if c == nil do continue
 		// (a size that failed: this one will too, the system has no picture for it)
 		if c.state == .Failed { failed = true }
-		if c.state != .Ready { continue }
+		if c.state != .Ready do continue
 		if gap := abs(s - made); gap < best_gap { best, best_gap = c, gap }
 	}
 
@@ -199,12 +199,12 @@ icon_free :: proc(job: ^Icon_Job) {
 }
 
 @(private = "file")
-icon_done :: proc(data: rawptr, word: u64) {
+icon_done :: proc(data: rawptr, _: u64) {
 	job := (^Icon_Job)(data)
 	defer icon_free(job)
 	app := job.app
 	ic  := collections.get_ptr(&app.icons_cache, job.key)
-	if ic == nil { return }
+	if ic == nil do return
 	if !job.ok || job.icon.size.x <= 0 {
 		ic.state = .Failed
 		return
@@ -218,7 +218,7 @@ icon_done :: proc(data: rawptr, word: u64) {
 
 // Each frame: the pictures least used go when too many are kept, never one drawn in this frame.
 icons_tidy :: proc(app: ^App) {
-	if app.icons_cache.count <= ICONS_KEPT { return }
+	if app.icons_cache.count <= ICONS_KEPT do return
 	Old :: struct { key: string, used: u64 }
 	all := collections.array_make(Old, app.icons_cache.count, context.temp_allocator)
 
@@ -236,7 +236,7 @@ icons_tidy :: proc(app: ^App) {
 	heap := os.heap_allocator()
 
 	for o in collections.to_slice(&all) {
-		if o.used > cut || o.used == app.frame { continue }
+		if o.used > cut || o.used == app.frame do continue
 		key, ic, _ := collections.remove_kv(&app.icons_cache, o.key)
 		if ic.state == .Ready { render.destroy_texture(&app.shared.r, ic.tex) }
 		memory.free(key, heap)

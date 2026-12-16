@@ -18,17 +18,17 @@ Zip_Member :: struct {
 
 @(private = "file")
 zip_collect :: proc(job: ^Job, members: ^collections.Array(Zip_Member), names: ^Zip_Names, masks: []string, folder, path, prefix, output: string, root: bool) -> bool {
-	if cancelled(job) { return false }
+	if cancelled(job) do return false
 	base := fs.base(path)
 	disk := fs.join(folder, base, context.temp_allocator)
-	if zip_same_name(path, job.dest) || zip_same_entry(disk, output) { return true }
-	if job.zip.skip_hidden && strings.has_prefix(base, ".") { return true }
+	if zip_same_name(path, job.dest) || zip_same_entry(disk, output) do return true
+	if job.zip.skip_hidden && strings.has_prefix(base, ".") do return true
 
-	for mask in masks { if mask != "" && zip_mask_match(mask, base) { return true } }
+	for mask in masks { if mask != "" && zip_mask_match(mask, base) do return true }
 
 	info, found := fs.stat(disk)
 	if !found { job_error(job, path, .Not_Found); return false }
-	if job.zip.skip_hidden && .Hidden in info.flags { return true }
+	if job.zip.skip_hidden && .Hidden in info.flags do return true
 	name := prefix == "" ?base: fmt.temp("{}/{}", prefix, base)
 	if !zip_component(base) || len(name) >= 0xFFFF {
 		zip_archive_error(job, name, .Unsafe_Name)
@@ -89,14 +89,14 @@ zip_write_member :: proc(job: ^Job, w: ^archive.Zip_Writer, m: Zip_Member) -> bo
 	if i64(len(data)) != m.info.size { zip_archive_error(job, m.name, .Too_Large); return false }
 
 	for at := 0; at < len(data); {
-		if cancelled(job) { return false }
+		if cancelled(job) do return false
 		n, e := os.read(file, data[at:min(at + ZIP_IO_CHUNK, len(data))])
 		if n <= 0 || e != .None { job_error(job, m.path, .Other); return false }
 		intrinsics.atomic_add(&job.bytes_done, i64(n))
 		at += n
 	}
 
-	if cancelled(job) { return false }
+	if cancelled(job) do return false
 	mode: u32 = 0o644
 	if .Executable in m.info.flags { mode = 0o755 }
 	if e := archive.zip_add(w, m.name, data, mode = mode, compression = job.zip.level); e != .None {
@@ -162,7 +162,7 @@ zip_compress :: proc(job: ^Job) {
 	for &mask in masks { mask = strings.trim_space(mask) }
 
 	for source in job.sources {
-		if cancelled(job) { return }
+		if cancelled(job) do return
 		if !zip_absolute(source) || fs.is_root(source) || zip_same_name(source, job.dest) {
 			job_error(job, source, .Denied)
 			return
@@ -196,14 +196,14 @@ zip_compress :: proc(job: ^Job) {
 	defer zip_stage_close(stage)
 	draft := fs.join(stage.folder.path, "archive.zip", context.temp_allocator)
 	intrinsics.atomic_store(&job.state, Job_State.Running)
-	if !zip_write(job, draft, collections.to_slice(&members)) { return }
+	if !zip_write(job, draft, collections.to_slice(&members)) do return
 	if job.zip.verify {
 		idx := archive.open_as(draft, .Zip, strict = true) or err {
 			zip_archive_error(job, name, err)
 			return
 		}
 		defer archive.index_destroy(&idx)
-		if !zip_verify_entries(job, &idx) { return }
+		if !zip_verify_entries(job, &idx) do return
 	}
 	if !cancelled(job) { _ = zip_publish(job, draft, dest.path, dest_folder, name, "") }
 }

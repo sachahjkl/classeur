@@ -136,12 +136,6 @@ listing_append_entry :: proc(l: ^Listing, e: Entry) {
 	collections.append(&l.entries, e)
 }
 
-@(private)
-listing_append_trashed :: proc(l: ^Listing, t: Trashed) {
-	if l.trashed.allocator.procedure == nil { l.trashed.allocator = os.heap_allocator() }
-	collections.append(&l.trashed, t)
-}
-
 // The entries of `l` as a slice.
 entries_slice :: proc(l: ^Listing) -> []Entry {
 	return collections.to_slice(&l.entries)
@@ -150,13 +144,13 @@ entries_slice :: proc(l: ^Listing) -> []Entry {
 // Where an entry of `l` (a pointer into its entries) is when it is not in the listing's folder, and where it came
 // from; ok = false: it is in it (join(l.path, e.name)).
 entry_trashed :: proc(l: ^Listing, e: ^Entry) -> (t: Trashed, ok: bool) {
-	if l.trashed.count == 0 || l.entries.count == 0 || e == nil { return }
+	if l.trashed.count == 0 || l.entries.count == 0 || e == nil do return
 	entries   := collections.to_slice(&l.entries)
 	trashed   := collections.to_slice(&l.trashed)
 	first, at := uintptr(rawptr(&entries[0])), uintptr(rawptr(e))
-	if at < first { return }
+	if at < first do return
 	i := int((at - first) / size_of(Entry))
-	if i >= len(trashed) || i >= len(entries) { return }
+	if i >= len(trashed) || i >= len(entries) do return
 	return trashed[i], true
 }
 

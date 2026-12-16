@@ -16,8 +16,8 @@ fs :: #import "fs"
 // The box named `name` under `b` (b itself included), nil: none.
 @(private = "file")
 box_under :: proc(b: ^ui.Box, name: string) -> ^ui.Box {
-	if b == nil { return nil }
-	if b.name == name { return b }
+	if b == nil do return nil
+	if b.name == name do return b
 
 	for c := b.first; c != nil; c = c.next { if r := box_under(c, name); r != nil { return r } }
 
@@ -229,7 +229,7 @@ test_card_long_name :: proc(t: ^testing.T) {
 			testing.expect_value(t, tab_mode(tab), View_Mode.Grid)
 			session.advance(s, 1000) // (the cards grow to their size)
 			label := box_under(session.find(s, "item0"), "n")
-			if !testing.expect(t, label != nil, "the card's name") { return }
+			if !testing.expect(t, label != nil, "the card's name") do return
 			text := ui.box_text(label)
 			// on two lines at most (wrapped), cut in its middle: its end and its extension kept
 			testing.expect(t, .Text_Wrap in label.flags, "the name wraps")

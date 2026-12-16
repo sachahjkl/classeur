@@ -213,7 +213,7 @@ zip_editor_destination :: proc(app: ^App, title, path: string, label_width, heig
 				}
 			}
 			icon := app.zip.options.update == .Create ?lucide.FOLDER_OPEN: lucide.FILE_ARCHIVE
-			pick  = ui.button("zip_pick", i18n.tr("Browse…"), icon, {height = height, icon_font = app.icons, busy = app.zip.editor.picking}).clicked
+			pick  = ui.button("zip_pick", i18n.tr("Browse…"), icon, {.height, icon_font = app.icons, busy = app.zip.editor.picking}).clicked
 		}
 	}
 	return pick

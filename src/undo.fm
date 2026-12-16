@@ -57,9 +57,9 @@ undo_said :: proc(redo: bool, kind: Undo_Kind, n: int) -> string {
 
 // A step done by the person: what could be done again is forgotten.
 undo_push :: proc(app: ^App, kind: Undo_Kind, pairs: [][2]string, redoing: bool = false) {
-	if len(pairs) == 0 { return }
+	if len(pairs) == 0 do return
 	if !redoing { redo_clear(app) }
-	step := Undo_Step {kind = kind, pairs = (memory.make_slice([2]string, len(pairs), context.allocator) or_else nil)}
+	step := Undo_Step {.kind, pairs = (memory.make_slice([2]string, len(pairs), context.allocator) or_else nil)}
 
 	for p, i in pairs { step.pairs[i] = { (strings.clone(p[0], context.allocator) or_else ""), (strings.clone(p[1], context.allocator) or_else "") } }
 
@@ -208,7 +208,7 @@ Undo_Ask :: struct {
 @(private = "file")
 undo_ask :: proc(app: ^App, step: Undo_Step, redo: bool) {
 	a := (memory.new(Undo_Ask, context.allocator) or_else nil)
-	a^ = {app = app, step = step, redo = redo}
+	a^ = {.app, .step, .redo}
 	edit_submit(app, undo_run, a)
 }
 
@@ -253,7 +253,7 @@ undo_run :: proc(data: rawptr) {
 // On the interface's thread: done, the step goes to the other stack and the tabs of its folder show the entry; or
 // what went wrong is said and the step is forgotten.
 @(private = "file")
-undo_done :: proc(data: rawptr, word: u64) {
+undo_done :: proc(data: rawptr, _: u64) {
 	a   := (^Undo_Ask)(data)
 	app := a.app
 	defer undo_ask_free(a)
@@ -302,7 +302,7 @@ renames_swap :: proc(pairs: [][2]string, back: bool) -> bool {
 	}
 
 	for p, i in pairs {
-		if fs.rename(temps[i], to_of(p, back)) == .None { continue }
+		if fs.rename(temps[i], to_of(p, back)) == .None do continue
 
 		// (one cannot go: the ones done go back, then every one to its old name)
 		for j in 0..<i { _ = fs.rename(to_of(pairs[j], back), temps[j]) }
@@ -322,7 +322,7 @@ undo_reveal :: proc(app: ^App, path: string) {
 
 	for p in collections.to_slice(&app.panels) {
 		for t in collections.to_slice(&p.tabs) {
-			if t.path != dir { continue }
+			if t.path != dir do continue
 			memory.free(t.reveal_name, context.allocator)
 			t.reveal_name = (strings.clone(fs.base(path), context.allocator) or_else "")
 			tab_load(app, t)

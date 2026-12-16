@@ -13,7 +13,7 @@ update :: #import "trame:update"
 classeur_update :: #import "update"
 
 updates_start :: proc(app: ^App) {
-	if app.headless { return } // (the tests reach no network)
+	if app.headless do return // (the tests reach no network)
 	prefs_page.updates_start(&app.updates, {
 			product = classeur_update.PRODUCT, repository = "sachahjkl/classeur", version = APP_VERSION,
 			prefs = &app.prefs, install = &app.install, state = &app.main.state, window = app.main.win,

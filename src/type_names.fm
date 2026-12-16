@@ -32,7 +32,7 @@ type_name :: proc(app: ^App, ext: string) -> string {
 	if app.type_names.count > TYPE_NAMES_KEPT { type_names_free(app) }
 	collections.set(&app.type_names, (strings.clone(ext, context.allocator) or_else ""), Type_Name {})
 	job := (memory.new(Type_Name_Job, context.allocator) or_else nil)
-	job^ = {app = app, ext = (strings.clone(ext, context.allocator) or_else "")}
+	job^ = {.app, ext = (strings.clone(ext, context.allocator) or_else "")}
 	tasks.add(&app.thumb_pool, type_name_run, job, {urgent = true}) // (a tiny read: not after the pictures' decodes)
 	return ""
 }
@@ -52,12 +52,12 @@ type_name_job_free :: proc(job: ^Type_Name_Job) {
 }
 
 @(private = "file")
-type_name_done :: proc(data: rawptr, word: u64) {
+type_name_done :: proc(data: rawptr, _: u64) {
 	job := (^Type_Name_Job)(data)
 	defer type_name_job_free(job)
 	app := job.app
 	t   := collections.get_ptr(&app.type_names, job.ext)
-	if t == nil { return } // (the names were let go meanwhile)
+	if t == nil do return // (the names were let go meanwhile)
 	memory.free(t.name, context.allocator)
 	t^       = {name = job.name, known = true}
 	job.name = ""
@@ -66,7 +66,7 @@ type_name_done :: proc(data: rawptr, word: u64) {
 
 type_names_free :: proc(app: ^App) {
 	for entry in app.type_names.entries {
-		if entry.state != .Occupied { continue }
+		if entry.state != .Occupied do continue
 		memory.free(entry.key, context.allocator)
 		memory.free(entry.value.name, context.allocator)
 	}

@@ -24,17 +24,17 @@ FILETIME_1970 :: 116_444_736_000_000_000 // 1970-01-01 in 100 ns since 1601-01-0
 
 // A $I record's content read; ok = false: not one (another version, cut short, no path).
 recycle_record_parse :: proc(data: []u8, allocator: Allocator = context.temp_allocator) -> (r: Recycle_Record, ok: bool) {
-	if len(data) < 28 { return }
+	if len(data) < 28 do return
 	r.size = i64(le(data, 8, 8))
 	r.at   = (i64(le(data, 16, 8)) - FILETIME_1970) * 100
 	units: []u8
 	switch le(data, 0, 8) {
 	case 1:
-		if len(data) < 24 + 520 { return }
+		if len(data) < 24 + 520 do return
 		units = data[24:24 + 520]
 	case 2:
 		n := int(le(data, 24, 4))
-		if n <= 0 || len(data) < 28 + n * 2 { return }
+		if n <= 0 || len(data) < 28 + n * 2 do return
 		units = data[28:28 + n * 2]
 	case:
 		return
@@ -43,7 +43,7 @@ recycle_record_parse :: proc(data: []u8, allocator: Allocator = context.temp_all
 
 	for i := 0; i + 1 < len(units); i += 2 {
 		u0 := u16(units[i]) | u16(units[i + 1]) << 8
-		if u0 == 0 { break }
+		if u0 == 0 do break
 		cp: u32 = u32(u0)
 		if u0 >= 0xD800 && u0 <= 0xDBFF && i + 3 < len(units) {
 			u1 := u16(units[i + 2]) | u16(units[i + 3]) << 8
@@ -62,7 +62,7 @@ recycle_record_parse :: proc(data: []u8, allocator: Allocator = context.temp_all
 // A $I record (version 2) for an item that was at `from`: what the tests lay in a Recycle Bin of their own.
 recycle_record_bytes :: proc(from: string, size, at: i64, allocator: Allocator = context.temp_allocator) -> []u8 {
 	w, err := utf16.encode_alloc(from, context.temp_allocator)
-	if err != .None { return nil }
+	if err != .None do return nil
 	units  := len(w) // encode_alloc includes the terminating zero.
 	out, _ := memory.make_slice(u8, 28 + units * 2, allocator)
 	put_le(out, 0, 8, 2)

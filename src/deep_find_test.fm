@@ -12,10 +12,10 @@ ui :: #import "trame:ui"
 fs :: #import "fs"
 
 @(private = "file")
-DEEP_FIXTURE :: [10]string {
+DEEP_FIXTURE :: [
 	"packages/", "packages/web/", "packages/web/public/", "packages/web/public/brand/", "packages/web/public/brand/logo.svg",
 	"packages/web/src/", "packages/web/src/main.ts", ".git/", ".git/logo.svg", "notes.txt",
-}
+]
 
 // Frames until trame:filesearch has finished its initial scan and answered the current query.
 @(private = "file")
@@ -55,7 +55,7 @@ test_goto_completion_and_page_selection :: proc(t: ^testing.T) {
 test_goto_deep :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := DEEP_FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, []string {dir})
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
@@ -104,7 +104,7 @@ test_crumbs_keep_their_empty_part :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			LONG :: "runner/work/classeur/one/two/a_folder_with_a_name_much_longer_than_the_bar_of_crumbs_can_ever_show_whole_in_one_row_of_a_window_that_is_not_wide_at_all/"
 			files  := [1]string {LONG}
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, []string {fs.join(dir, LONG[:len(LONG) - 1], context.temp_allocator)}, size = [2]int {900, 600})
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
@@ -119,7 +119,7 @@ test_crumbs_keep_their_empty_part :: proc(t: ^testing.T) {
 				session.frames(s, 1)
 				testing.expect_value(t, app.theme_shown.light, mode == .Light)
 				crumbs := session.get(s, "crumbs")
-				if !testing.expect(t, crumbs != nil, "the crumbs") { return }
+				if !testing.expect(t, crumbs != nil, "the crumbs") do return
 				testing.expect_value(t, crumbs.rect.max.x, right)
 				folders := session.get(s, "folders", within = crumbs)
 				panel   := session.get(s, "panel0")
@@ -131,7 +131,7 @@ test_crumbs_keep_their_empty_part :: proc(t: ^testing.T) {
 				current := false
 
 				for b := folders.first; b != nil; b = b.next {
-					if b.rect.max.y <= b.rect.min.y { continue }
+					if b.rect.max.y <= b.rect.min.y do continue
 					testing.expect(t, b.rect.min.x >= folders.rect.min.x && b.rect.max.x <= folders.rect.max.x, "the part fits")
 					end = max(end, b.rect.max.x)
 					if b.a11y != nil && b.a11y.current == .Location { current = b.size.x > 0 }
@@ -152,7 +152,7 @@ test_crumbs_keep_their_empty_part :: proc(t: ^testing.T) {
 test_crumbs_visible_parent :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := DEEP_FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			child  := fs.join(dir, "packages/web", context.temp_allocator)
 			s, app := start(t, {child}, home = dir)
 			ctx    := context
@@ -176,7 +176,7 @@ test_crumbs_hidden_parent :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			name :: "a_folder_that_fills_the_entire_path_bar_and_forces_its_parent_into_the_menu_even_at_the_default_font_size"
 			files  := [1]string {name + "/"}
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, {fs.join(dir, name, context.temp_allocator)}, size = {900, 600})
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
@@ -195,14 +195,14 @@ test_crumbs_hidden_parent :: proc(t: ^testing.T) {
 test_crumbs_click_types_the_path :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := DEEP_FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, []string {dir}, size = [2]int {1100, 700})
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
 			context       = ctx
 			tab    := current_tab(app)
 			crumbs := session.get(s, "crumbs")
-			if !testing.expect(t, crumbs != nil, "the crumbs") { return }
+			if !testing.expect(t, crumbs != nil, "the crumbs") do return
 			// (its right end: past the last crumb, the empty part)
 			session.click_at(s, {crumbs.rect.max.x - 4, (crumbs.rect.min.y + crumbs.rect.max.y) * 0.5})
 			session.frames(s, 2)
@@ -221,8 +221,8 @@ test_crumbs_click_types_the_path :: proc(t: ^testing.T) {
 @(test)
 test_filesearch_typo_and_palette :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-			files  := [3]string {"models/", "models/schema.odin", "notes.txt"}
-			dir    := make_fixture(t, files[:])
+			files  := ["models/", "models/schema.odin", "notes.txt"]
+			dir    := make_fixture(t, files)
 			s, app := start(t, []string {dir})
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
@@ -254,7 +254,7 @@ test_filesearch_typo_and_palette :: proc(t: ^testing.T) {
 			// The palette can still be applying the choice when no folder read is pending.
 			session.wait_until(s, proc(s: ^session.Session) -> bool {
 					tab := current_tab((^App)(s.user))
-					if tab == nil || tab.loading { return false }
+					if tab == nil || tab.loading do return false
 					e := folder_cursor_entry(&tab.folder)
 					return e != nil && e.name == "schema.odin"
 				}, "the palette opens the selected file's folder and places its cursor")

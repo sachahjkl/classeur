@@ -19,7 +19,7 @@ zip_test_text :: proc(t: ^testing.T, path, text: string, loc := #caller_location
 
 @(private = "file")
 zip_test_state :: proc(t: ^testing.T, job: ^Job, state: Job_State, loc := #caller_location) {
-	if !testing.expect(t, job != nil, loc = loc) { return }
+	if !testing.expect(t, job != nil, loc = loc) do return
 	why := job.errors.count > 0 ?job.errors.data[0]: ""
 	testing.expectf(t, intrinsics.atomic_load(&job.state) == state, "expected {}, got {} ({})", state, job.state, why, loc = loc)
 }
@@ -49,13 +49,13 @@ test_zip_jobs_levels_and_verify :: proc(t: ^testing.T) {
 				testing.expect_value(t, intrinsics.atomic_load(&job.bytes_done), i64(2 * (len(text) + 1)))
 				testing.expect_value(t, intrinsics.atomic_load(&job.bytes_total), i64(2 * (len(text) + 1)))
 				idx, err := archive.open(dest)
-				if !testing.expect_value(t, err, .None) { return }
+				if !testing.expect_value(t, err, .None) do return
 				defer archive.index_destroy(&idx)
 				entry := archive.find(&idx, "notes.txt")
-				if !testing.expect(t, entry != nil) { return }
+				if !testing.expect(t, entry != nil) do return
 				testing.expect_value(t, entry.method, u16(choice.level == .Store ?0: 8))
 				small := archive.find(&idx, "tiny.bin")
-				if !testing.expect(t, small != nil) { return }
+				if !testing.expect(t, small != nil) do return
 				testing.expect_value(t, small.method, u16(choice.level == .Store || choice.level == .Auto ?0: 8))
 			}
 
@@ -85,10 +85,10 @@ test_zip_jobs_round_trip :: proc(t: ^testing.T) {
 			job_answer(compress, .Replace, false)
 			wait_jobs(s)
 			zip_test_state(t, compress, .Done)
-			if !testing.expect(t, fs.exists(to)) { return }
+			if !testing.expect(t, fs.exists(to)) do return
 			zip_test_text(t, notes, "the file notes.txt\n")
 			idx, err := archive.open(to)
-			if !testing.expect_value(t, err, .None) { return }
+			if !testing.expect_value(t, err, .None) do return
 			defer archive.index_destroy(&idx)
 			empty_dir  := archive.find(&idx, "tree/nested/empty")
 			empty_file := archive.find(&idx, "tree/nested/empty.txt")
@@ -155,10 +155,10 @@ test_zip_jobs_failed_input :: proc(t: ^testing.T) {
 			testing.expect_value(t, archive.zip_add(&w, "second.txt", transmute([]u8) string("abc")), .None)
 			testing.expect_value(t, archive.zip_end(&w), .None)
 			f, err := os.open(broken, {.Write})
-			if !testing.expect_value(t, err, .None) { return }
+			if !testing.expect_value(t, err, .None) do return
 			_, err = os.write_at(f, []u8 {'z'}, second_header + 30 + i64(len("second.txt")))
 			_      = os.close(f)
-			if !testing.expect_value(t, err, .None) { return }
+			if !testing.expect_value(t, err, .None) do return
 
 			s, app   := start(t, {dir})
 			extract  := job_add(app, .Extract, {broken}, out, policy = .Replace)
@@ -190,7 +190,7 @@ test_zip_jobs_unsafe_name :: proc(t: ^testing.T) {
 			central := w.at
 			testing.expect_value(t, archive.zip_end(&w), .None)
 			f, err := os.open(path, {.Write})
-			if !testing.expect_value(t, err, .None) { return }
+			if !testing.expect_value(t, err, .None) do return
 			_, local_err   := os.write_at(f, []u8 {'/'}, 30)
 			_, central_err := os.write_at(f, []u8 {'/'}, central + 46)
 			_ = os.close(f)
@@ -235,7 +235,7 @@ zip_test_write :: proc(t: ^testing.T, path, name, text: string) {
 @(private = "file")
 zip_test_damage :: proc(t: ^testing.T, path, name: string) {
 	f, err := os.open(path, {.Write})
-	if !testing.expect_value(t, err, .None) { return }
+	if !testing.expect_value(t, err, .None) do return
 	defer _ = os.close(f)
 	// Change the first stored byte while leaving both header CRCs intact.
 	_, err = os.write_at(f, []u8 {'z'}, 30 + i64(len(name)))
@@ -306,7 +306,7 @@ test_zip_jobs_test_archive_descriptor :: proc(t: ^testing.T) {
 			testing.expect_value(t, archive.zip_end(&w), .None)
 			if !testing.expect(t, flag_err == .None && clear_err == .None && descriptor_err == .None && seek_err == .None) { return }
 			bytes, err := os.read_entire_file(valid, context.temp_allocator)
-			if !testing.expect_value(t, err, .None) { return }
+			if !testing.expect_value(t, err, .None) do return
 			testing.expect_value(t, os.write_entire_file(damaged, bytes), .None)
 			zip_test_damage(t, damaged, "file.txt")
 			s, app      := start(t, {dir})
@@ -334,7 +334,7 @@ test_zip_jobs_extract_batch :: proc(t: ^testing.T) {
 			s, app := start(t, {dir})
 			zip_extract_batch_add(app, {first, damaged, last}, {out, out, out})
 			jobs := collections.to_slice(&app.jobs.list)
-			if !testing.expect_value(t, len(jobs), 3) { return }
+			if !testing.expect_value(t, len(jobs), 3) do return
 			first_job, damaged_job, last_job := jobs[0], jobs[1], jobs[2]
 			cancelled_job := job_add(app, .Test_Archive, {last})
 			session.wait_until(s, proc(s: ^session.Session) -> bool { return job_asking((^App)(s.user)) != nil }, "the last ZIP's name conflict")
@@ -363,7 +363,7 @@ test_zip_jobs_protect_batch_sources :: proc(t: ^testing.T) {
 			s, app := start(t, {dir})
 			zip_extract_batch_add(app, {first, later}, {dir, dir})
 			jobs := collections.to_slice(&app.jobs.list)
-			if !testing.expect_value(t, len(jobs), 2) { return }
+			if !testing.expect_value(t, len(jobs), 2) do return
 			first_job, later_job := jobs[0], jobs[1]
 			session.wait_until(s, proc(s: ^session.Session) -> bool { return job_asking((^App)(s.user)) != nil }, "the conflict with another source archive")
 			job_answer(first_job, .Replace, false)

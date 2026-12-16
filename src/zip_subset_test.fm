@@ -9,7 +9,7 @@ fs :: #import "fs"
 
 @(private = "file")
 zip_subset_state :: proc(t: ^testing.T, job: ^Job, state: Job_State, loc := #caller_location) {
-	if !testing.expect(t, job != nil, loc = loc) { return }
+	if !testing.expect(t, job != nil, loc = loc) do return
 	why := job.errors.count > 0 ?job.errors.data[0]: ""
 	testing.expectf(t, intrinsics.atomic_load(&job.state) == state, "expected {}, got {} ({})", state, job.state, why, loc = loc)
 }
@@ -21,14 +21,14 @@ test_zip_subset_relative :: proc(t: ^testing.T) {
 			path := fs.join(dir, "entries.zip", context.temp_allocator)
 			out  := fs.join(dir, "out", context.temp_allocator)
 			w: archive.Zip_Writer
-			if !testing.expect_value(t, archive.zip_begin(&w, path), .None) { return }
+			if !testing.expect_value(t, archive.zip_begin(&w, path), .None) do return
 			// The folder "view/tree" is implicit. The empty child has its own entry.
 			testing.expect_value(t, archive.zip_add(&w, "view/tree/nested/value.txt", []u8 {'a', 'b'}), .None)
 			testing.expect_value(t, archive.zip_add_directory(&w, "view/tree/empty"), .None)
 			testing.expect_value(t, archive.zip_add(&w, "view/one.txt", []u8 {'c'}), .None)
 			testing.expect_value(t, archive.zip_add(&w, "view/treehouse/other.txt", []u8 {'d'}), .None)
 			testing.expect_value(t, archive.zip_add(&w, "other.txt", []u8 {'e'}), .None)
-			if !testing.expect_value(t, archive.zip_end(&w), .None) { return }
+			if !testing.expect_value(t, archive.zip_end(&w), .None) do return
 
 			s, app := start(t, {dir})
 			job := job_add(app, .Extract, {path}, out, zip = {
@@ -72,10 +72,10 @@ test_zip_subset_refuses_invalid_members :: proc(t: ^testing.T) {
 			path := fs.join(dir, "entries.zip", context.temp_allocator)
 			out  := fs.join(dir, "out", context.temp_allocator)
 			w: archive.Zip_Writer
-			if !testing.expect_value(t, archive.zip_begin(&w, path), .None) { return }
+			if !testing.expect_value(t, archive.zip_begin(&w, path), .None) do return
 			testing.expect_value(t, archive.zip_add(&w, "view/valid.txt", []u8 {'v'}), .None)
 			testing.expect_value(t, archive.zip_add(&w, "viewer/valid.txt", []u8 {'w'}), .None)
-			if !testing.expect_value(t, archive.zip_end(&w), .None) { return }
+			if !testing.expect_value(t, archive.zip_end(&w), .None) do return
 
 			s, app  := start(t, {dir})
 			invalid := []string {"view/missing", "viewer/valid.txt", "view/../valid.txt", "view/valid.txt/"}
@@ -90,10 +90,10 @@ test_zip_subset_refuses_invalid_members :: proc(t: ^testing.T) {
 			stale := job_add(app, .Extract, {path}, out, zip = {base = "view", members = {"view/missing"}})
 			wait_jobs(s)
 			zip_subset_state(t, stale, .Failed)
-			if !testing.expect_value(t, archive.zip_begin(&w, path), .None) { return }
+			if !testing.expect_value(t, archive.zip_begin(&w, path), .None) do return
 			testing.expect_value(t, archive.zip_add_directory(&w, "view/missing"), .None)
 			testing.expect_value(t, archive.zip_add(&w, "view/valid.txt", []u8 {'v'}), .None)
-			if !testing.expect_value(t, archive.zip_end(&w), .None) { return }
+			if !testing.expect_value(t, archive.zip_end(&w), .None) do return
 			job_retry(app, stale)
 			retry := job_front(app)
 			wait_jobs(s)
@@ -111,17 +111,17 @@ test_zip_subset_keeps_conflicts_and_full_test :: proc(t: ^testing.T) {
 			path := fs.join(dir, "entries.zip", context.temp_allocator)
 			out  := fs.join(dir, "out", context.temp_allocator)
 			w: archive.Zip_Writer
-			if !testing.expect_value(t, archive.zip_begin(&w, path), .None) { return }
+			if !testing.expect_value(t, archive.zip_begin(&w, path), .None) do return
 			testing.expect_value(t, archive.zip_add(&w, "value.txt", []u8 {'v'}), .None)
 			offset := w.at
 			testing.expect_value(t, archive.zip_add(&w, "damaged.txt", []u8 {'d'}), .None)
-			if !testing.expect_value(t, archive.zip_end(&w), .None) { return }
+			if !testing.expect_value(t, archive.zip_end(&w), .None) do return
 			file, open_err := os.open(path, {.Write})
-			if !testing.expect_value(t, open_err, .None) { return }
+			if !testing.expect_value(t, open_err, .None) do return
 			// Change the data only. The strict index still opens, but verification fails.
 			_, write_err := os.write_at(file, []u8 {'x'}, offset + 30 + i64(len("damaged.txt")))
 			_ = os.close(file)
-			if !testing.expect_value(t, write_err, .None) { return }
+			if !testing.expect_value(t, write_err, .None) do return
 
 			s, app  := start(t, {dir})
 			test    := job_add(app, .Test_Archive, {path}, zip = {members = {"value.txt"}})
@@ -147,10 +147,10 @@ test_zip_subset_directory_alias :: proc(t: ^testing.T) {
 			out     := fs.join(dir, "out", context.temp_allocator)
 			aliases := fs.exists(fs.join(dir, "probe/tree", context.temp_allocator))
 			w: archive.Zip_Writer
-			if !testing.expect_value(t, archive.zip_begin(&w, path), .None) { return }
+			if !testing.expect_value(t, archive.zip_begin(&w, path), .None) do return
 			testing.expect_value(t, archive.zip_add(&w, "base/Tree/one.txt", []u8 {'a'}), .None)
 			testing.expect_value(t, archive.zip_add(&w, "base/tree/two.txt", []u8 {'b'}), .None)
-			if !testing.expect_value(t, archive.zip_end(&w), .None) { return }
+			if !testing.expect_value(t, archive.zip_end(&w), .None) do return
 
 			s, app := start(t, {dir})
 			job    := job_add(app, .Extract, {path}, out, zip = {base = "base", members = {"base/Tree", "base/tree"}})

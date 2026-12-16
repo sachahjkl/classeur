@@ -17,7 +17,7 @@ test_udisks_managed_objects :: proc(t: ^testing.T) {
 	for &byte in body { byte = 0 }
 
 	testing.expect(t, len(objects) == 4)
-	if len(objects) != 4 { return }
+	if len(objects) != 4 do return
 	drive, disk, partition, cleartext := objects[0], objects[1], objects[2], objects[3]
 	testing.expect(t, drive.is_drive && drive.size == 8_000_000_000 && drive.removable)
 	testing.expect(t, drive.model == "Portable drive" && drive.transport == "usb")

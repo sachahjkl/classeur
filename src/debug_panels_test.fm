@@ -49,7 +49,7 @@ test_debug_panels_bare :: proc(t: ^testing.T) {
 test_debug_panels_acts :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, []string {dir})
 			ctx    := context
 			ctx.allocator = os.heap_allocator()

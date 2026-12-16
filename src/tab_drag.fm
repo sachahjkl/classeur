@@ -55,18 +55,18 @@ tab_drag_land :: proc(app: ^App) {
 		if to, at, _, ok := tab_drop_place(app, app.tab_coming_at, own = false, strip_only = true); ok { d.land_panel, d.land_at = to, at }
 		return
 	}
-	if !d.active { return }
+	if !d.active do return
 	to, at, split, ok := tab_drop_place(app, ui.mouse_pos())
-	if !ok { return }
+	if !ok do return
 	d.land_panel, d.land_split = to, split
-	if split != .None { return }
+	if split != .None do return
 	from := -1
 	if to < app.panels.count {
 		for q, i in collections.to_slice(&app.panels.data[to].tabs) {
 			if q.id == d.tab { from = i }
 		}
 	}
-	if from >= 0 && (at == from || at == from + 1) { return }
+	if from >= 0 && (at == from || at == from + 1) do return
 	d.land_at = at
 }
 
@@ -83,13 +83,13 @@ tab_insert_mark :: proc(app: ^App, x, width, em: f32) {
 	inset  := math.round(em * 0.24)
 	// Occlude the neighbour as it slides away, even on the first frame of the animation.
 	bg := draw.mix(draw.hex(surfaces(app).list), accent, 0.09)
-	ui.next({width = ui.px(width - inset * 2), height = ui.px(max(1, ui.parent_box().size.y - inset * 2)), bg = bg, border = accent * {1, 1, 1, 0.65}, radius = tab_radius(em), axis = .X, cross = .Center})
+	ui.next({width = ui.px(width - inset * 2), height = ui.px(max(1, ui.parent_box().size.y - inset * 2)), .bg, border = accent * {1, 1, 1, 0.65}, radius = tab_radius(em), axis = .X, cross = .Center})
 	mark := ui.build_box({.Floating_X, .Floating_Y, .Draw_Background, .Draw_Border, .Clip}, "###tab_land")
 	mark.fixed_pos = {x + inset, inset}
 	if ui.parent(mark) {
 		source, id := app, app.tab_drag.tab
 		if !app.tab_drag.active {
-			if app.hub == nil || app.hub.drag_source == nil { return }
+			if app.hub == nil || app.hub.drag_source == nil do return
 			source, id = app.hub.drag_source, app.hub.drag_tab
 		}
 		if t := find_tab(source, id); t != nil {
@@ -112,7 +112,7 @@ tab_drag_apply :: proc(app: ^App) {
 		d.active = false
 		tab_image_free(app)
 	}
-	if !d.pending { return }
+	if !d.pending do return
 	d.pending = false
 
 	for p, pi in collections.to_slice(&app.panels) {
@@ -128,10 +128,10 @@ tab_drop_place :: proc(app: ^App, pos: [2]f32, own: bool = true, strip_only := f
 	// a row of tabs: before the tab whose middle is right of the pointer
 	for tr in collections.to_slice(&app.tab_rects_last) {
 		r := tr.rect
-		if pos.y < r.min.y || pos.y >= r.max.y { continue }
-		if tr.panel >= app.panels.count || tr.panel >= app.panel_rects.count { continue }
+		if pos.y < r.min.y || pos.y >= r.max.y do continue
+		if tr.panel >= app.panels.count || tr.panel >= app.panel_rects.count do continue
 		pr := app.panel_rects.data[tr.panel]
-		if pos.x < pr.min.x || pos.x >= pr.max.x { continue }
+		if pos.x < pr.min.x || pos.x >= pr.max.x do continue
 		at = 0
 
 		for o in collections.to_slice(&app.tab_rects_last) {
@@ -141,10 +141,10 @@ tab_drop_place :: proc(app: ^App, pos: [2]f32, own: bool = true, strip_only := f
 		return tr.panel, at, .None, true
 	}
 
-	if strip_only { return }
+	if strip_only do return
 
 	for pr, i in collections.to_slice(&app.panel_rects) {
-		if i >= app.panels.count { break }
+		if i >= app.panels.count do break
 		if pos.x < pr.min.x || pos.x >= pr.max.x || pos.y < pr.min.y || pos.y >= pr.max.y { continue }
 		// (a panel's only tab beside itself: nothing to split)
 		// (a tab of another window: a new tab in the panel, at the end of its row)
@@ -153,7 +153,7 @@ tab_drop_place :: proc(app: ^App, pos: [2]f32, own: bool = true, strip_only := f
 		if pos.x > pr.max.x - (pr.max.x - pr.min.x) * 0.25 { return i, 0, .Right, !alone }
 		if pos.y > pr.max.y - (pr.max.y - pr.min.y) * 0.25 { return i, 0, .Below, !alone }
 		// (its own panel's body: it stays where it is)
-		if i == app.tab_drag.panel_now { return }
+		if i == app.tab_drag.panel_now do return
 		return i, app.panels.data[i].tabs.count, .None, true
 	}
 
@@ -163,7 +163,7 @@ tab_drop_place :: proc(app: ^App, pos: [2]f32, own: bool = true, strip_only := f
 // A tab's signal: a drag past the system's distance starts the tab's drag; its release moves it.
 tab_drag_signal :: proc(app: ^App, panel, index: int, sig: ui.Signal) {
 	// A nested repaint still sees the press that started the system drag.
-	if app.hub != nil && app.hub.drag_source != nil { return }
+	if app.hub != nil && app.hub.drag_source != nil do return
 	d := &app.tab_drag
 	if sig.dragging && !d.active && !app.gesture_cancelled {
 		th := platform.drag_threshold(app.main.win)
@@ -208,7 +208,7 @@ tab_drag_signal :: proc(app: ^App, panel, index: int, sig: ui.Signal) {
 tab_move :: proc(app: ^App, from, index, to, at: int, split: Split) {
 	if from < 0 || from >= app.panels.count || to < 0 || to >= app.panels.count { return }
 	src := app.panels.data[from]
-	if index < 0 || index >= src.tabs.count { return }
+	if index < 0 || index >= src.tabs.count do return
 	t := src.tabs.data[index]
 	if split == .None && from == to {
 		dest := at > index ?at - 1: at
@@ -219,7 +219,7 @@ tab_move :: proc(app: ^App, from, index, to, at: int, split: Split) {
 		app.focus  = from
 		return
 	}
-	if split != .None && src.tabs.count == 1 && from == to { return } // (the panel's one tab beside itself: nothing)
+	if split != .None && src.tabs.count == 1 && from == to do return // (the panel's one tab beside itself: nothing)
 	collections.ordered_remove(&src.tabs, index)
 	target: ^Panel
 	if split != .None {
@@ -270,17 +270,17 @@ tab_mime_data :: proc(pid: int, win, id: u64, path: string) -> string {
 
 tab_mime_parse :: proc(data: string) -> (pid: int, win, id: u64, path: string, ok: bool) {
 	a := strings.index_byte(data, ':')
-	if a < 0 { return }
+	if a < 0 do return
 	b := strings.index_byte(data[a + 1:], ':')
-	if b < 0 { return }
+	if b < 0 do return
 	b += a + 1
 	c := strings.index_byte(data[b + 1:], ':')
-	if c < 0 { return }
+	if c < 0 do return
 	c      += b + 1
 	p, pok := strconv.parse_int(data[:a])
 	w, wok := strconv.parse_u64(data[a + 1:b])
 	i, iok := strconv.parse_u64(data[b + 1:c])
-	if !pok || !wok || !iok { return }
+	if !pok || !wok || !iok do return
 	return p, w, i, data[c + 1:], true
 }
 
@@ -290,7 +290,7 @@ TAB_OUT_EDGE_EM :: 1.2
 // A capture can finish after release. Drain it before requesting another one.
 tab_drag_poll :: proc(app: ^App) {
 	d := &app.tab_drag
-	if !d.capture { return }
+	if !d.capture do return
 	pixels, size, status := render.capture_poll(&app.shared.r)
 	switch status {
 	case .Ready:
@@ -322,13 +322,13 @@ tab_drag_overlay :: proc(app: ^App, em: f32) {
 		d.active = false
 		tab_image_free(app)
 	}
-	if !d.active { return }
+	if !d.active do return
 	t := find_tab(app, d.tab)
-	if t == nil { return }
+	if t == nil do return
 	m      := ui.mouse_pos()
 	accent := ui.color("accent")
 	place :: proc(r: ui.Rect, bg, border: ui.Color, id: string, radius: f32 = 0, axis: ui.Axis = ui.Axis.X) -> ^ui.Box {
-		ui.next({width = ui.px(max(r.max.x - r.min.x, 1)), height = ui.px(max(r.max.y - r.min.y, 1)), bg = bg, border = border, radius = radius, axis = axis, cross = .Center})
+		ui.next({width = ui.px(max(r.max.x - r.min.x, 1)), height = ui.px(max(r.max.y - r.min.y, 1)), .bg, .border, .radius, .axis, cross = .Center})
 		b := ui.build_box({.Floating_X, .Floating_Y, .Draw_Background, .Draw_Border}, id)
 		b.fixed_pos = r.min
 		return b
@@ -393,10 +393,10 @@ tab_drag_overlay :: proc(app: ^App, em: f32) {
 // a new in-process window sharing host.Shared, unless it is the window's only tab.
 tab_out_run :: proc(app: ^App) {
 	id := app.tab_out
-	if id == 0 { return }
+	if id == 0 do return
 	app.tab_out, app.tab_out_home = 0, false
 	t := find_tab(app, id)
-	if t == nil { return }
+	if t == nil do return
 	path := (strings.clone(t.path, context.temp_allocator) or_else "")
 	data: platform.Drag_Data
 	collections.append(&data.custom, platform.Drag_Entry {TAB_MIME, tab_mime_data(os.pid(), app.window_id, id, path)})
@@ -418,7 +418,7 @@ tab_out_run :: proc(app: ^App) {
 	carry := platform.Drag_Carry { user = app, preview_drawn = &app.tab_drag.snapped, frame = proc(user: rawptr) {
 			source := (^App)(user)
 			hub    := source.hub
-			if hub == nil { return }
+			if hub == nil do return
 			source.tab_drag.snapped = false
 
 			for w in collections.to_slice(&hub.windows) {
@@ -431,10 +431,10 @@ tab_out_run :: proc(app: ^App) {
 	defer app_frames(app)
 	effect, started := platform.drag_start(app.main.win, data, {.Move}, image, carry)
 	if hub := app.hub; hub != nil {
-		if hub.drag_source == nil { return } // A synchronous target already took the tab.
+		if hub.drag_source == nil do return // A synchronous target already took the tab.
 		hub.drag_source, hub.drag_tab = nil, 0
 	}
-	if !started || app.tab_out_home { return }
+	if !started || app.tab_out_home do return
 	alone    := app.panels.count == 1 && app.panels.data[0].tabs.count == 1
 	_, moved := effect.?
 	if !moved {
@@ -451,7 +451,7 @@ tab_handoff :: proc(app: ^App, id: u64) {
 
 	for p in collections.to_slice(&app.panels) {
 		for q, i in collections.to_slice(&p.tabs) {
-			if q.id != id { continue }
+			if q.id != id do continue
 			if app.hub != nil {
 				hub_handoff_clear(app.hub)
 				app.hub.handoff      = tab_detach(app, p, i)
@@ -474,7 +474,7 @@ tab_handoff :: proc(app: ^App, id: u64) {
 // Moves tab `t` into a new in-process window sharing host.Shared (no OS process spawn, no graphics device init, no
 // folder re-read). On failure, the tab stays and an error is shown.
 tab_window :: proc(app: ^App, t: ^Tab) {
-	if app.panels.count == 1 && app.panels.data[0].tabs.count == 1 { return }
+	if app.panels.count == 1 && app.panels.data[0].tabs.count == 1 do return
 	if app.window_fails {
 		say(app, i18n.tr("No window could be started."))
 		app_frames(app)
@@ -488,7 +488,7 @@ tab_window :: proc(app: ^App, t: ^Tab) {
 		}
 	}
 
-	if pi < 0 { return }
+	if pi < 0 do return
 	p := app.panels.data[pi]
 	if app.hub == nil {
 		if app.headless { collections.append(&app.opened, strings.concatenate([]string { "window:", t.path }, context.allocator) or_else "") }
@@ -498,7 +498,7 @@ tab_window :: proc(app: ^App, t: ^Tab) {
 	}
 	below    := p.below
 	detached := tab_detach(app, p, ti)
-	if detached == nil { return }
+	if detached == nil do return
 	sz: [2]int
 	if app.window_px.x > 0 && app.window_px.y > 0 {
 		scale := max(app.main.win.dpi_scale, 0.5)
@@ -533,7 +533,7 @@ tab_drop :: proc(app: ^App, data: ^platform.Drag_Data, pos: [2]f32, kind: platfo
 	pid, win_id, id, path := 0, u64(0), u64(0), ""
 
 	for e in collections.to_slice(&data.custom) {
-		if e.mime != TAB_MIME { continue }
+		if e.mime != TAB_MIME do continue
 		if p, w, i, at, ok := tab_mime_parse(e.data); ok { pid, win_id, id, path = p, w, i, at }
 	}
 
@@ -542,7 +542,7 @@ tab_drop :: proc(app: ^App, data: ^platform.Drag_Data, pos: [2]f32, kind: platfo
 		tab_coming(app, pos)
 		return .Move, true
 	}
-	if path == "" { return nil, false }
+	if path == "" do return nil, false
 	same_window := pid == os.pid() && win_id == app.window_id
 	// (over the window: its ghost where it would land, its folder known on Windows)
 	if kind != .Drop {
@@ -589,7 +589,7 @@ tab_drop :: proc(app: ^App, data: ^platform.Drag_Data, pos: [2]f32, kind: platfo
 act_tab_window :: proc(app: ^App) {
 	p := current_panel(app)
 	t := current_tab(app)
-	if p == nil || t == nil || app.panels.count == 1 && p.tabs.count == 1 { return }
+	if p == nil || t == nil || app.panels.count == 1 && p.tabs.count == 1 do return
 	tab_window(app, t)
 }
 
@@ -599,7 +599,7 @@ tab_coming :: proc(app: ^App, pos: [2]f32) {
 }
 
 tab_coming_end :: proc(app: ^App) {
-	if !app.tab_coming { return }
+	if !app.tab_coming do return
 	app.tab_coming = false
 	app_frames(app)
 }

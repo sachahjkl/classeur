@@ -126,13 +126,13 @@ Goto_Read :: struct {
 @(private = "file")
 goto_ask :: proc(app: ^App, dir: string) {
 	g := &app.goto
-	if dir == g.asked { return }
+	if dir == g.asked do return
 	heap := os.heap_allocator()
 	memory.free(g.asked, heap)
 	g.asked = (strings.clone(dir, heap) or_else "")
 	job    := (memory.new(Goto_Read, heap) or_else nil)
 	job^ = {
-		app   = app,
+		.app,
 		dir   = (strings.clone(dir, heap) or_else ""),
 		names = collections.array_make(string, 8, heap),
 		files = collections.array_make(string, 8, heap),
@@ -167,7 +167,7 @@ goto_read_free :: proc(job: ^Goto_Read) {
 }
 
 @(private = "file")
-goto_read_done :: proc(data: rawptr, word: u64) {
+goto_read_done :: proc(data: rawptr, _: u64) {
 	job := (^Goto_Read)(data)
 	g   := &job.app.goto
 	if job.dir != g.asked {
@@ -195,7 +195,7 @@ goto_read_done :: proc(data: rawptr, word: u64) {
 // entries, or the places its letters find, then the deep search's rows. A frame goes through the places (a few dozen)
 // and the rows of the last answers, never through a folder's entries.
 goto_rows :: proc(app: ^App, root, text: string) -> (out: Goto_Rows) {
-	if is_uri(text) { return } // (a URI goes to tab_go as typed: do not search the local folder for its letters)
+	if is_uri(text) do return // (a URI goes to tab_go as typed: do not search the local folder for its letters)
 	g    := &app.goto
 	rows := collections.array_make(Goto_Row, 0, context.temp_allocator)
 	if fs.looks_like_path(text) {
@@ -212,7 +212,7 @@ goto_rows :: proc(app: ^App, root, text: string) -> (out: Goto_Rows) {
 			add :: proc(rows: ^collections.Array(Goto_Row), app: ^App, dir, rest, name: string, folder: bool) {
 				if !app.show_hidden && strings.has_prefix(name, ".") && !strings.has_prefix(rest, ".") { return }
 				score, ranges, ok := ui.fuzzy_score(rest, name)
-				if !ok { return }
+				if !ok do return
 				// (a folder before a file of the same letters: a path goes on through folders)
 				if folder { score += 1 }
 				collections.append(rows, Goto_Row {fs.join(dir, name, context.temp_allocator), name, folder ?i18n.tr("Folder"): i18n.tr("File"), folder ?lucide.FOLDER: lucide.FILE, score, ranges, folder})
@@ -234,7 +234,7 @@ goto_rows :: proc(app: ^App, root, text: string) -> (out: Goto_Rows) {
 	place_named := collections.array_make(Goto_Row, 0, context.temp_allocator)
 	place_path  := collections.array_make(Goto_Row, 0, context.temp_allocator)
 	add_place :: proc(named, scattered: ^collections.Array(Goto_Row), seen: ^collections.Map(string, bool), app: ^App, query, path, kind, icon: string) {
-		if collections.has(seen, path) { return }
+		if collections.has(seen, path) do return
 		label := home_path(app, path)
 		if query == "" {
 			collections.set(seen, path, true)
@@ -242,7 +242,7 @@ goto_rows :: proc(app: ^App, root, text: string) -> (out: Goto_Rows) {
 			return
 		}
 		score, ranges, ok := ui.fuzzy_score(query, label)
-		if !ok { return }
+		if !ok do return
 		collections.set(seen, path, true)
 		base := fs.base(path)
 		if base != "" {
@@ -285,7 +285,7 @@ goto_rows :: proc(app: ^App, root, text: string) -> (out: Goto_Rows) {
 	// 3. Deep search matches below the current folder, in fff-search's ranked order.
 	for r in deep[deep_start:] {
 		path := fs.join(root, r.path, context.temp_allocator)
-		if collections.has(&seen, path) { continue }
+		if collections.has(&seen, path) do continue
 		collections.set(&seen, path, true)
 		folder := r.kind == .Directory
 		collections.append(&rows, Goto_Row {path, r.path, folder ?i18n.tr("Folder"): i18n.tr("File"), folder ?lucide.FOLDER: lucide.FILE, r.score, r.ranges, folder})
@@ -323,7 +323,7 @@ goto_root :: proc(app: ^App) -> string {
 // holds it, the tab module load done).
 goto_path :: proc(app: ^App, path: string) -> bool {
 	t := current_tab(app)
-	if t == nil { return false }
+	if t == nil do return false
 	deep_note_opened(app, path)
 	t.focus_due = .List
 	tab_go(app, t, path)
@@ -335,19 +335,19 @@ goto_path :: proc(app: ^App, path: string) -> bool {
 @(private = "file")
 typed_is_whole :: proc(app: ^App, text: string) -> bool {
 	g := &app.goto
-	if !fs.looks_like_path(text) { return false }
+	if !fs.looks_like_path(text) do return false
 	full := expand_home(app, text)
-	if len(full) > 0 && fs.is_separator(full[len(full) - 1]) { return true }
+	if len(full) > 0 && fs.is_separator(full[len(full) - 1]) do return true
 	cut := len(full)
 
 	for cut > 0 && !fs.is_separator(full[cut - 1]) { cut -= 1 }
 
 	rest := full[cut:]
-	if g.dir != fs.clean(full[:cut], context.temp_allocator) { return false }
+	if g.dir != fs.clean(full[:cut], context.temp_allocator) do return false
 
-	for n in collections.to_slice(&g.names) { if n == rest { return true } }
+	for n in collections.to_slice(&g.names) { if n == rest do return true }
 
-	for n in collections.to_slice(&g.files) { if n == rest { return true } }
+	for n in collections.to_slice(&g.files) { if n == rest do return true }
 
 	return false
 }

@@ -71,12 +71,12 @@ Copy_State :: struct {
 }
 
 @(private = "file")
-copy_progress :: proc "system" (total, transferred, stream_size, stream_transferred: i64, stream: win.DWORD, reason: win.DWORD, src, dst: win.HANDLE, data: rawptr) -> win.DWORD {
+copy_progress :: proc "system" (_, transferred, _, _: i64, _: win.DWORD, _: win.DWORD, _, _: win.HANDLE, data: rawptr) -> win.DWORD {
 	st     := (^Copy_State)(data)
 	context = st.ctx
 	if st.p.on_bytes != nil && transferred > st.seen { st.p.on_bytes(st.p.user, transferred - st.seen) }
 	st.seen = transferred
-	if st.p.cancelled != nil && st.p.cancelled(st.p.user) { return PROGRESS_CANCEL }
+	if st.p.cancelled != nil && st.p.cancelled(st.p.user) do return PROGRESS_CANCEL
 	return PROGRESS_CONTINUE
 }
 
@@ -85,7 +85,7 @@ copy_file_native :: proc(from, to: string, p: ^Progress = nil) -> Error {
 		if !bool(CopyFileExW(wide(from), wide(to), nil, nil, nil, COPY_FILE_FAIL_IF_EXISTS)) { return op_error(win.GetLastError()) }
 		return .None
 	}
-	st := Copy_State {p = p, ctx = context}
+	st := Copy_State {.p, ctx = context}
 	if !bool(CopyFileExW(wide(from), wide(to), copy_progress, &st, nil, COPY_FILE_FAIL_IF_EXISTS)) { return op_error(win.GetLastError()) }
 	return .None
 }
@@ -93,7 +93,7 @@ copy_file_native :: proc(from, to: string, p: ^Progress = nil) -> Error {
 // A symbolic link made again at `to`, with the same target (Developer Mode or the privilege: else .Denied).
 copy_link :: proc(from, to: string) -> Error {
 	target, ok := link_target(from)
-	if !ok { return .Other }
+	if !ok do return .Other
 	info, _         := stat(from)
 	flags: win.DWORD = SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE
 	if info.kind == .Directory { flags |= SYMBOLIC_LINK_FLAG_DIRECTORY }
@@ -105,11 +105,11 @@ copy_link :: proc(from, to: string) -> Error {
 @(private = "file")
 link_target :: proc(path: string) -> (string, bool) {
 	h := win.CreateFileW(wide(path), 0, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE | win.FILE_SHARE_DELETE, nil, win.OPEN_EXISTING, win.FILE_FLAG_BACKUP_SEMANTICS, nil)
-	if h == win.INVALID_HANDLE_VALUE { return "", false }
+	if h == win.INVALID_HANDLE_VALUE do return "", false
 	defer _ = win.CloseHandle(h)
 	buf: [win.MAX_PATH * 4]u16
 	n := GetFinalPathNameByHandleW(h, win.LPWSTR(&buf[0]), len(buf), 0)
-	if n == 0 || int(n) >= len(buf) { return "", false }
+	if n == 0 || int(n) >= len(buf) do return "", false
 	s, _ := trame_base.wstring_to_utf8(win.wstring(&buf[0]), int(n), context.temp_allocator)
 	return strings.trim_prefix(s, "\\\\?\\"), true
 }
@@ -122,7 +122,7 @@ make_folder_native :: proc(path: string) -> Error {
 // An empty file at `path`, never over something (.Exists when the name is taken).
 make_file_native :: proc(path: string) -> Error {
 	h := win.CreateFileW(wide(path), win.GENERIC_WRITE, 0, nil, win.CREATE_NEW, win.FILE_ATTRIBUTE_NORMAL, nil)
-	if h == win.INVALID_HANDLE_VALUE { return op_error(win.GetLastError()) }
+	if h == win.INVALID_HANDLE_VALUE do return op_error(win.GetLastError())
 	_ = win.CloseHandle(h)
 	return .None
 }
@@ -132,7 +132,7 @@ make_file_native :: proc(path: string) -> Error {
 // (a file the shell or an antivirus reads for a moment refuses to move: tried again a few times, as Explorer does)
 rename_native :: proc(from, to: string) -> Error {
 	for attempt in 0..<10 {
-		if bool(win.MoveFileExW(wide(from), wide(to), 0)) { return .None }
+		if bool(win.MoveFileExW(wide(from), wide(to), 0)) do return .None
 		e := win.GetLastError()
 		if e != win.ERROR_SHARING_VIOLATION && e != win.ERROR_ACCESS_DENIED || attempt == 9 { return op_error(e) }
 		thread.sleep(20 * time.Millisecond)
@@ -144,12 +144,12 @@ rename_native :: proc(from, to: string) -> Error {
 // A file, a link or an empty folder.
 remove_native :: proc(path: string) -> Error {
 	info, ok := stat(path)
-	if !ok { return .Not_Found }
+	if !ok do return .Not_Found
 	if info.kind == .Directory {
 		if !bool(win.RemoveDirectoryW(wide(path))) { return op_error(win.GetLastError()) }
 		return .None
 	}
-	if !bool(win.DeleteFileW(wide(path))) { return op_error(win.GetLastError()) }
+	if !bool(win.DeleteFileW(wide(path))) do return op_error(win.GetLastError())
 	return .None
 }
 
@@ -243,7 +243,7 @@ trash_sink_vtbl := win.IFileOperationProgressSinkVtbl {
 // To the Recycle Bin. `in_trash`: where the Recycle Bin put it (its $R file), for untrash, as the shell's operation
 // says it; "" when it made none (a drive without a Recycle Bin deletes for good).
 trash_native :: proc(path: string, allocator: Allocator = context.allocator) -> (in_trash: string, e: Error) {
-	if !exists(path) { return "", .Not_Found }
+	if !exists(path) do return "", .Not_Found
 	// (an apartment of this thread for the operation; one already there in another mode is fine)
 	joined := win.CoInitializeEx(nil, .APARTMENTTHREADED)
 	defer if win.SUCCEEDED(joined) { win.CoUninitialize() }
@@ -260,7 +260,7 @@ trash_native :: proc(path: string, allocator: Allocator = context.allocator) -> 
 	aborted: win.BOOL
 	_ = op.Vtbl.GetAnyOperationsAborted(op, &aborted)
 	if !win.SUCCEEDED(hr) || !win.SUCCEEDED(sink.result) || bool(aborted) { return "", .Other }
-	if sink.created == nil { return "", .None }
+	if sink.created == nil do return "", .None
 	s, err := trame_base.wstring_to_utf8(win.wstring(sink.created), -1, allocator)
 	return err == nil ?s: "", .None
 }
@@ -269,11 +269,11 @@ trash_native :: proc(path: string, allocator: Allocator = context.allocator) -> 
 // to `to`, a name of its own beside it), the record removed. Exists: something is there now.
 untrash :: proc(in_trash: string, allocator: Allocator = context.allocator, to := "") -> (original: string, e: Error) {
 	record := trash_record(in_trash)
-	if record == "" { return "", .Other }
+	if record == "" do return "", .Other
 	from, _, ok := recycle_record(record)
-	if !ok { return "", .Not_Found }
+	if !ok do return "", .Not_Found
 	target := to != "" ?to: from
-	if exists(target) { return "", .Exists }
+	if exists(target) do return "", .Exists
 	_ = os.make_directory_all(parent(target)) // (its folder may have gone since)
 	if err := rename_native(in_trash, target); err != .None { return "", err }
 	_ = remove_native(record)
@@ -283,16 +283,16 @@ untrash :: proc(in_trash: string, allocator: Allocator = context.allocator, to :
 // Where untrash puts an item of the Recycle Bin back, as its $I record says.
 trash_origin :: proc(in_trash: string, allocator: Allocator = context.temp_allocator) -> (original: string, ok: bool) {
 	record := trash_record(in_trash)
-	if record == "" { return }
+	if record == "" do return
 	from, _, rok := recycle_record(record)
-	if !rok { return }
+	if !rok do return
 	return strings.clone(from, allocator) or_else "", true
 }
 
 // The $I record beside an item of the Recycle Bin (its $R path); "": not one.
 trash_record :: proc(in_trash: string, allocator: Allocator = context.temp_allocator) -> string {
 	name := base(in_trash)
-	if !strings.has_prefix(name, "$R") { return "" }
+	if !strings.has_prefix(name, "$R") do return ""
 	joined := strings.concatenate([]string {"$I", name[2:]}, context.temp_allocator) or_else ""
 	return join(parent(in_trash), joined, allocator)
 }
@@ -302,7 +302,7 @@ trash_record :: proc(in_trash: string, allocator: Allocator = context.temp_alloc
 @(private)
 recycle_record :: proc(record: string) -> (from: string, at: i64, ok: bool) {
 	data, rok := fsx.read_all(record, context.temp_allocator)
-	if !rok { return }
+	if !rok do return
 	r, pok := recycle_record_parse(data)
 	return r.from, r.at, pok
 }
@@ -310,8 +310,8 @@ recycle_record :: proc(record: string) -> (from: string, at: i64, ok: bool) {
 // Whether `a` and `b` are on one volume (their drive or share is the same).
 same_volume :: proc(a, b: string) -> bool {
 	// (as on Linux: a path that is not there is on no volume)
-	if !exists(a) || !exists(b) { return false }
+	if !exists(a) || !exists(b) do return false
 	ra, rb := root_length(a), root_length(b)
-	if ra == 0 || ra != rb { return false }
+	if ra == 0 || ra != rb do return false
 	return strings.ascii_equal_fold(a[:ra], b[:rb])
 }

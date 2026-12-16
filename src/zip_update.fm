@@ -11,7 +11,7 @@ zip_update_plan :: proc(job: ^Job, original: ^archive.Index, members: []Zip_Memb
 	replace := collections.map_make(string, bool, len(members), context.temp_allocator)
 
 	for member in members {
-		if cancelled(job) { return false }
+		if cancelled(job) do return false
 		dir := member.info.kind == .Directory
 		if entry := archive.find(original, member.name); entry != nil {
 			if entry.dir != dir { job_error(job, member.name, .Exists); return false }
@@ -24,13 +24,13 @@ zip_update_plan :: proc(job: ^Job, original: ^archive.Index, members: []Zip_Memb
 	}
 
 	for entry in collections.to_slice(&original.entries) {
-		if cancelled(job) { return false }
+		if cancelled(job) do return false
 		if !zip_member_name(entry.name) { zip_archive_error(job, entry.name, .Unsafe_Name); return false }
 		if entry.size > ZIP_READ_LIMIT || entry.packed > ZIP_READ_LIMIT {
 			zip_archive_error(job, entry.name, .Too_Large)
 			return false
 		}
-		if collections.has(&replace, entry.name) { continue }
+		if collections.has(&replace, entry.name) do continue
 		if !zip_claim_name(&names, entry.name, entry.dir) { job_error(job, entry.name, .Exists); return false }
 		collections.append(retained, entry)
 	}
@@ -47,7 +47,7 @@ zip_update :: proc(job: ^Job, folder, output: string, members: []Zip_Member) {
 	stage := zip_stage_open(folder) or err { job_error(job, job.dest, err); return }
 	defer zip_stage_close(stage)
 	snapshot := fs.join(stage.folder.path, "original.zip", context.temp_allocator)
-	if !zip_update_snapshot(job, output, snapshot, stamp.size) { return }
+	if !zip_update_snapshot(job, output, snapshot, stamp.size) do return
 	original := archive.open_as(snapshot, .Zip, strict = true) or err {
 		zip_archive_error(job, fs.base(job.dest), err)
 		return
@@ -59,7 +59,7 @@ zip_update :: proc(job: ^Job, folder, output: string, members: []Zip_Member) {
 	}
 	incoming := collections.array_make(Zip_Member, len(members), context.temp_allocator)
 	retained := collections.array_make(archive.Entry, original.entries.count, context.temp_allocator)
-	if !zip_update_plan(job, &original, members, &incoming, &retained) { return }
+	if !zip_update_plan(job, &original, members, &incoming, &retained) do return
 	total: i64
 
 	for entry in collections.to_slice(&original.entries) { total += entry.size }
@@ -74,7 +74,7 @@ zip_update :: proc(job: ^Job, folder, output: string, members: []Zip_Member) {
 	}
 	intrinsics.atomic_store(&job.bytes_total, total)
 	intrinsics.atomic_store(&job.files_total, files)
-	if !zip_verify_entries(job, &original) || incoming.count == 0 { return }
+	if !zip_verify_entries(job, &original) || incoming.count == 0 do return
 
 	draft := fs.join(stage.folder.path, "archive.zip", context.temp_allocator)
 	if !zip_write(job, draft, collections.to_slice(&incoming), &original, collections.to_slice(&retained)) { return }
@@ -83,7 +83,7 @@ zip_update :: proc(job: ^Job, folder, output: string, members: []Zip_Member) {
 		return
 	}
 	defer archive.index_destroy(&result)
-	if !zip_verify_entries(job, &result) { return }
+	if !zip_verify_entries(job, &result) do return
 	visible_stage := fs.join(fs.parent(job.dest), fs.base(stage.location), context.temp_allocator)
 	visible_draft := fs.join(visible_stage, fs.base(draft), context.temp_allocator)
 	if zip_update_publish(job, output, draft, visible_draft, snapshot, stamp) { job_did(job, job.sources[0], job.dest) }

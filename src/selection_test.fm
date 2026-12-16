@@ -19,7 +19,7 @@ sized_listing :: proc(sizes: []i64) -> (l: fs.Listing) {
 	l.entries = collections.array_make(fs.Entry, len(sizes), context.allocator)
 
 	for size, i in sizes {
-		collections.append(&l.entries, fs.Entry {name = fs.keep_name(&l, fmt.temp("{:c}.txt", 'a' + rune(i))), kind = .File, size = size})
+		collections.append(&l.entries, fs.Entry {name = fs.keep_name(&l, fmt.temp("{:c}.txt", 'a' + rune(i))), kind = .File, .size})
 	}
 
 	return

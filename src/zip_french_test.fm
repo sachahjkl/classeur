@@ -19,8 +19,8 @@ test_zip_french_layout :: proc(t: ^testing.T) {
 			ctx.allocator = os.heap_allocator()
 			context       = ctx
 			previous     := i18n.current()
-			fr, bad      := i18n.load("fr", CATALOGUES[:])
-			if !testing.expect(t, len(bad) == 0) { return }
+			fr, bad      := i18n.load("fr", CATALOGUES)
+			if !testing.expect(t, len(bad) == 0) do return
 			i18n.use(fr)
 			defer i18n.use(previous)
 			tab := current_tab(app)

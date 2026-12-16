@@ -65,7 +65,7 @@ Network_Device :: struct {
 Device_Kind :: enum u8 { File_Server, Computer, Web }
 
 device_kind :: proc(d: Network_Device) -> Device_Kind {
-	if d.services.count == 0 { return .File_Server }
+	if d.services.count == 0 do return .File_Server
 	switch d.services.data[0].scheme {
 	case "sftp": return .Computer
 	case "dav", "davs", "ftp": return .Web
@@ -107,8 +107,8 @@ Dns_Record :: struct {
 // not an answer, or cut short or malformed somewhere (then none of it is taken).
 dns_parse :: proc(data: []u8, allocator: Allocator = context.temp_allocator) -> (records: collections.Array(Dns_Record), ok: bool) {
 	records = collections.array_make(Dns_Record, 8, allocator)
-	if len(data) < 12 { return }
-	if u16_at(data, 2) & 0x8000 == 0 { return } // (a query, not an answer)
+	if len(data) < 12 do return
+	if u16_at(data, 2) & 0x8000 == 0 do return // (a query, not an answer)
 	questions := int(u16_at(data, 4))
 	count     := int(u16_at(data, 6)) + int(u16_at(data, 8)) + int(u16_at(data, 10))
 	at        := 12
@@ -116,40 +116,40 @@ dns_parse :: proc(data: []u8, allocator: Allocator = context.temp_allocator) -> 
 	for _ in 0..<questions {
 		_, _, next := dns_name(data, at, context.temp_allocator) or_return
 		at = next + 4
-		if at > len(data) { return }
+		if at > len(data) do return
 	}
 
 	for _ in 0..<count {
 		name, _, next := dns_name(data, at, allocator) or_return
 		at = next
-		if at + 10 > len(data) { return }
-		r    := Dns_Record {name = name, type = u16_at(data, at)}
+		if at + 10 > len(data) do return
+		r    := Dns_Record {.name, type = u16_at(data, at)}
 		ttl  := u32(u16_at(data, at + 4)) << 16 | u32(u16_at(data, at + 6))
 		size := int(u16_at(data, at + 8))
 		at   += 10
-		if at + size > len(data) { return }
+		if at + size > len(data) do return
 		rdata := data[at:at + size]
 		switch r.type {
 		case DNS_PTR:
 			target, instance, _ := dns_name(data, at, allocator) or_return
 			r.target, r.instance = target, instance
 		case DNS_SRV:
-			if size < 7 { return }
+			if size < 7 do return
 			r.port        = int(u16_at(data, at + 4))
 			target, _, _ := dns_name(data, at + 6, allocator) or_return
 			r.target      = target
 		case DNS_A:
-			if size != 4 { return }
+			if size != 4 do return
 			buf: [64]u8
-			if formatted, ferr := addr.format_ip4(buf[:], addr.ip4(rdata[0], rdata[1], rdata[2], rdata[3])); ferr == .None {
+			if formatted, ferr := addr.format_ip4(buf, addr.ip4(rdata[0], rdata[1], rdata[2], rdata[3])); ferr == .None {
 				r.address = strings.clone(formatted, allocator) or_else ""
 			}
 		case DNS_AAAA:
-			if size != 16 { return }
+			if size != 16 do return
 			raw: addr.Ip6
 			copy(raw[:], rdata)
 			buf: [64]u8
-			if formatted, ferr := addr.format_ip6(buf[:], raw); ferr == .None {
+			if formatted, ferr := addr.format_ip6(buf, raw); ferr == .None {
 				r.address = strings.clone(formatted, allocator) or_else ""
 			}
 		case DNS_TXT:
@@ -157,7 +157,7 @@ dns_parse :: proc(data: []u8, allocator: Allocator = context.temp_allocator) -> 
 
 			for i := 0; i < size; {
 				n := int(rdata[i])
-				if i + 1 + n > size { return }
+				if i + 1 + n > size do return
 				if n > 0 { collections.append(&list, strings.clone(string(rdata[i + 1:i + 1 + n]), allocator) or_else "") }
 				i += 1 + n
 			}
@@ -185,14 +185,14 @@ dns_name :: proc(data: []u8, at: int, allocator: Allocator = context.temp_alloca
 	labels := 0
 
 	walk: for {
-		if pos >= len(data) { return }
+		if pos >= len(data) do return
 		n := int(data[pos])
 		switch n & 0xC0 {
 		case 0xC0:
-			if pos + 1 >= len(data) { return }
+			if pos + 1 >= len(data) do return
 			if next < 0 { next = pos + 2 }
 			jumps += 1
-			if jumps > 32 { return }
+			if jumps > 32 do return
 			pos = (n & 0x3F) << 8 | int(data[pos + 1])
 			continue walk
 		case 0x00:
@@ -203,7 +203,7 @@ dns_name :: proc(data: []u8, at: int, allocator: Allocator = context.temp_alloca
 			if next < 0 { next = pos + 1 }
 			break walk
 		}
-		if pos + 1 + n > len(data) { return }
+		if pos + 1 + n > len(data) do return
 		label := data[pos + 1:pos + 1 + n]
 		if labels == 0 { first = strings.clone(string(label), allocator) or_else "" }
 		if labels > 0 { _ = strings.builder_write_byte(&b, '.') }
@@ -211,7 +211,7 @@ dns_name :: proc(data: []u8, at: int, allocator: Allocator = context.temp_alloca
 		for c in label { _ = strings.builder_write_byte(&b, c >= 'A' && c <= 'Z' ?c + 32: c) }
 
 		labels += 1
-		if strings.builder_len(&b) > 255 { return }
+		if strings.builder_len(&b) > 255 do return
 		pos += 1 + n
 	}
 
@@ -239,7 +239,7 @@ dns_query :: proc(names: []string, type: u16, allocator: Allocator = context.tem
 		rest := name
 
 		for label in strings.split_iterator(&rest, ".") {
-			if label == "" || len(label) > 63 { continue }
+			if label == "" || len(label) > 63 do continue
 			collections.append(&out, u8(len(label)))
 			collections.append_slice(&out, transmute([]u8) label)
 		}
@@ -259,11 +259,11 @@ dns_query :: proc(names: []string, type: u16, allocator: Allocator = context.tem
 // with its address (A, else AAAA) and its folder (TXT path=, WebDAV's and NFS's).
 devices_from_records :: proc(list: ^collections.Array(Network_Device), records: []Dns_Record, allocator: Allocator = context.allocator) {
 	for r in records {
-		if r.type != DNS_PTR { continue }
+		if r.type != DNS_PTR do continue
 		st   := service_type(r.name) or_continue
 		srv  := record_find(records, r.target, DNS_SRV) or_continue
 		host := srv.target
-		if host == "" { continue }
+		if host == "" do continue
 		path := "/"
 		if txt, found := record_find(records, r.target, DNS_TXT); found {
 			for kv in txt.txt { if strings.has_prefix(kv, "path=") && len(kv) > 5 { path = kv[5:] } }
@@ -275,21 +275,21 @@ devices_from_records :: proc(list: ^collections.Array(Network_Device), records: 
 			address = a6.address
 		}
 		port := srv.port == st.port ?0: srv.port
-		uri  := location.uri_text({scheme = st.scheme, host = host, port = port, path = path}, context.temp_allocator)
+		uri  := location.uri_text({scheme = st.scheme, .host, .port, .path}, context.temp_allocator)
 		device_add(list, r.instance, host, address, st.scheme, uri, allocator)
 	}
 }
 
 @(private = "file")
 service_type :: proc(name: string) -> (Service_Type, bool) {
-	for st in SERVICE_TYPES { if st.name == name { return st, true } }
+	for st in SERVICE_TYPES { if st.name == name do return st, true }
 
 	return {}, false
 }
 
 @(private = "file")
 record_find :: proc(records: []Dns_Record, name: string, type: u16) -> (Dns_Record, bool) {
-	for r in records { if r.type == type && r.name == name { return r, true } }
+	for r in records { if r.type == type && r.name == name do return r, true }
 
 	return {}, false
 }
@@ -322,7 +322,7 @@ device_add :: proc(list: ^collections.Array(Network_Device), name, host, address
 		d.address = strings.clone(address, allocator) or_else ""
 	}
 
-	for s in collections.to_slice(&d.services) { if same_service(s.uri, uri) { return } }
+	for s in collections.to_slice(&d.services) { if same_service(s.uri, uri) do return }
 
 	at := d.services.count
 
@@ -336,7 +336,7 @@ device_add :: proc(list: ^collections.Array(Network_Device), name, host, address
 // Whether two URIs are one service: the same but for the host's spelling ("smb://NAS/", "smb://nas.local/").
 @(private = "file")
 same_service :: proc(a, b: string) -> bool {
-	if a == b { return true }
+	if a == b do return true
 	ua, a_ok := location.uri_parse(a)
 	ub, b_ok := location.uri_parse(b)
 	return a_ok && b_ok && ua.scheme == ub.scheme && ua.port == ub.port && ua.path == ub.path && ua.user == ub.user && host_same(ua.host, ub.host)
@@ -344,7 +344,7 @@ same_service :: proc(a, b: string) -> bool {
 
 @(private = "file")
 scheme_rank :: proc(scheme: string) -> int {
-	for st, i in SERVICE_TYPES { if st.scheme == scheme { return i } }
+	for st, i in SERVICE_TYPES { if st.scheme == scheme do return i }
 
 	return len(SERVICE_TYPES)
 }
@@ -377,7 +377,7 @@ ask_ways :: proc() -> [2]Ask_Way {
 ask_open :: proc(way: Ask_Way, query: []u8) -> (s: sock.Udp_Socket, ok: bool) {
 	err: sock.Socket_Error
 	s, err = sock.udp_bind(way.bind_addr)
-	if err != .None { return }
+	if err != .None do return
 	// (a short wait for each: the sockets are read in turn, and a cancel during shutdown ends it at once)
 	if sock.udp_set_timeout(s, time.Duration(NETWORK_RECV_WAIT_MS) * time.Millisecond) != .None { sock.udp_close(&s); return }
 	if _, send_err := sock.udp_send_to(s, query, way.target); send_err != .None { sock.udp_close(&s); return }
@@ -394,7 +394,7 @@ network_devices :: proc(allocator: Allocator = context.allocator, cancel: ^bool 
 
 	for st, i in SERVICE_TYPES { types[i] = st.name }
 
-	query := dns_query(types[:], DNS_PTR)
+	query := dns_query(types, DNS_PTR)
 
 	ways := ask_ways()
 	WAYS :: 2
@@ -424,11 +424,11 @@ network_devices :: proc(allocator: Allocator = context.allocator, cancel: ^bool 
 
 		for i in 0..<WAYS {
 			if cancel != nil && intrinsics.atomic_load(cancel) { return collections.to_slice(&list) }
-			if !open[i] { continue }
-			n, _, err := sock.udp_recv_from(sockets[i], buf[:])
+			if !open[i] do continue
+			n, _, err := sock.udp_recv_from(sockets[i], buf)
 			#partial switch err {
 			case .None:
-				if n <= 0 { continue }
+				if n <= 0 do continue
 				got, ok := dns_parse(buf[:n], context.temp_allocator)
 				if ok { collections.append_slice(&records, collections.to_slice(&got)) }
 			case .Timed_Out:
@@ -452,7 +452,7 @@ instances_unresolved :: proc(records: []Dns_Record) -> []string {
 	out := collections.array_make(string, 8, context.temp_allocator)
 
 	for r in records {
-		if r.type != DNS_PTR { continue }
+		if r.type != DNS_PTR do continue
 		if _, known := service_type(r.name); !known { continue }
 		if _, found := record_find(records, r.target, DNS_SRV); found { continue }
 		dup := false

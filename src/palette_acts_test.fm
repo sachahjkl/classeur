@@ -17,7 +17,7 @@ fs :: #import "fs"
 test_palette_goes_to_a_command_s_button :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, {dir}, home = dir)
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
@@ -47,7 +47,7 @@ test_palette_goes_to_a_command_s_button :: proc(t: ^testing.T) {
 test_palette_saves_a_layout_by_its_form :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, {dir}, home = dir, session_at = fs.join(dir, ".session", context.temp_allocator))
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
@@ -75,7 +75,7 @@ test_palette_saves_a_layout_by_its_form :: proc(t: ^testing.T) {
 test_palette_opens_a_layout_by_its_form :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, {dir}, home = dir, session_at = fs.join(dir, ".session", context.temp_allocator))
 			ctx    := context
 			ctx.allocator = os.heap_allocator()

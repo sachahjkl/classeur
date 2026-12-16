@@ -24,7 +24,7 @@ test_house_laptop_volumes :: proc(t: ^testing.T) {
 	v := volume_snapshot(blocks, info, a)
 	defer volumes_destroy(v, a)
 	testing.expect(t, len(v) == 3)
-	if len(v) != 3 { return }
+	if len(v) != 3 do return
 	testing.expect(t, v[0].path == "/" && v[0].filesystem == "tmpfs")
 	testing.expect(t, v[1].path == "/boot" && !v[1].can_unmount && v[1].label == "ESP")
 	testing.expect(t, v[2].path == "/persist" && v[2].encrypted && !v[2].can_unmount)
@@ -63,7 +63,7 @@ test_house_desktop_volumes :: proc(t: ^testing.T) {
 	v := volume_snapshot(blocks, info, a)
 	defer volumes_destroy(v, a)
 	testing.expect(t, len(v) == 9)
-	if len(v) != 9 { return }
+	if len(v) != 9 do return
 	testing.expect(t, v[0].path == "/" && v[1].path == "/boot" && v[2].path == "/persist")
 	testing.expect(t, !v[3].can_mount && v[3].label == "Microsoft reserved partition")
 	testing.expect(t, v[4].can_mount && v[4].path == "" && v[4].label == "Scrumptious & Savory Data")

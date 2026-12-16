@@ -34,7 +34,7 @@ root_length :: proc(path: string) -> int {
 			for i in 2..<len(path) {
 				if is_separator(path[i]) {
 					n += 1
-					if n == 2 { return i + 1 }
+					if n == 2 do return i + 1
 				}
 			}
 
@@ -97,19 +97,19 @@ join :: proc(dir, name: string, allocator: Allocator = context.allocator) -> str
 // The folder that holds `path` (a slice of it), "" for a root.
 parent :: proc(path: string) -> string {
 	root := root_length(path)
-	if len(path) <= root { return "" }
+	if len(path) <= root do return ""
 	i := len(path) - 1
 
 	for i >= root && !is_separator(path[i]) { i -= 1 }
 
-	if i < root { return path[:root] }
+	if i < root do return path[:root]
 	return path[:max(i, root)]
 }
 
 // The last part of `path` (a slice of it); a root is its own name.
 base :: proc(path: string) -> string {
 	root := root_length(path)
-	if len(path) <= root { return path }
+	if len(path) <= root do return path
 	i := len(path) - 1
 
 	for i >= root && !is_separator(path[i]) { i -= 1 }
@@ -120,7 +120,7 @@ base :: proc(path: string) -> string {
 // The extension of a name without its dot, "" when it has none (".bashrc" has none).
 extension :: proc(name: string) -> string {
 	i := strings.last_index_byte(name, '.')
-	if i <= 0 || i == len(name) - 1 { return "" }
+	if i <= 0 || i == len(name) - 1 do return ""
 	return name[i + 1:]
 }
 

@@ -35,7 +35,7 @@ set_file_unix_mtime :: proc(path: string, unix_sec: i64) {
 		_ = intrinsics.syscall(SYS_UTIMENSAT, uintptr(i64(linux.AT_FDCWD)), uintptr(rawptr(cpath)), uintptr(&times[0]), uintptr(0))
 	} else #if target.OS == .Windows {
 		h := win.CreateFileW(trame_base.utf8_to_wstring(path, context.temp_allocator), win.FILE_WRITE_ATTRIBUTES, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE | win.FILE_SHARE_DELETE, nil, win.OPEN_EXISTING, 0, nil)
-		if h == win.INVALID_HANDLE_VALUE { return }
+		if h == win.INVALID_HANDLE_VALUE do return
 		defer _ = win.CloseHandle(h)
 		ticks := u64(unix_sec + 11_644_473_600) * 10_000_000
 		ft    := win.FILETIME {dwLowDateTime = u32(ticks), dwHighDateTime = u32(ticks >> 32)}
@@ -48,7 +48,7 @@ set_file_unix_mtime :: proc(path: string, unix_sec: i64) {
 test_batch_case_segmented :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
-			dir    := make_fixture(t, files[:])
+			dir    := make_fixture(t, files)
 			s, app := start(t, []string {dir})
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
@@ -80,7 +80,7 @@ test_batch_case_segmented :: proc(t: ^testing.T) {
 test_conflict_files :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files := FIXTURE
-			dir   := make_fixture(t, files[:])
+			dir   := make_fixture(t, files)
 			// an older notes.txt already in Documents
 			there := fs.join(dir, "Documents/notes.txt", context.temp_allocator)
 			_      = os.write_entire_file(there, transmute([]u8) string("an older one\n"))
