@@ -30,7 +30,7 @@ test_tidy_keeps_shown :: proc(t: ^testing.T) {
 			}
 
 			for i in 0..<ICONS_KEPT + 20 {
-				collections.set(&app.icons_cache, fmt.to_string("test:{}@16", i, allocator = context.allocator), Sys_Icon {state = .Failed, used = app.frame})
+				_ = collections.set(&app.icons_cache, fmt.to_string("test:{}@16", i, allocator = context.allocator), Sys_Icon {state = .Failed, used = app.frame})
 			}
 
 			icons := app.icons_cache.count
@@ -67,7 +67,7 @@ test_tidy_keeps_shown :: proc(t: ^testing.T) {
 			}
 
 			old := (strings.clone("test:old@16", context.allocator) or_else "")
-			collections.set(&app.icons_cache, old, Sys_Icon {state = .Failed, used = app.frame - 100})
+			_ = collections.set(&app.icons_cache, old, Sys_Icon {state = .Failed, used = app.frame - 100})
 			icons_tidy(app)
 			testing.expect(t, !collections.has(&app.icons_cache, "test:old@16"), "the picture not used for long goes")
 			testing.expect_value(t, app.icons_cache.count, icons)

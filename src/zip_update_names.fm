@@ -17,7 +17,7 @@ zip_claim_name :: proc(names: ^Zip_Names, name: string, dir: bool) -> bool {
 	if previous, found := collections.get(names, key); found {
 		if !dir || !previous.dir || previous.explicit || previous.name != name { return false }
 	}
-	collections.set(names, key, Zip_Name {name, dir, true})
+	_ = collections.set(names, key, Zip_Name {name, dir, true})
 	path := name
 
 	for {
@@ -26,7 +26,7 @@ zip_claim_name :: proc(names: ^Zip_Names, name: string, dir: bool) -> bool {
 		path    = path[:slash]
 		parent := fs.name_key(path, context.temp_allocator)
 		if previous, found := collections.get(names, parent); found { return previous.dir && previous.name == path }
-		collections.set(names, parent, Zip_Name {path, true, false})
+		_ = collections.set(names, parent, Zip_Name {path, true, false})
 	}
 }
 

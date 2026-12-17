@@ -19,7 +19,6 @@ fmt :: #import "std:format"
 #import "std:strings"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
-tasks :: #import "trame:tasks"
 ui :: #import "trame:ui"
 fs :: #import "fs"
 
@@ -137,14 +136,14 @@ goto_ask :: proc(app: ^App, dir: string) {
 		names = collections.array_make(string, 8, heap),
 		files = collections.array_make(string, 8, heap),
 	}
-	tasks.add(&app.pool, proc(data: rawptr) {
+	app_task_submit(app, &app.pool, proc(data: rawptr) {
 			job  := (^Goto_Read)(data)
 			heap := os.heap_allocator()
 			l: fs.Listing
 			defer fs.listing_destroy(&l)
 			if fs.list(&l, job.dir) == .None {
 				for e in fs.entries_slice(&l) {
-					collections.append(e.kind == .Directory ? & job.names: &job.files, (strings.clone(e.name, heap) or_else ""))
+					_ = collections.append(e.kind == .Directory ? & job.names: &job.files, (strings.clone(e.name, heap) or_else ""))
 				}
 			}
 			if !ui.post(&job.app.main.state, goto_read_done, job) { goto_read_free(job) }
@@ -205,7 +204,7 @@ goto_rows :: proc(app: ^App, root, text: string) -> (out: Goto_Rows) {
 
 		for cut > 0 && !fs.is_separator(full[cut - 1]) { cut -= 1 }
 
-		dir  := cut > 0 ?fs.clean(full[:cut], context.temp_allocator): full
+		dir  := cut > 0 ?fs.clean_path(full[:cut], context.temp_allocator): full
 		rest := full[cut:]
 		goto_ask(app, dir)
 		if g.dir == dir {
@@ -215,7 +214,7 @@ goto_rows :: proc(app: ^App, root, text: string) -> (out: Goto_Rows) {
 				if !ok do return
 				// (a folder before a file of the same letters: a path goes on through folders)
 				if folder { score += 1 }
-				collections.append(rows, Goto_Row {fs.join(dir, name, context.temp_allocator), name, folder ?i18n.tr("Folder"): i18n.tr("File"), folder ?lucide.FOLDER: lucide.FILE, score, ranges, folder})
+				_ = collections.append(rows, Goto_Row {fs.join(dir, name, context.temp_allocator), name, folder ?i18n.tr("Folder"): i18n.tr("File"), folder ?lucide.FOLDER: lucide.FILE, score, ranges, folder})
 			}
 
 			for n in collections.to_slice(&g.names) { add(&rows, app, dir, rest, n, true) }
@@ -237,21 +236,21 @@ goto_rows :: proc(app: ^App, root, text: string) -> (out: Goto_Rows) {
 		if collections.has(seen, path) do return
 		label := home_path(app, path)
 		if query == "" {
-			collections.set(seen, path, true)
-			collections.append(named, Goto_Row {path, label, kind, icon, 0, nil, true})
+			_ = collections.set(seen, path, true)
+			_ = collections.append(named, Goto_Row {path, label, kind, icon, 0, nil, true})
 			return
 		}
 		score, ranges, ok := ui.fuzzy_score(query, label)
 		if !ok do return
-		collections.set(seen, path, true)
+		_ = collections.set(seen, path, true)
 		base := fs.base(path)
 		if base != "" {
 			if name_score, _, name_ok := ui.fuzzy_score(query, base); name_ok {
-				collections.append(named, Goto_Row {path, label, kind, icon, name_score, ranges, true})
+				_ = collections.append(named, Goto_Row {path, label, kind, icon, name_score, ranges, true})
 				return
 			}
 		}
-		collections.append(scattered, Goto_Row {path, label, kind, icon, score, ranges, true})
+		_ = collections.append(scattered, Goto_Row {path, label, kind, icon, score, ranges, true})
 	}
 
 	for p in collections.to_slice(&app.recents) { add_place(&place_named, &place_path, &seen, app, query, p, i18n.tr("Recent"), lucide.HISTORY) }
@@ -274,25 +273,25 @@ goto_rows :: proc(app: ^App, root, text: string) -> (out: Goto_Rows) {
 		r      := deep[0]
 		path   := fs.join(root, r.path, context.temp_allocator)
 		folder := r.kind == .Directory
-		collections.append(&rows, Goto_Row {path, r.path, folder ?i18n.tr("Folder"): i18n.tr("File"), folder ?lucide.FOLDER: lucide.FILE, r.score, r.ranges, folder})
-		collections.set(&seen, path, true)
+		_ = collections.append(&rows, Goto_Row {path, r.path, folder ?i18n.tr("Folder"): i18n.tr("File"), folder ?lucide.FOLDER: lucide.FILE, r.score, r.ranges, folder})
+		_ = collections.set(&seen, path, true)
 		deep_start = 1
 	}
 
 	// 2. Places/recents/bookmarks whose own folder name matches (or all of them when query is empty).
-	for r in collections.to_slice(&place_named) { collections.append(&rows, r) }
+	for r in collections.to_slice(&place_named) { _ = collections.append(&rows, r) }
 
 	// 3. Deep search matches below the current folder, in fff-search's ranked order.
 	for r in deep[deep_start:] {
 		path := fs.join(root, r.path, context.temp_allocator)
 		if collections.has(&seen, path) do continue
-		collections.set(&seen, path, true)
+		_ = collections.set(&seen, path, true)
 		folder := r.kind == .Directory
-		collections.append(&rows, Goto_Row {path, r.path, folder ?i18n.tr("Folder"): i18n.tr("File"), folder ?lucide.FOLDER: lucide.FILE, r.score, r.ranges, folder})
+		_ = collections.append(&rows, Goto_Row {path, r.path, folder ?i18n.tr("Folder"): i18n.tr("File"), folder ?lucide.FOLDER: lucide.FILE, r.score, r.ranges, folder})
 	}
 
 	// 4. Places/recents/bookmarks matching only scattered letters along their full path.
-	for r in collections.to_slice(&place_path) { collections.append(&rows, r) }
+	for r in collections.to_slice(&place_path) { _ = collections.append(&rows, r) }
 
 	out.rows = collections.to_slice(&rows)
 	return
@@ -343,7 +342,7 @@ typed_is_whole :: proc(app: ^App, text: string) -> bool {
 	for cut > 0 && !fs.is_separator(full[cut - 1]) { cut -= 1 }
 
 	rest := full[cut:]
-	if g.dir != fs.clean(full[:cut], context.temp_allocator) do return false
+	if g.dir != fs.clean_path(full[:cut], context.temp_allocator) do return false
 
 	for n in collections.to_slice(&g.names) { if n == rest do return true }
 
@@ -354,7 +353,7 @@ typed_is_whole :: proc(app: ^App, text: string) -> bool {
 
 // The view: the field, the rows that match, the keys' help. As a dialog it is as wide as the window allows; elsewhere
 // (floating, docked, in a window) as wide as its room.
-@(private = "file")
+@(private = "file", active, nonblocking)
 goto_view :: proc(v: ^ui.View, app: ^App) {
 	g      := &app.goto
 	em     := ui.font_size()

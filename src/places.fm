@@ -9,7 +9,6 @@
 i18n :: #import "trame:i18n"
 location :: #import "trame:location"
 platform :: #import "trame:platform"
-tasks :: #import "trame:tasks"
 ui :: #import "trame:ui"
 fs :: #import "fs"
 
@@ -56,7 +55,7 @@ places_load :: proc(app: ^App) {
 		home   = (strings.clone(app.home, heap) or_else ""),
 		places = collections.array_make(Place, 8, heap),
 	}
-	tasks.add(&app.pool, places_run, r)
+	app_task_submit(app, &app.pool, places_run, r)
 }
 
 @(private = "file")
@@ -73,12 +72,12 @@ places_run :: proc(data: rawptr) {
 			memory.free(path, heap)
 			continue
 		}
-		collections.append(&r.places, Place {name = (strings.clone(i18n.tr(k.name), heap) or_else ""), .path})
+		_ = collections.append(&r.places, Place {name = (strings.clone(i18n.tr(k.name), heap) or_else ""), .path})
 	}
 
 	// the root of the system (File Pilot's This PC) and the trash, as the system has them
 	for sp in fs.system_places(context.temp_allocator) {
-		collections.append(&r.places, Place {name = (strings.clone(sp.name, heap) or_else ""), path = (strings.clone(sp.path, heap) or_else "")})
+		_ = collections.append(&r.places, Place {name = (strings.clone(sp.name, heap) or_else ""), path = (strings.clone(sp.path, heap) or_else "")})
 	}
 
 	r.shares = location.shares(heap)

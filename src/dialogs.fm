@@ -9,7 +9,6 @@ fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
-#import "std:sync"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 prefs_page :: #import "trame:prefs_page"
@@ -57,8 +56,8 @@ confirm_delete :: proc(app: ^App, paths: []string, trash := false, names: []stri
 	collections.clear(&c.names)
 
 	for p, i in paths {
-		collections.append(&c.paths, (strings.clone(p, heap) or_else ""))
-		collections.append(&c.names, (strings.clone(names != nil && i < len(names) ?names[i]: fs.base(p), heap) or_else ""))
+		_ = collections.append(&c.paths, (strings.clone(p, heap) or_else ""))
+		_ = collections.append(&c.names, (strings.clone(names != nil && i < len(names) ?names[i]: fs.base(p), heap) or_else ""))
 	}
 
 	c.trash, c.records = trash, trash || records
@@ -130,7 +129,7 @@ confirm_follow :: proc(app: ^App) {
 		if c.records {
 			records := collections.array_make(string, 0, context.temp_allocator)
 
-			for p in collections.to_slice(&c.paths) { if r := fs.trash_record(p); r != "" { collections.append(&records, r) } }
+			for p in collections.to_slice(&c.paths) { if r := fs.trash_record(p); r != "" { _ = collections.append(&records, r) } }
 
 			if records.count > 0 { job_add(app, .Delete, collections.to_slice(&records)) }
 		}
@@ -170,7 +169,7 @@ conflict_follow :: proc(app: ^App) {
 
 // The question in the header, the two files and a weak note in the body, then its choices (Enter: Keep both, which
 // loses nothing). The answer goes to the job at once.
-@(private = "file")
+@(private = "file", active, nonblocking)
 conflict_view :: proc(view: ^ui.View, app: ^App) {
 	v   := &app.conflict
 	job := job_asking(app)
@@ -180,9 +179,7 @@ conflict_view :: proc(view: ^ui.View, app: ^App) {
 	ui.view_title(view, fmt.temp(i18n.tr("{} is already in {}"), ui.text_shown(fs.base(job.ask_name)), ui.text_shown(fs.base(fs.parent(job.ask_name)))))
 	if ui.dialog_body("body") {
 		// (the two files side by side, as the job read them: which to keep is seen before it is chosen)
-		sync.mutex_lock(&job.mutex)
 		there, coming := job.ask_there, job.ask_coming
-		sync.mutex_unlock(&job.mutex)
 		conflict_file_line(app, i18n.tr("There"), there, coming, em, "###there")
 		label := i18n.tr("Copied")
 		switch job.kind {

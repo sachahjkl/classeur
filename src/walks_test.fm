@@ -65,7 +65,7 @@ listing_of :: proc(entries: []fs.Entry) -> fs.Listing {
 	for e in entries {
 		x     := e
 		x.name = fs.keep_name(&l, e.name)
-		collections.append(&l.entries, x)
+		_ = collections.append(&l.entries, x)
 	}
 
 	return l

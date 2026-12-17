@@ -71,7 +71,7 @@ options_follow :: proc(app: ^App) {
 	o.shown = open
 }
 
-@(private = "file")
+@(private = "file", active, nonblocking)
 options_view :: proc(v: ^ui.View, app: ^App) {
 	o := &app.options
 	// (Escape closes it, unless a field of the page has the keyboard: that Escape is the field's)

@@ -12,7 +12,6 @@
 time :: #import "std:temporal"
 i18n :: #import "trame:i18n"
 location :: #import "trame:location"
-tasks :: #import "trame:tasks"
 ui :: #import "trame:ui"
 fs :: #import "fs"
 
@@ -139,9 +138,9 @@ Panel :: struct {
 	below:  bool, // under the panel before it, in its column (File Pilot's split below); else a column of its own
 }
 
-tab_path :: proc(path: string) -> string {
+tab_path :: proc(app: ^App, path: string) -> string {
 	if is_group_page(path) { return strings.clone(path, context.allocator) or_else "" }
-	return fs.clean(path)
+	return fs.clean_path(expand_home(app, strings.trim_space(path)))
 }
 
 tab_new :: proc(app: ^App, path: string) -> ^Tab {
@@ -153,7 +152,7 @@ tab_new :: proc(app: ^App, path: string) -> ^Tab {
 	t.folder.group_tz    = app.tz // (the days kept with each listing are in it: folder_prepare)
 	t.folder.sel         = -1
 	t.zoom = app.default_zoom
-	t.path = tab_path(path)
+	t.path = tab_path(app, path)
 	tab_load(app, t)
 	return t
 }
@@ -221,14 +220,14 @@ tab_go :: proc(app: ^App, t: ^Tab, path: string, history: bool = true) {
 		if !ok do return
 		path = p
 	}
-	clean := tab_path(path)
+	clean := tab_path(app, path)
 	if clean == t.path {
 		memory.free(clean, context.allocator)
 		tab_load(app, t)
 		return
 	}
 	if history {
-		collections.append(&t.back, tab_visit(t))
+		_ = collections.append(&t.back, tab_visit(t))
 
 		for v in collections.to_slice(&t.forward) { visit_delete(v) }
 
@@ -303,7 +302,7 @@ tab_up :: proc(app: ^App, t: ^Tab) {
 tab_back :: proc(app: ^App, t: ^Tab) {
 	if t.back.count == 0 do return
 	to, _ := collections.pop(&t.back)
-	collections.append(&t.forward, tab_visit(t))
+	_ = collections.append(&t.forward, tab_visit(t))
 	t.path = ""
 	tab_return(app, t, to)
 }
@@ -311,7 +310,7 @@ tab_back :: proc(app: ^App, t: ^Tab) {
 tab_forward :: proc(app: ^App, t: ^Tab) {
 	if t.forward.count == 0 do return
 	to, _ := collections.pop(&t.forward)
-	collections.append(&t.back, tab_visit(t))
+	_ = collections.append(&t.back, tab_visit(t))
 	t.path = ""
 	tab_return(app, t, to)
 }
@@ -370,14 +369,14 @@ tab_load :: proc(app: ^App, t: ^Tab) {
 	// (the worker sorts and filters the listing as the tab will show it: load_done sets the same flat, tree and groups)
 	folder_view_copy(&job.view, &t.folder)
 	job.view.flat, job.view.tree = t.flat, t.tree && !t.flat
-	if t.folder.group != t.group { job.view.group, job.view.group_now, job.view.group_tz = t.group, i64(time.instant_to_unix_nanoseconds(time.instant_now())), app.tz }
+	if t.folder.group != t.group { job.view.group, job.view.group_now, job.view.group_tz = t.group, app.wall_now, app.tz }
 	if t.tree && !t.flat {
 		job.tree = (memory.make_slice(string, t.tree_open.count, context.allocator) or_else nil)
 
 		for p, i in collections.to_slice(&t.tree_open) { job.tree[i] = (strings.clone(p, context.allocator) or_else "") }
 	}
 	t.walk = t.flat ?job: nil
-	tasks.add(&app.pool, load_run, job)
+	app_task_submit(app, &app.pool, load_run, job)
 }
 
 // The entries a flat read has read so far.
@@ -402,7 +401,7 @@ load_run :: proc(data: rawptr) {
 				for e in fs.entries_slice(&sub) {
 					x     := e
 					x.name = fs.keep_name(&job.listing, fs.join(rel, e.name, context.temp_allocator))
-					collections.append(&job.listing.entries, x)
+					_ = collections.append(&job.listing.entries, x)
 				}
 			}
 			fs.listing_destroy(&sub)
@@ -623,7 +622,7 @@ tab_open :: proc(app: ^App, p: ^Panel, path: string, at: int = -1) {
 	uri := !is_group_page(path) && is_uri(path)
 	t   := tab_new(app, uri ?app.home: path)
 	i   := at < 0 ?p.tabs.count: min(at, p.tabs.count)
-	collections.insert(&p.tabs, i, t)
+	_ = collections.insert(&p.tabs, i, t)
 	p.active = i
 	if uri { tab_go(app, t, path, history = false) }
 }
@@ -643,7 +642,7 @@ tab_adopt :: proc(app: ^App, p: ^Panel, t: ^Tab, at: int = -1) {
 	t.cols_key = 0
 	t.folder.group_tz = app.tz // (the old window may close and destroy its tz)
 	i := at < 0 ?p.tabs.count: min(at, p.tabs.count)
-	collections.insert(&p.tabs, i, t)
+	_ = collections.insert(&p.tabs, i, t)
 	p.active = i
 	// (a folder that had not finished reading in the old window reads here; one already loaded renders at once)
 	if !t.folder.loaded || t.loading { tab_load(app, t) }
@@ -664,7 +663,7 @@ tab_close :: proc(app: ^App, p: ^Panel, i: int) {
 	if i < 0 || i >= p.tabs.count do return
 	t := p.tabs.data[i]
 	// (kept to open again: Ctrl+Shift+T)
-	collections.append(&app.closed_tabs, (strings.clone(t.path, context.allocator) or_else ""))
+	_ = collections.append(&app.closed_tabs, (strings.clone(t.path, context.allocator) or_else ""))
 	tab_destroy(t)
 	collections.ordered_remove(&p.tabs, i)
 	if p.active >= p.tabs.count { p.active = p.tabs.count - 1 }
@@ -685,7 +684,7 @@ panel_open :: proc(app: ^App, path: string, below: bool = false) {
 	p.below = below
 	tab_open(app, p, path)
 	at := below ?app.focus + 1: column_end(app, app.focus)
-	collections.insert(&app.panels, at, p)
+	_ = collections.insert(&app.panels, at, p)
 	app.focus = at
 }
 
@@ -717,12 +716,12 @@ recent_add :: proc(app: ^App, path: string) {
 	for p, i in collections.to_slice(&app.recents) {
 		if p == path {
 			collections.ordered_remove(&app.recents, i)
-			collections.insert(&app.recents, 0, p)
+			_ = collections.insert(&app.recents, 0, p)
 			return
 		}
 	}
 
-	collections.insert(&app.recents, 0, (strings.clone(path, context.allocator) or_else ""))
+	_ = collections.insert(&app.recents, 0, (strings.clone(path, context.allocator) or_else ""))
 	if app.recents.count > RECENTS_MAX {
 		if old_recent, ok := collections.pop(&app.recents); ok { memory.free(old_recent, context.allocator) }
 	}
@@ -732,7 +731,7 @@ recent_add :: proc(app: ^App, path: string) {
 tab_back_quiet :: proc(t: ^Tab) {
 	if t.back.count == 0 do return
 	to, _ := collections.pop(&t.back)
-	collections.append(&t.forward, tab_visit(t))
+	_ = collections.append(&t.forward, tab_visit(t))
 	t.path = to.path
 	memory.free(to.name, context.allocator)
 }
@@ -769,7 +768,7 @@ tab_tree_toggle :: proc(app: ^App, t: ^Tab, rel: string) {
 	}
 
 	t.tree = true
-	collections.append(&t.tree_open, (strings.clone(rel, context.allocator) or_else ""))
+	_ = collections.append(&t.tree_open, (strings.clone(rel, context.allocator) or_else ""))
 	tab_load(app, t)
 }
 
@@ -784,7 +783,7 @@ tab_group :: proc(app: ^App, g: Group_By) {
 	t := current_tab(app)
 	if t == nil || is_group_page(t.path) do return
 	t.group = t.group == g ? .None: g
-	folder_set_group(&t.folder, t.group, i64(time.instant_to_unix_nanoseconds(time.instant_now())), app.tz)
+	folder_set_group(&t.folder, t.group, app.wall_now, app.tz)
 }
 
 act_group_date :: proc(app: ^App) { tab_group(app, .Date) }

@@ -24,6 +24,7 @@ Layout :: struct {
 Layouts :: struct {
 	list:  collections.Array(Layout),
 	field: ui.Line_Edit, // the name of the layout shown, in the question that saves it (LAYOUT_NAME_VIEW)
+	write_due: bool,
 }
 
 layouts_free :: proc(l: ^Layouts) {
@@ -54,7 +55,7 @@ layouts_parse :: proc(text: string) -> (list: collections.Array(Layout)) {
 	b    := strings.builder_make(0, context.temp_allocator)
 	flush :: proc(list: ^collections.Array(Layout), name: string, b: ^strings.Builder) {
 		heap := os.heap_allocator()
-		if name != "" { collections.append(list, Layout { (strings.clone(name, heap) or_else ""), (strings.clone(strings.to_string(b), heap) or_else "") }) }
+		if name != "" { _ = collections.append(list, Layout { (strings.clone(name, heap) or_else ""), (strings.clone(strings.to_string(b), heap) or_else "") }) }
 		strings.clear(b)
 	}
 
@@ -88,7 +89,7 @@ layouts_merge :: proc(app: ^App, read: ^collections.Array(Layout)) {
 			}
 		}
 
-		collections.append(&l.list, x)
+		_ = collections.append(&l.list, x)
 	}
 
 	collections.clear(read)
@@ -102,7 +103,13 @@ layouts_merge :: proc(app: ^App, read: ^collections.Array(Layout)) {
 // writes it then).
 @(private = "file")
 layouts_save :: proc(app: ^App) {
+	app.layouts.write_due = true
+}
+
+layouts_flush :: proc(app: ^App) {
 	if app.start_read == .Reading do return
+	if !app.layouts.write_due do return
+	app.layouts.write_due = false
 	b := strings.builder_make(0, context.temp_allocator)
 
 	for x in collections.to_slice(&app.layouts.list) { _, _ = fmt.write(&b, "layout {}\n{}", x.name, x.text) }
@@ -128,7 +135,7 @@ layout_save :: proc(app: ^App, name: string) {
 		}
 	}
 
-	collections.append(&l.list, Layout {(strings.clone(name, heap) or_else ""), (strings.clone(strings.to_string(&b), heap) or_else "")})
+	_ = collections.append(&l.list, Layout {(strings.clone(name, heap) or_else ""), (strings.clone(strings.to_string(&b), heap) or_else "")})
 	slice.sort_by(collections.to_slice(&l.list), proc(a, b: Layout) -> bool { return a.name < b.name })
 	layouts_save(app)
 	announce(app, .Good, i18n.tr("Layout {} saved."), name)
@@ -147,7 +154,7 @@ layout_open :: proc(app: ^App, name: string) -> bool {
 		collections.clear(&app.panels)
 		if !panels_open(app, text) {
 			first := (memory.new(Panel, heap) or_else nil)
-			collections.append(&app.panels, first)
+			_ = collections.append(&app.panels, first)
 			tab_open(app, first, app.home)
 		}
 		return true
@@ -196,7 +203,7 @@ layout_open_with :: proc(app: ^App, values: []string) {
 layout_choices :: proc(app: ^App, names: ^collections.Array(string)) -> []string {
 	collections.clear(names)
 
-	for x in collections.to_slice(&app.layouts.list) { collections.append(names, x.name) }
+	for x in collections.to_slice(&app.layouts.list) { _ = collections.append(names, x.name) }
 
 	return collections.to_slice(names)
 }

@@ -84,7 +84,7 @@ volume_mounts :: proc(info: string) -> []Volume_Mount {
 		}
 
 		if m.source != "" {
-			collections.append(&out, m)
+			_ = collections.append(&out, m)
 		}
 	}
 
@@ -172,7 +172,7 @@ volume_snapshot :: proc(blocks: []Block_Volume, info: string, allocator: Allocat
 			continue
 		}
 		if first_disk == "" && (v.path == "/boot" || v.path == "/persist") { first_disk = v.disk_id }
-		collections.append(&rows, v)
+		_ = collections.append(&rows, v)
 	}
 
 	// The kernel still exposes mounted folders when the provider is unavailable.
@@ -187,7 +187,7 @@ volume_snapshot :: proc(blocks: []Block_Volume, info: string, allocator: Allocat
 		}
 
 		if duplicate do continue
-		collections.append(&rows, Volume {path = m.path, label = base(m.path), device = m.source,
+		_ = collections.append(&rows, Volume {path = m.path, label = base(m.path), device = m.source,
 				disk_id = m.source, filesystem = m.filesystem, read_only = m.read_only, removable = true,
 				remote = !strings.has_prefix(m.source, "/dev/")})
 	}

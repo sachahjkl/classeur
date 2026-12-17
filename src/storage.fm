@@ -6,7 +6,6 @@ fmt :: #import "std:format"
 #import "std:os"
 #import "std:strings"
 i18n :: #import "trame:i18n"
-tasks :: #import "trame:tasks"
 ui :: #import "trame:ui"
 fs :: #import "fs"
 
@@ -43,12 +42,12 @@ storage_index :: proc(volumes: []fs.Volume, a: Allocator) -> Storage_Index {
 
 	for v, i in volumes {
 		if i == 0 || volumes[i - 1].disk_id != v.disk_id {
-			collections.append(&r.rows, Storage_Row {i, true})
+			_ = collections.append(&r.rows, Storage_Row {i, true})
 			r.disks += 1
 		}
-		collections.set(&r.by_device, volume_id(v), i)
-		collections.append(&r.position, r.rows.count)
-		collections.append(&r.rows, Storage_Row {i, false})
+		_ = collections.set(&r.by_device, volume_id(v), i)
+		_ = collections.append(&r.position, r.rows.count)
+		_ = collections.append(&r.rows, Storage_Row {i, false})
 	}
 
 	return r
@@ -73,7 +72,7 @@ storage_refresh :: proc(app: ^App) {
 	a := os.heap_allocator()
 	r := memory.new(Storage_Read, a) or { return }
 	r^ = {.app}
-	if !tasks.add(&app.pool, storage_run, r) { memory.free(r, a); return }
+	if !app_task_submit(app, &app.pool, storage_run, r) { memory.free(r, a); return }
 	app.storage.reading = true
 	app.answers_due    += 1
 }
@@ -89,7 +88,7 @@ storage_run :: proc(data: rawptr) {
 	for v in r.volumes {
 		sp: fs.Space
 		if v.path != "" && !v.remote { sp, _ = fs.space(v.path) }
-		collections.append(&r.space, sp)
+		_ = collections.append(&r.space, sp)
 	}
 
 	if !ui.post(&r.app.main.state, storage_done, r) { storage_read_free(r) }
@@ -243,7 +242,7 @@ storage_mount :: proc(app: ^App, mount: bool) {
 	a := os.heap_allocator()
 	r := memory.new(Mount_Request, a) or { return }
 	r^ = {.app, device = strings.clone(v.device, a) or_else "", uuid = strings.clone(v.uuid, a) or_else "", .mount}
-	if !tasks.add(&app.pool, mount_run, r) { mount_free(r); return }
+	if !app_task_submit(app, &app.pool, mount_run, r) { mount_free(r); return }
 	app.storage.busy = strings.clone(v.device, a) or_else ""
 	app.answers_due += 1
 }

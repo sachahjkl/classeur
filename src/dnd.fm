@@ -27,7 +27,6 @@ host :: #import "trame:host"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 platform :: #import "trame:platform"
-tasks :: #import "trame:tasks"
 ui :: #import "trame:ui"
 fs :: #import "fs"
 
@@ -40,13 +39,16 @@ File_Drag_Preview :: struct {
 	index: int, // index in drag_paths; keep the transfer order intact
 	icon:  string,
 	image: platform.Drag_Image, // owned pixels, also used between and during nested frames
+	image_due: bool,
+	thumbnail_due: bool,
+	thumbnail_size, thumbnail_date: i64,
 }
 
 // A place that takes a drop this frame.
 drop_zone :: proc(app: ^App, rect: ui.Rect, path: string) {
 	if is_group_page(path) do return
 	heap := os.heap_allocator()
-	collections.append(&app.drop_zones, Drop_Zone {rect, (strings.clone(path, heap) or_else "")})
+	_ = collections.append(&app.drop_zones, Drop_Zone {rect, (strings.clone(path, heap) or_else "")})
 }
 
 // The folder under `pos`, "" none.
@@ -112,7 +114,7 @@ same_volume_cached :: proc(app: ^App, file, dir: string) -> bool {
 	Ask :: struct { app: ^App, from, to: string, same: bool }
 	q := (memory.new(Ask, heap) or_else nil)
 	q^ = {.app, from = (strings.clone(from, heap) or_else ""), to = (strings.clone(dir, heap) or_else "")}
-	tasks.add(&app.pool, proc(data: rawptr) {
+	app_task_submit(app, &app.pool, proc(data: rawptr) {
 			q     := (^Ask)(data)
 			q.same = fs.same_volume(q.from, q.to)
 			if !ui.post(&q.app.main.state, proc(data: rawptr, word: u64) {
@@ -227,14 +229,15 @@ drag_maybe :: proc(app: ^App, t: ^Tab, pressed: ^fs.Entry, sig: ui.Signal) {
 
 	for e, i in targets {
 		if e == pressed { preview.index = i }
-		collections.append(&app.drag_paths, entry_path(t, e, heap))
+		_ = collections.append(&app.drag_paths, entry_path(t, e, heap))
 	}
 
 	if len(targets) > 0 {
 		entry       := targets[preview.index]
-		path        := app.drag_paths.data[preview.index]
 		preview.icon = file_drag_icon(entry)
-		file_drag_image_make(app, file_drag_thumbnail(app, path, entry))
+		preview.image_due = true
+		preview.thumbnail_due = entry.kind == .File
+		preview.thumbnail_size, preview.thumbnail_date = entry.size, entry.mtime
 	}
 	app.drag_check_valid = false // (other files: checked again against their target)
 	memory.free(app.spring_target, heap)
@@ -253,21 +256,22 @@ file_drag_icon :: proc(entry: ^fs.Entry) -> string {
 }
 
 @(private = "file")
-file_drag_thumbnail :: proc(app: ^App, path: string, entry: ^fs.Entry) -> Maybe(platform.Drag_Image) {
-	if entry.kind != .File do return nil
+file_drag_thumbnail :: proc(app: ^App, path: string) -> Maybe(platform.Drag_Image) {
+	preview := &app.drag_preview
+	if !preview.thumbnail_due do return nil
 	// A cache lookup only. The texture alone cannot supply pixels for the native drag.
-	thumb := collections.get(&app.thumbs.entries, ui.thumb_key(path, entry.size, entry.mtime)) or { return nil }
+	thumb := collections.get(&app.thumbs.entries, ui.thumb_key(path, preview.thumbnail_size, preview.thumbnail_date)) or { return nil }
 	image := platform.Drag_Image {rgba = thumb.pixels, size = thumb.size}
 	if thumb.state != .Ready || !platform.drag_image_valid(image) do return nil
 	return image
 }
 
 @(private = "file")
-file_drag_image_make :: proc(app: ^App, thumbnail: Maybe(platform.Drag_Image) = nil) {
+file_drag_image_make :: proc(app: ^App) {
 	file_drag_image_free(app)
 	preview      := &app.drag_preview
-	name         := fs.base(app.drag_paths.data[preview.index])
-	preview.image = ui.file_drag_image(name, preview.icon, app.drag_paths.count, thumbnail = thumbnail, allocator = os.heap_allocator())
+	path         := app.drag_paths.data[preview.index]
+	preview.image = ui.file_drag_image(&app.main.state, fs.base(path), preview.icon, app.drag_paths.count, thumbnail = file_drag_thumbnail(app, path), allocator = os.heap_allocator())
 }
 
 @(private = "file")
@@ -322,6 +326,7 @@ file_drop_clear :: proc(app: ^App) {
 		app_frames(app)
 	}
 	app.file_drop_over   = nil
+	app.drop_effect_due = false
 	app.drag_check_valid = false
 	memory.free(app.spring_target, os.heap_allocator())
 	app.spring_target = ""
@@ -361,7 +366,7 @@ file_drag_frame :: proc(app: ^App, em: f32) {
 			mods   := file_preview_mods(app, source, over.mods)
 			effect := file_drag_effect(app, source.dragging, dir, over.drop_allowed, mods)
 			file_drag_hover(app, dir, effect)
-			platform.drop_set_effect(app.main.win, effect)
+			app.drop_effect_due, app.drop_effect = true, effect
 			spring(app, over.pos, dir)
 			if size, offset, held := platform.drag_image_held(source.main.win); held {
 				file_drop_hint(app, source, over.pos, size, offset, file_drop_action(effect, dir), em)
@@ -395,7 +400,7 @@ file_drag_frame :: proc(app: ^App, em: f32) {
 	size := app.window_px
 	edge := em * TAB_OUT_EDGE_EM
 	if m.x < edge || m.x >= size.x - edge || m.y >= size.y - edge || m.y < 0 {
-		if !platform.drag_image_valid(app.drag_preview.image) { file_drag_image_make(app) }
+		if !platform.drag_image_valid(app.drag_preview.image) { app.drag_preview.image_due = true }
 		app.file_drag, app.drag_out = false, true
 		file_drag_hover(app, "", nil)
 		return
@@ -524,6 +529,7 @@ file_drag_end :: proc(app: ^App) {
 	if len(app.dragging) > 0 do return
 	heap := os.heap_allocator()
 	app.file_drag, app.drag_out = false, false
+	app.drag_preview.image_due = false
 	file_drag_image_free(app)
 	file_drop_clear(app)
 
@@ -552,7 +558,19 @@ file_drag_carry_paint :: proc(app: ^App) {
 	if platform.is_closed(app.main.win) do return
 	before := app.main.frames.count
 	host.host_frame(&app.main, inner = true)
+	file_drag_flush(app)
 	if app.main.frames.count != before { app.file_drop_redraw = false }
+}
+
+file_drag_flush :: proc(app: ^App) {
+	if app.drop_effect_due {
+		app.drop_effect_due = false
+		platform.drop_set_effect(app.main.win, app.drop_effect)
+	}
+	if app.drag_preview.image_due {
+		app.drag_preview.image_due = false
+		if app.drag_paths.count > 0 { file_drag_image_make(app) }
+	}
 }
 
 // Between frames: the drag asked by the last one runs (it blocks until the drop).

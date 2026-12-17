@@ -53,6 +53,8 @@ the Windows runtime beside the tests. A writable copy can hide accidental writes
 - The interface's thread never waits: not a `stat`, not a mount table, not a clipboard of files. A share that hangs
   must never freeze the window. The preferences are still read there, before the first frame; the session and the
   layouts are read on a worker ([features/session.md](features/session.md)).
+- Frame callbacks submit work without taking the pool's lock. If the submission ring fills, the window hands the
+  remaining requests to the pool after the frame. The clock and update status are sampled outside the build.
 - A frame does no work in proportion to the number of entries: orders, counts and sizes are made when the data changes
   and kept.
 - The Recycle Bin of Windows is no folder: `fs.list` reads every drive's `$I` records into a listing whose entries

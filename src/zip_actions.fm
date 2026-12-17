@@ -208,7 +208,7 @@ zip_extract_folder_name :: proc(path: string) -> string {
 zip_path_set :: proc(sources: []string) -> collections.Map(string, bool) {
 	set := collections.map_make(string, bool, len(sources), context.temp_allocator)
 
-	for path in sources { collections.set(&set, fs.name_key(path, context.temp_allocator), true) }
+	for path in sources { _ = collections.set(&set, fs.name_key(path, context.temp_allocator), true) }
 
 	return set
 }
@@ -229,7 +229,7 @@ act_zip_extract_named :: proc(app: ^App) {
 			key  = fs.name_key(dest, context.temp_allocator)
 		}
 
-		collections.set(&taken, key, true)
+		_ = collections.set(&taken, key, true)
 		dests[i] = dest
 	}
 

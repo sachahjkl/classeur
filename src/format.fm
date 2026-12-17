@@ -36,7 +36,7 @@ date_text :: proc(app: ^App, ns: i64, allocator: Allocator = context.temp_alloca
 		// (today read once a frame, not for each row shown)
 		if app.today_frame != app.frame || app.today.year == 0 {
 			app.today_frame = app.frame
-			if now, nok := local_datetime(app.tz, i64(time.instant_to_unix_nanoseconds(time.instant_now()))); nok {
+			if now, nok := local_datetime(app.tz, app.wall_now); nok {
 				app.today = now.date
 				// (an idle window draws no frame: woken just past midnight, its "Today" becomes "Yesterday")
 				ui.wake_within(&app.main.state, int(ms_to_midnight(now.time)) + MIDNIGHT_MARGIN_MS)

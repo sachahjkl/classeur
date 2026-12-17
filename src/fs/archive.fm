@@ -115,7 +115,7 @@ with_index :: proc(file: string, body: proc(idx: ^archive.Index, user: rawptr) -
 		archive.index_destroy(&kept_slice[oldest].idx)
 		collections.unordered_remove(&archives.kept, oldest)
 	}
-	collections.append(&archives.kept, Kept {path = strings.clone(file, heap) or_else "", mtime = info.mtime, size = info.size, .idx, used = archives.tick})
+	_ = collections.append(&archives.kept, Kept {path = strings.clone(file, heap) or_else "", mtime = info.mtime, size = info.size, .idx, used = archives.tick})
 	kept_slice = collections.to_slice(&archives.kept)
 	return body(&kept_slice[len(kept_slice) - 1].idx, user)
 }

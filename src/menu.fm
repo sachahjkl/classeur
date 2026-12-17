@@ -7,7 +7,6 @@
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:strings"
-time :: #import "std:temporal"
 desktop :: #import "trame:desktop"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
@@ -57,13 +56,13 @@ shell_menu_ask :: proc(app: ^App, t: ^Tab, on_entry: bool) {
 	m := &app.menu
 	m.shell_invoked = 0
 	ui.shell_menu_clear(&m.shell)
-	if app.headless || t.in_archive || shows_trash(t) do return
+	if app.headless || t.in_archive || shows_trash(app, t) do return
 
 	paths := collections.array_make(string, 0, context.temp_allocator)
 	if on_entry {
-		for e in folder_targets(&t.folder) { collections.append(&paths, entry_path(t, e)) }
+		for e in folder_targets(&t.folder) { _ = collections.append(&paths, entry_path(t, e)) }
 	} else {
-		collections.append(&paths, t.path)
+		_ = collections.append(&paths, t.path)
 	}
 	if paths.count == 0 do return
 	excluded := SHELL_EXCLUDE_VERBS
@@ -117,7 +116,7 @@ entry_menu_build :: proc(app: ^App, _: f32) {
 entry_menu_items :: proc(app: ^App, m: ^Entry_Menu) {
 	t := find_tab(app, m.tab)
 	if t == nil || is_group_page(t.path) { ui.menu_close(); return }
-	trash := shows_trash(t)
+	trash := shows_trash(app, t)
 	if zip_inside(t) {
 		if m.on_entry { menu_command(app, "zip_extract_selected") }
 		menu_command(app, "zip_extract_all")
@@ -275,7 +274,7 @@ Rank_Counts_Key :: struct { tab: u64, by: Group_By, entries: rawptr, n: int, hid
 rank_menu_open :: proc(app: ^App, t: ^Tab, by: Group_By, at: ui.Vec2) {
 	m := &app.panel_menus
 	// (its "now": the filter's day, the menu's counts and the rows agree; a new day when it opens again)
-	t.folder.filter_now, t.folder.group_tz = i64(time.instant_to_unix_nanoseconds(time.instant_now())), app.tz
+	t.folder.filter_now, t.folder.group_tz = app.wall_now, app.tz
 	m.ranks_tab, m.ranks_by = t.id, by
 	ui.menu_open(RANKS_MENU, at)
 }

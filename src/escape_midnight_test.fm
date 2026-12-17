@@ -24,8 +24,8 @@ test_escape_ends_bookmark_drag :: proc(t: ^testing.T) {
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
 			context       = ctx
-			collections.append(&app.bookmarks, (strings.clone(fs.join(dir, "Documents", context.temp_allocator), context.allocator) or_else ""))
-			collections.append(&app.bookmarks, (strings.clone(fs.join(dir, "Photos", context.temp_allocator), context.allocator) or_else ""))
+			_ = collections.append(&app.bookmarks, (strings.clone(fs.join(dir, "Documents", context.temp_allocator), context.allocator) or_else ""))
+			_ = collections.append(&app.bookmarks, (strings.clone(fs.join(dir, "Photos", context.temp_allocator), context.allocator) or_else ""))
 			session.frames(s, 3)
 			tab    := current_tab(app)
 			first  := session.get(s, "bookmark0").rect

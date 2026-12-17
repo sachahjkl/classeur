@@ -17,10 +17,10 @@ fs :: #import "fs"
 test_back_keeps_the_place :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files := collections.array_make(string, 202, context.temp_allocator)
-			collections.append(&files, "Sub/")
-			collections.append(&files, "Sub/inner.txt")
+			_ = collections.append(&files, "Sub/")
+			_ = collections.append(&files, "Sub/inner.txt")
 
-			for i in 1..=200 { collections.append(&files, fmt.temp("file {:03d}.txt", i)) }
+			for i in 1..=200 { _ = collections.append(&files, fmt.temp("file {:03d}.txt", i)) }
 
 			dir    := make_fixture(t, collections.to_slice(&files))
 			s, app := start(t, {dir}, size = {1000, 600})

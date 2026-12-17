@@ -13,6 +13,7 @@ platform :: #import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
 update :: #import "trame:update"
 ui :: #import "trame:ui"
+fs :: #import "fs"
 
 SITE_URL :: "https://classeur.froment.software/"
 REPOSITORY_URL :: "https://github.com/sachahjkl/classeur"
@@ -35,6 +36,17 @@ can_restart :: proc(app: ^App) -> bool { return !app.standalone }
 
 // A new in-process window on the home folder, sharing host.Shared with this window.
 act_app_new_window :: proc(app: ^App) {
+	app.open_window_due = true
+	app_frames(app)
+}
+
+app_open_requested_window :: proc(app: ^App) {
+	if id := app.tab_window_due; id != 0 {
+		app.tab_window_due = 0
+		if tab := find_tab(app, id); tab != nil { tab_window(app, tab) }
+	}
+	if !app.open_window_due do return
+	app.open_window_due = false
 	if app.window_fails {
 		say(app, i18n.tr("No window could be started."))
 		app_frames(app)
@@ -47,7 +59,7 @@ act_app_new_window :: proc(app: ^App) {
 			return
 		}
 	}
-	if app.headless { collections.append(&app.opened, strings.concatenate([]string { "window:", app.home }, os.heap_allocator()) or_else "") }
+	if app.headless { _ = collections.append(&app.opened, strings.concatenate([]string { "window:", app.home }, os.heap_allocator()) or_else "") }
 	app_frames(app)
 }
 
@@ -60,9 +72,9 @@ act_app_full_screen :: proc(app: ^App) { platform.set_fullscreen(app.main.win, !
 ////////////////////////////////
 // Updates
 
-act_app_update_check :: proc(app: ^App) { if app.updates.updater != nil { update.check_now(app.updates.updater) } }
+act_app_update_check :: proc(app: ^App) { if app.updates.updater != nil { _ = prefs_page.update_check(app.updates.updater) } }
 
-act_app_update_install :: proc(app: ^App) { if app.updates.updater != nil { update.install_now(app.updates.updater) } }
+act_app_update_install :: proc(app: ^App) { if app.updates.updater != nil { _ = prefs_page.update_install(app.updates.updater) } }
 
 has_updater :: proc(app: ^App) -> bool { return app.updates.updater != nil }
 
@@ -85,11 +97,11 @@ act_app_changelog :: proc(app: ^App) { launch(app, .Open, REPOSITORY_URL + "/rel
 
 // Where the settings, the session, the layouts are (prefs_file's folder).
 act_app_settings_folder :: proc(app: ^App) {
-	launch(app, .Open, platform.user_dir(.Config, APP_FOLDER, context.temp_allocator))
+	if app.files.prefs != "" { launch(app, .Open, fs.parent(app.files.prefs)) }
 }
 
 act_app_version_copy :: proc(app: ^App) {
-	platform.set_clipboard(app.main.win, APP_TITLE + " " + APP_VERSION)
+	ui.window_clipboard_set(APP_TITLE + " " + APP_VERSION)
 	announce(app, .Good, i18n.tr("The version is copied."))
 }
 

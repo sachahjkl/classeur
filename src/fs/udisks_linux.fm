@@ -49,7 +49,7 @@ udisks_decode :: proc(msg: ^dbus.Message) -> []UDisks_Object {
 		dbus.r_align_entry(&r)
 		object := UDisks_Object {object = dbus.r_string(&r)}
 		udisks_read_interfaces(&r, &object)
-		collections.append(&objects, object)
+		_ = collections.append(&objects, object)
 	}
 
 	if r.err do return nil

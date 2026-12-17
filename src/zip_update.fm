@@ -15,12 +15,12 @@ zip_update_plan :: proc(job: ^Job, original: ^archive.Index, members: []Zip_Memb
 		dir := member.info.kind == .Directory
 		if entry := archive.find(original, member.name); entry != nil {
 			if entry.dir != dir { job_error(job, member.name, .Exists); return false }
-			collections.set(&replace, member.name, true)
+			_ = collections.set(&replace, member.name, true)
 		} else if job.zip.update == .Refresh {
 			continue
 		}
 		if !zip_claim_name(&names, member.name, dir) { job_error(job, member.name, .Exists); return false }
-		collections.append(incoming, member)
+		_ = collections.append(incoming, member)
 	}
 
 	for entry in collections.to_slice(&original.entries) {
@@ -32,7 +32,7 @@ zip_update_plan :: proc(job: ^Job, original: ^archive.Index, members: []Zip_Memb
 		}
 		if collections.has(&replace, entry.name) do continue
 		if !zip_claim_name(&names, entry.name, entry.dir) { job_error(job, entry.name, .Exists); return false }
-		collections.append(retained, entry)
+		_ = collections.append(retained, entry)
 	}
 
 	if incoming.count + retained.count >= 0xFFFF {

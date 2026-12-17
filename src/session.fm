@@ -122,7 +122,7 @@ panels_open :: proc(app: ^App, text: string) -> bool {
 			focus, _ = strconv.parse_int(rest)
 		case "panel":
 			panel = (memory.new(Panel, context.allocator) or_else nil)
-			collections.append(&app.panels, panel)
+			_ = collections.append(&app.panels, panel)
 			active_text, _, flags := strings.partition(rest, " ")
 			panel.active, _        = strconv.parse_int(active_text)
 			panel.below = flags == "below" && app.panels.count > first + 1
@@ -197,7 +197,7 @@ start_read_ask :: proc(app: ^App, folders: []string) {
 	panels_text(app, &b)
 	app.start_panels = (strings.clone(strings.to_string(&b), context.allocator) or_else "")
 
-	for f in folders { collections.append(&app.start_folders, (strings.clone(f, context.allocator) or_else "")) }
+	for f in folders { _ = collections.append(&app.start_folders, (strings.clone(f, context.allocator) or_else "")) }
 
 	app.answers_due += 1
 	r := (memory.new(Start_Read_Job, context.allocator) or_else nil)
@@ -230,9 +230,9 @@ session_parse :: proc(r: ^Start_Read_Job, text: string) {
 		case "focus", "panel", "tab":
 			_, _ = fmt.writeln(&panel_lines, "{}", line)
 		case "bookmark":
-			if rest != "" { collections.append(&r.bookmarks, (strings.clone(rest, context.allocator) or_else "")) }
+			if rest != "" { _ = collections.append(&r.bookmarks, (strings.clone(rest, context.allocator) or_else "")) }
 		case "recent":
-			if rest != "" && r.recents.count < RECENTS_MAX { collections.append(&r.recents, (strings.clone(rest, context.allocator) or_else "")) }
+			if rest != "" && r.recents.count < RECENTS_MAX { _ = collections.append(&r.recents, (strings.clone(rest, context.allocator) or_else "")) }
 		}
 	}
 
@@ -262,7 +262,7 @@ start_read_done :: proc(data: rawptr, _: u64) {
 	r.bookmarks = {}
 
 	for p in collections.to_slice(&app.bookmarks) {
-		if slice.contains(collections.to_slice(&bookmarks), p) { memory.free(p, context.allocator) } else { collections.append(&bookmarks, p) }
+		if slice.contains(collections.to_slice(&bookmarks), p) { memory.free(p, context.allocator) } else { _ = collections.append(&bookmarks, p) }
 	}
 
 	collections.destroy(&app.bookmarks)
@@ -270,7 +270,7 @@ start_read_done :: proc(data: rawptr, _: u64) {
 
 	// (the folders visited since the start first, as the synchronous read gave: their reads put them in front)
 	for p in collections.to_slice(&r.recents) {
-		if app.recents.count < RECENTS_MAX && !slice.contains(collections.to_slice(&app.recents), p) { collections.append(&app.recents, p) } else { memory.free(p, context.allocator) }
+		if app.recents.count < RECENTS_MAX && !slice.contains(collections.to_slice(&app.recents), p) { _ = collections.append(&app.recents, p) } else { memory.free(p, context.allocator) }
 	}
 
 	collections.clear(&r.recents)

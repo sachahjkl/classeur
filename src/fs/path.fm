@@ -54,6 +54,12 @@ clean :: proc(path: string, allocator: Allocator = context.allocator) -> string 
 	if p == "~" || strings.has_prefix(p, "~/") || strings.has_prefix(p, "~\\") {
 		p = strings.concatenate([]string {home(context.temp_allocator), p[1:]}, context.temp_allocator) or_else p
 	}
+	return clean_path(p, allocator)
+}
+
+// Cleans a path whose home prefix has already been expanded.
+clean_path :: proc(path: string, allocator: Allocator = context.allocator) -> string {
+	p := strings.trim_space(path)
 	#if target.OS == .Windows {
 		p, _ = strings.replace_all(p, "/", "\\", context.temp_allocator)
 		if len(p) == 2 && p[1] == ':' { p = strings.concatenate([]string { p, "\\" }, context.temp_allocator) or_else p }
@@ -68,7 +74,7 @@ clean :: proc(path: string, allocator: Allocator = context.allocator) -> string 
 		case "..":
 			if parts.count > 0 { _, _ = collections.pop(&parts) }
 		case:
-			collections.append(&parts, part)
+			_ = collections.append(&parts, part)
 		}
 	}
 
@@ -133,12 +139,12 @@ Crumb :: struct {
 crumbs :: proc(path: string, allocator: Allocator = context.temp_allocator) -> []Crumb {
 	out  := collections.array_make(Crumb, 8, allocator)
 	root := root_length(path)
-	if root > 0 { collections.append(&out, Crumb { name = path[:root], path = path[:root] }) }
+	if root > 0 { _ = collections.append(&out, Crumb { name = path[:root], path = path[:root] }) }
 	start := root
 
 	for i in root..=len(path) {
 		if i == len(path) || is_separator(path[i]) {
-			if i > start { collections.append(&out, Crumb { name = path[start:i], path = path[:i] }) }
+			if i > start { _ = collections.append(&out, Crumb { name = path[start:i], path = path[:i] }) }
 			start = i + 1
 		}
 	}

@@ -86,7 +86,7 @@ group_append :: proc(s: ^Groups, id: int, name: string) -> ^Folder_Group {
 		name  = (strings.clone(name, heap) or_else ""),
 		paths = collections.array_make(string, 0, heap),
 	}
-	collections.append(&s.list, g)
+	_ = collections.append(&s.list, g)
 	return &s.list.data[s.list.count - 1]
 }
 
@@ -140,7 +140,7 @@ groups_read :: proc(app: ^App, value: string) {
 		for _ in 0..<count {
 			p := group_word(&text)
 			if !group_absolute(p) do return
-			collections.append(&g.paths, (strings.clone(p, os.heap_allocator()) or_else ""))
+			_ = collections.append(&g.paths, (strings.clone(p, os.heap_allocator()) or_else ""))
 		}
 	}
 }
@@ -213,9 +213,9 @@ group_apply :: proc(app: ^App, edit: Group_Edit, id: int, input: string) -> stri
 		}
 	case .Add:
 		if !group_absolute(value) { return i18n.tr("Enter an absolute folder path.") }
-		path := fs.clean(value, context.temp_allocator)
+		path := fs.clean_path(expand_home(app, strings.trim_space(value)), context.temp_allocator)
 		if group_path_index(g, path) >= 0 { return i18n.tr("This folder is already in the group.") }
-		collections.append(&g.paths, (strings.clone(path, heap) or_else ""))
+		_ = collections.append(&g.paths, (strings.clone(path, heap) or_else ""))
 		g.folded = false
 	case .Remove:
 		at := group_at(app, id)

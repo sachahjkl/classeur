@@ -136,7 +136,7 @@ shown_names :: proc(t: ^Tab) -> []string {
 	out     := collections.array_make(string, 0, context.temp_allocator)
 	entries := fs.entries_slice(&t.folder.listing)
 
-	for i in collections.to_slice(&t.folder.shown) { collections.append(&out, entries[i].name) }
+	for i in collections.to_slice(&t.folder.shown) { _ = collections.append(&out, entries[i].name) }
 
 	return collections.to_slice(&out)
 }
@@ -144,16 +144,16 @@ shown_names :: proc(t: ^Tab) -> []string {
 @(private = "file")
 names_str :: proc(names: []string) -> string {
 	b := strings.builder_make(0, context.temp_allocator)
-	strings.builder_write_byte(&b, '[')
+	_ = strings.builder_write_byte(&b, '[')
 
 	for n, i in names {
-		if i > 0 { strings.builder_write_string(&b, ", ") }
-		strings.builder_write_byte(&b, '"')
-		strings.builder_write_string(&b, n)
-		strings.builder_write_byte(&b, '"')
+		if i > 0 { _, _ = strings.builder_write_string(&b, ", ") }
+		_ = strings.builder_write_byte(&b, '"')
+		_, _ = strings.builder_write_string(&b, n)
+		_ = strings.builder_write_byte(&b, '"')
 	}
 
-	strings.builder_write_byte(&b, ']')
+	_ = strings.builder_write_byte(&b, ']')
 	return strings.to_string(&b)
 }
 
@@ -645,7 +645,7 @@ test_shots :: proc(t: ^testing.T) {
 wait_jobs :: proc(s: ^session.Session, loc := #caller_location) {
 	session.wait_until(s, proc(s: ^session.Session) -> bool {
 			app := (^App)(s.user)
-			if app.paste.id != 0 do return false // (a paste's files not come yet: its job is not made)
+			if app.paste.pending || app.paste.id != 0 do return false // (a paste's files not come yet: its job is not made)
 
 			for job in collections.to_slice(&app.jobs.list) { if job.ended_ms == 0 do return false }
 
@@ -1136,8 +1136,8 @@ test_drag_and_drop :: proc(t: ^testing.T) {
 			context       = ctx
 			data: platform.Drag_Data
 			data.files = collections.array_make(string, 0, context.allocator)
-			collections.append(&data.files, a)
-			collections.append(&data.files, b)
+			_ = collections.append(&data.files, a)
+			_ = collections.append(&data.files, b)
 			defer collections.destroy(&data.files)
 			testing.expect(t, drop_answer(app, .Drop_Over, at, {}, {.Copy, .Move}) == nil) // (no data yet)
 			platform.drop_inject(app.main.win, .Drop_Enter, at, &data, {.Copy, .Move})
@@ -1152,7 +1152,7 @@ test_drag_and_drop :: proc(t: ^testing.T) {
 			// Ctrl: a copy; on the list (the folder itself) with files already there: refused
 			_ = os.write_entire_file(a, transmute([]u8) string("a"))
 			collections.clear(&data.files)
-			collections.append(&data.files, a)
+			_ = collections.append(&data.files, a)
 			platform.drop_inject(app.main.win, .Drop_Enter, at, &data, {.Copy, .Move}, {.Ctrl})
 			platform.drop_inject(app.main.win, .Drop, at, nil, {.Copy, .Move}, {.Ctrl})
 			session.frames(s, 1)
@@ -1326,7 +1326,7 @@ test_keys :: proc(t: ^testing.T) {
 					if other, taken := collections.get(&seen, k); taken {
 						testing.expectf(t, false, "{} and {} share {}", other, c.id, ui.chord_text(k))
 					}
-					collections.set(&seen, k, c.id)
+					_ = collections.set(&seen, k, c.id)
 				}
 			}
 		})
@@ -1575,7 +1575,7 @@ test_tab_out :: proc(t: ^testing.T) {
 			photos := fs.join(dir, "Photos", context.temp_allocator)
 			data: platform.Drag_Data
 			data.custom = collections.array_make(platform.Drag_Entry, 0, context.allocator)
-			collections.append(&data.custom, platform.Drag_Entry {TAB_MIME, tab_mime_data(1, 9, 7, photos)}) // (another process's tab)
+			_ = collections.append(&data.custom, platform.Drag_Entry {TAB_MIME, tab_mime_data(1, 9, 7, photos)}) // (another process's tab)
 			defer collections.destroy(&data.custom)
 			tr0 := collections.to_slice(&app.tab_rects_last)[0].rect
 			at  := (tr0.min + tr0.max) * 0.5
@@ -1778,7 +1778,7 @@ test_columns_view :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			names := collections.array_make(string, 0, context.temp_allocator)
 
-			for i in 0..<60 { collections.append(&names, fmt.temp("file {:02d}.txt", i)) }
+			for i in 0..<60 { _ = collections.append(&names, fmt.temp("file {:02d}.txt", i)) }
 
 			dir    := make_fixture(t, collections.to_slice(&names))
 			s, app := start(t, []string {dir}, size = [2]int {900, 500})
@@ -2270,7 +2270,7 @@ test_side_order :: proc(t: ^testing.T) {
 			at := collections.map_make(Side_Section, int, 0, context.allocator)
 			defer collections.destroy(&at)
 
-			for x, i in app.side_order { collections.set(&at, x, i) }
+			for x, i in app.side_order { _ = collections.set(&at, x, i) }
 
 			places_at, _  := collections.get(&at, Side_Section.Places)
 			network_at, _ := collections.get(&at, Side_Section.Network)
@@ -2474,8 +2474,8 @@ test_sort_by_measures :: proc(t: ^testing.T) {
 // (shared by the tests of the package: each file of tests uses it)
 stored_zip :: proc(files: [][2]string) -> []u8 {
 	le16 :: proc(b: ^collections.Array(u8), v: int) {
-		collections.append(b, u8(v))
-		collections.append(b, u8(v >> 8))
+		_ = collections.append(b, u8(v))
+		_ = collections.append(b, u8(v >> 8))
 	}
 
 	le32 :: proc(b: ^collections.Array(u8), v: int) { le16(b, v); le16(b, v >> 16) }
@@ -2487,16 +2487,16 @@ stored_zip :: proc(files: [][2]string) -> []u8 {
 		crc := int(hash.crc32(transmute([]u8) f[1]))
 		le32(&b, 0x04034b50); le16(&b, 20); le16(&b, 0); le16(&b, 0); le16(&b, 0); le16(&b, 0x5a21)
 		le32(&b, crc); le32(&b, len(f[1])); le32(&b, len(f[1])); le16(&b, len(f[0])); le16(&b, 0)
-		collections.append_slice(&b, transmute([]u8) f[0])
-		collections.append_slice(&b, transmute([]u8) f[1])
+		_ = collections.append_slice(&b, transmute([]u8) f[0])
+		_ = collections.append_slice(&b, transmute([]u8) f[1])
 		le32(&central, 0x02014b50); le16(&central, 20); le16(&central, 20); le16(&central, 0); le16(&central, 0)
 		le16(&central, 0); le16(&central, 0x5a21); le32(&central, crc); le32(&central, len(f[1])); le32(&central, len(f[1]))
 		le16(&central, len(f[0])); le16(&central, 0); le16(&central, 0); le16(&central, 0); le16(&central, 0); le32(&central, 0); le32(&central, at)
-		collections.append_slice(&central, transmute([]u8) f[0])
+		_ = collections.append_slice(&central, transmute([]u8) f[0])
 	}
 
 	cd := b.count
-	collections.append_slice(&b, collections.to_slice(&central))
+	_ = collections.append_slice(&b, collections.to_slice(&central))
 	le32(&b, 0x06054b50); le16(&b, 0); le16(&b, 0); le16(&b, len(files)); le16(&b, len(files)); le32(&b, central.count); le32(&b, cd); le16(&b, 0)
 	return collections.to_slice(&b)
 }
@@ -2669,7 +2669,7 @@ test_folder_add_entries :: proc(t: ^testing.T) {
 			first.path    = fs.keep_name(&first, "/x")
 
 			for name in ([]string { "b.txt", "d.txt", "f.txt" }) {
-				collections.append(&first.entries, fs.Entry {name = fs.keep_name(&first, name), kind = .File, size = 1})
+				_ = collections.append(&first.entries, fs.Entry {name = fs.keep_name(&first, name), kind = .File, size = 1})
 			}
 
 			folder_set_listing(&f, &first)
@@ -2680,7 +2680,7 @@ test_folder_add_entries :: proc(t: ^testing.T) {
 			defer fs.listing_destroy(&batch)
 
 			for name in ([]string { "e.txt", "a.txt", "c.txt" }) {
-				collections.append(&batch.entries, fs.Entry {name = fs.keep_name(&batch, name), kind = .File, size = 1})
+				_ = collections.append(&batch.entries, fs.Entry {name = fs.keep_name(&batch, name), kind = .File, size = 1})
 			}
 
 			folder_add_entries(&f, &batch)
@@ -3065,7 +3065,7 @@ test_tab_ghost_narrow :: proc(t: ^testing.T) {
 			photos := fs.join(dir, "Photos", context.temp_allocator)
 			data: platform.Drag_Data
 			data.custom = collections.array_make(platform.Drag_Entry, 0, context.allocator)
-			collections.append(&data.custom, platform.Drag_Entry {TAB_MIME, tab_mime_data(1, 9, 7, photos)})
+			_ = collections.append(&data.custom, platform.Drag_Entry {TAB_MIME, tab_mime_data(1, 9, 7, photos)})
 			defer collections.destroy(&data.custom)
 			trs  := collections.to_slice(&app.tab_rects_last)
 			last := trs[len(trs) - 1].rect
@@ -3104,7 +3104,7 @@ test_session_writes_in_order :: proc(t: ^testing.T) {
 			testing.expect(t, wait_start_read(app), "the start's read")
 
 			for i in 0..<200 {
-				collections.append(&app.bookmarks, fmt.to_string("/mark/{}", i, allocator = context.allocator))
+				_ = collections.append(&app.bookmarks, fmt.to_string("/mark/{}", i, allocator = context.allocator))
 				session_save(app, later = true)
 			}
 

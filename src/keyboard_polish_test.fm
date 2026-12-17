@@ -115,8 +115,8 @@ test_keys_sidebar :: proc(t: ^testing.T) {
 			// (the bookmarks alone: rows in the test's folder, in a known order)
 			app.side_open = {.Recents = false, .Bookmarks = true, .Storage = false, .Network = false, .Places = false}
 			if app.bookmarks.allocator.procedure == nil { app.bookmarks.allocator = os.heap_allocator() }
-			collections.append(&app.bookmarks, (strings.clone(fs.join(dir, "Documents", context.temp_allocator), context.allocator) or_else ""))
-			collections.append(&app.bookmarks, (strings.clone(fs.join(dir, "Photos", context.temp_allocator), context.allocator) or_else ""))
+			_ = collections.append(&app.bookmarks, (strings.clone(fs.join(dir, "Documents", context.temp_allocator), context.allocator) or_else ""))
+			_ = collections.append(&app.bookmarks, (strings.clone(fs.join(dir, "Photos", context.temp_allocator), context.allocator) or_else ""))
 			session.frames(s, 2)
 			point_at(t, tab, "notes.txt")
 			session.frames(s, 1)

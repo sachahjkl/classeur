@@ -227,7 +227,7 @@ side_bookmarks :: proc(app: ^App, t: ^Tab, query, here: string, em: f32) {
 	for p, i in collections.to_slice(&app.bookmarks) {
 		if !keeps(query, fs.base(p)) do continue
 		sig := side_folder(app, fmt.temp("###bookmark{}", i), p, fs.base(p), "", here, side_next(app, p), em)
-		collections.append(&rects, sig.box.rect)
+		_ = collections.append(&rects, sig.box.rect)
 		// (the release of a drag is no click, nor that of a drag Escape cancelled)
 		moved     := app.bm_dragging && app.bm_drag == i
 		cancelled := app.bm_cancelled && app.bm_drag == i
@@ -363,13 +363,13 @@ side_order_read :: proc(app: ^App, text: string) {
 	for word in words {
 		for title, sec in SECTION_TITLES {
 			if (strings.to_lower(title, context.temp_allocator) or_else "") == strings.trim_space(word) && !slice_has(collections.to_slice(&order), sec) {
-				collections.append(&order, sec)
+				_ = collections.append(&order, sec)
 			}
 		}
 	}
 
 	for _, sec in SECTION_TITLES {
-		if !slice_has(collections.to_slice(&order), sec) { collections.append(&order, sec) }
+		if !slice_has(collections.to_slice(&order), sec) { _ = collections.append(&order, sec) }
 	}
 
 	for i in 0..<len(app.side_order) { app.side_order[i] = order.data[i] }
@@ -394,8 +394,8 @@ side_move :: proc(app: ^App, s: Side_Section, to: int) {
 	b := strings.builder_make(0, context.temp_allocator)
 
 	for x, i in app.side_order {
-		if i > 0 { strings.builder_write_byte(&b, ',') }
-		strings.builder_write_string(&b, (strings.to_lower(SECTION_TITLES[x], context.temp_allocator) or_else ""))
+		if i > 0 { _ = strings.builder_write_byte(&b, ',') }
+		_, _ = strings.builder_write_string(&b, (strings.to_lower(SECTION_TITLES[x], context.temp_allocator) or_else ""))
 	}
 
 	order := strings.to_string(&b)
@@ -431,8 +431,7 @@ side_drag_end :: proc(app: ^App, _: f32) {
 	to := slot > from ?slot - 1: slot
 	if app.side_held {
 		// the heading tinted, and the line where it lands: above the heading of its slot, or under the last section
-		line_y: f32
-		if slot < len(app.side_order) { line_y = app.side_heads[app.side_order[slot]].min.y } else { line_y = app.side_end_y }
+		line_y: f32 = if slot < len(app.side_order) { app.side_heads[app.side_order[slot]].min.y } else { app.side_end_y }
 		head   := app.side_heads[app.side_drag]
 		parent := ui.parent_box()
 		accent := ui.color("accent")
@@ -645,7 +644,7 @@ side_device_menu_open :: proc(app: ^App, d: fs.Network_Device) {
 
 	collections.clear(&app.side_device_uris)
 
-	for s in collections.to_slice(&d.services) { collections.append(&app.side_device_uris, (strings.clone(s.uri, context.allocator) or_else "")) }
+	for s in collections.to_slice(&d.services) { _ = collections.append(&app.side_device_uris, (strings.clone(s.uri, context.allocator) or_else "")) }
 
 	ui.menu_open(SIDE_DEVICE_MENU, ui.mouse_pos())
 }

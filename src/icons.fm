@@ -13,7 +13,6 @@ desktop :: #import "trame:desktop"
 draw :: #import "trame:draw"
 lucide :: #import "trame:lucide"
 render :: #import "trame:render"
-tasks :: #import "trame:tasks"
 ui :: #import "trame:ui"
 fs :: #import "fs"
 
@@ -60,10 +59,10 @@ icon_key :: proc(app: ^App, path: string, folder: bool, px: int) -> string {
 	if !known {
 		// (the toolkit's key may read the system's type database: asked on a worker, "" until it answers)
 		if app.icon_keys.count > ICON_KEYS_KEPT { icon_keys_free(app) }
-		collections.set(&app.icon_keys, (strings.clone(name, heap) or_else ""), "")
+		_ = collections.set(&app.icon_keys, (strings.clone(name, heap) or_else ""), "")
 		job := (memory.new(Icon_Key_Job, heap) or_else nil)
 		job^ = {.app, name = (strings.clone(name, heap) or_else ""), path = (strings.clone(path, heap) or_else "")}
-		tasks.add(&app.thumb_pool, icon_key_run, job, {urgent = true})
+		app_task_submit(app, &app.thumb_pool, icon_key_run, job, {urgent = true})
 		return ""
 	}
 	if key == "" do return ""
@@ -150,7 +149,7 @@ sys_icon :: proc(app: ^App, path: string, folder: bool, px: int) -> (ic: ^Sys_Ic
 		stand, other_failed := icon_stand_in(app, key, made)
 		return stand, false, c.state == .Failed || other_failed
 	}
-	collections.set(&app.icons_cache, (strings.clone(key, os.heap_allocator()) or_else ""), Sys_Icon {state = .Asked, used = app.frame, refresh = app.icon_refresh, pending = true})
+	_ = collections.set(&app.icons_cache, (strings.clone(key, os.heap_allocator()) or_else ""), Sys_Icon {state = .Asked, used = app.frame, refresh = app.icon_refresh, pending = true})
 	icon_request(app, key, path, folder, made)
 	stand, other_failed := icon_stand_in(app, key, made)
 	return stand, false, other_failed
@@ -161,7 +160,7 @@ icon_request :: proc(app: ^App, key, path: string, folder: bool, made: int) {
 	heap := os.heap_allocator()
 	job  := (memory.new(Icon_Job, heap) or_else nil)
 	job^  = {.app, key = (strings.clone(key, heap) or_else ""), path = (strings.clone(path, heap) or_else ""), .folder, px = made}
-	tasks.add(&app.thumb_pool, icon_run, job)
+	app_task_submit(app, &app.thumb_pool, icon_run, job)
 }
 
 // The picture of the same icon at the nearest size made already (nil: none).
@@ -235,7 +234,7 @@ icons_tidy :: proc(app: ^App) {
 
 	for entry in app.icons_cache.entries {
 		if entry.state == .Occupied && !entry.value.pending {
-			collections.append(&all, Old {entry.key, entry.value.used})
+			_ = collections.append(&all, Old {entry.key, entry.value.used})
 		}
 	}
 

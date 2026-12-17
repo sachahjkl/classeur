@@ -28,13 +28,13 @@ TAB_ROW_END_EM :: 2 + ui.TOOL_GAP + 0.5
 // Room reserved for ui.tab_strip_start() and the chosen tab's trailing fillet before computing fixed tab widths, in ems.
 TAB_STRIP_LEAD_EM :: 0.8
 
+@(active, nonblocking)
 view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	app     := (^App)(h.user)
 	em      := ui.font_size()
 	app.room = size.x / max(ui.scale(), 0.01)
 	app.window_px_last, app.window_px = app.window_px, size
 	app.frame += 1
-	updates_follow(app)
 	// (the person's themes file read again when it changed: theme_show, in the next frame's params, shows the new one)
 	if prefs_page.themes_file_poll(&app.themes_file, &h.state) { app_frames(app) }
 	dnd_frame(app)
@@ -44,14 +44,13 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	tab_drag_land(app)
 	app.tab_preview_drawn = app.tab_coming
 	measures_resort(app)
-	tab_drag_poll(app)
 	// (a band whose tab went, or whose press ended out of its list: over)
 	if app.band.active && (find_tab(app, app.band.tab) == nil || ui.active_key() == 0) { app.band.active = false }
 	// (a gesture Escape ended: its press is over once nothing is held)
 	if ui.active_key() == 0 { app.gesture_cancelled = false }
 	// a text field had the keyboard at the end of the last build: only the commands that work while typing run
 	collections.clear(&app.text_keys_before)
-	collections.append_slice(&app.text_keys_before, collections.to_slice(&app.text_keys))
+	_ = collections.append_slice(&app.text_keys_before, collections.to_slice(&app.text_keys))
 	collections.clear(&app.text_keys)
 	typing := slice.contains(collections.to_slice(&app.text_keys_before), ui.focus_key())
 	// (a view shown as a dialog, or About, holds the keys; one that floats or is docked keeps those it is given)
@@ -101,20 +100,18 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	columns_menu_build(app, em)
 	jobs_view_build(app, em)
 	options_follow(app)
-	inspector_follow(app)
 	dialogs_build(app)
 	if job := app.jobs.retry; job != nil {
 		app.jobs.retry = nil
 		job_retry(app, job)
 	}
-	watcher_update(app)
 	measure_update(app)
 	thumbs_frame(app)
 	icons_tidy(app)
 }
 
 // A text field built this frame: while it has the keyboard, the keys of the list are its own.
-note_text_field :: proc(app: ^App, key: ui.Key) { collections.append(&app.text_keys, key) }
+note_text_field :: proc(app: ^App, key: ui.Key) { _ = collections.append(&app.text_keys, key) }
 
 // An icon of Lucide, `width` wide.
 glyph :: proc(app: ^App, g: string, width: f32, fg: Maybe(ui.Color) = nil) {
@@ -334,7 +331,7 @@ tab_region :: proc(app: ^App, p: ^Panel, index: int, width: ui.Size, room: f32, 
 					if i == 0 { start = tab.rel_pos.x }
 					base_rect.min.x = view.rect.min.x + tab.rel_pos.x - view.view_off.x
 					base_rect.max.x = base_rect.min.x + tab.size.x
-					collections.append(&app.tab_rects, Tab_Rect {index, i, base_rect})
+					_ = collections.append(&app.tab_rects, Tab_Rect {index, i, base_rect})
 					tab_drag_signal(app, index, i, sig)
 					if !sig.dragging && !d.active && !carried && !app.tab_coming { hover_tip(sig, home_path(app, t.path), t.locked ?i18n.tr("Locked: folders open in a new tab"): "") }
 					if carried && slot < 0 {

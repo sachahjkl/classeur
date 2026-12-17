@@ -52,7 +52,7 @@ test_recycle_bin_tab :: proc(t: ^testing.T) {
 				tab_go(app, tab, "trash:///")
 				wait_read(s)
 				testing.expect_value(t, tab.path, fs.RECYCLE_BIN)
-				testing.expect(t, shows_trash(tab), "the tab is the trash")
+				testing.expect(t, shows_trash(app, tab), "the tab is the trash")
 				testing.expect_value(t, tab_title(app, tab), "Recycle Bin")
 				names   := shown_names(tab)
 				entries := fs.entries_slice(&tab.folder.listing)

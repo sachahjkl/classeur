@@ -103,11 +103,12 @@ Job :: struct {
 
 	// a name taken: the jobs' thread waits on `answered` until the interface sets `answer`
 	ask_name:   string, // owned (by the jobs' thread while it waits)
-	ask_there:  fs.Info, // under `mutex`: the file at ask_name and the one that comes, for the question to compare
+	ask_there:  fs.Info, // published by .Asking; unchanged until the frame answers
 	ask_coming: fs.Info,
 	answer:     Conflict,
 	answer_all: bool,
 	answered:   sync.Sema,
+	signal_due: bool, // the frame supplied an answer; wake the worker after it
 
 	ended_ms: f64, // the interface's clock when job_ended ran (0: not yet: the job is not freed before)
 
@@ -125,6 +126,8 @@ Jobs :: struct {
 	mutex:      sync.Mutex,
 	cond:       sync.Cond,
 	queue:      collections.Array(^Job), // waiting for the thread
+	submitted:  collections.Array(^Job), // new jobs, handed to the thread after the frame
+	signals:    collections.Array(^Job),
 	list:       collections.Array(^Job), // the interface's: every job not yet forgotten
 	thread:     ^thread.Thread,
 	quit:       bool,
@@ -164,6 +167,8 @@ jobs_stop :: proc(app: ^App) {
 
 	collections.destroy(&j.list)
 	collections.destroy(&j.queue)
+	collections.destroy(&j.submitted)
+	collections.destroy(&j.signals)
 	tasks.operations_destroy(&j.operations)
 	j^ = {}
 }
@@ -202,13 +207,26 @@ job_add :: proc(app: ^App, kind: Job_Kind, sources: []string, dest: string = "",
 
 		for s, i in targets { job.targets[i] = (strings.clone(s, context.allocator) or_else "") }
 	}
-	collections.append(&j.list, job)
+	_ = collections.append(&j.list, job)
 	job_feedback_begin(app, job)
-	sync.mutex_lock(&j.mutex)
-	collections.append(&j.queue, job)
-	sync.mutex_unlock(&j.mutex)
-	sync.cond_signal(&j.cond)
+	_ = collections.append(&j.submitted, job)
+	app_frames(app)
 	return job
+}
+
+jobs_submit :: proc(app: ^App) {
+	j := &app.jobs
+	for job in collections.to_slice(&j.signals) {
+		job.signal_due = false
+		sync.sema_post(&job.answered)
+	}
+	collections.clear(&j.signals)
+	if j.submitted.count == 0 do return
+	sync.mutex_lock(&j.mutex)
+	_ = collections.append_slice(&j.queue, collections.to_slice(&j.submitted))
+	sync.mutex_unlock(&j.mutex)
+	collections.clear(&j.submitted)
+	sync.cond_signal(&j.cond)
 }
 
 job_free :: proc(job: ^Job) {
@@ -243,8 +261,7 @@ job_cancel :: proc(job: ^Job) {
 	if !tasks.operation_cancel(&job.app.jobs.operations, job.attempt) do return
 	intrinsics.atomic_store(&job.cancel, true)
 	if intrinsics.atomic_load(&job.state) == .Asking {
-		job.answer = .Skip
-		sync.sema_post(&job.answered)
+		job_answer(job, .Skip, false)
 	}
 }
 
@@ -264,7 +281,11 @@ job_asking :: proc(app: ^App) -> ^Job {
 // The interface's answer to a name taken.
 job_answer :: proc(job: ^Job, answer: Conflict, all: bool) {
 	job.answer, job.answer_all = answer, all
-	sync.sema_post(&job.answered)
+	if !job.signal_due {
+		_ = collections.append(&job.app.jobs.signals, job)
+		job.signal_due = true
+		app_frames(job.app)
+	}
 }
 
 // How often the speed steps, how slowly it follows (seconds: a burst of small files moves it a little), and how long it
@@ -460,7 +481,7 @@ is_folder :: proc(path: string) -> bool {
 // A source done: where it is now.
 job_did :: proc(job: ^Job, source, now: string) {
 	sync.mutex_lock(&job.mutex)
-	collections.append(&job.done, [2]string {(strings.clone(source, context.allocator) or_else ""), (strings.clone(now, context.allocator) or_else "")})
+	_ = collections.append(&job.done, [2]string {(strings.clone(source, context.allocator) or_else ""), (strings.clone(now, context.allocator) or_else "")})
 	sync.mutex_unlock(&job.mutex)
 }
 
@@ -523,9 +544,7 @@ resolve :: proc(job: ^Job, target: string, there, coming: fs.Info) -> Conflict {
 	if job.policy != .Ask do return job.policy
 	memory.free(job.ask_name, context.allocator)
 	job.ask_name = (strings.clone(target, context.allocator) or_else "")
-	sync.mutex_lock(&job.mutex)
 	job.ask_there, job.ask_coming = there, coming
-	sync.mutex_unlock(&job.mutex)
 	intrinsics.atomic_store(&job.state, Job_State.Asking)
 	// (cancelled meanwhile, or nobody to ask: skipped; jobs_stop sets `cancel` before it looks for a job that asks)
 	if cancelled(job) || !ui.post(&job.app.main.state, job_asks, job) {
@@ -663,7 +682,7 @@ restore_one :: proc(job: ^Job, s: string) {
 
 append_line :: proc(job: ^Job, line: string) {
 	sync.mutex_lock(&job.mutex)
-	collections.append(&job.errors, line)
+	_ = collections.append(&job.errors, line)
 	sync.mutex_unlock(&job.mutex)
 }
 
@@ -684,25 +703,25 @@ job_ended :: proc(data: rawptr, _: u64) {
 	app         := job.app
 	touched     := collections.array_make(string, 0, context.temp_allocator)
 	dest_folder := job.kind == .Compress ?fs.parent(job.dest): job.dest
-	if dest_folder != "" { collections.append(&touched, dest_folder) }
+	if dest_folder != "" { _ = collections.append(&touched, dest_folder) }
 	if job.kind == .Extract {
 		for folder := fs.parent(dest_folder); folder != ""; folder = fs.parent(folder) {
-			collections.append(&touched, folder)
+			_ = collections.append(&touched, folder)
 		}
 	}
 	if job.kind != .Test_Archive {
-		for s in job.sources { collections.append(&touched, fs.parent(s)) }
+		for s in job.sources { _ = collections.append(&touched, fs.parent(s)) }
 	}
 
-	for s in job.targets { collections.append(&touched, fs.parent(s)) }
+	for s in job.targets { _ = collections.append(&touched, fs.parent(s)) }
 
-	for d in collections.to_slice(&job.done) { collections.append(&touched, fs.parent(d[1])) } // (a restore: where the items came back)
+	for d in collections.to_slice(&job.done) { _ = collections.append(&touched, fs.parent(d[1])) } // (a restore: where the items came back)
 
 	// (the trash's tab: on Windows its items are not in its folder, which is no folder of the disk)
-	if job.kind == .Trash || job.kind == .Restore || job.kind == .Delete { collections.append(&touched, fs.trash_files_dir()) }
+	if job.kind == .Trash || job.kind == .Restore || job.kind == .Delete { _ = collections.append(&touched, fs.trash_files_dir()) }
 	if !job.undoing { undo_push_job(app, job) }
 	if job.redo_step.pairs != nil && intrinsics.atomic_load(&job.state) == .Done {
-		collections.append(&app.redo, job.redo_step)
+		_ = collections.append(&app.redo, job.redo_step)
 		job.redo_step = {}
 	}
 	touched_slice := collections.to_slice(&touched)
@@ -714,7 +733,7 @@ job_ended :: proc(data: rawptr, _: u64) {
 				tab_select_forget(t)
 
 				for d in collections.to_slice(&job.done) {
-					if fs.parent(d[1]) == t.path { collections.append(&t.select_names, (strings.clone(fs.base(d[1]), context.allocator) or_else "")) }
+					if fs.parent(d[1]) == t.path { _ = collections.append(&t.select_names, (strings.clone(fs.base(d[1]), context.allocator) or_else "")) }
 				}
 			}
 

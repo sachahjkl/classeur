@@ -9,6 +9,7 @@ fmt :: #import "std:format"
 log :: #import "std:log"
 #import "std:memory"
 #import "std:os"
+#import "std:slice"
 #import "std:strings"
 #import "std:sync"
 time :: #import "std:temporal"
@@ -67,6 +68,9 @@ App :: struct {
 	thumb_pool:   tasks.Pool, // the thumbnails of the grid: the newest asked first, the cards on screen
 	edit_pool:    tasks.Pool, // the changes to files the interface asks for (a rename, a new folder, an undo): one
 	// worker, so that they are done in the order they were asked (edit_submit)
+	task_pending: collections.Array(Task_Submission), // overflow in submission order
+	terminal_pending: collections.Array(^Launch), // request activation tokens after the frame
+	closing: bool,
 	answers_due:     int, // worker answers still due
 	steps_due:       int, // the changes on the edits' worker whose step of the undo is not there yet
 	places_asked:    u64, // the last read of the places asked (an older answer is dropped)
@@ -78,6 +82,7 @@ App :: struct {
 	type_names:   collections.Map(string, Type_Name), // an extension -> the system's name of its type (keys owned)
 	today:        time.Plain_Date, // the local date, read once a frame by date_text (Relative dates) ...
 	today_frame:  u64, // ... in this frame
+	wall_now: i64, // UTC nanoseconds sampled outside the build
 	vol_from, vol_to: string, // owned: the last pair asked whether on one volume (a drag), and the answer
 	vol_same:         bool,
 	vol_known:        bool, // vol_same is the worker's answer (else the guess is used: drag and drop handling)
@@ -157,6 +162,7 @@ App :: struct {
 	cut:    collections.Map(string, bool), // owned keys: the paths cut, drawn dimmed until the paste or another copy or cut (a
 	// set: each row shown asks it at each frame)
 	paste:     Paste_Asked, // the paste waiting for the clipboard's files
+	clipboard_write_due: bool, // a read must wait until the event pump publishes the write
 	status:    string, // owned: the last message said (say, announce), as the tests read it
 	room:      f32, // the window's width at this build, logical pixels
 	window_px: [2]f32, // the window's size at this build, frame pixels (a tab dragged out of it)
@@ -191,6 +197,8 @@ App :: struct {
 	file_drag_early:  bool, // Wayland starts the system drag at the threshold
 	file_drop_over:   Maybe(platform.Event), // last native file hover, in this window's coordinates
 	file_drop_redraw: bool, // the window still needs a picture after a leave or drop
+	drop_effect_due: bool,
+	drop_effect: Maybe(platform.Drop_Effect),
 	spring_target:    string, // owned: what the dragged files rest on ("": nothing to open), its timer set when it changed
 	spring_done:      bool, // ... and it was opened: not again till the target changes
 	drag_out:         bool, // ... or left it: the system's drag takes them after this frame (drag_run)
@@ -210,6 +218,8 @@ App :: struct {
 	// its place, Linux reads the running one as "<path> (deleted)")
 	tab_out:       u64, // a tab dragged out of the window: the drag of the system starts after this frame
 	tab_out_home:  bool, // that drag came back and was dropped in this window
+	open_window_due: bool, // open the home folder after the build
+	tab_window_due: u64, // move this tab into a new window after the build
 	tab_coming:    bool, // a tab of another window is dragged over this one (tab_drop) ...
 	tab_coming_at: [2]f32, // ... the pointer there
 	tab_preview_drawn: bool, // repaint once after the pointer leaves
@@ -268,7 +278,7 @@ hub_open_window :: proc(hub: ^App_Hub, o: Open_Options, show := true) -> ^App {
 	{
 		sync.mutex_lock(&hub.lock)
 		if hub.windows.allocator.procedure == nil { hub.windows = collections.array_make(^App, 2, os.heap_allocator()) }
-		collections.append(&hub.windows, app)
+		_ = collections.append(&hub.windows, app)
 		sync.mutex_unlock(&hub.lock)
 	}
 	if show && !app.headless {
@@ -383,7 +393,7 @@ run_windows :: proc(program: ^host.Program_Start, owner: ^instance.Owner, outcom
 	for hub.windows.count > 0 {
 		hosts := collections.array_make(^host.Host, hub.windows.count, context.temp_allocator)
 
-		for w in collections.to_slice(&hub.windows) { collections.append(&hosts, &w.main) }
+		for w in collections.to_slice(&hub.windows) { _ = collections.append(&hosts, &w.main) }
 
 		host.hosts_wait(collections.to_slice(&hosts))
 
@@ -508,6 +518,7 @@ app_open :: proc(o: Open_Options) -> ^App {
 	app.exe  = (strings.clone(process.executable_path(), heap) or_else "")
 	app.home = o.home != "" ?fs.clean(o.home, heap): fs.home(heap)
 	app.tz   = timefmt.local_offset_minutes()
+	app.wall_now = i64(time.instant_to_unix_nanoseconds(time.instant_now()))
 
 	platform.set_app_id(APP_NAME)
 	size := o.size != [2]int {}?o.size: WINDOW_SIZE
@@ -626,7 +637,7 @@ app_open :: proc(o: Open_Options) -> ^App {
 	// The start's tabs at once: the session's come back when a worker has read them (start_read_done), so a settings'
 	// folder on a share that does not answer never keeps the window from opening.
 	first := (memory.new(Panel, heap) or_else nil)
-	collections.append(&app.panels, first)
+	_ = collections.append(&app.panels, first)
 	if o.tab != nil {
 		tab_adopt(app, first, o.tab)
 	} else if len(o.folders) == 0 {
@@ -677,9 +688,9 @@ folders_show :: proc(app: ^App, folders: []string) {
 				}
 				tab_select_forget(t)
 				t.focus_due = .List
-				collections.set(&parents, parent, t)
+				_ = collections.set(&parents, parent, t)
 			}
-			collections.append(&t.select_names, strings.clone(fs.base(item), context.allocator) or_else "")
+			_ = collections.append(&t.select_names, strings.clone(fs.base(item), context.allocator) or_else "")
 		}
 
 		if folders[0] == "--properties" { act_properties(app) }
@@ -687,7 +698,7 @@ folders_show :: proc(app: ^App, folders: []string) {
 	}
 
 	next: for f in folders {
-		want := is_group_page(f) ?f: fs.clean(f, context.temp_allocator)
+		want := is_group_page(f) ?f: fs.clean_path(expand_home(app, strings.trim_space(f)), context.temp_allocator)
 
 		for t, i in collections.to_slice(&p.tabs) {
 			if t.path == want {
@@ -701,12 +712,25 @@ folders_show :: proc(app: ^App, folders: []string) {
 }
 
 app_frame :: proc(app: ^App) {
+	app.wall_now = i64(time.instant_to_unix_nanoseconds(time.instant_now()))
+	updates_follow(app)
 	host.host_frame(&app.main)
+	terminal_flush(app)
+	clipboard_flush(app)
+	file_drag_flush(app)
+	tab_drag_poll(app)
+	watcher_update(app)
+	deep_flush(app)
+	inspector_follow(app)
+	layouts_flush(app)
+	jobs_submit(app)
+	app_tasks_flush(app)
 	if app.crumb_menu.anchor != 0 && app.crumb_menu.seen != app.frame { crumb_close(app) }
 	session_autosave(app)
 	prefs_tidy(app) // (each round, a frame drawn or not: a change made with no frame is written too)
 	drag_run(app) // (between frames: it blocks until the drop)
 	tab_out_run(app)
+	app_open_requested_window(app)
 	// (the places' names are translated on the worker that reads them: a new language reads them again)
 	if app.places_language != i18n.version() { places_load(app) }
 }
@@ -719,6 +743,39 @@ QUIT_WAIT_MS :: 500
 // the ones the reads may add while theirs are held by a share that hangs.
 POOL_THREADS :: 3
 POOL_GROW :: 8
+TASK_SUBMISSION_CAPACITY :: 256
+
+Task_Submission :: struct { pool: ^tasks.Pool, work: tasks.Work, data: rawptr, options: tasks.Add_Options }
+
+// Keep requests in order if a burst is larger than a pool's submission ring.
+app_task_submit :: proc(app: ^App, pool: ^tasks.Pool, work: tasks.Work, data: rawptr, options: tasks.Add_Options = {}) -> bool {
+	if app.closing do return false
+	request := Task_Submission {pool, work, data, options}
+	for waiting in collections.to_slice(&app.task_pending) {
+		if waiting.pool == pool { return collections.append(&app.task_pending, request) == .None }
+	}
+	if tasks.submit(pool, work, data, options) do return true
+	return collections.append(&app.task_pending, request) == .None
+}
+
+@(private = "file")
+app_tasks_flush :: proc(app: ^App) {
+	pending := collections.to_slice(&app.task_pending)
+	blocked: [4]^tasks.Pool
+	blocked_count := 0
+	waiting := 0
+	for request in pending {
+		if !slice.contains(blocked[:blocked_count], request.pool) {
+			if tasks.submit(request.pool, request.work, request.data, request.options) do continue
+			blocked[blocked_count] = request.pool
+			blocked_count += 1
+		}
+		pending[waiting] = request
+		waiting += 1
+	}
+	app.task_pending.count = waiting
+	if app.task_pending.count != 0 { ui.wake_within(&app.main.state, 10) }
+}
 
 // The program's log, for the workers' context ({}: none, as in the tests).
 program_logger: Logger
@@ -730,12 +787,12 @@ pools_start :: proc(app: ^App) {
 	ctx := Context {allocator = os.heap_allocator(), temp_allocator = context.temp_allocator}
 	if program_logger.procedure != nil { ctx.logger = program_logger }
 	context = ctx
-	tasks.start(&app.pool, {threads = POOL_THREADS, grow = POOL_GROW})
-	tasks.start(&app.measure_pool, {threads = MEASURE_THREADS})
-	tasks.start(&app.thumb_pool, {threads = THUMB_THREADS, grow = THUMB_THREADS, newest_first = true})
+	tasks.start(&app.pool, {threads = POOL_THREADS, grow = POOL_GROW, submission_capacity = TASK_SUBMISSION_CAPACITY})
+	tasks.start(&app.measure_pool, {threads = MEASURE_THREADS, submission_capacity = TASK_SUBMISSION_CAPACITY})
+	tasks.start(&app.thumb_pool, {threads = THUMB_THREADS, grow = THUMB_THREADS, newest_first = true, submission_capacity = TASK_SUBMISSION_CAPACITY})
 	// (before the first build: a cache not made yet would make itself at its first card, with the toolkit's defaults)
 	ui.thumb_cache_init(&app.thumbs, thumbs_options())
-	tasks.start(&app.edit_pool, {threads = 1})
+	tasks.start(&app.edit_pool, {threads = 1, submission_capacity = TASK_SUBMISSION_CAPACITY})
 }
 
 // Stops a pool, dropping queued work, waiting on its condition variable at most until `until`. False when a hung task
@@ -747,6 +804,11 @@ pool_stop_until :: proc(p: ^tasks.Pool, until: time.Monotonic_Instant) -> bool {
 }
 
 app_close :: proc(app: ^App) {
+	app.closing = true
+	terminal_flush(app)
+	collections.destroy(&app.terminal_pending)
+	for request in collections.to_slice(&app.task_pending) { _ = tasks.add(request.pool, request.work, request.data, request.options) }
+	collections.destroy(&app.task_pending)
 	intrinsics.atomic_store(&app.network_cancel, true)
 	watcher_stop(app)
 	jobs_stop(app)
@@ -762,6 +824,7 @@ app_close :: proc(app: ^App) {
 
 	measures_cancel(app)
 	deep_reset(app) // (the deep search's walk ends at its next folder)
+	deep_flush(app)
 	// (from now a worker's result is refused, the worker frees it; a worker never waits for room in the queue)
 	ui.post_close(&app.main.state)
 	// A read of a share that hangs never ends: the workers get until QUIT_WAIT_MS, then one still in its task is left
@@ -773,6 +836,7 @@ app_close :: proc(app: ^App) {
 	if !app.headless && platform.is_window_visible(app.main.win) { prefs_page.placement_keep(&app.placement, &app.prefs, app.main.win) }
 	// (after the workers: a bookmark asked of one of them is in it; nothing while the start's read has not come)
 	session_save(app)
+	layouts_flush(app)
 	// (what is pending written now: the process may end before their threads would)
 	store.writer_flush(&app.layouts_writer)
 	measures_ended := pool_stop_until(&app.measure_pool, until)
@@ -962,7 +1026,7 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 
 			continue
 		}
-		collections.append(&out, e)
+		_ = collections.append(&out, e)
 	}
 
 	return collections.to_slice(&out)

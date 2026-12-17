@@ -107,14 +107,14 @@ properties_native :: proc(path: string) -> (p: Properties, ok: bool) {
 	p.created, p.accessed = filetime_ns(data.ftCreationTime), filetime_ns(data.ftLastAccessTime)
 	words := collections.array_make(string, 6, context.temp_allocator)
 	a     := data.dwFileAttributes
-	if a & win.FILE_ATTRIBUTE_READONLY != 0 { collections.append(&words, i18n.tr("Read only")) }
-	if a & win.FILE_ATTRIBUTE_HIDDEN != 0 { collections.append(&words, i18n.tr("Hidden")) }
-	if a & win.FILE_ATTRIBUTE_SYSTEM != 0 { collections.append(&words, i18n.tr("System")) }
-	if a & win.FILE_ATTRIBUTE_ARCHIVE != 0 { collections.append(&words, i18n.tr("Archive")) }
+	if a & win.FILE_ATTRIBUTE_READONLY != 0 { _ = collections.append(&words, i18n.tr("Read only")) }
+	if a & win.FILE_ATTRIBUTE_HIDDEN != 0 { _ = collections.append(&words, i18n.tr("Hidden")) }
+	if a & win.FILE_ATTRIBUTE_SYSTEM != 0 { _ = collections.append(&words, i18n.tr("System")) }
+	if a & win.FILE_ATTRIBUTE_ARCHIVE != 0 { _ = collections.append(&words, i18n.tr("Archive")) }
 	FILE_ATTRIBUTE_COMPRESSED :: win.DWORD(0x00000800)
 	FILE_ATTRIBUTE_ENCRYPTED :: win.DWORD(0x00004000)
-	if a & FILE_ATTRIBUTE_COMPRESSED != 0 { collections.append(&words, i18n.tr("Compressed")) }
-	if a & FILE_ATTRIBUTE_ENCRYPTED != 0 { collections.append(&words, i18n.tr("Encrypted")) }
+	if a & FILE_ATTRIBUTE_COMPRESSED != 0 { _ = collections.append(&words, i18n.tr("Compressed")) }
+	if a & FILE_ATTRIBUTE_ENCRYPTED != 0 { _ = collections.append(&words, i18n.tr("Encrypted")) }
 	p.permissions, _ = strings.join(collections.to_slice(&words), ", ", context.temp_allocator)
 	return p, true
 }

@@ -133,7 +133,7 @@ listing_destroy :: proc(l: ^Listing) {
 @(private)
 listing_append_entry :: proc(l: ^Listing, e: Entry) {
 	if l.entries.allocator.procedure == nil { l.entries.allocator = os.heap_allocator() }
-	collections.append(&l.entries, e)
+	_ = collections.append(&l.entries, e)
 }
 
 // The entries of `l` as a slice.
