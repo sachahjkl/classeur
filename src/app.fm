@@ -9,6 +9,7 @@ fmt :: #import "std:format"
 log :: #import "std:log"
 #import "std:memory"
 #import "std:os"
+#import "std:random"
 #import "std:slice"
 #import "std:strings"
 #import "std:sync"
@@ -588,6 +589,7 @@ app_open :: proc(o: Open_Options) -> ^App {
 	app.home     = o.home != "" ?fs.clean(o.home, heap): fs.home(heap)
 	app.tz       = timefmt.local_offset_minutes()
 	app.wall_now = i64(time.instant_to_unix_nanoseconds(time.instant_now()))
+	app.batch.id_generator = random.splitmix64_from_seed(u64(app.wall_now) ~ app.window_id)
 
 	prepared := window_files_prepare(app, o.pref_args, o.profile_source)
 	platform.set_app_id(APP_NAME)

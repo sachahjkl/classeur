@@ -69,7 +69,8 @@ This file keeps, per layer, the decisions that the code does not explain. The pl
 - **GoTo** (`src/goto.fm`): the folder a path names is read on a worker; its folders are found by the letters after the
   last separator.
 - **Batch rename** (`src/batch.fm`): the problems come from the names read at the opening, never from the disk while
-  typing.
+  typing. The `{id}` field needs a short label, not a cryptographic token. Each window seeds a generator from its
+  startup timestamp. Opening the dialog uses that generator without calling the system, and previews reuse its IDs.
 - **Drag and drop** (`src/dnd.fm`): the places that take a drop are noted each frame. Tabs dragged and torn off at the
   window's edge (`src/tab_drag.fm`); the rectangle selection (`src/band.fm`).
 - **What the toolkit now holds.** trame 0.329 took classeur's file view into its table (its
