@@ -69,25 +69,29 @@ Settings :: struct {
 // Prepare an unwatched registry. Only the startup worker can open the user's file.
 prefs_prepare :: proc(app: ^App, pref_args: []string, profile: ^config.Prefs = nil) {
 	app.prefs_words = memory.growing_arena_make(os.page_allocator())
-	defs := [1][]config.Def {PREF_DEFS[:]}
+	defs  := [1][]config.Def {PREF_DEFS[:]}
 	files := app.files
-	args := pref_args
+	args  := pref_args
 	if profile != nil {
 		files.prefs = ""
-		args = nil
+		args        = nil
 	}
 	_, pref_problems := prefs_page.prefs_open(&app.prefs, files, prefs_page.STANDARD_ALL + {.Rows}, standard_defaults(), defs, args, memory.allocator(&app.prefs_words))
 
 	for p in collections.to_slice(&pref_problems) { log.warn(p) }
 
 	if profile != nil {
-		text := config.export(profile, .Own, allocator = context.temp_allocator)
+		text        := config.export(profile, .Own, allocator = context.temp_allocator)
 		_, problems := config.load_text(&app.prefs, text, .User, app.files.prefs)
+
 		for p in collections.to_slice(&problems) { log.warn(p) }
+
 		_, arg_problems := config.apply_args(&app.prefs, pref_args, context.temp_allocator)
+
 		for p in collections.to_slice(&arg_problems) { log.warn(p) }
+
 		// The sidebar belongs to the live profile even if the source window set it on the command line.
-		for key in ([]string {"side.order", "side.groups"}) {
+		for key in ([]string { "side.order", "side.groups" }) {
 			value := config.string_of(profile, key)
 			if value != config.string_of(&app.prefs, key) { config.set_string(&app.prefs, key, value) }
 		}

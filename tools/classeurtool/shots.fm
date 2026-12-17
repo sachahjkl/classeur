@@ -22,8 +22,8 @@ run_timed :: proc(_: []string) -> cli.Exit {
 	if !classeur_prepare(p) do return .Failed
 	exe  := fmt.temp("{}/test_timed{}", toolbox.BUILD_DIR, toolbox.EXE_SUFFIX)
 	defs := collections.array_make(string, 12, context.temp_allocator)
-	_ = collections.append_slice(&defs, toolbox.project_defines(p, target.OS, linked = false, lucide = lucide_subset_abs()))
-	_ = collections.append(&defs, "CLASSEUR_TIMED=true")
+	_     = collections.append_slice(&defs, toolbox.project_defines(p, target.OS, linked = false, lucide = lucide_subset_abs()))
+	_     = collections.append(&defs, "CLASSEUR_TIMED=true")
 	opts := toolbox.Formula_Build_Options {
 		pkg         = "src",
 		out         = exe,
@@ -45,8 +45,8 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	if !classeur_prepare(p) do return .Failed
 	exe  := fmt.temp("{}/test_shots{}", toolbox.BUILD_DIR, toolbox.EXE_SUFFIX)
 	defs := collections.array_make(string, 12, context.temp_allocator)
-	_ = collections.append_slice(&defs, toolbox.project_defines(p, target.OS, linked = false, lucide = lucide_subset_abs()))
-	_ = collections.append(&defs, "CLASSEUR_SHOTS=true")
+	_     = collections.append_slice(&defs, toolbox.project_defines(p, target.OS, linked = false, lucide = lucide_subset_abs()))
+	_     = collections.append(&defs, "CLASSEUR_SHOTS=true")
 	opts := toolbox.Formula_Build_Options {
 		pkg         = "src",
 		out         = exe,

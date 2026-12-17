@@ -22,8 +22,8 @@ Layout :: struct {
 }
 
 Layouts :: struct {
-	list:  collections.Array(Layout),
-	field: ui.Line_Edit, // the name of the layout shown, in the question that saves it (LAYOUT_NAME_VIEW)
+	list:      collections.Array(Layout),
+	field:     ui.Line_Edit, // the name of the layout shown, in the question that saves it (LAYOUT_NAME_VIEW)
 	write_due: bool,
 }
 
@@ -154,7 +154,7 @@ layout_open :: proc(app: ^App, name: string) -> bool {
 		collections.clear(&app.panels)
 		if !panels_open(app, text) {
 			first := (memory.new(Panel, heap) or_else nil)
-			_ = collections.append(&app.panels, first)
+			_      = collections.append(&app.panels, first)
 			tab_open(app, first, app.home)
 		}
 		return true

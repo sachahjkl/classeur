@@ -302,7 +302,7 @@ tab_up :: proc(app: ^App, t: ^Tab) {
 tab_back :: proc(app: ^App, t: ^Tab) {
 	if t.back.count == 0 do return
 	to, _ := collections.pop(&t.back)
-	_ = collections.append(&t.forward, tab_visit(t))
+	_      = collections.append(&t.forward, tab_visit(t))
 	t.path = ""
 	tab_return(app, t, to)
 }
@@ -310,7 +310,7 @@ tab_back :: proc(app: ^App, t: ^Tab) {
 tab_forward :: proc(app: ^App, t: ^Tab) {
 	if t.forward.count == 0 do return
 	to, _ := collections.pop(&t.forward)
-	_ = collections.append(&t.back, tab_visit(t))
+	_      = collections.append(&t.back, tab_visit(t))
 	t.path = ""
 	tab_return(app, t, to)
 }
@@ -401,7 +401,7 @@ load_run :: proc(data: rawptr) {
 				for e in fs.entries_slice(&sub) {
 					x     := e
 					x.name = fs.keep_name(&job.listing, fs.join(rel, e.name, context.temp_allocator))
-					_ = collections.append(&job.listing.entries, x)
+					_      = collections.append(&job.listing.entries, x)
 				}
 			}
 			fs.listing_destroy(&sub)
@@ -619,10 +619,10 @@ current_panel :: proc(app: ^App) -> ^Panel {
 
 tab_open :: proc(app: ^App, p: ^Panel, path: string, at: int = -1) {
 	// (a place that stands for a path: the tab opens on the home folder and goes there, once mounted for a share)
-	uri := !is_group_page(path) && is_uri(path)
-	t   := tab_new(app, uri ?app.home: path)
-	i   := at < 0 ?p.tabs.count: min(at, p.tabs.count)
-	_ = collections.insert(&p.tabs, i, t)
+	uri     := !is_group_page(path) && is_uri(path)
+	t       := tab_new(app, uri ?app.home: path)
+	i       := at < 0 ?p.tabs.count: min(at, p.tabs.count)
+	_        = collections.insert(&p.tabs, i, t)
 	p.active = i
 	if uri { tab_go(app, t, path, history = false) }
 }
@@ -641,8 +641,8 @@ tab_adopt :: proc(app: ^App, p: ^Panel, t: ^Tab, at: int = -1) {
 	t.vl.key   = 0
 	t.cols_key = 0
 	t.folder.group_tz = app.tz // (the old window may close and destroy its tz)
-	i := at < 0 ?p.tabs.count: min(at, p.tabs.count)
-	_ = collections.insert(&p.tabs, i, t)
+	i       := at < 0 ?p.tabs.count: min(at, p.tabs.count)
+	_        = collections.insert(&p.tabs, i, t)
 	p.active = i
 	// (a folder that had not finished reading in the old window reads here; one already loaded renders at once)
 	if !t.folder.loaded || t.loading { tab_load(app, t) }
@@ -683,8 +683,8 @@ panel_open :: proc(app: ^App, path: string, below: bool = false) {
 	p      := (memory.new(Panel, context.allocator) or_else nil)
 	p.below = below
 	tab_open(app, p, path)
-	at := below ?app.focus + 1: column_end(app, app.focus)
-	_ = collections.insert(&app.panels, at, p)
+	at       := below ?app.focus + 1: column_end(app, app.focus)
+	_         = collections.insert(&app.panels, at, p)
 	app.focus = at
 }
 
@@ -731,7 +731,7 @@ recent_add :: proc(app: ^App, path: string) {
 tab_back_quiet :: proc(t: ^Tab) {
 	if t.back.count == 0 do return
 	to, _ := collections.pop(&t.back)
-	_ = collections.append(&t.forward, tab_visit(t))
+	_      = collections.append(&t.forward, tab_visit(t))
 	t.path = to.path
 	memory.free(to.name, context.allocator)
 }
@@ -768,7 +768,7 @@ tab_tree_toggle :: proc(app: ^App, t: ^Tab, rel: string) {
 	}
 
 	t.tree = true
-	_ = collections.append(&t.tree_open, (strings.clone(rel, context.allocator) or_else ""))
+	_      = collections.append(&t.tree_open, (strings.clone(rel, context.allocator) or_else ""))
 	tab_load(app, t)
 }
 

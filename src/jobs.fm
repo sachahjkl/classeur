@@ -216,10 +216,12 @@ job_add :: proc(app: ^App, kind: Job_Kind, sources: []string, dest: string = "",
 
 jobs_submit :: proc(app: ^App) {
 	j := &app.jobs
+
 	for job in collections.to_slice(&j.signals) {
 		job.signal_due = false
 		sync.sema_post(&job.answered)
 	}
+
 	collections.clear(&j.signals)
 	if j.submitted.count == 0 do return
 	sync.mutex_lock(&j.mutex)

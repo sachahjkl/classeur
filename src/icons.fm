@@ -59,7 +59,7 @@ icon_key :: proc(app: ^App, path: string, folder: bool, px: int) -> string {
 	if !known {
 		// (the toolkit's key may read the system's type database: asked on a worker, "" until it answers)
 		if app.icon_keys.count > ICON_KEYS_KEPT { icon_keys_free(app) }
-		_ = collections.set(&app.icon_keys, (strings.clone(name, heap) or_else ""), "")
+		_    = collections.set(&app.icon_keys, (strings.clone(name, heap) or_else ""), "")
 		job := (memory.new(Icon_Key_Job, heap) or_else nil)
 		job^ = {.app, name = (strings.clone(name, heap) or_else ""), path = (strings.clone(path, heap) or_else "")}
 		app_task_submit(app, &app.thumb_pool, icon_key_run, job, {urgent = true})

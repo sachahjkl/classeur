@@ -229,7 +229,7 @@ act_zip_extract_named :: proc(app: ^App) {
 			key  = fs.name_key(dest, context.temp_allocator)
 		}
 
-		_ = collections.set(&taken, key, true)
+		_        = collections.set(&taken, key, true)
 		dests[i] = dest
 	}
 

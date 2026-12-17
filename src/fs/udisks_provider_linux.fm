@@ -54,12 +54,12 @@ udisks_blocks :: proc(objects: []UDisks_Object) -> []Block_Volume {
 			part := objects[j]
 			if part.table != disk.object do continue
 			inner := collections.get(&unlocked, part.object) or_else j
-			_ = collections.append(&rows, udisks_block(drive, disk, part, objects[inner]))
+			_      = collections.append(&rows, udisks_block(drive, disk, part, objects[inner]))
 		}
 
 		if rows.count == first {
 			inner := collections.get(&unlocked, disk.object) or_else i
-			_ = collections.append(&rows, udisks_block(drive, disk, disk, objects[inner]))
+			_      = collections.append(&rows, udisks_block(drive, disk, disk, objects[inner]))
 		}
 		slice.sort_by(collections.to_slice(&rows)[first:], proc(a, b: Block_Volume) -> bool {
 				return name_compare(a.volume.device, b.volume.device) < 0

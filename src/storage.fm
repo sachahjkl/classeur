@@ -42,7 +42,7 @@ storage_index :: proc(volumes: []fs.Volume, a: Allocator) -> Storage_Index {
 
 	for v, i in volumes {
 		if i == 0 || volumes[i - 1].disk_id != v.disk_id {
-			_ = collections.append(&r.rows, Storage_Row {i, true})
+			_        = collections.append(&r.rows, Storage_Row {i, true})
 			r.disks += 1
 		}
 		_ = collections.set(&r.by_device, volume_id(v), i)

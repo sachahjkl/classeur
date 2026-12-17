@@ -31,7 +31,7 @@ zip_extract_batch_add :: proc(app: ^App, sources, destinations: []string) {
 
 	for path in sources {
 		key := fs.name_key(path, allocator)
-		_ = collections.set(&batch.paths, key, strings.clone(path, allocator) or_else "")
+		_    = collections.set(&batch.paths, key, strings.clone(path, allocator) or_else "")
 	}
 
 	for path, i in sources { _ = job_add(app, .Extract, { path }, destinations[i], batch = batch) }

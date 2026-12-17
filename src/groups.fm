@@ -215,7 +215,7 @@ group_apply :: proc(app: ^App, edit: Group_Edit, id: int, input: string) -> stri
 		if !group_absolute(value) { return i18n.tr("Enter an absolute folder path.") }
 		path := fs.clean_path(expand_home(app, strings.trim_space(value)), context.temp_allocator)
 		if group_path_index(g, path) >= 0 { return i18n.tr("This folder is already in the group.") }
-		_ = collections.append(&g.paths, (strings.clone(path, heap) or_else ""))
+		_        = collections.append(&g.paths, (strings.clone(path, heap) or_else ""))
 		g.folded = false
 	case .Remove:
 		at := group_at(app, id)

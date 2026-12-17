@@ -182,6 +182,7 @@ terminal_flush :: proc(app: ^App) {
 		if app.closing { launch_free(l); continue }
 		if !platform.request_activation_token(app.main.win, launch_ready, l) { launch_ready(l, "") }
 	}
+
 	collections.clear(&app.terminal_pending)
 }
 
@@ -842,7 +843,7 @@ clipboard_put :: proc(app: ^App, cut: bool) {
 	if t == nil do return
 	paths := target_paths(t)
 	if len(paths) == 0 do return
-	if !platform.clipboard_set_later(app.main.win, {files = paths, files_cut = cut, text = strings.join(paths, "\n", context.temp_allocator) or_else ""}) do return
+	if !platform.clipboard_set_later(app.main.win, { files = paths, files_cut = cut, text = strings.join(paths, "\n", context.temp_allocator) or_else "" }) do return
 	app.clipboard_write_due = true
 	app_frames(app)
 	// (what is cut is drawn dimmed until it is pasted: what was cut before is not any more)
@@ -864,10 +865,10 @@ clipboard_flush :: proc(app: ^App) {
 	}
 	if app.paste.pending {
 		app.paste.pending = false
-		app.paste.id = platform.clipboard_request(app.main.win, .Files)
+		app.paste.id      = platform.clipboard_request(app.main.win, .Files)
 	}
 	if app.batch.list_due {
-		app.batch.list_due = false
+		app.batch.list_due   = false
 		app.batch.list_asked = platform.clipboard_request(app.main.win, .Text)
 	}
 }
@@ -912,8 +913,8 @@ act_paste_into :: proc(app: ^App) {
 
 // A paste whose files are asked of the clipboard (paste_to): where they go when they come.
 Paste_Asked :: struct {
-	id:  u64, // the request (platform.clipboard_request); 0: none
-	dir: string, // owned
+	id:      u64, // the request (platform.clipboard_request); 0: none
+	dir:     string, // owned
 	pending: bool, // ask the system after the frame
 }
 

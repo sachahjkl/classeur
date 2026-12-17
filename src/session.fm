@@ -122,7 +122,7 @@ panels_open :: proc(app: ^App, text: string) -> bool {
 			focus, _ = strconv.parse_int(rest)
 		case "panel":
 			panel = (memory.new(Panel, context.allocator) or_else nil)
-			_ = collections.append(&app.panels, panel)
+			_     = collections.append(&app.panels, panel)
 			active_text, _, flags := strings.partition(rest, " ")
 			panel.active, _        = strconv.parse_int(active_text)
 			panel.below = flags == "below" && app.panels.count > first + 1

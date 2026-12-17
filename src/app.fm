@@ -69,9 +69,9 @@ App :: struct {
 	thumb_pool:   tasks.Pool, // the thumbnails of the grid: the newest asked first, the cards on screen
 	edit_pool:    tasks.Pool, // the changes to files the interface asks for (a rename, a new folder, an undo): one
 	// worker, so that they are done in the order they were asked (edit_submit)
-	task_pending: collections.Array(Task_Submission), // overflow in submission order
+	task_pending:     collections.Array(Task_Submission), // overflow in submission order
 	terminal_pending: collections.Array(^Launch), // request activation tokens after the frame
-	closing: bool,
+	closing:         bool,
 	answers_due:     int, // worker answers still due
 	steps_due:       int, // the changes on the edits' worker whose step of the undo is not there yet
 	places_asked:    u64, // the last read of the places asked (an older answer is dropped)
@@ -83,7 +83,7 @@ App :: struct {
 	type_names:   collections.Map(string, Type_Name), // an extension -> the system's name of its type (keys owned)
 	today:        time.Plain_Date, // the local date, read once a frame by date_text (Relative dates) ...
 	today_frame:  u64, // ... in this frame
-	wall_now: i64, // UTC nanoseconds sampled outside the build
+	wall_now:     i64, // UTC nanoseconds sampled outside the build
 	vol_from, vol_to: string, // owned: the last pair asked whether on one volume (a drag), and the answer
 	vol_same:         bool,
 	vol_known:        bool, // vol_same is the worker's answer (else the guess is used: drag and drop handling)
@@ -162,7 +162,7 @@ App :: struct {
 	rename: Rename, // the rename in place
 	cut:    collections.Map(string, bool), // owned keys: the paths cut, drawn dimmed until the paste or another copy or cut (a
 	// set: each row shown asks it at each frame)
-	paste:     Paste_Asked, // the paste waiting for the clipboard's files
+	paste: Paste_Asked, // the paste waiting for the clipboard's files
 	clipboard_write_due: bool, // a read must wait until the event pump publishes the write
 	status:    string, // owned: the last message said (say, announce), as the tests read it
 	room:      f32, // the window's width at this build, logical pixels
@@ -198,8 +198,8 @@ App :: struct {
 	file_drag_early:  bool, // Wayland starts the system drag at the threshold
 	file_drop_over:   Maybe(platform.Event), // last native file hover, in this window's coordinates
 	file_drop_redraw: bool, // the window still needs a picture after a leave or drop
-	drop_effect_due: bool,
-	drop_effect: Maybe(platform.Drop_Effect),
+	drop_effect_due:  bool,
+	drop_effect:      Maybe(platform.Drop_Effect),
 	spring_target:    string, // owned: what the dragged files rest on ("": nothing to open), its timer set when it changed
 	spring_done:      bool, // ... and it was opened: not again till the target changes
 	drag_out:         bool, // ... or left it: the system's drag takes them after this frame (drag_run)
@@ -217,12 +217,12 @@ App :: struct {
 	standalone:   bool, // a window of a torn-off tab: no session
 	exe: string, // owned: this program's file, read at the start (after an update puts a new one in
 	// its place, Linux reads the running one as "<path> (deleted)")
-	tab_out:       u64, // a tab dragged out of the window: the drag of the system starts after this frame
-	tab_out_home:  bool, // that drag came back and was dropped in this window
+	tab_out:         u64, // a tab dragged out of the window: the drag of the system starts after this frame
+	tab_out_home:    bool, // that drag came back and was dropped in this window
 	open_window_due: bool, // open the home folder after the build
-	tab_window_due: u64, // move this tab into a new window after the build
-	tab_coming:    bool, // a tab of another window is dragged over this one (tab_drop) ...
-	tab_coming_at: [2]f32, // ... the pointer there
+	tab_window_due:  u64, // move this tab into a new window after the build
+	tab_coming:      bool, // a tab of another window is dragged over this one (tab_drop) ...
+	tab_coming_at:   [2]f32, // ... the pointer there
 	tab_preview_drawn: bool, // repaint once after the pointer leaves
 	session_writer:    store.Writer, // the files written as the window runs, each by a thread of its own: the window
 	prefs_writer:      config.User_Writer, // never waits for a disk, the latest text wins
@@ -268,7 +268,7 @@ Open_Options :: struct {
 	standalone: bool, // a secondary or torn-off window: no session read or written
 	pref_args:  []string, // the command line's `--pref name=value`: for this run only, over the person's file
 	profile_source: ^App, // the live window that asked to open this one
-	start_gate: ^sync.Sema, // the tests: the start's read of the session waits until it is posted (nil: it does not)
+	start_gate:     ^sync.Sema, // the tests: the start's read of the session waits until it is posted (nil: it does not)
 }
 
 // Opens a window on `hub`, registers it, and shows it (when not headless).
@@ -509,17 +509,18 @@ window_files_prepare :: proc(app: ^App, pref_args: []string, profile_source: ^Ap
 			if window.headless != app.headless do continue
 			if app.session_path != "" && window.session_path != app.session_path do continue
 			app.files = {
-				config_dir = strings.clone(window.files.config_dir, heap) or_else "",
-				state_dir = strings.clone(window.files.state_dir, heap) or_else "",
-				prefs = strings.clone(window.files.prefs, heap) or_else "",
-				themes = strings.clone(window.files.themes, heap) or_else "",
+				config_dir   = strings.clone(window.files.config_dir, heap) or_else "",
+				state_dir    = strings.clone(window.files.state_dir, heap) or_else "",
+				prefs        = strings.clone(window.files.prefs, heap) or_else "",
+				themes       = strings.clone(window.files.themes, heap) or_else "",
 				file_dialogs = strings.clone(window.files.file_dialogs, heap) or_else "",
-				allocator = heap,
+				allocator    = heap,
 			}
 			ui.views_init(&app.views, {}, heap)
 			prefs_prepare(app, pref_args, &window.prefs)
 			return true
 		}
+
 		log.error("classeur: the open windows do not own this preference profile")
 		return false
 	}
@@ -527,7 +528,7 @@ window_files_prepare :: proc(app: ^App, pref_args: []string, profile_source: ^Ap
 	// No host is live. A prior offscreen host can still have left the toolkit's thread marker set.
 	// Initialize Views in place because its store writer keeps a pointer into it.
 	Startup :: struct { app: ^App, args: []string }
-	startup := Startup {app, pref_args}
+	startup        := Startup {app, pref_args}
 	worker_context := context
 	worker_context.allocator = heap
 	worker := thread.create_and_start_with_data(&startup, proc(data: rawptr) {
@@ -545,7 +546,7 @@ window_files_prepare :: proc(app: ^App, pref_args: []string, profile_source: ^Ap
 
 @(private = "file")
 window_files_read :: proc(app: ^App, pref_args: []string) {
-	heap := os.heap_allocator()
+	heap     := os.heap_allocator()
 	app.files = prefs_page.program_files(APP_FOLDER, memory = app.headless, allocator = heap)
 	if app.session_path != "" {
 		memory.free(app.files.prefs, heap)
@@ -583,9 +584,9 @@ app_open :: proc(o: Open_Options) -> ^App {
 	app.system_thumbs = !o.headless
 	app.session_path  = (strings.clone(o.session, heap) or_else "")
 	app.standalone    = o.standalone
-	app.exe  = (strings.clone(process.executable_path(), heap) or_else "")
-	app.home = o.home != "" ?fs.clean(o.home, heap): fs.home(heap)
-	app.tz   = timefmt.local_offset_minutes()
+	app.exe      = (strings.clone(process.executable_path(), heap) or_else "")
+	app.home     = o.home != "" ?fs.clean(o.home, heap): fs.home(heap)
+	app.tz       = timefmt.local_offset_minutes()
 	app.wall_now = i64(time.instant_to_unix_nanoseconds(time.instant_now()))
 
 	prepared := window_files_prepare(app, o.pref_args, o.profile_source)
@@ -696,7 +697,7 @@ app_open :: proc(o: Open_Options) -> ^App {
 	// The start's tabs at once: the session's come back when a worker has read them (start_read_done), so a settings'
 	// folder on a share that does not answer never keeps the window from opening.
 	first := (memory.new(Panel, heap) or_else nil)
-	_ = collections.append(&app.panels, first)
+	_      = collections.append(&app.panels, first)
 	if o.tab != nil {
 		tab_adopt(app, first, o.tab)
 	} else if len(o.folders) == 0 {
@@ -810,9 +811,11 @@ Task_Submission :: struct { pool: ^tasks.Pool, work: tasks.Work, data: rawptr, o
 app_task_submit :: proc(app: ^App, pool: ^tasks.Pool, work: tasks.Work, data: rawptr, options: tasks.Add_Options = {}) -> bool {
 	if app.closing do return false
 	request := Task_Submission {pool, work, data, options}
+
 	for waiting in collections.to_slice(&app.task_pending) {
 		if waiting.pool == pool { return collections.append(&app.task_pending, request) == .None }
 	}
+
 	if tasks.submit(pool, work, data, options) do return true
 	return collections.append(&app.task_pending, request) == .None
 }
@@ -822,16 +825,18 @@ app_tasks_flush :: proc(app: ^App) {
 	pending := collections.to_slice(&app.task_pending)
 	blocked: [4]^tasks.Pool
 	blocked_count := 0
-	waiting := 0
+	waiting       := 0
+
 	for request in pending {
 		if !slice.contains(blocked[:blocked_count], request.pool) {
 			if tasks.submit(request.pool, request.work, request.data, request.options) do continue
 			blocked[blocked_count] = request.pool
-			blocked_count += 1
+			blocked_count         += 1
 		}
 		pending[waiting] = request
-		waiting += 1
+		waiting         += 1
 	}
+
 	app.task_pending.count = waiting
 	if app.task_pending.count != 0 { ui.wake_within(&app.main.state, 10) }
 }
@@ -866,7 +871,9 @@ app_close :: proc(app: ^App) {
 	app.closing = true
 	terminal_flush(app)
 	collections.destroy(&app.terminal_pending)
+
 	for request in collections.to_slice(&app.task_pending) { _ = tasks.add(request.pool, request.work, request.data, request.options) }
+
 	collections.destroy(&app.task_pending)
 	intrinsics.atomic_store(&app.network_cancel, true)
 	watcher_stop(app)

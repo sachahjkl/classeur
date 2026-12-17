@@ -304,7 +304,7 @@ folder_add_entries :: proc(f: ^Folder, batch: ^fs.Listing) {
 	for e in fs.entries_slice(batch) {
 		x     := e
 		x.name = fs.keep_name(&f.listing, e.name)
-		_ = collections.append(&f.listing.entries, x)
+		_      = collections.append(&f.listing.entries, x)
 	}
 
 	if f.listing.entries.count == n do return
@@ -412,8 +412,8 @@ folder_merge_shown :: proc(f: ^Folder, added: []u32) {
 	}
 
 	// from the end: each old row moved once, by the number of new rows before it
-	_ = collections.resize(&f.shown, old_n + kept.count)
-	_ = collections.resize(&f.ids, old_n + kept.count)
+	_         = collections.resize(&f.shown, old_n + kept.count)
+	_         = collections.resize(&f.ids, old_n + kept.count)
 	src, dst := old_n - 1, f.shown.count - 1
 
 	for j := kept.count - 1; j >= 0; j -= 1 {
@@ -891,8 +891,8 @@ tree_order :: proc(f: ^Folder) {
 			_ = collections.append(ptr, i)
 		} else {
 			list := collections.array_make(u32, 0, context.temp_allocator)
-			_ = collections.append(&list, i)
-			_ = collections.set(&children, parent, list)
+			_     = collections.append(&list, i)
+			_     = collections.set(&children, parent, list)
 		}
 	}
 

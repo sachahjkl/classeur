@@ -260,8 +260,8 @@ folders_run :: proc(data: rawptr) {
 
 			for f in collections.to_slice(&found) {
 				path := fs.join(job.dir, f.name, al)
-				_ = collections.set(&seen, path, true)
-				_ = collections.append(&items, ui.Palette_Item {id = path, title = (strings.clone(f.name, al) or_else ""), detail = (strings.clone(shown, al) or_else ""), icon = lucide.FOLDER, completion = folder_completion(path, al)})
+				_     = collections.set(&seen, path, true)
+				_     = collections.append(&items, ui.Palette_Item {id = path, title = (strings.clone(f.name, al) or_else ""), detail = (strings.clone(shown, al) or_else ""), icon = lucide.FOLDER, completion = folder_completion(path, al)})
 			}
 		}
 	}
@@ -272,7 +272,7 @@ folders_run :: proc(data: rawptr) {
 		if job.words != "" {
 			if _, _, ok := ui.fuzzy_score(job.words, label); !ok { continue }
 		}
-		_ = collections.set(&seen, x.path, true)
+		_     = collections.set(&seen, x.path, true)
 		name := fs.base(x.path)
 		if name == "" { name = x.path }
 		_ = collections.append(&items, ui.Palette_Item {id = x.path, title = (strings.clone(name, al) or_else ""), detail = (strings.clone(label, al) or_else ""), icon = x.icon, completion = folder_completion(x.path, al)})

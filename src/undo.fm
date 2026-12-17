@@ -270,7 +270,7 @@ undo_done :: proc(data: rawptr, _: u64) {
 		return
 	}
 	undo_reveal(app, kind == .Rename ?a.step.pairs[0][0]: a.step.pairs[0][1])
-	_ = collections.append(&app.redo, a.step)
+	_      = collections.append(&app.redo, a.step)
 	a.step = {} // (the redo stack's now)
 	announce(app, .Good, "{}", undo_said(false, kind, n))
 }

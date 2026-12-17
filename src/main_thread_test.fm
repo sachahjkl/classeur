@@ -69,6 +69,7 @@ test_prefs_written_on_a_worker :: proc(t: ^testing.T) {
 
 			data: []byte
 			read: bool
+
 			for _ in 0..<2000 {
 				app_frame(app)
 				data, read = testkit.try_read_fixture(t, path, context.temp_allocator)

@@ -26,8 +26,8 @@ test_sidebar_native_icons :: proc(t: ^testing.T) {
 
 			places, volumes, spaces := app.places, app.volumes, app.volume_space
 			app.places = collections.array_make(Place, 1, heap)
-			_ = collections.append(&app.places, Place {name = "Music", path = music})
-			mounted         := [1]fs.Volume {{label = "Volume", path = volume}}
+			_        = collections.append(&app.places, Place {name = "Music", path = music})
+			mounted := [1]fs.Volume {{label = "Volume", path = volume}}
 			app.volumes      = mounted[:]
 			app.volume_space = collections.array_make(fs.Space, 1, heap)
 			_ = collections.append(&app.volume_space, fs.Space {total = 100, free = 50})

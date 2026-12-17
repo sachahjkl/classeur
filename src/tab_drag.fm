@@ -214,7 +214,7 @@ tab_move :: proc(app: ^App, from, index, to, at: int, split: Split) {
 		dest := at > index ?at - 1: at
 		collections.ordered_remove(&src.tabs, index)
 		dest = clamp(dest, 0, src.tabs.count)
-		_ = collections.insert(&src.tabs, dest, t)
+		_    = collections.insert(&src.tabs, dest, t)
 		src.active = dest
 		app.focus  = from
 		return
@@ -230,7 +230,7 @@ tab_move :: proc(app: ^App, from, index, to, at: int, split: Split) {
 		target = app.panels.data[to]
 	}
 	dest := split != .None ?0: clamp(at, 0, target.tabs.count)
-	_ = collections.insert(&target.tabs, dest, t)
+	_     = collections.insert(&target.tabs, dest, t)
 	target.active = dest
 	// (the tab shown stays shown: one left of it went)
 	if src.active > index { src.active -= 1 }
@@ -516,7 +516,7 @@ tab_window :: proc(app: ^App, t: ^Tab) {
 		} else {
 			dest := app.panels.data[pi]
 			at   := min(ti, dest.tabs.count)
-			_ = collections.insert(&dest.tabs, at, detached)
+			_     = collections.insert(&dest.tabs, at, detached)
 			dest.active = at
 		}
 		say(app, i18n.tr("No window could be started."))

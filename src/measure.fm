@@ -93,7 +93,7 @@ measure_tab :: proc(app: ^App, t: ^Tab) {
 		if ask == nil {
 			ask  = (memory.new(Measure_Ask, context.allocator) or_else nil)
 			ask^ = {path = (strings.clone(t.path, context.allocator) or_else ""), refs = 1}
-			_ = collections.set(&app.measure_asks, t.id, ask)
+			_    = collections.set(&app.measure_asks, t.id, ask)
 		}
 		intrinsics.atomic_add(&ask.refs, 1)
 		job := (memory.new(Measure_Job, context.allocator) or_else nil)
@@ -271,14 +271,14 @@ measures_trim :: proc(app: ^App) {
 // True when it changed one. (Nothing measured: no pass; each folder's path made in one buffer, not one allocation each.)
 measures_apply :: proc(app: ^App, l: ^fs.Listing) -> (changed: bool) {
 	if app.measures.count == 0 do return
-	key := collections.array_make(u8, 0, context.temp_allocator)
-	_ = collections.append_slice(&key, transmute([]u8) fs.join(l.path, "x", context.temp_allocator))
+	key    := collections.array_make(u8, 0, context.temp_allocator)
+	_       = collections.append_slice(&key, transmute([]u8) fs.join(l.path, "x", context.temp_allocator))
 	parent := key.count - 1 // (fs.join's own separator kept: the folder's path, then the name)
 
 	for &e in fs.entries_slice(l) {
 		if e.kind != .Directory do continue
-		_ = collections.resize(&key, parent)
-		_ = collections.append_slice(&key, transmute([]u8) e.name)
+		_      = collections.resize(&key, parent)
+		_      = collections.append_slice(&key, transmute([]u8) e.name)
 		m, ok := collections.get(&app.measures, string(collections.to_slice(&key)))
 		if ok && m.done && m.mtime == e.mtime && e.size != m.bytes {
 			e.size  = m.bytes

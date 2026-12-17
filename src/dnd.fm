@@ -36,9 +36,9 @@ Drop_Zone :: struct {
 }
 
 File_Drag_Preview :: struct {
-	index: int, // index in drag_paths; keep the transfer order intact
-	icon:  string,
-	image: platform.Drag_Image, // owned pixels, also used between and during nested frames
+	index:     int, // index in drag_paths; keep the transfer order intact
+	icon:      string,
+	image:     platform.Drag_Image, // owned pixels, also used between and during nested frames
 	image_due: bool,
 	thumbnail_due: bool,
 	thumbnail_size, thumbnail_date: i64,
@@ -48,7 +48,7 @@ File_Drag_Preview :: struct {
 drop_zone :: proc(app: ^App, rect: ui.Rect, path: string) {
 	if is_group_page(path) do return
 	heap := os.heap_allocator()
-	_ = collections.append(&app.drop_zones, Drop_Zone {rect, (strings.clone(path, heap) or_else "")})
+	_     = collections.append(&app.drop_zones, Drop_Zone {rect, (strings.clone(path, heap) or_else "")})
 }
 
 // The folder under `pos`, "" none.
@@ -235,7 +235,7 @@ drag_maybe :: proc(app: ^App, t: ^Tab, pressed: ^fs.Entry, sig: ui.Signal) {
 	if len(targets) > 0 {
 		entry       := targets[preview.index]
 		preview.icon = file_drag_icon(entry)
-		preview.image_due = true
+		preview.image_due     = true
 		preview.thumbnail_due = entry.kind == .File
 		preview.thumbnail_size, preview.thumbnail_date = entry.size, entry.mtime
 	}
@@ -326,7 +326,7 @@ file_drop_clear :: proc(app: ^App) {
 		app_frames(app)
 	}
 	app.file_drop_over   = nil
-	app.drop_effect_due = false
+	app.drop_effect_due  = false
 	app.drag_check_valid = false
 	memory.free(app.spring_target, os.heap_allocator())
 	app.spring_target = ""
@@ -529,7 +529,7 @@ file_drag_end :: proc(app: ^App) {
 	if len(app.dragging) > 0 do return
 	heap := os.heap_allocator()
 	app.file_drag, app.drag_out = false, false
-	app.drag_preview.image_due = false
+	app.drag_preview.image_due  = false
 	file_drag_image_free(app)
 	file_drop_clear(app)
 

@@ -34,7 +34,7 @@ Deep_Row :: struct {
 }
 
 Deep_Search :: struct {
-	root_due: Maybe(string), // owned root replacement, applied between frames
+	root_due:  Maybe(string), // owned root replacement, applied between frames
 	reading:   bool, // initial scan still running
 	read:      int, // entries scanned so far
 	serial:    u64, // monotonic serial of search requests (stale answers are dropped)

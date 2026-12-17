@@ -468,14 +468,14 @@ instances_unresolved :: proc(records: []Dns_Record) -> []string {
 // The query for the service types, with questions for the SRV and TXT of `instances` after them.
 @(private = "file")
 dns_query_more :: proc(query: []u8, instances: []string) -> []u8 {
-	srv := dns_query(instances, DNS_SRV)
-	txt := dns_query(instances, DNS_TXT)
-	out := collections.array_make(u8, len(query) + len(srv) + len(txt), context.temp_allocator)
-	_ = collections.append_slice(&out, query)
-	_ = collections.append_slice(&out, srv[12:])
-	_ = collections.append_slice(&out, txt[12:])
-	total     := int(u16_at(query, 4)) + 2 * len(instances)
-	s         := collections.to_slice(&out)
+	srv   := dns_query(instances, DNS_SRV)
+	txt   := dns_query(instances, DNS_TXT)
+	out   := collections.array_make(u8, len(query) + len(srv) + len(txt), context.temp_allocator)
+	_      = collections.append_slice(&out, query)
+	_      = collections.append_slice(&out, srv[12:])
+	_      = collections.append_slice(&out, txt[12:])
+	total := int(u16_at(query, 4)) + 2 * len(instances)
+	s     := collections.to_slice(&out)
 	s[4], s[5] = u8(total >> 8), u8(total)
 	return s
 }

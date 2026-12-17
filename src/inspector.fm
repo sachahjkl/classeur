@@ -362,7 +362,7 @@ inspector_build :: proc(app: ^App, t: ^Tab, em: f32) {
 	insp    := &app.inspector
 	e       := folder_cursor_entry(&t.folder)
 	several := t.folder.selected.count > 1
-	ready := e != nil && !several && insp.ready && insp.path == fs.join(t.path, e.name, context.temp_allocator)
+	ready   := e != nil && !several && insp.ready && insp.path == fs.join(t.path, e.name, context.temp_allocator)
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 	// (no line of its own: the views' handle is the line between it and the panels)
 	box        := ui.build_box({.Clip}, "###inspector")
@@ -708,7 +708,7 @@ code_runs :: proc(text: string, spans: []syntax.Span) -> []ui.Rich_Run {
 
 	for sp in spans {
 		if sp.start > at { _ = collections.append(&runs, ui.Rich_Run { text = text[at:sp.start] }) }
-		_ = collections.append(&runs, ui.Rich_Run {text = text[sp.start:sp.end], style = {color = sp.class == .Plain ?ui.Color {}: ui.code_color(sp.class), italic = sp.class == .Comment}})
+		_  = collections.append(&runs, ui.Rich_Run {text = text[sp.start:sp.end], style = {color = sp.class == .Plain ?ui.Color {}: ui.code_color(sp.class), italic = sp.class == .Comment}})
 		at = sp.end
 	}
 

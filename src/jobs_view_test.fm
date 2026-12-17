@@ -143,7 +143,7 @@ test_job_feedback_progress :: proc(t: ^testing.T) {
 			attempt, ok  := tasks.operation_begin(&app.jobs.operations, 1, {kind = "file.copy", unit = "bytes"})
 			if !testing.expect(t, ok) do return
 			job := Job {.app, .attempt, id = attempt.serial, kind = .Copy, state = .Running, bytes_total = 600, bytes_done = 240}
-			_ = collections.append(&app.jobs.list, &job)
+			_    = collections.append(&app.jobs.list, &job)
 			defer { app.jobs.list.count -= 1 }
 			job_feedback_begin(app, &job)
 			session.frame(s)

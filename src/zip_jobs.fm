@@ -48,7 +48,7 @@ zip_path_open :: proc(p: ^Zip_Path, path: string, create: bool = false) -> fs.Er
 			folder, err = zip_open_folder(next)
 		}
 		if err != .None do return err
-		_ = collections.append(&p.folders, folder)
+		_      = collections.append(&p.folders, folder)
 		p.path = folder.path
 	}
 

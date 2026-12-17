@@ -242,7 +242,7 @@ goto_rows :: proc(app: ^App, root, text: string) -> (out: Goto_Rows) {
 		}
 		score, ranges, ok := ui.fuzzy_score(query, label)
 		if !ok do return
-		_ = collections.set(seen, path, true)
+		_     = collections.set(seen, path, true)
 		base := fs.base(path)
 		if base != "" {
 			if name_score, _, name_ok := ui.fuzzy_score(query, base); name_ok {
@@ -273,8 +273,8 @@ goto_rows :: proc(app: ^App, root, text: string) -> (out: Goto_Rows) {
 		r      := deep[0]
 		path   := fs.join(root, r.path, context.temp_allocator)
 		folder := r.kind == .Directory
-		_ = collections.append(&rows, Goto_Row {path, r.path, folder ?i18n.tr("Folder"): i18n.tr("File"), folder ?lucide.FOLDER: lucide.FILE, r.score, r.ranges, folder})
-		_ = collections.set(&seen, path, true)
+		_       = collections.append(&rows, Goto_Row {path, r.path, folder ?i18n.tr("Folder"): i18n.tr("File"), folder ?lucide.FOLDER: lucide.FILE, r.score, r.ranges, folder})
+		_       = collections.set(&seen, path, true)
 		deep_start = 1
 	}
 
@@ -285,9 +285,9 @@ goto_rows :: proc(app: ^App, root, text: string) -> (out: Goto_Rows) {
 	for r in deep[deep_start:] {
 		path := fs.join(root, r.path, context.temp_allocator)
 		if collections.has(&seen, path) do continue
-		_ = collections.set(&seen, path, true)
+		_       = collections.set(&seen, path, true)
 		folder := r.kind == .Directory
-		_ = collections.append(&rows, Goto_Row {path, r.path, folder ?i18n.tr("Folder"): i18n.tr("File"), folder ?lucide.FOLDER: lucide.FILE, r.score, r.ranges, folder})
+		_       = collections.append(&rows, Goto_Row {path, r.path, folder ?i18n.tr("Folder"): i18n.tr("File"), folder ?lucide.FOLDER: lucide.FILE, r.score, r.ranges, folder})
 	}
 
 	// 4. Places/recents/bookmarks matching only scattered letters along their full path.

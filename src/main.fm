@@ -58,8 +58,8 @@ run :: proc(given: []string) -> cli.Exit {
 	for i := 0; i < len(args); i += 1 {
 		a := args[i]
 		if a == "--pref" && i + 1 < len(args) {
-			_ = collections.append(&pref_args, a)
-			_ = collections.append(&pref_args, args[i + 1])
+			_  = collections.append(&pref_args, a)
+			_  = collections.append(&pref_args, args[i + 1])
 			i += 1
 			continue
 		}
@@ -84,7 +84,7 @@ run :: proc(given: []string) -> cli.Exit {
 		}
 		// (absolute: a second start hands them to the first, which runs in another folder)
 		abs, err := os.absolute_path(a, context.temp_allocator)
-		_ = collections.append(&folders, err == .None ?abs: a)
+		_         = collections.append(&folders, err == .None ?abs: a)
 	}
 
 	return app_run(collections.to_slice(&folders), setup_asked, standalone, collections.to_slice(&pref_args))

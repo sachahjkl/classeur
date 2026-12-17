@@ -29,7 +29,7 @@ Type_Name_Job :: struct {
 type_name :: proc(app: ^App, ext: string) -> string {
 	if t, ok := collections.get(&app.type_names, ext); ok { return t.name }
 	if app.type_names.count > TYPE_NAMES_KEPT { type_names_free(app) }
-	_ = collections.set(&app.type_names, (strings.clone(ext, context.allocator) or_else ""), Type_Name {})
+	_    = collections.set(&app.type_names, (strings.clone(ext, context.allocator) or_else ""), Type_Name {})
 	job := (memory.new(Type_Name_Job, context.allocator) or_else nil)
 	job^ = {.app, ext = (strings.clone(ext, context.allocator) or_else "")}
 	app_task_submit(app, &app.thumb_pool, type_name_run, job, {urgent = true}) // (a tiny read: not after the pictures' decodes)

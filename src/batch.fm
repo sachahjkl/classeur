@@ -178,7 +178,7 @@ batch_name :: proc(b: ^Batch, i: int, allocator: Allocator = context.temp_alloca
 					}
 				}
 			}
-			_ = strings.builder_write_byte(&sb, pat[k])
+			_  = strings.builder_write_byte(&sb, pat[k])
 			k += 1
 		}
 
@@ -236,7 +236,7 @@ batch_problems :: proc(b: ^Batch, news: []string) -> []string {
 	for n in news {
 		k       := fs.name_key(n, context.temp_allocator)
 		prev, _ := collections.get(&seen, k)
-		_ = collections.set(&seen, k, prev + 1)
+		_        = collections.set(&seen, k, prev + 1)
 	}
 
 	for n, i in news {
