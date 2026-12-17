@@ -191,6 +191,13 @@ test_job_feedback_zip :: proc(t: ^testing.T) {
 			wait_jobs(s)
 			_ = session.wait_text(s, "Tested ZIP archive")
 			testing.expect(t, session.find_text(s, "Extract selection…") != nil || session.find_text(s, "Extract all…") != nil, "the ZIP toolbar stays visible beside Jobs")
+			session.wait_until(s, t, proc(s: ^session.Session, t: ^testing.T) -> bool {
+					card   := session.get(s, "job_feedback")
+					status := session.get(s, "status", card)
+					testing.expect_value(t, status.text, "Tested ZIP archive")
+					testing.expect(t, session.find_text(s, "Extract selection…") != nil || session.find_text(s, "Extract all…") != nil, "extraction remains visible during the job result transition")
+					return status.transparency == 0
+				}, "the job result transition")
 			testing.expect(t, current_tab(app).in_archive)
 			testing.expect_value(t, app.panels.data[app.focus].tabs.count, sessions_open)
 			#if SHOTS {

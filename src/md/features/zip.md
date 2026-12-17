@@ -20,6 +20,8 @@ Reject duplicate paths rather than letting input order decide which file survive
 
 Use the existing Jobs cell in the focused footer. Its icon, short label and measured progress share one hit target.
 A second floating surface obscures the list and duplicates the operation controls.
+In a compact ZIP footer, give the extraction commands the space of the filter's search icon and the zoom margins
+while Jobs shows feedback. The job message can change width while the toolbar still uses the previous layout.
 
 Every accepted operation needs immediate feedback. Keep a short completion state if the worker finishes before
 the next frame. Show actual progress only when the worker reports it. Do not delay the worker to show an animation.

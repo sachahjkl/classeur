@@ -145,6 +145,7 @@ header_sort_apply :: proc(app: ^App, l: ^ui.Table_Layout, f: ^Folder) {
 
 // The filter's width in the footer, in ems.
 FILTER_EM :: 18
+FILTER_SEARCH_ICON_EM :: 1.5
 
 // How much the contents of panel `index` are dimmed: nothing in the panel that has the keyboard or in a panel alone,
 // else what appearance.inactive_opacity takes away.
@@ -1185,14 +1186,18 @@ footer :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 			}
 			return
 		}
-		actions      := focused && (zip_inside(t) || f.selected.count > 1)
+		inside_zip   := zip_inside(t)
+		actions      := focused && (inside_zip || f.selected.count > 1)
 		room         := ui.parent_box().size.x
 		feedback     := focused && app.jobs_view.feedback.active && !app.jobs_view.open
 		compact      := actions && room < em * 48 || feedback && room < em * 58
+		zip_feedback := inside_zip && feedback && compact
 		filter_width := compact ?clamp(room - em * 18, em * 9, em * FILTER_EM): em * FILTER_EM
-		if compact && zip_inside(t) { filter_width = em * 9 }
+		if compact && inside_zip { filter_width = em * 9 }
 		if feedback && room < em * 40 { filter_width = em * 9 }
-		filter_field(app, t, focused, em, filter_width)
+		// Leave room for extraction before a wider job message reaches the layout.
+		if zip_feedback { filter_width -= em * FILTER_SEARCH_ICON_EM }
+		filter_field(app, t, focused, em, filter_width, search_icon = !zip_feedback)
 		cell_rule()
 		if focused && !actions && ui.toolbar_menu_open("selection_actions") { ui.menu_close() }
 		if actions {
@@ -1210,7 +1215,7 @@ footer :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 				// (counted when the rows change: folder_refilter)
 				folders, files, folders_shown, files_shown := f.folders, f.files, f.folders_shown, f.files_shown
 				if t.walk != nil { stat(app, "walk", lucide.LOADER, fmt.temp("{}…", count_text(i64(tab_walked(t)))), i18n.tr("Entries read so far"), em) }
-				if f.selected.count > 0 && !(compact && (zip_inside(t) || feedback)) {
+				if f.selected.count > 0 && !(compact && (inside_zip || feedback)) {
 					bytes, _ := folder_selection_size(f)
 					sel_text := bytes > 0 ?fmt.temp("{} · {}", f.selected.count, timefmt.size(bytes)): fmt.temp("{}", f.selected.count)
 					stat(app, "sel", lucide.LAYERS_2, sel_text, i18n.tr("Selected, and the size of their files"), em)
@@ -1223,9 +1228,9 @@ footer :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 						stat(app, "disk", lucide.HARD_DRIVE, i18n.percent(f64(used) / 100), fmt.temp(i18n.tr("{} free of {}"), timefmt.size(t.space.free), timefmt.size(t.space.total)), em)
 					}
 				}
-				ui.space(ui.SPACE_2)
+				if !zip_feedback { ui.space(ui.SPACE_2) }
 				zoom_pill(app, t, em)
-				ui.space(ui.SPACE_2)
+				if !zip_feedback { ui.space(ui.SPACE_2) }
 			}
 		}
 	}
@@ -1417,14 +1422,16 @@ stat :: proc(app: ^App, id, icon, text, tip: string, em: f32, lit: bool = false)
 }
 
 @(private = "file")
-filter_field :: proc(app: ^App, t: ^Tab, focused: bool, em, width: f32) {
+filter_field :: proc(app: ^App, t: ^Tab, focused: bool, em, width: f32, search_icon: bool) {
 	// (a well, the whole height of the footer: darker than it; a line of the accent along its top while it searches
 	// every folder below)
 	ui.next({width = ui.px(width), height = ui.pct(1), bg = draw.hex(surfaces(app).top)})
 	if ui.row(.Center, { .Draw_Background }, "###filterbox") {
 		if t.flat { tab_flat_line(ui.parent_box()) }
 		ui.space(ui.SPACE_2)
-		if ui.tags("weak") { glyph(app, lucide.SEARCH, em * 1.5) }
+		if search_icon {
+			if ui.tags("weak") { glyph(app, lucide.SEARCH, em * FILTER_SEARCH_ICON_EM) }
+		}
 		key := ui.key_from_string(ui.parent_box().key, "###filter")
 		// text typed in the panel that has the keyboard, no field, no dialog and no other view taking it: into its filter
 		// (File Pilot's); Space is the inspector's, not a letter
