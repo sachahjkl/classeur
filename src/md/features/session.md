@@ -13,7 +13,8 @@ order. Verify this by reopening the same profile, not by inspecting the live lis
 
 The writer serializes the last user layer on shutdown. Stop it before destroying the registry.
 Each window writes a complete profile, so copy section moves to all windows using that file.
-A new window takes the live order before the first frame, even when the disk write is pending.
+A new window takes the live user layer before the first frame, even when the disk write is pending.
+Keep the live sidebar settings when a command-line override changes them in the source window.
 
 ## Group pages
 

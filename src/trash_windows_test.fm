@@ -10,7 +10,6 @@
 @(require) #import "std:slice"
 @(require) #import "std:strings"
 #import "std:testing"
-@(require) fsx :: #import "trame:fsx"
 @(require) ui :: #import "trame:ui"
 @(require) testkit :: #import "trame:testkit"
 @(require) session :: #import "trame:testkit/session"
@@ -93,7 +92,7 @@ test_recycle_bin_tab :: proc(t: ^testing.T) {
 				session.click(s, "both")
 				wait_jobs(s)
 				wait_read(s)
-				data, _ := fsx.read_all(fs.join(dir, "notes 2.txt", context.temp_allocator), context.temp_allocator)
+				data, _ := testkit.try_read_fixture(t, fs.join(dir, "notes 2.txt", context.temp_allocator), context.temp_allocator)
 				testing.expect_value(t, string(data), "first")
 				testing.expect(t, fs.exists(fs.join(dir, "notes.txt", context.temp_allocator)), "what was there stays")
 				testing.expect(t, !fs.exists(fs.join(bin, "$IA1.txt", context.temp_allocator)), "its record gone")

@@ -25,11 +25,9 @@ SIDEBAR_MIN_EM :: 11
 INSPECTOR_EM :: 27
 INSPECTOR_MIN_EM :: 16
 
-// Once the window is made, before anything opens a view: the memory read, every view declared, the sidebar and the
-// inspector open again as they were.
+// Attach the prepared view state before any view opens so the sidebar and inspector can restore their positions.
 views_start :: proc(app: ^App) {
 	h := &app.main
-	ui.views_init(&app.views, {path = app.files.views})
 	ui.set_views(&h.state, &app.views)
 	ui.views_set_windows(&app.views, host.view_windows(h.shared))
 	vs := &app.views

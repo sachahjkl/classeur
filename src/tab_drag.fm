@@ -504,7 +504,7 @@ tab_window :: proc(app: ^App, t: ^Tab) {
 		scale := max(app.main.win.dpi_scale, 0.5)
 		sz     = {int(app.window_px.x / scale + 0.5), int(app.window_px.y / scale + 0.5)}
 	}
-	w := hub_open_window(app.hub, {tab = detached, home = app.home, standalone = true, headless = app.headless, size = sz})
+	w := hub_open_window(app.hub, {tab = detached, home = app.home, standalone = true, headless = app.headless, size = sz, profile_source = app})
 	if w == nil {
 		// Restore the detached tab into its panel if the window could not open.
 		if pi >= app.panels.count {

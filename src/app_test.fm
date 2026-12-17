@@ -18,6 +18,7 @@ fmt :: #import "std:format"
 time :: #import "std:temporal"
 #import "std:testing"
 thread :: #import "std:threads"
+base :: #import "trame:base"
 cli :: #import "trame:cli"
 config :: #import "trame:config"
 fsx :: #import "trame:fsx"
@@ -736,7 +737,7 @@ test_jobs :: proc(t: ^testing.T) {
 			// (Linux: the freedesktop.org trash of the test; Windows: the Recycle Bin)
 			#if target.OS == .Linux {
 				testing.expect(t, fs.exists(fs.join(data, "Trash/files/archive.zip", context.temp_allocator)), "into the trash")
-				info, _ := fsx.read_all(fs.join(data, "Trash/info/archive.zip.trashinfo", context.temp_allocator), context.temp_allocator)
+				info, _ := testkit.try_read_fixture(t, fs.join(data, "Trash/info/archive.zip.trashinfo", context.temp_allocator), context.temp_allocator)
 				testing.expect(t, strings.has_prefix(string(info), "[Trash Info]\nPath=/"), "with its .trashinfo")
 				testing.expect(t, strings.contains(string(info), "/archive.zip\nDeletionDate="), "where it was, and when")
 			}
@@ -862,7 +863,7 @@ test_session :: proc(t: ^testing.T) {
 
 				for _ in 0..<400 {
 					app_frame(app)
-					data, ok := fsx.read_all(file, context.temp_allocator)
+					data, ok := testkit.try_read_fixture(t, file, context.temp_allocator)
 					if ok && strings.contains(string(data), "Projects") && strings.contains(string(data), fmt.temp("tab {} 1 {} 1 ", ZOOM_GRID, int(fs.Sort_Key.Size))) { written = true; break }
 					thread.sleep(5 * time.Millisecond)
 				}
@@ -949,7 +950,7 @@ test_session_late :: proc(t: ^testing.T) {
 
 			// a save now, waited for, writes nothing: the last session stays as it was
 			session_save(app)
-			on_disk, ok := fsx.read_all(file, context.temp_allocator)
+			on_disk, ok := testkit.try_read_fixture(t, file, context.temp_allocator)
 			testing.expect(t, ok && string(on_disk) == before, "the last session untouched before its read")
 			sync.sema_post(&gate)
 			testing.expect(t, wait_start_read(app), "the late session")
@@ -967,7 +968,7 @@ test_session_late :: proc(t: ^testing.T) {
 			}
 			// written once it came: the person's tabs and both bookmarks
 			session_save(app)
-			after, _ := fsx.read_all(file, context.temp_allocator)
+			after, _ := testkit.try_read_fixture(t, file, context.temp_allocator)
 			testing.expect(t, strings.contains(string(after), fmt.temp(" {}\n", projects)), "the person's tab written")
 			testing.expect(t, strings.contains(string(after), fmt.temp("bookmark {}\n", photos)), "the file's bookmark kept")
 			testing.expect(t, strings.contains(string(after), fmt.temp("bookmark {}\n", documents)), "the person's bookmark written")
@@ -1360,7 +1361,7 @@ test_layouts :: proc(t: ^testing.T) {
 			// read again from its file, once its writer has written it (on a worker)
 			store.writer_flush(&app.layouts_writer)
 			layouts_free(&app.layouts)
-			text, ok := fsx.read_all(layouts_file(app), context.temp_allocator)
+			text, ok := testkit.try_read_fixture(t, layouts_file(app), context.temp_allocator)
 			testing.expect(t, ok, "the layouts written")
 			app.layouts.list = layouts_parse(string(text))
 			testing.expect(t, layout_open(app, "work"))
@@ -1373,8 +1374,9 @@ test_layouts :: proc(t: ^testing.T) {
 // test's folder, its entry, its link on the PATH, then all of it taken away.
 @(test)
 test_install :: proc(t: ^testing.T) {
-	unwatched.run(t, proc(t: ^testing.T) {
-			#if target.OS != .Linux { return }
+	#if target.OS != .Linux { return }
+	work :: proc(data: rawptr) {
+		unwatched.run((^testing.T)(data), proc(t: ^testing.T) {
 			root := testkit.temp_folder(t, "classeur_install")
 
 			// (CONFIG_DIR: the default file manager's mimeapps.list; the person's own is never read nor written)
@@ -1407,7 +1409,9 @@ test_install :: proc(t: ^testing.T) {
 			testing.expect_value(t, setup.command_run(.Uninstall, setup_options(), quiet), cli.Exit.Done)
 			text, _ = fsx.read_all(list, context.temp_allocator)
 			testing.expect(t, !strings.contains(string(text), "classeur.desktop"), "taken away")
-		})
+			})
+	}
+	_ = testkit.run_worker(t, work, t)
 }
 
 // The zoom's slider: a click on the percent shows it; dragged up, the view goes to the largest step.
@@ -2207,22 +2211,38 @@ sidebar_order_survives_restart :: proc(t: ^testing.T) {
 			defer memory.free(file, context.allocator)
 			options := Open_Options {folders = {dir}, headless = true, session = file}
 			app     := app_open(options)
+			if !testing.expect(t, app != nil) do return
 			side_move(app, .Places, 0)
+			view_toggle(app, INSPECTOR_VIEW)
 			app_frame(app)
 			app_close(app)
 			hub: App_Hub
 			defer hub_destroy(&hub)
-			first := hub_open_window(&hub, options, show = false)
+			first_options := options
+			first_options.pref_args = {"--pref", "open.single_click=true"}
+			waits := base.blocking_count_here()
+			first := hub_open_window(&hub, first_options, show = false)
+			if !testing.expect(t, first != nil) do return
+			testing.expect_value(t, base.blocking_count_here(), waits)
 			testing.expect_value(t, first.side_order[0], Side_Section.Places)
+			testing.expect(t, inspector_shown(first), "the primary window restores its view")
+			testing.expect(t, first.settings.single_click, "the command-line override applies to the primary window")
 			side_move(first, .Storage, 0)
+			pref_set_bool(first, "files.show_extensions", false)
 			second := hub_open_window(&hub, options, show = false)
+			if !testing.expect(t, second != nil) do return
+			testing.expect_value(t, base.blocking_count_here(), waits)
 			testing.expect_value(t, second.side_order[0], Side_Section.Storage)
+			testing.expect(t, !second.settings.show_extensions, "pending profile changes reach the secondary window")
+			testing.expect(t, !second.settings.single_click, "the command-line override stays in the primary window")
+			testing.expect(t, !inspector_shown(second), "the secondary window keeps its own views")
 			side_move(first, .Network, 0)
 			testing.expect_value(t, second.side_order[0], Side_Section.Network)
 			hub_close_window(&hub, 0)
 			pref_set_bool(second, "files.show_hidden", true)
 			hub_close_window(&hub, 0)
 			again := app_open(options)
+			if !testing.expect(t, again != nil) do return
 			defer app_close(again)
 			testing.expect_value(t, again.side_order[0], Side_Section.Network)
 			testing.expect_value(t, again.side_order[1], Side_Section.Storage)
@@ -2530,7 +2550,7 @@ test_archive_folders :: proc(t: ^testing.T) {
 			hello := fs.join(tab.path, "hello.txt", context.temp_allocator)
 			job_add(app, .Copy, []string {hello}, dir)
 			wait_jobs(s)
-			got, _ := fsx.read_all(fs.join(dir, "hello.txt", context.temp_allocator), context.temp_allocator)
+			got, _ := testkit.try_read_fixture(t, fs.join(dir, "hello.txt", context.temp_allocator), context.temp_allocator)
 			testing.expect_value(t, string(got), "hello")
 			// a write in it: refused
 			testing.expect_value(t, fs.make_folder(fs.join(tab.path, "new", context.temp_allocator)), fs.Error.Read_Only)
@@ -2549,7 +2569,7 @@ test_archive_folders :: proc(t: ^testing.T) {
 			opened := collections.to_slice(&app.opened)
 			out    := opened[len(opened) - 1]
 			testing.expect(t, !strings.has_prefix(out, zip), "from outside of the archive")
-			taken, _ := fsx.read_all(out, context.temp_allocator)
+			taken, _ := testkit.try_read_fixture(t, out, context.temp_allocator)
 			testing.expect_value(t, string(taken), "hello")
 		})
 }
@@ -3110,7 +3130,7 @@ test_session_writes_in_order :: proc(t: ^testing.T) {
 
 			// (the writer done: what was put last is on the disk)
 			store.writer_flush(&app.session_writer)
-			data, ok := fsx.read_all(file, context.temp_allocator)
+			data, ok := testkit.try_read_fixture(t, file, context.temp_allocator)
 			testing.expect(t, ok, "written")
 			testing.expect(t, strings.contains(string(data), "bookmark /mark/199\n"), "the last text")
 			// (one text, not two run together: its focus line once, the first line or not)

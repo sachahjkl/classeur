@@ -1,7 +1,7 @@
 #module classeur
 
 // The running program: one window, its panels of tabs, the workers that read the file system. The interface is built
-// each frame from the App; the workers change nothing of it themselves: their results come through ui.post.
+// each frame from the App. Once the window opens, workers deliver changes to the interface through ui.post.
 
 #import "base:intrinsics"
 #import "std:collections"
@@ -13,6 +13,7 @@ log :: #import "std:log"
 #import "std:strings"
 #import "std:sync"
 time :: #import "std:temporal"
+thread :: #import "std:threads"
 cli :: #import "trame:cli"
 config :: #import "trame:config"
 crash_bar :: #import "trame:crash_bar"
@@ -266,6 +267,7 @@ Open_Options :: struct {
 	session:    string, // the session file ("": the person's; headless: none)
 	standalone: bool, // a secondary or torn-off window: no session read or written
 	pref_args:  []string, // the command line's `--pref name=value`: for this run only, over the person's file
+	profile_source: ^App, // the live window that asked to open this one
 	start_gate: ^sync.Sema, // the tests: the start's read of the session waits until it is posted (nil: it does not)
 }
 
@@ -497,6 +499,72 @@ app_message_open :: proc(data: rawptr, _: u64) {
 	app_frames(app)
 }
 
+// Prepare file-backed state before the first host opens. A live hub already has a profile in memory.
+@(private = "file")
+window_files_prepare :: proc(app: ^App, pref_args: []string, profile_source: ^App) -> bool {
+	heap := os.heap_allocator()
+	if app.hub != nil && app.hub.windows.count > 0 {
+		for window in collections.to_slice(&app.hub.windows) {
+			if profile_source != nil && window != profile_source do continue
+			if window.headless != app.headless do continue
+			if app.session_path != "" && window.session_path != app.session_path do continue
+			app.files = {
+				config_dir = strings.clone(window.files.config_dir, heap) or_else "",
+				state_dir = strings.clone(window.files.state_dir, heap) or_else "",
+				prefs = strings.clone(window.files.prefs, heap) or_else "",
+				themes = strings.clone(window.files.themes, heap) or_else "",
+				file_dialogs = strings.clone(window.files.file_dialogs, heap) or_else "",
+				allocator = heap,
+			}
+			ui.views_init(&app.views, {}, heap)
+			prefs_prepare(app, pref_args, &window.prefs)
+			return true
+		}
+		log.error("classeur: the open windows do not own this preference profile")
+		return false
+	}
+
+	// No host is live. A prior offscreen host can still have left the toolkit's thread marker set.
+	// Initialize Views in place because its store writer keeps a pointer into it.
+	Startup :: struct { app: ^App, args: []string }
+	startup := Startup {app, pref_args}
+	worker_context := context
+	worker_context.allocator = heap
+	worker := thread.create_and_start_with_data(&startup, proc(data: rawptr) {
+			startup := (^Startup)(data)
+			window_files_read(startup.app, startup.args)
+		}, worker_context)
+	if worker == nil {
+		log.error("classeur: could not start the window's file preparation worker")
+		return false
+	}
+	thread.join(worker)
+	thread.destroy(worker)
+	return true
+}
+
+@(private = "file")
+window_files_read :: proc(app: ^App, pref_args: []string) {
+	heap := os.heap_allocator()
+	app.files = prefs_page.program_files(APP_FOLDER, memory = app.headless, allocator = heap)
+	if app.session_path != "" {
+		memory.free(app.files.prefs, heap)
+		memory.free(app.files.views, heap)
+		memory.free(app.files.palette_choices, heap)
+		app.files.prefs = strings.concatenate([]string {app.session_path, ".prefs"}, heap) or_else ""
+		app.files.views = strings.concatenate([]string {app.session_path, ".views"}, heap) or_else ""
+		app.files.palette_choices = strings.concatenate([]string {app.session_path, ".choices"}, heap) or_else ""
+	}
+	if app.standalone {
+		memory.free(app.files.views, heap)
+		memory.free(app.files.palette_choices, heap)
+		app.files.views = ""
+		app.files.palette_choices = ""
+	}
+	ui.views_init(&app.views, {path = app.files.views}, heap)
+	prefs_prepare(app, pref_args)
+}
+
 // Opens the window and its first tabs. nil: no window (said why).
 app_open :: proc(o: Open_Options) -> ^App {
 	heap   := os.heap_allocator()
@@ -520,10 +588,16 @@ app_open :: proc(o: Open_Options) -> ^App {
 	app.tz   = timefmt.local_offset_minutes()
 	app.wall_now = i64(time.instant_to_unix_nanoseconds(time.instant_now()))
 
+	prepared := window_files_prepare(app, o.pref_args, o.profile_source)
 	platform.set_app_id(APP_NAME)
 	size := o.size != [2]int {}?o.size: WINDOW_SIZE
-	if !host.host_open(&app.main, app.shared, { title = APP_TITLE, .size, integrated_title = !o.headless, headless = o.headless }, view_build, app) {
-		log.error("classeur: no window")
+	if !prepared || !host.host_open(&app.main, app.shared, { title = APP_TITLE, .size, integrated_title = !o.headless, headless = o.headless }, view_build, app) {
+		if prepared {
+			log.error("classeur: no window")
+			ui.views_destroy(&app.views)
+			prefs_discard(app)
+		}
+		prefs_page.program_files_destroy(&app.files)
 		memory.free(app.session_path, heap)
 		memory.free(app.exe, heap)
 		memory.free(app.home, heap)
@@ -585,25 +659,10 @@ app_open :: proc(o: Open_Options) -> ^App {
 		app.icons, app.mono = o.hub.icons, o.hub.mono
 	}
 	h.state.icon_font = app.icons // (the menus' icons are the commands' Lucide ones; the widgets keep the toolkit's marks)
-	app.files         = prefs_page.program_files(APP_FOLDER, memory = o.headless, allocator = heap)
-	if app.session_path != "" {
-		memory.free(app.files.prefs, heap)
-		memory.free(app.files.views, heap)
-		memory.free(app.files.palette_choices, heap)
-		app.files.prefs = strings.concatenate([]string {app.session_path, ".prefs"}, heap) or_else ""
-		app.files.views = strings.concatenate([]string {app.session_path, ".views"}, heap) or_else ""
-		app.files.palette_choices = strings.concatenate([]string {app.session_path, ".choices"}, heap) or_else ""
-	} else if app.standalone {
-		// (a torn-off window writes neither views nor palette choices over the main window's state files)
-		memory.free(app.files.views, heap)
-		memory.free(app.files.palette_choices, heap)
-		app.files.views = ""
-		app.files.palette_choices = ""
-	}
 	views_start(app)
 	dnd_start(app)
 	ui.table_layout_init(&app.columns, detail_columns(app)) // (before the preferences: they say its columns)
-	prefs_open(app, o.pref_args) // (and h.partial_redraw: rendering.partial_redraw)
+	prefs_install(app) // (and h.partial_redraw: rendering.partial_redraw)
 	// (the toolkit follows general.menu and general.autostart for the installed copy, and says here when the desktop refuses)
 	prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer)
 	// (the vendor signs the install's dialog and page: "By <mark> Froment Software"; a texture of this window's renderer)

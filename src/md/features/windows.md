@@ -71,6 +71,12 @@ An unavailable token must not prevent opening the folder.
 ### Faster cold start
 
 - `app_run` calls `render.preload_device()` as soon as the single-instance check confirms that this process will open a window (or when started with `--window`). The graphics driver loads on a background thread while `user_dirs_move`, `host.program_start`, time-zone loading, and Wayland/Win32 window setup run in parallel.
+- Before the first host opens, a startup worker reads the profile and view state into the new window's final
+  storage. The view store's writer keeps an address in that storage, so the interface must not move it after
+  initialization. Register views and preference observers on the interface thread after the worker finishes.
+- When a hub already has a window, skip the startup join. Initialize views in memory and rebuild the new registry
+  from the source window's user layer, including values that the writer has not saved yet. This preserves
+  the last saved view positions for the primary window and keeps each window's command-line overrides separate.
 
 ### Instant close
 

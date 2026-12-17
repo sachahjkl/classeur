@@ -53,7 +53,7 @@ app_open_requested_window :: proc(app: ^App) {
 		return
 	}
 	if app.hub != nil {
-		if hub_open_window(app.hub, { folders = []string { app.home }, home = app.home, standalone = true, headless = app.headless }) == nil {
+		if hub_open_window(app.hub, { folders = []string { app.home }, home = app.home, standalone = true, headless = app.headless, profile_source = app }) == nil {
 			say(app, i18n.tr("No window could be started."))
 			app_frames(app)
 			return

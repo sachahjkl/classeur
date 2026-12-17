@@ -13,7 +13,6 @@ time :: #import "std:temporal"
 #import "std:testing"
 thread :: #import "std:threads"
 config :: #import "trame:config"
-fsx :: #import "trame:fsx"
 testkit :: #import "trame:testkit"
 session :: #import "trame:testkit/session"
 unwatched :: #import "trame:testkit/unwatched"
@@ -68,17 +67,20 @@ test_prefs_written_on_a_worker :: proc(t: ^testing.T) {
 			path := strings.concatenate([]string {file, ".prefs"}, context.allocator) or_else ""
 			defer memory.free(path, context.allocator)
 
+			data: []byte
+			read: bool
 			for _ in 0..<2000 {
 				app_frame(app)
-				if data, ok := fsx.read_all(path, context.temp_allocator); ok && strings.contains(string(data), "files.show_hidden") { break }
+				data, read = testkit.try_read_fixture(t, path, context.temp_allocator)
+				if read && strings.contains(string(data), "files.show_hidden") do break
 				thread.sleep(1 * time.Millisecond)
 			}
 
-			testing.expect(t, os.exists(path), "on disk")
+			testing.expect(t, read, "on disk")
 			q := config.prefs_make()
 			defer config.prefs_destroy(&q)
 			_ = config.register(&q, PREF_DEFS)
-			_, problems := config.load_file(&q, path, .User)
+			_, problems := config.load_text(&q, string(data), .User, path)
 			defer collections.destroy(&problems)
 			testing.expect(t, config.bool_of(&q, "files.show_hidden"), "the change on disk")
 			text, ok := config.user_text(&q, "other.version")
