@@ -3,6 +3,13 @@
 All notable changes to classeur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.68.2] - 2026-12-17 21:38
+
+### Fixed
+- **Windows builds.** The project tool now links the thread wait and wake functions that Formula 0.23.0 uses.
+- **Window preferences:** Opening another window uses the current profile, including changes still waiting to be saved.
+- **Responsive windows.** File commands, the inspector and drag previews keep working while Classeur checks that a frame does not block.
+
 ## [0.68.1] - 2026-12-16 23:10
 
 ### Fixed
@@ -982,6 +989,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   window per person: a second `classeur <folder>` opens a tab in it.
 - Options (Ctrl+,): the theme, the font size, hidden files, extensions, folders first, single click, the measures.
 
+[0.68.2]: https://github.com/sachahjkl/classeur/releases/tag/v0.68.2
 [0.68.1]: https://github.com/sachahjkl/classeur/releases/tag/v0.68.1
 [0.68.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.68.0
 [0.67.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.67.0
