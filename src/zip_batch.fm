@@ -31,7 +31,7 @@ zip_extract_batch_add :: proc(app: ^App, sources, destinations: []string) {
 
 	for path in sources {
 		key := fs.name_key(path, allocator)
-		collections.set(&batch.paths, key, strings.clone(path, allocator) or_else "")
+		_ = collections.set(&batch.paths, key, strings.clone(path, allocator) or_else "")
 	}
 
 	for path, i in sources { _ = job_add(app, .Extract, { path }, destinations[i], batch = batch) }
@@ -60,7 +60,7 @@ zip_batch_protects :: proc(job: ^Job, path, target: string) -> bool {
 		entry         := batch.paths.entries[batch.scan_at]
 		batch.scan_at += 1
 		if entry.state != .Occupied do continue
-		if v, i, ok := fsx.entry_identity(entry.value); ok { collections.set(&batch.entries, [2]u64 { v, i }, true) }
+		if v, i, ok := fsx.entry_identity(entry.value); ok { _ = collections.set(&batch.entries, [2]u64 { v, i }, true) }
 	}
 
 	return collections.has(&batch.entries, [2]u64 {volume, index})

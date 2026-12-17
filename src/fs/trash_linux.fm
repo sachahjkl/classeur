@@ -87,7 +87,12 @@ trash_files_dir :: proc(allocator: Allocator = context.temp_allocator) -> string
 
 // The folder trash:///<rest> stands for: `rest` under the trash's files.
 trash_path :: proc(rest: string, allocator: Allocator = context.allocator) -> string {
+	return trash_path_from_root(trash_files_dir(), rest, allocator)
+}
+
+trash_path_from_root :: proc(root, rest: string, allocator: Allocator = context.allocator) -> string {
 	r := strings.trim(rest, "/")
-	if r == "" do return trash_files_dir(allocator)
-	return join(trash_files_dir(), r, allocator)
+	if root == "" do return ""
+	if r == "" do return strings.clone(root, allocator) or_else ""
+	return join(root, r, allocator)
 }

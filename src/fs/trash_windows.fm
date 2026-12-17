@@ -19,7 +19,7 @@ i18n :: #import "trame:i18n"
 @(private = "file")
 listing_append_trashed :: proc(l: ^Listing, t: Trashed) {
 	if l.trashed.allocator.procedure == nil { l.trashed.allocator = os.heap_allocator() }
-	collections.append(&l.trashed, t)
+	_ = collections.append(&l.trashed, t)
 }
 
 @(private = "file")
@@ -40,6 +40,8 @@ trash_files_dir :: proc(_: Allocator = context.temp_allocator) -> string { retur
 
 // trash:///<rest>: the Recycle Bin itself (no folder of it is a path to go to).
 trash_path :: proc(_: string, allocator: Allocator = context.allocator) -> string { return strings.clone(RECYCLE_BIN, allocator) or_else "" }
+
+trash_path_from_root :: proc(root, _: string, allocator: Allocator = context.allocator) -> string { return strings.clone(root, allocator) or_else "" }
 
 // The folders read in place of each drive's $Recycle.Bin\<SID>: a test's own, never the person's. nil: the drives'.
 recycle_bins_override: []string
@@ -110,7 +112,7 @@ recycle_bins :: proc() -> []string {
 		root := fmt.temp("{:c}:\\", rune('A' + i))
 		kind := GetDriveTypeW(trame_base.utf8_to_wstring(root, context.temp_allocator))
 		if kind != DRIVE_FIXED && kind != DRIVE_REMOVABLE do continue
-		collections.append(&out, strings.concatenate([]string {root, "$Recycle.Bin\\", sid}, context.temp_allocator) or_else "")
+		_ = collections.append(&out, strings.concatenate([]string {root, "$Recycle.Bin\\", sid}, context.temp_allocator) or_else "")
 	}
 
 	return collections.to_slice(&out)

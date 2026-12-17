@@ -31,8 +31,8 @@ packet_new :: proc() -> Packet {
 
 @(private = "file")
 put16 :: proc(p: ^Packet, v: int) {
-	collections.append(&p.b, u8(v >> 8))
-	collections.append(&p.b, u8(v))
+	_ = collections.append(&p.b, u8(v >> 8))
+	_ = collections.append(&p.b, u8(v))
 }
 
 // A name written out; where it starts (what a pointer to it says).
@@ -42,11 +42,11 @@ put_name :: proc(p: ^Packet, name: string) -> int {
 	rest := name
 
 	for label in strings.split_iterator(&rest, ".") {
-		collections.append(&p.b, u8(len(label)))
-		collections.append_slice(&p.b, transmute([]u8) label)
+		_ = collections.append(&p.b, u8(len(label)))
+		_ = collections.append_slice(&p.b, transmute([]u8) label)
 	}
 
-	collections.append(&p.b, 0)
+	_ = collections.append(&p.b, 0)
 	return at
 }
 
@@ -54,8 +54,8 @@ put_name :: proc(p: ^Packet, name: string) -> int {
 @(private = "file")
 record_begin :: proc(p: ^Packet, owner: string, type: int, pointer := -1) -> int {
 	if pointer >= 0 {
-		collections.append(&p.b, u8(0xC0 | pointer >> 8))
-		collections.append(&p.b, u8(pointer))
+		_ = collections.append(&p.b, u8(0xC0 | pointer >> 8))
+		_ = collections.append(&p.b, u8(pointer))
 	} else {
 		put_name(p, owner)
 	}
@@ -97,7 +97,7 @@ nas_answer :: proc() -> []u8 {
 	put_name(&p, "nas.local")
 	record_end(&p, at)
 	at = record_begin(&p, "nas.local", fs.DNS_A)
-	collections.append_slice(&p.b, []u8 {192, 168, 1, 10})
+	_ = collections.append_slice(&p.b, []u8 {192, 168, 1, 10})
 	record_end(&p, at)
 	at = record_begin(&p, "_webdav._tcp.local", fs.DNS_PTR)
 	put_name(&p, "NAS._webdav._tcp.local")
@@ -110,8 +110,8 @@ nas_answer :: proc() -> []u8 {
 	record_end(&p, at)
 	at   = record_begin(&p, "NAS._webdav._tcp.local", fs.DNS_TXT)
 	txt := "path=/dav"
-	collections.append(&p.b, u8(len(txt)))
-	collections.append_slice(&p.b, transmute([]u8) txt)
+	_ = collections.append(&p.b, u8(len(txt)))
+	_ = collections.append_slice(&p.b, transmute([]u8) txt)
 	record_end(&p, at)
 	at = record_begin(&p, "_ipp._tcp.local", fs.DNS_PTR)
 	put_name(&p, "Printer._ipp._tcp.local")

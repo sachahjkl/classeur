@@ -86,9 +86,9 @@ test_frame_passes_types :: proc(t: ^testing.T) {
 test_frame_passes_inspector_folder :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			names := collections.array_make(string, 0, context.temp_allocator)
-			collections.append(&names, "big/")
+			_ = collections.append(&names, "big/")
 
-			for i in 0..<INSPECTOR_SUMMARY_ROWS + 100 { collections.append(&names, fmt.temp("big/file {:03d}.txt", i)) }
+			for i in 0..<INSPECTOR_SUMMARY_ROWS + 100 { _ = collections.append(&names, fmt.temp("big/file {:03d}.txt", i)) }
 
 			s, app := start(t, []string {make_fixture(t, collections.to_slice(&names))})
 			ctx    := context

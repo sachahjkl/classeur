@@ -48,7 +48,7 @@ walk :: proc(l: ^Listing, root: string, count: ^int = nil, stop: proc(user: rawp
 	w        := Walk {.l, .root, .count, .stop, .user, first = true}
 	w.pending = collections.array_make(string, 16, os.heap_allocator())
 	defer collections.destroy(&w.pending)
-	collections.append(&w.pending, "")
+	_ = collections.append(&w.pending, "")
 	// the root first, alone: its error is the walk's, and the threads start with its folders
 	walk_one(&w)
 	if l.error != .None do return l.error
@@ -152,7 +152,7 @@ walk_one :: proc(w: ^Walk) -> bool {
 		x     := e
 		x.name = rel == "" ?keep_name(w.l, e.name): keep_name(w.l, strings.concatenate([]string {rel, SEPARATOR_STRING, e.name}, context.temp_allocator) or_else e.name)
 		listing_append_entry(w.l, x)
-		if e.kind == .Directory && .Link not_in e.flags { collections.append(&w.pending, x.name) }
+		if e.kind == .Directory && .Link not_in e.flags { _ = collections.append(&w.pending, x.name) }
 	}
 
 	if w.count != nil { intrinsics.atomic_add(w.count, len(one_entries)) }

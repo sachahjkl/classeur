@@ -7,7 +7,6 @@
 #import "std:collections"
 #import "std:memory"
 #import "std:os"
-tasks :: #import "trame:tasks"
 ui :: #import "trame:ui"
 fs :: #import "fs"
 
@@ -27,7 +26,7 @@ network_find :: proc(app: ^App) {
 	app.answers_due      += 1
 	r := (memory.new(Devices_Found, heap) or_else nil)
 	r^ = {.app, serial = app.devices_asked, offline = app.headless}
-	tasks.add(&app.pool, proc(data: rawptr) {
+	app_task_submit(app, &app.pool, proc(data: rawptr) {
 			r := (^Devices_Found)(data)
 			if !r.offline { r.devices = fs.network_devices(os.heap_allocator(), cancel = &r.app.network_cancel) }
 			if !ui.post(&r.app.main.state, devices_found, r) { devices_found_free(r) }

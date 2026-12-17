@@ -16,7 +16,7 @@ test_band_from_a_row :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			list := collections.array_make(string, 0, context.temp_allocator)
 
-			for i in 0..<200 { collections.append(&list, fmt.temp("file {:03d}.txt", i)) }
+			for i in 0..<200 { _ = collections.append(&list, fmt.temp("file {:03d}.txt", i)) }
 
 			dir    := make_fixture(t, collections.to_slice(&list))
 			s, app := start(t, []string {dir}, size = [2]int {1000, 700})
@@ -76,7 +76,7 @@ test_columns_stay_under_a_band :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			list := collections.array_make(string, 0, context.temp_allocator)
 
-			for i in 0..<400 { collections.append(&list, fmt.temp("file {:03d}.txt", i)) }
+			for i in 0..<400 { _ = collections.append(&list, fmt.temp("file {:03d}.txt", i)) }
 
 			dir    := make_fixture(t, collections.to_slice(&list))
 			s, app := start(t, []string {dir}, size = [2]int {1000, 700})

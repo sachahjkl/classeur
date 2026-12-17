@@ -195,7 +195,7 @@ disk_partition :: proc(rows: ^collections.Array(Windows_Volume), disk: Volume, p
 	}
 
 	if row == nil {
-		collections.append(rows, Windows_Volume {info = disk, number = p.number})
+		_ = collections.append(rows, Windows_Volume {info = disk, number = p.number})
 		items := collections.to_slice(rows)
 		row    = &items[len(items) - 1]
 	}
@@ -252,7 +252,7 @@ physical_disk :: proc(rows: ^collections.Array(Windows_Volume), id: string) {
 		disk.device = fmt.temp("\\\\.\\{}", id)
 		disk.label  = id
 		disk.size   = disk.disk_size
-		collections.append(rows, Windows_Volume {info = disk})
+		_ = collections.append(rows, Windows_Volume {info = disk})
 	}
 
 	for &p in layout.entries[:int(layout.count)] {
@@ -307,7 +307,7 @@ volumes :: proc(allocator: Allocator = context.allocator) -> []Volume {
 		for {
 			root := volume_text(&name[0])
 			path := volume_paths(root, &mask, system)
-			collections.append(&rows, logical_volume(root, path, false))
+			_ = collections.append(&rows, logical_volume(root, path, false))
 			if !bool(FindNextVolumeW(search, win.LPWSTR(&name[0]), len(name))) do break
 		}
 	}
@@ -316,7 +316,7 @@ volumes :: proc(allocator: Allocator = context.allocator) -> []Volume {
 	for i in 0..<26 {
 		if mask & (1 << uint(i)) == 0 do continue
 		root := fmt.temp("{:c}:\\", rune('A' + i))
-		collections.append(&rows, logical_volume(root, root, GetDriveTypeW(wide(root)) == 4))
+		_ = collections.append(&rows, logical_volume(root, root, GetDriveTypeW(wide(root)) == 4))
 	}
 
 	// DOS device names include disks without a mounted volume and can have gaps.

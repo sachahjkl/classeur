@@ -142,20 +142,27 @@ act_inspector :: proc(app: ^App) {
 
 // The properties of the item at the cursor: the inspector, opened if it is not (never closed: a second Properties keeps
 // it), shows them.
+@(nonblocking)
 act_properties :: proc(app: ^App) {
 	if t := current_tab(app); t != nil && is_group_page(t.path) { act_volume_properties(app); return }
 	if !inspector_shown(app) { ui.view_open(&app.views, INSPECTOR_VIEW, app) }
 }
 
-// Each frame: the inspector closed (its command, its close button, the view's own close) lets go of what it showed.
+// The pane submits the cursor's preview after the frame. The build can display a pending read without releasing a document.
 inspector_follow :: proc(app: ^App) {
 	insp := &app.inspector
-	if insp.path == "" || inspector_shown(app) do return
-	inspector_clear(app)
+	if t := current_tab(app); inspector_shown(app) && t != nil && t.folder.selected.count <= 1 {
+		if e := folder_cursor_entry(&t.folder); e != nil {
+			inspector_ask(app, fs.join(t.path, e.name, context.temp_allocator), e^)
+			return
+		}
+	}
+	if insp.path != "" { inspector_clear(app) }
 }
 
 // The view: what the cursor of the panel with the keyboard is on, as the last frame left it (a view is built before the
 // panels).
+@(active, nonblocking)
 inspector_view :: proc(_: ^ui.View, app: ^App) {
 	t := current_tab(app)
 	if t == nil do return
@@ -243,7 +250,7 @@ inspect_run :: proc(data: rawptr, read: ^ui.Shared_Read) {
 		copy(entries, sorted)
 		job.visible = collections.array_make(u32, len(entries), context.allocator)
 
-		for e, i in entries { if .Hidden not_in e.flags { collections.append(&job.visible, u32(i)) } }
+		for e, i in entries { if .Hidden not_in e.flags { _ = collections.append(&job.visible, u32(i)) } }
 	case .Picture:
 		if job.caption != "" {
 			// (the system's: its cache, else its thumbnailer, which this worker waits for)
@@ -355,13 +362,11 @@ inspector_build :: proc(app: ^App, t: ^Tab, em: f32) {
 	insp    := &app.inspector
 	e       := folder_cursor_entry(&t.folder)
 	several := t.folder.selected.count > 1
-	// (several selected: a summary of them, nothing to read)
-	if e != nil && !several { inspector_ask(app, fs.join(t.path, e.name, context.temp_allocator), e^) }
-	else if insp.path != "" { inspector_clear(app) }
+	ready := e != nil && !several && insp.ready && insp.path == fs.join(t.path, e.name, context.temp_allocator)
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 	// (no line of its own: the views' handle is the line between it and the panels)
 	box        := ui.build_box({.Clip}, "###inspector")
-	structured := insp.json.document != nil
+	structured := ready && insp.json.document != nil
 	if !structured || insp.json.tree.key == 0 { insp.box = box.key }
 	if app.keys_at == .Inspector { inspector_keys_mark(box) }
 	// The JSON tree owns its arrow keys. Other previews scroll without moving focus.
@@ -406,11 +411,11 @@ inspector_build :: proc(app: ^App, t: ^Tab, em: f32) {
 				fmt.temp(i18n.tr(int(m.files), "{} files", "{} files"), m.files),
 			)
 		}
-		if insp.ready && insp.kind == .Picture && insp.pixels.x > 0 { size = fmt.temp("{} · {} × {}", size, insp.pixels.x, insp.pixels.y) }
+		if ready && insp.kind == .Picture && insp.pixels.x > 0 { size = fmt.temp("{} · {} × {}", size, insp.pixels.x, insp.pixels.y) }
 		meta := fmt.temp("{} · {} · {}", type_text(app, e^), size, date_text(app, e.mtime))
 		inspector_head(app, fs.join(t.path, e.name, context.temp_allocator), e.kind == .Directory, fs.base(e.name), meta, em)
-		if insp.ready && insp.has_props { inspector_props(app, t, e^, em) }
-		if !insp.ready {
+		if ready && insp.has_props { inspector_props(app, t, e^, em) }
+		if !ready {
 			if ui.tags("weak") {
 				ui.next({width = ui.fill(), height = ui.px(em * 4), text_align = .Center})
 				ui.label(fmt.temp("{}###insp_wait", i18n.tr("Reading…")))
@@ -591,9 +596,9 @@ INSPECTOR_SUMMARY_ROWS :: 200 // the rows a list of the pane names (the selectio
 inspector_summary :: proc(app: ^App, t: ^Tab, em: f32) {
 	s     := summary_update(app, t)
 	parts := collections.array_make(string, 0, context.temp_allocator)
-	if s.folders > 0 { collections.append(&parts, fmt.temp(i18n.tr(s.folders, "{} folder", "{} folders"), s.folders)) }
-	if s.files > 0 { collections.append(&parts, fmt.temp(i18n.tr(s.files, "{} file", "{} files"), s.files)) }
-	collections.append(&parts, timefmt.size(s.bytes))
+	if s.folders > 0 { _ = collections.append(&parts, fmt.temp(i18n.tr(s.folders, "{} folder", "{} folders"), s.folders)) }
+	if s.files > 0 { _ = collections.append(&parts, fmt.temp(i18n.tr(s.files, "{} file", "{} files"), s.files)) }
+	_ = collections.append(&parts, timefmt.size(s.bytes))
 	inspector_head(app, "", false, fmt.temp(i18n.tr(s.count, "{} item", "{} items"), s.count), strings.join(collections.to_slice(&parts), " · ", context.temp_allocator) or_else "", em)
 	ui.next({width = ui.fill(), height = ui.fill()})
 	if ui.scroll_y("###insp_items") {
@@ -642,7 +647,7 @@ summary_update :: proc(app: ^App, t: ^Tab) -> ^Summary {
 			s.files += 1
 			if x.size > 0 { s.bytes += x.size }
 		}
-		if s.rows.count < INSPECTOR_SUMMARY_ROWS { collections.append(&s.rows, i) }
+		if s.rows.count < INSPECTOR_SUMMARY_ROWS { _ = collections.append(&s.rows, i) }
 		s.count += 1
 	}
 	// (the selected rows, as folder_targets has them: shown only for several, never the cursor's entry alone)
@@ -702,11 +707,11 @@ code_runs :: proc(text: string, spans: []syntax.Span) -> []ui.Rich_Run {
 	at   := 0
 
 	for sp in spans {
-		if sp.start > at { collections.append(&runs, ui.Rich_Run { text = text[at:sp.start] }) }
-		collections.append(&runs, ui.Rich_Run {text = text[sp.start:sp.end], style = {color = sp.class == .Plain ?ui.Color {}: ui.code_color(sp.class), italic = sp.class == .Comment}})
+		if sp.start > at { _ = collections.append(&runs, ui.Rich_Run { text = text[at:sp.start] }) }
+		_ = collections.append(&runs, ui.Rich_Run {text = text[sp.start:sp.end], style = {color = sp.class == .Plain ?ui.Color {}: ui.code_color(sp.class), italic = sp.class == .Comment}})
 		at = sp.end
 	}
 
-	if at < len(text) { collections.append(&runs, ui.Rich_Run { text = text[at:] }) }
+	if at < len(text) { _ = collections.append(&runs, ui.Rich_Run { text = text[at:] }) }
 	return collections.to_slice(&runs)
 }

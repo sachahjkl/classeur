@@ -214,7 +214,7 @@ tab_move :: proc(app: ^App, from, index, to, at: int, split: Split) {
 		dest := at > index ?at - 1: at
 		collections.ordered_remove(&src.tabs, index)
 		dest = clamp(dest, 0, src.tabs.count)
-		collections.insert(&src.tabs, dest, t)
+		_ = collections.insert(&src.tabs, dest, t)
 		src.active = dest
 		app.focus  = from
 		return
@@ -225,12 +225,12 @@ tab_move :: proc(app: ^App, from, index, to, at: int, split: Split) {
 	if split != .None {
 		target       = (memory.new(Panel, context.allocator) or_else nil)
 		target.below = split == .Below
-		collections.insert(&app.panels, split == .Below ?to + 1: column_end(app, to), target)
+		_ = collections.insert(&app.panels, split == .Below ?to + 1: column_end(app, to), target)
 	} else {
 		target = app.panels.data[to]
 	}
 	dest := split != .None ?0: clamp(at, 0, target.tabs.count)
-	collections.insert(&target.tabs, dest, t)
+	_ = collections.insert(&target.tabs, dest, t)
 	target.active = dest
 	// (the tab shown stays shown: one left of it went)
 	if src.active > index { src.active -= 1 }
@@ -399,7 +399,7 @@ tab_out_run :: proc(app: ^App) {
 	if t == nil do return
 	path := (strings.clone(t.path, context.temp_allocator) or_else "")
 	data: platform.Drag_Data
-	collections.append(&data.custom, platform.Drag_Entry {TAB_MIME, tab_mime_data(os.pid(), app.window_id, id, path)})
+	_ = collections.append(&data.custom, platform.Drag_Entry {TAB_MIME, tab_mime_data(os.pid(), app.window_id, id, path)})
 	// (no text in it: a program that takes a text with Move would close the tab and open no window)
 	defer collections.destroy(&data.custom)
 	// (its picture under the pointer, where it was held)
@@ -491,7 +491,7 @@ tab_window :: proc(app: ^App, t: ^Tab) {
 	if pi < 0 do return
 	p := app.panels.data[pi]
 	if app.hub == nil {
-		if app.headless { collections.append(&app.opened, strings.concatenate([]string { "window:", t.path }, context.allocator) or_else "") }
+		if app.headless { _ = collections.append(&app.opened, strings.concatenate([]string { "window:", t.path }, context.allocator) or_else "") }
 		tab_close(app, p, ti)
 		app_frames(app)
 		return
@@ -504,26 +504,26 @@ tab_window :: proc(app: ^App, t: ^Tab) {
 		scale := max(app.main.win.dpi_scale, 0.5)
 		sz     = {int(app.window_px.x / scale + 0.5), int(app.window_px.y / scale + 0.5)}
 	}
-	w := hub_open_window(app.hub, {tab = detached, home = app.home, standalone = true, headless = app.headless, size = sz})
+	w := hub_open_window(app.hub, {tab = detached, home = app.home, standalone = true, headless = app.headless, size = sz, profile_source = app})
 	if w == nil {
 		// Restore the detached tab into its panel if the window could not open.
 		if pi >= app.panels.count {
 			restored      := (memory.new(Panel, context.allocator) or_else nil)
 			restored.below = below
-			collections.append(&app.panels, restored)
-			collections.append(&restored.tabs, detached)
+			_ = collections.append(&app.panels, restored)
+			_ = collections.append(&restored.tabs, detached)
 			restored.active = 0
 		} else {
 			dest := app.panels.data[pi]
 			at   := min(ti, dest.tabs.count)
-			collections.insert(&dest.tabs, at, detached)
+			_ = collections.insert(&dest.tabs, at, detached)
 			dest.active = at
 		}
 		say(app, i18n.tr("No window could be started."))
 		app_frames(app)
 		return
 	}
-	if app.headless { collections.append(&app.opened, strings.concatenate([]string { "window:", detached.path }, context.allocator) or_else "") }
+	if app.headless { _ = collections.append(&app.opened, strings.concatenate([]string { "window:", detached.path }, context.allocator) or_else "") }
 	app_frames(app)
 }
 
@@ -590,7 +590,8 @@ act_tab_window :: proc(app: ^App) {
 	p := current_panel(app)
 	t := current_tab(app)
 	if p == nil || t == nil || app.panels.count == 1 && p.tabs.count == 1 do return
-	tab_window(app, t)
+	app.tab_window_due = t.id
+	app_frames(app)
 }
 
 tab_coming :: proc(app: ^App, pos: [2]f32) {

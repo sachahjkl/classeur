@@ -50,9 +50,11 @@ the Windows runtime beside the tests. A writable copy can hide accidental writes
   the whole file. The file worker gives Trame the complete text for a JSON document. The inspector owns the
   document after delivery. Changing files cancels both the file read and any outstanding expansion.
 
-- The interface's thread never waits: not a `stat`, not a mount table, not a clipboard of files. A share that hangs
-  must never freeze the window. The preferences are still read there, before the first frame; the session and the
-  layouts are read on a worker ([features/session.md](features/session.md)).
+- The first window takes preferences and view state prepared on a startup worker. A secondary window uses the
+  live profile and keeps its views in memory, so opening it does not wait on these files. The session and layouts
+  arrive on a worker after opening ([features/session.md](features/session.md)).
+- Frame callbacks submit work without taking the pool's lock. If the submission ring fills, the window hands the
+  remaining requests to the pool after the frame. The clock and update status are sampled outside the build.
 - A frame does no work in proportion to the number of entries: orders, counts and sizes are made when the data changes
   and kept.
 - The Recycle Bin of Windows is no folder: `fs.list` reads every drive's `$I` records into a listing whose entries
@@ -68,6 +70,9 @@ the Windows runtime beside the tests. A writable copy can hide accidental writes
   a new copy still find each other.
 - The tests open the real program headless; they wait for the answers with `wait_read` (`app.answers_due`), never for
   a delay.
+- Once a test has built a frame, its thread keeps the toolkit's interface marker. Read files for assertions on a
+  fixture worker and keep the application's frames on the interface thread. Run standalone CLI checks on a fixture
+  worker because they exercise commands that run without an interface.
 
 Trame checks each consumer on every push. Its fast check builds the application tests to catch API changes
 and runs the smaller file system and tool suites. Release checks still run the entire application suite.

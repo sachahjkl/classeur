@@ -19,7 +19,7 @@ sized_listing :: proc(sizes: []i64) -> (l: fs.Listing) {
 	l.entries = collections.array_make(fs.Entry, len(sizes), context.allocator)
 
 	for size, i in sizes {
-		collections.append(&l.entries, fs.Entry {name = fs.keep_name(&l, fmt.temp("{:c}.txt", 'a' + rune(i))), kind = .File, .size})
+		_ = collections.append(&l.entries, fs.Entry {name = fs.keep_name(&l, fmt.temp("{:c}.txt", 'a' + rune(i))), kind = .File, .size})
 	}
 
 	return
@@ -28,16 +28,16 @@ sized_listing :: proc(sizes: []i64) -> (l: fs.Listing) {
 @(private = "file")
 selected_names :: proc(f: ^Folder) -> string {
 	b := strings.builder_make(0, context.temp_allocator)
-	strings.builder_write_byte(&b, '[')
+	_ = strings.builder_write_byte(&b, '[')
 
 	for e, i in folder_targets(f) {
-		if i > 0 { strings.builder_write_string(&b, ", ") }
-		strings.builder_write_byte(&b, '"')
-		strings.builder_write_string(&b, e.name)
-		strings.builder_write_byte(&b, '"')
+		if i > 0 { _, _ = strings.builder_write_string(&b, ", ") }
+		_ = strings.builder_write_byte(&b, '"')
+		_, _ = strings.builder_write_string(&b, e.name)
+		_ = strings.builder_write_byte(&b, '"')
 	}
 
-	strings.builder_write_byte(&b, ']')
+	_ = strings.builder_write_byte(&b, ']')
 	return strings.to_string(&b)
 }
 

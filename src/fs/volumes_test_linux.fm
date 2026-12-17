@@ -38,11 +38,11 @@ test_mount_provider :: proc(t: ^testing.T) {
 	provider := Volume_Provider {
 		read = proc() -> []Block_Volume {
 			items := collections.array_make(Block_Volume, 2, context.temp_allocator)
-			collections.append(&items, Block_Volume {
+			_ = collections.append(&items, Block_Volume {
 					volume = {device = "/dev/example", filesystem = "ext4", uuid = "current"},
 					source = "/dev/example", target = "opaque",
 				})
-			collections.append(&items, Block_Volume {
+			_ = collections.append(&items, Block_Volume {
 					volume = {device = "/dev/hidden", filesystem = "ext4", uuid = "hidden"},
 					source = "/dev/hidden", target = "hidden", mounted = true,
 				})

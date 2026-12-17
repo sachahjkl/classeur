@@ -9,7 +9,6 @@ fmt :: #import "std:format"
 draw :: #import "trame:draw"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
-tasks :: #import "trame:tasks"
 ui :: #import "trame:ui"
 fs :: #import "fs"
 
@@ -48,8 +47,8 @@ crumb_open :: proc(app: ^App, t: ^Tab, path: string, anchor: ui.Key) {
 	m.serial  += 1
 	read.app, read.show_hidden, read.serial = app, app.show_hidden, m.serial
 	if m.pending.allocator.procedure == nil { m.pending = collections.map_make(u64, ^Crumb_Read, 0, heap) }
-	collections.set(&m.pending, read.serial, read)
-	if !tasks.add(&app.pool, crumb_read, read) {
+	_ = collections.set(&m.pending, read.serial, read)
+	if !app_task_submit(app, &app.pool, crumb_read, read) {
 		_, _, _ = collections.remove_kv(&m.pending, read.serial)
 		crumb_read_free(read)
 		return
@@ -71,7 +70,7 @@ crumb_read :: proc(data: rawptr) {
 
 		for e in fs.entries_slice(&listing) {
 			if e.kind == .Directory && (read.show_hidden || (.Hidden not_in e.flags && .System not_in e.flags)) {
-				collections.append(&names, strings.clone(e.name, allocator) or_else "")
+				_ = collections.append(&names, strings.clone(e.name, allocator) or_else "")
 			}
 		}
 

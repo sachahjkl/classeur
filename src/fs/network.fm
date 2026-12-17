@@ -158,14 +158,14 @@ dns_parse :: proc(data: []u8, allocator: Allocator = context.temp_allocator) -> 
 			for i := 0; i < size; {
 				n := int(rdata[i])
 				if i + 1 + n > size do return
-				if n > 0 { collections.append(&list, strings.clone(string(rdata[i + 1:i + 1 + n]), allocator) or_else "") }
+				if n > 0 { _ = collections.append(&list, strings.clone(string(rdata[i + 1:i + 1 + n]), allocator) or_else "") }
 				i += 1 + n
 			}
 
 			r.txt = collections.to_slice(&list)
 		}
 		at += size
-		if ttl > 0 { collections.append(&records, r) }
+		if ttl > 0 { _ = collections.append(&records, r) }
 	}
 
 	return records, true
@@ -225,8 +225,8 @@ dns_name :: proc(data: []u8, at: int, allocator: Allocator = context.temp_alloca
 dns_query :: proc(names: []string, type: u16, allocator: Allocator = context.temp_allocator) -> []u8 {
 	out := collections.array_make(u8, 64, allocator)
 	put16 :: proc(out: ^collections.Array(u8), v: u16) {
-		collections.append(out, u8(v >> 8))
-		collections.append(out, u8(v))
+		_ = collections.append(out, u8(v >> 8))
+		_ = collections.append(out, u8(v))
 	}
 	put16(&out, 0)
 	put16(&out, 0)
@@ -240,11 +240,11 @@ dns_query :: proc(names: []string, type: u16, allocator: Allocator = context.tem
 
 		for label in strings.split_iterator(&rest, ".") {
 			if label == "" || len(label) > 63 do continue
-			collections.append(&out, u8(len(label)))
-			collections.append_slice(&out, transmute([]u8) label)
+			_ = collections.append(&out, u8(len(label)))
+			_ = collections.append_slice(&out, transmute([]u8) label)
 		}
 
-		collections.append(&out, 0)
+		_ = collections.append(&out, 0)
 		put16(&out, type)
 		put16(&out, 1)
 	}
@@ -308,7 +308,7 @@ device_add :: proc(list: ^collections.Array(Network_Device), name, host, address
 	for &x in collections.to_slice(list) { if host_same(x.host, host) { d = &x; break } }
 
 	if d == nil {
-		collections.append(list, Network_Device {
+		_ = collections.append(list, Network_Device {
 				name     = strings.clone(name != "" ?name: strings.trim_suffix(host, ".local"), allocator) or_else "",
 				host     = strings.clone(host, allocator) or_else "",
 				address  = strings.clone(address, allocator) or_else "",
@@ -330,7 +330,7 @@ device_add :: proc(list: ^collections.Array(Network_Device), name, host, address
 		if scheme_rank(scheme) < scheme_rank(s.scheme) { at = i; break }
 	}
 
-	collections.insert(&d.services, at, Network_Service {scheme = strings.clone(scheme, allocator) or_else "", uri = strings.clone(uri, allocator) or_else ""})
+	_ = collections.insert(&d.services, at, Network_Service {scheme = strings.clone(scheme, allocator) or_else "", uri = strings.clone(uri, allocator) or_else ""})
 }
 
 // Whether two URIs are one service: the same but for the host's spelling ("smb://NAS/", "smb://nas.local/").
@@ -430,7 +430,7 @@ network_devices :: proc(allocator: Allocator = context.allocator, cancel: ^bool 
 			case .None:
 				if n <= 0 do continue
 				got, ok := dns_parse(buf[:n], context.temp_allocator)
-				if ok { collections.append_slice(&records, collections.to_slice(&got)) }
+				if ok { _ = collections.append_slice(&records, collections.to_slice(&got)) }
 			case .Timed_Out:
 			case:
 				// (a socket that fails at once would turn this loop into a spin: it is left)
@@ -459,7 +459,7 @@ instances_unresolved :: proc(records: []Dns_Record) -> []string {
 
 		for x in collections.to_slice(&out) { if x == r.target { dup = true; break } }
 
-		if !dup && out.count < 16 { collections.append(&out, r.target) }
+		if !dup && out.count < 16 { _ = collections.append(&out, r.target) }
 	}
 
 	return collections.to_slice(&out)
@@ -471,9 +471,9 @@ dns_query_more :: proc(query: []u8, instances: []string) -> []u8 {
 	srv := dns_query(instances, DNS_SRV)
 	txt := dns_query(instances, DNS_TXT)
 	out := collections.array_make(u8, len(query) + len(srv) + len(txt), context.temp_allocator)
-	collections.append_slice(&out, query)
-	collections.append_slice(&out, srv[12:])
-	collections.append_slice(&out, txt[12:])
+	_ = collections.append_slice(&out, query)
+	_ = collections.append_slice(&out, srv[12:])
+	_ = collections.append_slice(&out, txt[12:])
 	total     := int(u16_at(query, 4)) + 2 * len(instances)
 	s         := collections.to_slice(&out)
 	s[4], s[5] = u8(total >> 8), u8(total)

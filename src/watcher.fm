@@ -51,7 +51,7 @@ watcher_update :: proc(app: ^App) {
 
 	for p in collections.to_slice(&app.panels) {
 		for t in collections.to_slice(&p.tabs) {
-			if !is_group_page(t.path) && !slice.contains(collections.to_slice(&paths), t.path) { collections.append(&paths, t.path) }
+			if !is_group_page(t.path) && !slice.contains(collections.to_slice(&paths), t.path) { _ = collections.append(&paths, t.path) }
 		}
 	}
 
@@ -63,7 +63,7 @@ watcher_update :: proc(app: ^App) {
 
 	collections.clear(&w.given)
 
-	for p in ps { collections.append(&w.given, (strings.clone(p, context.allocator) or_else "")) }
+	for p in ps { _ = collections.append(&w.given, (strings.clone(p, context.allocator) or_else "")) }
 
 	fsx.watch_set(&w.watch, ps)
 }

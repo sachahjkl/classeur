@@ -30,10 +30,10 @@ manager_call :: proc(_: rawptr, c: ^dbus.Conn, msg: ^dbus.Message) -> bool {
 	}
 	if msg.iface != MANAGER || msg.signature != "ass" do return false
 	args := collections.array_make(string, 0, context.temp_allocator)
-	collections.append(&args, process.executable_path())
+	_ = collections.append(&args, process.executable_path())
 	switch msg.member {
-	case "ShowItems": collections.append(&args, "--select")
-	case "ShowItemProperties": collections.append(&args, "--properties")
+	case "ShowItems": _ = collections.append(&args, "--select")
+	case "ShowItemProperties": _ = collections.append(&args, "--properties")
 	case "ShowFolders":
 	case: return false
 	}
@@ -46,7 +46,7 @@ manager_call :: proc(_: rawptr, c: ^dbus.Conn, msg: ^dbus.Message) -> bool {
 		if !strings.has_prefix(uri, "file:///") && !strings.has_prefix(uri, "file://localhost/") { r.err = true; break }
 		paths := platform.uri_list_to_paths(uri, context.temp_allocator)
 		if len(paths) != 1 || strings.index_byte(paths[0], 0) >= 0 { r.err = true; break }
-		collections.append(&args, paths[0])
+		_ = collections.append(&args, paths[0])
 	}
 
 	if r.pos != end { r.err = true }

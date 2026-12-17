@@ -10,11 +10,11 @@ win :: #import "std:sys/windows"
 test_windows_partition_snapshot :: proc(t: ^testing.T) {
 	rows := collections.array_make(Windows_Volume, 1, context.temp_allocator)
 	disk := Volume {disk_id = "PhysicalDrive7", disk_size = 10000, model = "SSD", transport = "NVMe"}
-	collections.append(&rows, logical_volume("Z:\\", "Z:\\", true))
-	collections.append(&rows, Windows_Volume {info = Volume {disk_id = "PhysicalDrive2", device = "other"}})
+	_ = collections.append(&rows, logical_volume("Z:\\", "Z:\\", true))
+	_ = collections.append(&rows, Windows_Volume {info = Volume {disk_id = "PhysicalDrive2", device = "other"}})
 	main := disk
 	main.device, main.path, main.filesystem = "system", "C:\\", "NTFS"
-	collections.append(&rows, Windows_Volume {info = main, number = 2})
+	_ = collections.append(&rows, Windows_Volume {info = main, number = 2})
 	partition     := Windows_Partition {number = 2, length = 8000, style = 1}
 	partition.kind = win.GUID {0xebd0a0a2, 0xb9e5, 0x4433, {0x87, 0xc0, 0x68, 0xb6, 0xb7, 0x26, 0x99, 0xc7}}
 	disk_partition(&rows, disk, &partition)

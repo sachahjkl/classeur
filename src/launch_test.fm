@@ -35,7 +35,9 @@ test_tab_window_in_process :: proc(t: ^testing.T) {
 			testing.expect(t, orig_tab.folder.loaded && orig_entries > 0, "tab already loaded before tear-off")
 
 			act_tab_window(app)
-			// Moved immediately without spawning a worker or another OS process.
+			testing.expect_value(t, app.hub.windows.count, 1)
+			session.frame(s)
+			// The frame moves the tab without spawning another OS process.
 			testing.expect_value(t, p.tabs.count, 1)
 			testing.expect_value(t, app.hub.windows.count, 2)
 			win2 := app.hub.windows.data[1]
@@ -53,7 +55,7 @@ test_tab_window_in_process :: proc(t: ^testing.T) {
 			testing.expect(t, !win2.tab_drag.active && win2.tab_out == 0, "a nested frame cannot lift the same tab twice")
 			data: platform.Drag_Data
 			data.custom = collections.array_make(platform.Drag_Entry, 1, context.allocator)
-			collections.append(&data.custom, platform.Drag_Entry {TAB_MIME, tab_mime_data(int(os.pid()), win2.window_id, moved.id, moved.path)})
+			_ = collections.append(&data.custom, platform.Drag_Entry {TAB_MIME, tab_mime_data(int(os.pid()), win2.window_id, moved.id, moved.path)})
 			defer collections.destroy(&data.custom)
 			session.frames(s, 2)
 			at := (app.tab_rects_last.data[0].rect.min + app.tab_rects_last.data[0].rect.max) * 0.5
@@ -82,10 +84,15 @@ test_tab_window_in_process :: proc(t: ^testing.T) {
 			_, home := tab_drop(app, &data, {last.max.x - 1, at.y}, .Drop)
 			testing.expect(t, home && app.tab_out_home && p.tabs.count == 2 && p.tabs.data[1] == moved, "the previewed gap becomes the new index")
 
-			// New window (Ctrl+N) opens another in-process window on the home folder.
-			act_app_new_window(app)
-			testing.expect_value(t, app.hub.windows.count, 3)
+			// A secondary window can open another one with its own pending preference change.
+			tab_open(win2, win2.panels.data[0], dir)
+			pref_set_bool(win2, "files.show_extensions", false)
+			act_app_new_window(win2)
+			app_frame(win2)
+			if !testing.expect_value(t, app.hub.windows.count, 3) do return
 			testing.expect(t, app.hub.windows.data[2].shared == app.shared, "new window shares host.Shared")
+			testing.expect(t, !app.hub.windows.data[2].settings.show_extensions, "new window takes its source's preference")
+			testing.expect_value(t, current_tab(app.hub.windows.data[2]).path, win2.home)
 		})
 }
 
@@ -106,12 +113,14 @@ test_tab_window_fails :: proc(t: ^testing.T) {
 			id := p.tabs.data[1].id
 			app.window_fails = true
 			act_tab_window(app)
+			session.frame(s)
 			testing.expect(t, find_tab(app, id) != nil, "the tab stays")
 			testing.expect_value(t, p.tabs.count, 2)
 			testing.expect_value(t, app.hub.windows.count, 1)
 			testing.expect_value(t, app.status, "No window could be started.")
 			app.window_fails = false
 			act_tab_window(app)
+			session.frame(s)
 			testing.expect(t, find_tab(app, id) == nil, "the tab gone to its window")
 			testing.expect_value(t, app.hub.windows.count, 2)
 		})

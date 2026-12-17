@@ -33,7 +33,7 @@ test_paste_asks_and_does_not_wait :: proc(t: ^testing.T) {
 
 			jobs := app.jobs.list.count
 			act_paste(app)
-			testing.expect(t, app.paste.id != 0, "the files are asked for")
+			testing.expect(t, app.paste.pending, "the clipboard request waits for the end of the frame")
 			testing.expect_value(t, app.jobs.list.count, jobs)
 			testing.expect(t, !fs.exists(fs.join(dir, "Dest/a.txt", context.temp_allocator)), "nothing copied in the call")
 			wait_jobs(s)
@@ -98,7 +98,7 @@ test_batch_names_from_the_clipboard :: proc(t: ^testing.T) {
 			session.frames(s, 2)
 			testing.expect(t, ui.view_is_open(&app.views, BATCH_VIEW), "the batch rename opens")
 
-			platform.set_clipboard(app.main.win, "one\ntwo\n")
+			ui.window_clipboard_set("one\ntwo\n")
 			session.click_text(s, "Names from the clipboard")
 			session.wait_until(s, proc(s: ^session.Session) -> bool { return (^App)(s.user).batch.list.count == 2 }, "the names")
 			list := collections.to_slice(&app.batch.list)

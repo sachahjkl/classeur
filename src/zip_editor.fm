@@ -25,7 +25,7 @@ zip_editor_open :: proc(app: ^App) {
 	ui.view_open(&app.views, ZIP_NAME_VIEW, app, owner = &app.main.state)
 }
 
-@(private = "file")
+@(private = "file", active, nonblocking)
 zip_editor_view :: proc(view: ^ui.View, app: ^App) {
 	z      := &app.zip
 	em     := ui.font_size()

@@ -10,7 +10,6 @@
 #import "std:os"
 #import "std:strings"
 filesearch :: #import "trame:filesearch"
-tasks :: #import "trame:tasks"
 ui :: #import "trame:ui"
 fs :: #import "fs"
 
@@ -35,6 +34,7 @@ Deep_Row :: struct {
 }
 
 Deep_Search :: struct {
+	root_due: Maybe(string), // owned root replacement, applied between frames
 	reading:   bool, // initial scan still running
 	read:      int, // entries scanned so far
 	serial:    u64, // monotonic serial of search requests (stale answers are dropped)
@@ -60,7 +60,8 @@ deep_rows_free :: proc(rows: ^collections.Array(Deep_Row)) {
 
 // Trame owns the shared index. Only matches and their query belong to Classeur.
 deep_reset :: proc(app: ^App) {
-	ui.palette_files_root(&app.palette.files, &app.main.state, "")
+	if root, pending := app.deep.root_due.?; pending { memory.free(root, os.heap_allocator()) }
+	app.deep.root_due = string("")
 	deep_clear_matches(&app.deep)
 }
 
@@ -83,10 +84,23 @@ deep_free :: proc(app: ^App) {
 deep_ensure_index :: proc(app: ^App, root: string) {
 	files := &app.palette.files
 	if root == "" || is_group_page(root) || !filesearch.available() do return
-	if files.root == root && (files.opening || files.index != 0) do return
+	if pending_root, pending := app.deep.root_due.?; pending {
+		if pending_root == root do return
+		memory.free(pending_root, os.heap_allocator())
+	} else if files.root == root && (files.opening || files.index != 0) { return }
+	app.deep.root_due = strings.clone(root, os.heap_allocator()) or_else ""
 	deep_clear_matches(&app.deep)
+	app_frames(app)
+}
+
+deep_flush :: proc(app: ^App) {
+	root, pending := app.deep.root_due.?
+	if !pending do return
+	app.deep.root_due = nil
+	defer memory.free(root, os.heap_allocator())
+	files := &app.palette.files
 	ui.palette_files_root(files, &app.main.state, root, {
-			frecency_dir = app.headless ?"": ui.palette_files_frecency_dir(),
+			frecency_dir = app.headless || root == "" ?"": ui.palette_files_frecency_dir(),
 			watch        = !app.headless,
 			allow_home   = true,
 			wait_ms      = app.headless ?DEEP_HEADLESS_WAIT_MS: DEEP_OPEN_WAIT_MS,
@@ -99,14 +113,14 @@ deep_note_opened :: proc(app: ^App, path: string) {
 
 deep_ready :: proc(app: ^App) -> bool {
 	d := &app.deep
-	return app.palette.files.index != 0 && !d.in_flight && !d.reading && d.asked != "" && d.rows_for == d.asked
+	return d.root_due == nil && app.palette.files.index != 0 && !d.in_flight && !d.reading && d.asked != "" && d.rows_for == d.asked
 }
 
 deep_rows :: proc(app: ^App, root, query: string) -> (rows: []Deep_Row, reading: bool, read: int) {
 	if root == "" || is_group_page(root) || query == "" do return
 	deep_ensure_index(app, root)
 	files := &app.palette.files
-	if files.opening do return nil, true, 0
+	if app.deep.root_due != nil || files.opening do return nil, true, 0
 	if files.index == 0 do return
 
 	d     := &app.deep
@@ -171,7 +185,7 @@ deep_match_ask :: proc(app: ^App, query: string, now: f64) {
 		serial = d.serial,
 		rows   = collections.array_make(Deep_Row, 0, heap),
 	}
-	if !tasks.add(&app.pool, deep_match_run, m) {
+	if !app_task_submit(app, &app.pool, deep_match_run, m) {
 		d.in_flight = false
 		deep_match_free(m)
 	}
@@ -231,7 +245,7 @@ deep_match_run :: proc(data: rawptr) {
 		if info, ok := fs.stat(fs.join(m.root, rel, context.temp_allocator)); ok {
 			exact         = fs.clean(rel, context.temp_allocator)
 			_, ranges, _ := ui.fuzzy_score(query, exact, heap)
-			collections.append(&m.rows, Deep_Row {path = (strings.clone(exact, heap) or_else ""), kind = info.kind, .ranges, score = max(int)})
+			_ = collections.append(&m.rows, Deep_Row {path = (strings.clone(exact, heap) or_else ""), kind = info.kind, .ranges, score = max(int)})
 		}
 	}
 
@@ -246,7 +260,7 @@ deep_match_run :: proc(data: rawptr) {
 				if exact != "" && fs.clean(hit.path, context.temp_allocator) == exact { continue }
 				ranges       := deep_ranges(query, hit.path, hit.ranges, by_path, heap)
 				kind: fs.Kind = hit.dir ? .Directory: .File
-				collections.append(&m.rows, Deep_Row {
+				_ = collections.append(&m.rows, Deep_Row {
 						path = (strings.clone(hit.path, heap) or_else ""),
 						.kind,
 						.ranges,

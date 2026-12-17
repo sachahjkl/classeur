@@ -29,16 +29,16 @@ large_name :: proc(i: int) -> string {
 @(private = "file")
 perf_names_str :: proc(names: []string) -> string {
 	b := strings.builder_make(0, context.temp_allocator)
-	strings.builder_write_byte(&b, '[')
+	_ = strings.builder_write_byte(&b, '[')
 
 	for n, i in names {
-		if i > 0 { strings.builder_write_string(&b, ", ") }
-		strings.builder_write_byte(&b, '"')
-		strings.builder_write_string(&b, n)
-		strings.builder_write_byte(&b, '"')
+		if i > 0 { _, _ = strings.builder_write_string(&b, ", ") }
+		_ = strings.builder_write_byte(&b, '"')
+		_, _ = strings.builder_write_string(&b, n)
+		_ = strings.builder_write_byte(&b, '"')
 	}
 
-	strings.builder_write_byte(&b, ']')
+	_ = strings.builder_write_byte(&b, ']')
 	return strings.to_string(&b)
 }
 
@@ -139,9 +139,9 @@ test_large_folder :: proc(t: ^testing.T) {
 			// (owned: the tab deletes them)
 			if tab.select_names.allocator.procedure == nil { tab.select_names.allocator = os.heap_allocator() }
 
-			for i := LARGE_FOLDER - 1; i >= 0; i -= 2 { collections.append(&tab.select_names, (strings.clone(large_name(i), context.allocator) or_else "")) }
+			for i := LARGE_FOLDER - 1; i >= 0; i -= 2 { _ = collections.append(&tab.select_names, (strings.clone(large_name(i), context.allocator) or_else "")) }
 
-			collections.append(&tab.select_names, (strings.clone("gone.txt", context.allocator) or_else ""))
+			_ = collections.append(&tab.select_names, (strings.clone("gone.txt", context.allocator) or_else ""))
 			tab_load(app, tab)
 			wait_read(s)
 			testing.expect_value(t, f.selected.count, LARGE_FOLDER / 2)
@@ -168,7 +168,7 @@ test_folder_take_settings_changed :: proc(t: ^testing.T) {
 				l.entries = collections.array_make(fs.Entry, len(sizes), context.allocator)
 
 				for size, i in sizes {
-					collections.append(&l.entries, fs.Entry {name = fs.keep_name(&l, fmt.temp("{:c}.txt", 'a' + rune(i))), kind = .File, .size})
+					_ = collections.append(&l.entries, fs.Entry {name = fs.keep_name(&l, fmt.temp("{:c}.txt", 'a' + rune(i))), kind = .File, .size})
 				}
 
 				return
@@ -190,7 +190,7 @@ test_folder_take_settings_changed :: proc(t: ^testing.T) {
 			folder_take(&f, &p)
 			names := collections.array_make(string, f.shown.count, context.temp_allocator)
 
-			for i in collections.to_slice(&f.shown) { collections.append(&names, f.listing.entries.data[i].name) }
+			for i in collections.to_slice(&f.shown) { _ = collections.append(&names, f.listing.entries.data[i].name) }
 
 			testing.expect_value(t, perf_names_str(collections.to_slice(&names)), `["e.txt", "d.txt", "c.txt", "b.txt", "a.txt"]`)
 			testing.expect_value(t, f.selected.count, 2)
@@ -216,16 +216,16 @@ test_folder_date_filter_days :: proc(t: ^testing.T) {
 			l: fs.Listing
 			l.path    = fs.keep_name(&l, "/x")
 			l.entries = collections.array_make(fs.Entry, 3, context.allocator)
-			collections.append(&l.entries, fs.Entry {name = fs.keep_name(&l, "today.txt"), kind = .File, mtime = now})
-			collections.append(&l.entries, fs.Entry {name = fs.keep_name(&l, "older.txt"), kind = .File, mtime = now - 400 * DAY})
-			collections.append(&l.entries, fs.Entry {name = fs.keep_name(&l, "none.txt"), kind = .File})
+			_ = collections.append(&l.entries, fs.Entry {name = fs.keep_name(&l, "today.txt"), kind = .File, mtime = now})
+			_ = collections.append(&l.entries, fs.Entry {name = fs.keep_name(&l, "older.txt"), kind = .File, mtime = now - 400 * DAY})
+			_ = collections.append(&l.entries, fs.Entry {name = fs.keep_name(&l, "none.txt"), kind = .File})
 			folder_set_listing(&f, &l)
 			testing.expect_value(t, f.days.count, 3)
 			today, _ := group_rank(&f, f.listing.entries.data[folder_find_name(&f, "today.txt")], .Date, now)
 			folder_toggle_rank(&f, .Date, today, now, nil)
 			names := collections.array_make(string, f.shown.count, context.temp_allocator)
 
-			for i in collections.to_slice(&f.shown) { collections.append(&names, f.listing.entries.data[i].name) }
+			for i in collections.to_slice(&f.shown) { _ = collections.append(&names, f.listing.entries.data[i].name) }
 
 			testing.expect_value(t, perf_names_str(collections.to_slice(&names)), `["none.txt", "older.txt"]`)
 		})

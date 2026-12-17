@@ -37,6 +37,7 @@ Batch :: struct {
 	taken:      collections.Map(string, bool), // owned keys: the names of the folder that are not of the batch (read at the opening)
 	list:       collections.Array(string), // owned: the names from the clipboard (empty: the pattern)
 	list_asked: u64, // the clipboard's text asked for these names (platform.clipboard_request; 0: none)
+	list_due:   bool, // request the text after the frame
 	pattern:    ui.Line_Edit,
 	find:       ui.Line_Edit,
 	replace:    ui.Line_Edit,
@@ -98,7 +99,7 @@ batch_names_answer :: proc(app: ^App, r: platform.Clipboard_Reply) {
 	rest := strings.trim_right_space(r.text)
 
 	for line in strings.lines_iterator(&rest) {
-		collections.append(&b.list, (strings.clone(strings.trim_space(line), heap) or_else ""))
+		_ = collections.append(&b.list, (strings.clone(strings.trim_space(line), heap) or_else ""))
 	}
 }
 
@@ -118,24 +119,24 @@ batch_open :: proc(app: ^App, t: ^Tab) {
 	alphabet := "abcdefghijkmnpqrstuvwxyz23456789"
 	mine     := collections.map_make(string, bool, 8, context.temp_allocator)
 
-	for e in folder_targets(&t.folder) { collections.set(&mine, e.name, true) }
+	for e in folder_targets(&t.folder) { _ = collections.set(&mine, e.name, true) }
 
 	for e in fs.entries_slice(&t.folder.listing) {
 		if !collections.has(&mine, e.name) {
-			collections.set(&b.taken, fs.name_key(e.name, heap), true)
+			_ = collections.set(&b.taken, fs.name_key(e.name, heap), true)
 		}
 	}
 
 	for e in folder_targets(&t.folder) {
-		collections.append(&b.names, (strings.clone(e.name, heap) or_else ""))
-		collections.append(&b.mtimes, e.mtime)
+		_ = collections.append(&b.names, (strings.clone(e.name, heap) or_else ""))
+		_ = collections.append(&b.mtimes, e.mtime)
 		raw: [8]u8
 		crypto.rand_bytes(raw)
 		id: [8]u8
 
 		for idx in 0..<8 { id[idx] = alphabet[int(raw[idx]) % len(alphabet)] }
 
-		collections.append(&b.ids, (strings.clone(string(id[:]), heap) or_else ""))
+		_ = collections.append(&b.ids, (strings.clone(string(id[:]), heap) or_else ""))
 	}
 
 	ui.line_edit_set(&b.pattern, "{name}")
@@ -177,7 +178,7 @@ batch_name :: proc(b: ^Batch, i: int, allocator: Allocator = context.temp_alloca
 					}
 				}
 			}
-			strings.builder_write_byte(&sb, pat[k])
+			_ = strings.builder_write_byte(&sb, pat[k])
 			k += 1
 		}
 
@@ -199,9 +200,9 @@ batch_name :: proc(b: ^Batch, i: int, allocator: Allocator = context.temp_alloca
 batch_field :: proc(sb: ^strings.Builder, b: ^Batch, i: int, field, stem, ext: string) -> bool {
 	name, _, arg := strings.partition(field, ":")
 	switch name {
-	case "name": strings.builder_write_string(sb, stem)
-	case "ext": strings.builder_write_string(sb, ext)
-	case "id": strings.builder_write_string(sb, b.ids.data[i])
+	case "name": _, _ = strings.builder_write_string(sb, stem)
+	case "ext": _, _ = strings.builder_write_string(sb, ext)
+	case "id": _, _ = strings.builder_write_string(sb, b.ids.data[i])
 	case "n":
 		width, _ := strconv.parse_int(arg)
 		num      := fmt.temp("{}", i + 1)
@@ -235,7 +236,7 @@ batch_problems :: proc(b: ^Batch, news: []string) -> []string {
 	for n in news {
 		k       := fs.name_key(n, context.temp_allocator)
 		prev, _ := collections.get(&seen, k)
-		collections.set(&seen, k, prev + 1)
+		_ = collections.set(&seen, k, prev + 1)
 	}
 
 	for n, i in news {
@@ -271,7 +272,7 @@ batch_apply :: proc(app: ^App, news: []string) {
 
 	for n, i in news {
 		if n == b.names.data[i] do continue
-		collections.append(&pairs, [2]string {fs.join(b.dir, b.names.data[i], heap), fs.join(b.dir, n, heap)})
+		_ = collections.append(&pairs, [2]string {fs.join(b.dir, b.names.data[i], heap), fs.join(b.dir, n, heap)})
 	}
 
 	if pairs.count == 0 {
@@ -322,7 +323,7 @@ batch_done :: proc(data: rawptr, _: u64) {
 
 // The view: the three fields, the options, the old names and the new ones. As a dialog it is as wide as the window
 // allows; elsewhere (floating, docked, in a window) as wide as its room.
-@(private = "file")
+@(private = "file", active, nonblocking)
 batch_view :: proc(v: ^ui.View, app: ^App) {
 	b  := &app.batch
 	em := ui.font_size()
@@ -374,7 +375,8 @@ batch_view :: proc(v: ^ui.View, app: ^App) {
 						collections.clear(&b.list)
 					} else {
 						// (the clipboard's owner may be another program, slow or hung: the names come in a later frame)
-						b.list_asked = platform.clipboard_request(app.main.win, .Text)
+						b.list_due = true
+						app_frames(app)
 					}
 				}
 				ui.space(ui.SPACE_4)

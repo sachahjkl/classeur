@@ -60,17 +60,17 @@ palette_start :: proc(app: ^App) {
 	p := &app.palette
 	ui.palette_memory_open(&p.pal, &app.main.state, app.files.palette_choices)
 
-	for c, i in COMMANDS { if c.enabled != nil { collections.append(&p.gated, i) } }
+	for c, i in COMMANDS { if c.enabled != nil { _ = collections.append(&p.gated, i) } }
 
 	assert(p.gated.count <= 64, "Palette.enabled holds a bit per gated command")
 
 	for g in 0..<len(COMMAND_GROUPS) {
 		for c, i in COMMANDS {
 			if command_group(c.id) != g do continue
-			collections.append(&p.sheet_table, app.commands[i])
+			_ = collections.append(&p.sheet_table, app.commands[i])
 			if tab_pick_command(c.id) do continue
-			collections.append(&p.table, app.commands[i])
-			collections.append(&p.order, i)
+			_ = collections.append(&p.table, app.commands[i])
+			_ = collections.append(&p.order, i)
 		}
 	}
 
@@ -162,7 +162,7 @@ shortcuts_open :: proc(app: ^App) {
 palette_choose :: proc(app: ^App) {
 	p := &app.palette
 	if ui.palette_is_open(&p.pal) {
-		if t := current_tab(app); t != nil && !t.in_archive && !shows_trash(t) { deep_ensure_index(app, t.path) }
+		if t := current_tab(app); t != nil && !t.in_archive && !shows_trash(app, t) { deep_ensure_index(app, t.path) }
 	}
 	palette_disabled_keep(app)
 	ui.command_palette(&p.actions, &p.pal)

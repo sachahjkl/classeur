@@ -88,7 +88,7 @@ commands :: proc() -> []toolbox.Command {
 		})
 	l    := toolbox.licence_commands(LICENCE_TOOL)
 	list := collections.array_make(toolbox.Command, 18, context.temp_allocator)
-	collections.append_slice(&list, []toolbox.Command {
+	_ = collections.append_slice(&list, []toolbox.Command {
 			b[0],
 			toolbox.Command {name = "prepare", usage = ": builds the native library and Windows runtime assets (for CI caching)", run = run_prepare, checked = true},
 			b[1],

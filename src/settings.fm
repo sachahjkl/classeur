@@ -66,29 +66,35 @@ Settings :: struct {
 	single_click:     bool,
 }
 
-// The registry with the user's file read in (headless: the defaults alone unless a test sets app.files.prefs). (Read on
-// this thread: at the start, before the window is shown and the first frame.)
-prefs_open :: proc(app: ^App, pref_args: []string = nil) {
-	// (the toolkit's standard preferences first: their descriptions live in prefs_words, as long as the registry)
+// Prepare an unwatched registry. Only the startup worker can open the user's file.
+prefs_prepare :: proc(app: ^App, pref_args: []string, profile: ^config.Prefs = nil) {
 	app.prefs_words = memory.growing_arena_make(os.page_allocator())
 	defs := [1][]config.Def {PREF_DEFS[:]}
-	_, pref_problems := prefs_page.prefs_open(&app.prefs, app.files, prefs_page.STANDARD_ALL + {.Rows}, standard_defaults(), defs, pref_args, memory.allocator(&app.prefs_words))
+	files := app.files
+	args := pref_args
+	if profile != nil {
+		files.prefs = ""
+		args = nil
+	}
+	_, pref_problems := prefs_page.prefs_open(&app.prefs, files, prefs_page.STANDARD_ALL + {.Rows}, standard_defaults(), defs, args, memory.allocator(&app.prefs_words))
 
 	for p in collections.to_slice(&pref_problems) { log.warn(p) }
 
-	// A move in another window can still be queued on the profile writer.
-	if app.hub != nil {
-		for other in collections.to_slice(&app.hub.windows) {
-			if other.files.prefs != app.files.prefs do continue
-
-			for key in ([]string { "side.order", "side.groups" }) {
-				value := config.string_of(&other.prefs, key)
-				if value != config.string_of(&app.prefs, key) { config.set_string(&app.prefs, key, value) }
-			}
-
-			break
+	if profile != nil {
+		text := config.export(profile, .Own, allocator = context.temp_allocator)
+		_, problems := config.load_text(&app.prefs, text, .User, app.files.prefs)
+		for p in collections.to_slice(&problems) { log.warn(p) }
+		_, arg_problems := config.apply_args(&app.prefs, pref_args, context.temp_allocator)
+		for p in collections.to_slice(&arg_problems) { log.warn(p) }
+		// The sidebar belongs to the live profile even if the source window set it on the command line.
+		for key in ([]string {"side.order", "side.groups"}) {
+			value := config.string_of(profile, key)
+			if value != config.string_of(&app.prefs, key) { config.set_string(&app.prefs, key, value) }
 		}
 	}
+}
+
+prefs_install :: proc(app: ^App) {
 	if r := config.ref_of(&app.prefs, prefs_page.SYSTEM_TITLE_PREF); r != config.NO_REF {
 		e := config.entry(&app.prefs, r)
 		// (offered where the system can draw a title bar: Windows, X11, a Wayland compositor with server-side ones;
@@ -115,6 +121,10 @@ prefs_open :: proc(app: ^App, pref_args: []string = nil) {
 prefs_close :: proc(app: ^App) {
 	prefs_page.standard_unwatch(&app.standard)
 	prefs_page.themes_file_destroy(&app.themes_file)
+	prefs_discard(app)
+}
+
+prefs_discard :: proc(app: ^App) {
 	config.prefs_destroy(&app.prefs)
 	memory.destroy(&app.prefs_words)
 }

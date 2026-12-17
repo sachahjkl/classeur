@@ -18,6 +18,7 @@ fmt :: #import "std:format"
 time :: #import "std:temporal"
 #import "std:testing"
 thread :: #import "std:threads"
+base :: #import "trame:base"
 cli :: #import "trame:cli"
 config :: #import "trame:config"
 fsx :: #import "trame:fsx"
@@ -136,7 +137,7 @@ shown_names :: proc(t: ^Tab) -> []string {
 	out     := collections.array_make(string, 0, context.temp_allocator)
 	entries := fs.entries_slice(&t.folder.listing)
 
-	for i in collections.to_slice(&t.folder.shown) { collections.append(&out, entries[i].name) }
+	for i in collections.to_slice(&t.folder.shown) { _ = collections.append(&out, entries[i].name) }
 
 	return collections.to_slice(&out)
 }
@@ -144,16 +145,16 @@ shown_names :: proc(t: ^Tab) -> []string {
 @(private = "file")
 names_str :: proc(names: []string) -> string {
 	b := strings.builder_make(0, context.temp_allocator)
-	strings.builder_write_byte(&b, '[')
+	_ = strings.builder_write_byte(&b, '[')
 
 	for n, i in names {
-		if i > 0 { strings.builder_write_string(&b, ", ") }
-		strings.builder_write_byte(&b, '"')
-		strings.builder_write_string(&b, n)
-		strings.builder_write_byte(&b, '"')
+		if i > 0 { _, _ = strings.builder_write_string(&b, ", ") }
+		_ = strings.builder_write_byte(&b, '"')
+		_, _ = strings.builder_write_string(&b, n)
+		_ = strings.builder_write_byte(&b, '"')
 	}
 
-	strings.builder_write_byte(&b, ']')
+	_ = strings.builder_write_byte(&b, ']')
 	return strings.to_string(&b)
 }
 
@@ -645,7 +646,7 @@ test_shots :: proc(t: ^testing.T) {
 wait_jobs :: proc(s: ^session.Session, loc := #caller_location) {
 	session.wait_until(s, proc(s: ^session.Session) -> bool {
 			app := (^App)(s.user)
-			if app.paste.id != 0 do return false // (a paste's files not come yet: its job is not made)
+			if app.paste.pending || app.paste.id != 0 do return false // (a paste's files not come yet: its job is not made)
 
 			for job in collections.to_slice(&app.jobs.list) { if job.ended_ms == 0 do return false }
 
@@ -736,7 +737,7 @@ test_jobs :: proc(t: ^testing.T) {
 			// (Linux: the freedesktop.org trash of the test; Windows: the Recycle Bin)
 			#if target.OS == .Linux {
 				testing.expect(t, fs.exists(fs.join(data, "Trash/files/archive.zip", context.temp_allocator)), "into the trash")
-				info, _ := fsx.read_all(fs.join(data, "Trash/info/archive.zip.trashinfo", context.temp_allocator), context.temp_allocator)
+				info, _ := testkit.try_read_fixture(t, fs.join(data, "Trash/info/archive.zip.trashinfo", context.temp_allocator), context.temp_allocator)
 				testing.expect(t, strings.has_prefix(string(info), "[Trash Info]\nPath=/"), "with its .trashinfo")
 				testing.expect(t, strings.contains(string(info), "/archive.zip\nDeletionDate="), "where it was, and when")
 			}
@@ -862,7 +863,7 @@ test_session :: proc(t: ^testing.T) {
 
 				for _ in 0..<400 {
 					app_frame(app)
-					data, ok := fsx.read_all(file, context.temp_allocator)
+					data, ok := testkit.try_read_fixture(t, file, context.temp_allocator)
 					if ok && strings.contains(string(data), "Projects") && strings.contains(string(data), fmt.temp("tab {} 1 {} 1 ", ZOOM_GRID, int(fs.Sort_Key.Size))) { written = true; break }
 					thread.sleep(5 * time.Millisecond)
 				}
@@ -949,7 +950,7 @@ test_session_late :: proc(t: ^testing.T) {
 
 			// a save now, waited for, writes nothing: the last session stays as it was
 			session_save(app)
-			on_disk, ok := fsx.read_all(file, context.temp_allocator)
+			on_disk, ok := testkit.try_read_fixture(t, file, context.temp_allocator)
 			testing.expect(t, ok && string(on_disk) == before, "the last session untouched before its read")
 			sync.sema_post(&gate)
 			testing.expect(t, wait_start_read(app), "the late session")
@@ -967,7 +968,7 @@ test_session_late :: proc(t: ^testing.T) {
 			}
 			// written once it came: the person's tabs and both bookmarks
 			session_save(app)
-			after, _ := fsx.read_all(file, context.temp_allocator)
+			after, _ := testkit.try_read_fixture(t, file, context.temp_allocator)
 			testing.expect(t, strings.contains(string(after), fmt.temp(" {}\n", projects)), "the person's tab written")
 			testing.expect(t, strings.contains(string(after), fmt.temp("bookmark {}\n", photos)), "the file's bookmark kept")
 			testing.expect(t, strings.contains(string(after), fmt.temp("bookmark {}\n", documents)), "the person's bookmark written")
@@ -1136,8 +1137,8 @@ test_drag_and_drop :: proc(t: ^testing.T) {
 			context       = ctx
 			data: platform.Drag_Data
 			data.files = collections.array_make(string, 0, context.allocator)
-			collections.append(&data.files, a)
-			collections.append(&data.files, b)
+			_ = collections.append(&data.files, a)
+			_ = collections.append(&data.files, b)
 			defer collections.destroy(&data.files)
 			testing.expect(t, drop_answer(app, .Drop_Over, at, {}, {.Copy, .Move}) == nil) // (no data yet)
 			platform.drop_inject(app.main.win, .Drop_Enter, at, &data, {.Copy, .Move})
@@ -1152,7 +1153,7 @@ test_drag_and_drop :: proc(t: ^testing.T) {
 			// Ctrl: a copy; on the list (the folder itself) with files already there: refused
 			_ = os.write_entire_file(a, transmute([]u8) string("a"))
 			collections.clear(&data.files)
-			collections.append(&data.files, a)
+			_ = collections.append(&data.files, a)
 			platform.drop_inject(app.main.win, .Drop_Enter, at, &data, {.Copy, .Move}, {.Ctrl})
 			platform.drop_inject(app.main.win, .Drop, at, nil, {.Copy, .Move}, {.Ctrl})
 			session.frames(s, 1)
@@ -1326,7 +1327,7 @@ test_keys :: proc(t: ^testing.T) {
 					if other, taken := collections.get(&seen, k); taken {
 						testing.expectf(t, false, "{} and {} share {}", other, c.id, ui.chord_text(k))
 					}
-					collections.set(&seen, k, c.id)
+					_ = collections.set(&seen, k, c.id)
 				}
 			}
 		})
@@ -1360,7 +1361,7 @@ test_layouts :: proc(t: ^testing.T) {
 			// read again from its file, once its writer has written it (on a worker)
 			store.writer_flush(&app.layouts_writer)
 			layouts_free(&app.layouts)
-			text, ok := fsx.read_all(layouts_file(app), context.temp_allocator)
+			text, ok := testkit.try_read_fixture(t, layouts_file(app), context.temp_allocator)
 			testing.expect(t, ok, "the layouts written")
 			app.layouts.list = layouts_parse(string(text))
 			testing.expect(t, layout_open(app, "work"))
@@ -1373,8 +1374,9 @@ test_layouts :: proc(t: ^testing.T) {
 // test's folder, its entry, its link on the PATH, then all of it taken away.
 @(test)
 test_install :: proc(t: ^testing.T) {
-	unwatched.run(t, proc(t: ^testing.T) {
-			#if target.OS != .Linux { return }
+	#if target.OS != .Linux { return }
+	work :: proc(data: rawptr) {
+		unwatched.run((^testing.T)(data), proc(t: ^testing.T) {
 			root := testkit.temp_folder(t, "classeur_install")
 
 			// (CONFIG_DIR: the default file manager's mimeapps.list; the person's own is never read nor written)
@@ -1407,7 +1409,9 @@ test_install :: proc(t: ^testing.T) {
 			testing.expect_value(t, setup.command_run(.Uninstall, setup_options(), quiet), cli.Exit.Done)
 			text, _ = fsx.read_all(list, context.temp_allocator)
 			testing.expect(t, !strings.contains(string(text), "classeur.desktop"), "taken away")
-		})
+			})
+	}
+	_ = testkit.run_worker(t, work, t)
 }
 
 // The zoom's slider: a click on the percent shows it; dragged up, the view goes to the largest step.
@@ -1575,7 +1579,7 @@ test_tab_out :: proc(t: ^testing.T) {
 			photos := fs.join(dir, "Photos", context.temp_allocator)
 			data: platform.Drag_Data
 			data.custom = collections.array_make(platform.Drag_Entry, 0, context.allocator)
-			collections.append(&data.custom, platform.Drag_Entry {TAB_MIME, tab_mime_data(1, 9, 7, photos)}) // (another process's tab)
+			_ = collections.append(&data.custom, platform.Drag_Entry {TAB_MIME, tab_mime_data(1, 9, 7, photos)}) // (another process's tab)
 			defer collections.destroy(&data.custom)
 			tr0 := collections.to_slice(&app.tab_rects_last)[0].rect
 			at  := (tr0.min + tr0.max) * 0.5
@@ -1778,7 +1782,7 @@ test_columns_view :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			names := collections.array_make(string, 0, context.temp_allocator)
 
-			for i in 0..<60 { collections.append(&names, fmt.temp("file {:02d}.txt", i)) }
+			for i in 0..<60 { _ = collections.append(&names, fmt.temp("file {:02d}.txt", i)) }
 
 			dir    := make_fixture(t, collections.to_slice(&names))
 			s, app := start(t, []string {dir}, size = [2]int {900, 500})
@@ -2207,22 +2211,38 @@ sidebar_order_survives_restart :: proc(t: ^testing.T) {
 			defer memory.free(file, context.allocator)
 			options := Open_Options {folders = {dir}, headless = true, session = file}
 			app     := app_open(options)
+			if !testing.expect(t, app != nil) do return
 			side_move(app, .Places, 0)
+			view_toggle(app, INSPECTOR_VIEW)
 			app_frame(app)
 			app_close(app)
 			hub: App_Hub
 			defer hub_destroy(&hub)
-			first := hub_open_window(&hub, options, show = false)
+			first_options := options
+			first_options.pref_args = {"--pref", "open.single_click=true"}
+			waits := base.blocking_count_here()
+			first := hub_open_window(&hub, first_options, show = false)
+			if !testing.expect(t, first != nil) do return
+			testing.expect_value(t, base.blocking_count_here(), waits)
 			testing.expect_value(t, first.side_order[0], Side_Section.Places)
+			testing.expect(t, inspector_shown(first), "the primary window restores its view")
+			testing.expect(t, first.settings.single_click, "the command-line override applies to the primary window")
 			side_move(first, .Storage, 0)
+			pref_set_bool(first, "files.show_extensions", false)
 			second := hub_open_window(&hub, options, show = false)
+			if !testing.expect(t, second != nil) do return
+			testing.expect_value(t, base.blocking_count_here(), waits)
 			testing.expect_value(t, second.side_order[0], Side_Section.Storage)
+			testing.expect(t, !second.settings.show_extensions, "pending profile changes reach the secondary window")
+			testing.expect(t, !second.settings.single_click, "the command-line override stays in the primary window")
+			testing.expect(t, !inspector_shown(second), "the secondary window keeps its own views")
 			side_move(first, .Network, 0)
 			testing.expect_value(t, second.side_order[0], Side_Section.Network)
 			hub_close_window(&hub, 0)
 			pref_set_bool(second, "files.show_hidden", true)
 			hub_close_window(&hub, 0)
 			again := app_open(options)
+			if !testing.expect(t, again != nil) do return
 			defer app_close(again)
 			testing.expect_value(t, again.side_order[0], Side_Section.Network)
 			testing.expect_value(t, again.side_order[1], Side_Section.Storage)
@@ -2270,7 +2290,7 @@ test_side_order :: proc(t: ^testing.T) {
 			at := collections.map_make(Side_Section, int, 0, context.allocator)
 			defer collections.destroy(&at)
 
-			for x, i in app.side_order { collections.set(&at, x, i) }
+			for x, i in app.side_order { _ = collections.set(&at, x, i) }
 
 			places_at, _  := collections.get(&at, Side_Section.Places)
 			network_at, _ := collections.get(&at, Side_Section.Network)
@@ -2474,8 +2494,8 @@ test_sort_by_measures :: proc(t: ^testing.T) {
 // (shared by the tests of the package: each file of tests uses it)
 stored_zip :: proc(files: [][2]string) -> []u8 {
 	le16 :: proc(b: ^collections.Array(u8), v: int) {
-		collections.append(b, u8(v))
-		collections.append(b, u8(v >> 8))
+		_ = collections.append(b, u8(v))
+		_ = collections.append(b, u8(v >> 8))
 	}
 
 	le32 :: proc(b: ^collections.Array(u8), v: int) { le16(b, v); le16(b, v >> 16) }
@@ -2487,16 +2507,16 @@ stored_zip :: proc(files: [][2]string) -> []u8 {
 		crc := int(hash.crc32(transmute([]u8) f[1]))
 		le32(&b, 0x04034b50); le16(&b, 20); le16(&b, 0); le16(&b, 0); le16(&b, 0); le16(&b, 0x5a21)
 		le32(&b, crc); le32(&b, len(f[1])); le32(&b, len(f[1])); le16(&b, len(f[0])); le16(&b, 0)
-		collections.append_slice(&b, transmute([]u8) f[0])
-		collections.append_slice(&b, transmute([]u8) f[1])
+		_ = collections.append_slice(&b, transmute([]u8) f[0])
+		_ = collections.append_slice(&b, transmute([]u8) f[1])
 		le32(&central, 0x02014b50); le16(&central, 20); le16(&central, 20); le16(&central, 0); le16(&central, 0)
 		le16(&central, 0); le16(&central, 0x5a21); le32(&central, crc); le32(&central, len(f[1])); le32(&central, len(f[1]))
 		le16(&central, len(f[0])); le16(&central, 0); le16(&central, 0); le16(&central, 0); le16(&central, 0); le32(&central, 0); le32(&central, at)
-		collections.append_slice(&central, transmute([]u8) f[0])
+		_ = collections.append_slice(&central, transmute([]u8) f[0])
 	}
 
 	cd := b.count
-	collections.append_slice(&b, collections.to_slice(&central))
+	_ = collections.append_slice(&b, collections.to_slice(&central))
 	le32(&b, 0x06054b50); le16(&b, 0); le16(&b, 0); le16(&b, len(files)); le16(&b, len(files)); le32(&b, central.count); le32(&b, cd); le16(&b, 0)
 	return collections.to_slice(&b)
 }
@@ -2530,7 +2550,7 @@ test_archive_folders :: proc(t: ^testing.T) {
 			hello := fs.join(tab.path, "hello.txt", context.temp_allocator)
 			job_add(app, .Copy, []string {hello}, dir)
 			wait_jobs(s)
-			got, _ := fsx.read_all(fs.join(dir, "hello.txt", context.temp_allocator), context.temp_allocator)
+			got, _ := testkit.try_read_fixture(t, fs.join(dir, "hello.txt", context.temp_allocator), context.temp_allocator)
 			testing.expect_value(t, string(got), "hello")
 			// a write in it: refused
 			testing.expect_value(t, fs.make_folder(fs.join(tab.path, "new", context.temp_allocator)), fs.Error.Read_Only)
@@ -2549,7 +2569,7 @@ test_archive_folders :: proc(t: ^testing.T) {
 			opened := collections.to_slice(&app.opened)
 			out    := opened[len(opened) - 1]
 			testing.expect(t, !strings.has_prefix(out, zip), "from outside of the archive")
-			taken, _ := fsx.read_all(out, context.temp_allocator)
+			taken, _ := testkit.try_read_fixture(t, out, context.temp_allocator)
 			testing.expect_value(t, string(taken), "hello")
 		})
 }
@@ -2669,7 +2689,7 @@ test_folder_add_entries :: proc(t: ^testing.T) {
 			first.path    = fs.keep_name(&first, "/x")
 
 			for name in ([]string { "b.txt", "d.txt", "f.txt" }) {
-				collections.append(&first.entries, fs.Entry {name = fs.keep_name(&first, name), kind = .File, size = 1})
+				_ = collections.append(&first.entries, fs.Entry {name = fs.keep_name(&first, name), kind = .File, size = 1})
 			}
 
 			folder_set_listing(&f, &first)
@@ -2680,7 +2700,7 @@ test_folder_add_entries :: proc(t: ^testing.T) {
 			defer fs.listing_destroy(&batch)
 
 			for name in ([]string { "e.txt", "a.txt", "c.txt" }) {
-				collections.append(&batch.entries, fs.Entry {name = fs.keep_name(&batch, name), kind = .File, size = 1})
+				_ = collections.append(&batch.entries, fs.Entry {name = fs.keep_name(&batch, name), kind = .File, size = 1})
 			}
 
 			folder_add_entries(&f, &batch)
@@ -3065,7 +3085,7 @@ test_tab_ghost_narrow :: proc(t: ^testing.T) {
 			photos := fs.join(dir, "Photos", context.temp_allocator)
 			data: platform.Drag_Data
 			data.custom = collections.array_make(platform.Drag_Entry, 0, context.allocator)
-			collections.append(&data.custom, platform.Drag_Entry {TAB_MIME, tab_mime_data(1, 9, 7, photos)})
+			_ = collections.append(&data.custom, platform.Drag_Entry {TAB_MIME, tab_mime_data(1, 9, 7, photos)})
 			defer collections.destroy(&data.custom)
 			trs  := collections.to_slice(&app.tab_rects_last)
 			last := trs[len(trs) - 1].rect
@@ -3104,13 +3124,13 @@ test_session_writes_in_order :: proc(t: ^testing.T) {
 			testing.expect(t, wait_start_read(app), "the start's read")
 
 			for i in 0..<200 {
-				collections.append(&app.bookmarks, fmt.to_string("/mark/{}", i, allocator = context.allocator))
+				_ = collections.append(&app.bookmarks, fmt.to_string("/mark/{}", i, allocator = context.allocator))
 				session_save(app, later = true)
 			}
 
 			// (the writer done: what was put last is on the disk)
 			store.writer_flush(&app.session_writer)
-			data, ok := fsx.read_all(file, context.temp_allocator)
+			data, ok := testkit.try_read_fixture(t, file, context.temp_allocator)
 			testing.expect(t, ok, "written")
 			testing.expect(t, strings.contains(string(data), "bookmark /mark/199\n"), "the last text")
 			// (one text, not two run together: its focus line once, the first line or not)

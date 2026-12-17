@@ -13,7 +13,6 @@
 #import "std:strings"
 i18n :: #import "trame:i18n"
 location :: #import "trame:location"
-tasks :: #import "trame:tasks"
 ui :: #import "trame:ui"
 fs :: #import "fs"
 
@@ -28,7 +27,11 @@ location_path :: proc(app: ^App, text: string, tab: ^Tab, history := true) -> (p
 	trimmed   := strings.trim_space(text)
 	u, ok_uri := location.uri_parse(trimmed)
 	if ok_uri && u.scheme == "trash" {
-		p := fs.trash_path(u.path, context.temp_allocator)
+		p := fs.trash_path_from_root(app.zip.trash_path, u.path, context.temp_allocator)
+		if !app.zip.trash_ready {
+			share_open_start(app, trimmed, tab, history)
+			return "", false
+		}
 		if p == "" { location_say(app, trimmed, .Unsupported) }
 		return p, p != ""
 	}
@@ -37,14 +40,8 @@ location_path :: proc(app: ^App, text: string, tab: ^Tab, history := true) -> (p
 		u.scheme = "sftp"
 		trimmed  = location.uri_text(u, context.temp_allocator)
 	}
-	// (a share: its folder is asked of the mounts, which this thread never reads)
-	if ok_uri && location.is_network_scheme(u.scheme) {
-		share_open_start(app, trimmed, tab, history)
-		return "", false
-	}
-	r, e := location.resolve(trimmed, context.temp_allocator)
-	location_say(app, trimmed, e)
-	return r.path, e == .None
+	share_open_start(app, trimmed, tab, history)
+	return "", false
 }
 
 // Why a place is not reached, said.
@@ -80,13 +77,19 @@ share_open_start :: proc(app: ^App, text: string, tab: ^Tab, history: bool) {
 
 	for u in collections.to_slice(&app.mounting) { if u == text do return }
 
-	collections.append(&app.mounting, (strings.clone(text, heap) or_else ""))
+	_ = collections.append(&app.mounting, (strings.clone(text, heap) or_else ""))
 	app.answers_due += 1
 	m := (memory.new(Share_Open, heap) or_else nil)
 	m^ = {.app, text = (strings.clone(text, heap) or_else ""), tab = tab.id, navigation = tab.navigation, .history}
-	tasks.add(&app.pool, proc(data: rawptr) {
+	app_task_submit(app, &app.pool, proc(data: rawptr) {
 			m    := (^Share_Open)(data)
 			heap := os.heap_allocator()
+			if uri, ok := location.uri_parse(m.text); ok && uri.scheme == "trash" {
+				m.path = fs.trash_path(uri.path, heap)
+				if m.path == "" { m.e = .Unsupported }
+				if !ui.post(&m.app.main.state, share_opened, m, 0) { share_open_free(m) }
+				return
+			}
 			r, e := location.resolve(m.text, context.temp_allocator)
 			if e == .Not_Mounted {
 				// (the interface says it connects: a mount can take long, or wait for a password)

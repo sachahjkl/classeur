@@ -102,8 +102,8 @@ columns_save :: proc(app: ^App) {
 
 	for k in l.order {
 		if k == 0 || !l.shown[k] do continue
-		if strings.builder_len(&b) > 0 { strings.builder_write_byte(&b, ',') }
-		strings.builder_write_string(&b, keys[Detail(k)])
+		if strings.builder_len(&b) > 0 { _ = strings.builder_write_byte(&b, ',') }
+		_, _ = strings.builder_write_string(&b, keys[Detail(k)])
 	}
 
 	config.set_string(&app.prefs, "view.columns", strings.to_string(&b))

@@ -10,7 +10,6 @@
 #import "std:memory"
 #import "std:slice"
 #import "std:strings"
-tasks :: #import "trame:tasks"
 ui :: #import "trame:ui"
 fs :: #import "fs"
 
@@ -90,16 +89,16 @@ measure_tab :: proc(app: ^App, t: ^Tab) {
 		if old_key, _, _ := collections.remove_kv(&app.measures, path); old_key != "" {
 			memory.free(old_key, context.allocator)
 		}
-		collections.set(&app.measures, (strings.clone(path, context.allocator) or_else ""), Measure {mtime = e.mtime, tab = t.id, used = app.frame})
+		_ = collections.set(&app.measures, (strings.clone(path, context.allocator) or_else ""), Measure {mtime = e.mtime, tab = t.id, used = app.frame})
 		if ask == nil {
 			ask  = (memory.new(Measure_Ask, context.allocator) or_else nil)
 			ask^ = {path = (strings.clone(t.path, context.allocator) or_else ""), refs = 1}
-			collections.set(&app.measure_asks, t.id, ask)
+			_ = collections.set(&app.measure_asks, t.id, ask)
 		}
 		intrinsics.atomic_add(&ask.refs, 1)
 		job := (memory.new(Measure_Job, context.allocator) or_else nil)
 		job^ = {.app, path = (strings.clone(path, context.allocator) or_else ""), mtime = e.mtime, .ask}
-		tasks.add(&app.measure_pool, measure_run, job)
+		app_task_submit(app, &app.measure_pool, measure_run, job)
 	}
 }
 
@@ -112,7 +111,7 @@ measure_forget_asked :: proc(app: ^App) {
 		if entry.state != .Occupied do continue
 		id, a := entry.key, entry.value
 		t     := find_tab(app, id)
-		if t == nil || t.path != a.path { collections.append(&gone, id) }
+		if t == nil || t.path != a.path { _ = collections.append(&gone, id) }
 	}
 
 	if gone.count == 0 do return
@@ -128,7 +127,7 @@ measure_forget_asked :: proc(app: ^App) {
 
 	for entry in app.measures.entries {
 		if entry.state != .Occupied do continue
-		if !entry.value.done && slice.contains(gone_slice, entry.value.tab) { collections.append(&keys, entry.key) }
+		if !entry.value.done && slice.contains(gone_slice, entry.value.tab) { _ = collections.append(&keys, entry.key) }
 	}
 
 	for k in collections.to_slice(&keys) {
@@ -186,7 +185,7 @@ walk :: proc(job: ^Measure_Job) {
 
 		collections.destroy(&pending)
 	}
-	collections.append(&pending, (strings.clone(job.path, context.allocator) or_else ""))
+	_ = collections.append(&pending, (strings.clone(job.path, context.allocator) or_else ""))
 	l: fs.Listing
 	defer fs.listing_destroy(&l)
 
@@ -196,7 +195,7 @@ walk :: proc(job: ^Measure_Job) {
 			for e in fs.entries_slice(&l) {
 				if e.kind == .Directory && .Link not_in e.flags {
 					job.m.folders += 1
-					collections.append(&pending, fs.join(path, e.name))
+					_ = collections.append(&pending, fs.join(path, e.name))
 				} else {
 					job.m.files += 1
 					if e.size > 0 { job.m.bytes += e.size }
@@ -256,7 +255,7 @@ measures_trim :: proc(app: ^App) {
 	old := collections.array_make(Kept, app.measures.count, context.temp_allocator)
 
 	for entry in app.measures.entries {
-		if entry.state == .Occupied && entry.value.done { collections.append(&old, Kept { entry.key, entry.value.used }) }
+		if entry.state == .Occupied && entry.value.done { _ = collections.append(&old, Kept { entry.key, entry.value.used }) }
 	}
 
 	slice.sort_by(collections.to_slice(&old), proc(a, b: Kept) -> bool { return a.used < b.used })
@@ -273,13 +272,13 @@ measures_trim :: proc(app: ^App) {
 measures_apply :: proc(app: ^App, l: ^fs.Listing) -> (changed: bool) {
 	if app.measures.count == 0 do return
 	key := collections.array_make(u8, 0, context.temp_allocator)
-	collections.append_slice(&key, transmute([]u8) fs.join(l.path, "x", context.temp_allocator))
+	_ = collections.append_slice(&key, transmute([]u8) fs.join(l.path, "x", context.temp_allocator))
 	parent := key.count - 1 // (fs.join's own separator kept: the folder's path, then the name)
 
 	for &e in fs.entries_slice(l) {
 		if e.kind != .Directory do continue
 		_ = collections.resize(&key, parent)
-		collections.append_slice(&key, transmute([]u8) e.name)
+		_ = collections.append_slice(&key, transmute([]u8) e.name)
 		m, ok := collections.get(&app.measures, string(collections.to_slice(&key)))
 		if ok && m.done && m.mtime == e.mtime && e.size != m.bytes {
 			e.size  = m.bytes

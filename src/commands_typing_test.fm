@@ -21,7 +21,7 @@ test_command_keys_typing_text :: proc(t: ^testing.T) {
 				for k in c.keys {
 					if !ui.command_key_types_text(k) do continue
 					testing.expectf(t, !c.in_text, "{}: {} types text and runs while a field has the keyboard", c.id, ui.chord_text(k))
-					collections.append(&typing, fmt.temp("{}: {}", c.id, platform.key_english(k.key)))
+					_ = collections.append(&typing, fmt.temp("{}: {}", c.id, platform.key_english(k.key)))
 				}
 			}
 

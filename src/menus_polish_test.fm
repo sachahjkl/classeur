@@ -102,7 +102,7 @@ test_trash_put_back_and_empty :: proc(t: ^testing.T) {
 				wait_read(s)
 				files := fs.join(data, "Trash/files", context.temp_allocator)
 				testing.expect_value(t, tab.path, files)
-				testing.expect(t, shows_trash(tab), "the tab is the trash")
+				testing.expect(t, shows_trash(app, tab), "the tab is the trash")
 				// Put back (its keys), from the row's menu too
 				point_at(t, tab, "notes.txt")
 				entry_menu_open(app, tab, {300, 200})
@@ -163,8 +163,8 @@ test_sidebar_rows :: proc(t: ^testing.T) {
 
 			// two bookmarks, the first dragged under the second
 			if app.bookmarks.allocator.procedure == nil { app.bookmarks.allocator = os.heap_allocator() }
-			collections.append(&app.bookmarks, (strings.clone(fs.join(dir, "Documents", context.temp_allocator), context.allocator) or_else ""))
-			collections.append(&app.bookmarks, (strings.clone(fs.join(dir, "Photos", context.temp_allocator), context.allocator) or_else ""))
+			_ = collections.append(&app.bookmarks, (strings.clone(fs.join(dir, "Documents", context.temp_allocator), context.allocator) or_else ""))
+			_ = collections.append(&app.bookmarks, (strings.clone(fs.join(dir, "Photos", context.temp_allocator), context.allocator) or_else ""))
 			session.frames(s, 3)
 			first  := session.get(s, "bookmark0").rect
 			second := session.get(s, "bookmark1").rect
@@ -194,7 +194,7 @@ test_crumb_drop_and_spring :: proc(t: ^testing.T) {
 			_      = os.write_entire_file(a, transmute([]u8) string("a"))
 			data: platform.Drag_Data
 			data.files = collections.array_make(string, 1, context.temp_allocator)
-			collections.append(&data.files, a)
+			_ = collections.append(&data.files, a)
 			defer collections.destroy(&data.files)
 			ctx := context
 			ctx.allocator = os.heap_allocator()

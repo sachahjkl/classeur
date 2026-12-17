@@ -14,7 +14,6 @@ strconv :: #import "std:text/strconv"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 platform :: #import "trame:platform"
-tasks :: #import "trame:tasks"
 ui :: #import "trame:ui"
 fs :: #import "fs"
 
@@ -57,14 +56,14 @@ tabs_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette
 		group := app.panels.count > 1 ?fmt.temp(i18n.tr("Panel {}"), pi + 1): ""
 
 		for t in collections.to_slice(&panel.tabs) {
-			collections.append(&items, ui.palette_item_clone({
+			_ = collections.append(&items, ui.palette_item_clone({
 						id = fmt.temp("{}", t.id), title = tab_title(app, t), detail = home_path(app, t.path), icon = lucide.FOLDER, .group,
 					}, al))
 		}
 	}
 
 	a.items = collections.to_slice(&items)
-	ui.palette_answer(q, &a)
+	ui.palette_answer_here(q, &a)
 }
 
 // The tab shown in the panel that has the keyboard.
@@ -158,20 +157,20 @@ folders_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pale
 		for cut > 0 && !fs.is_separator(full[cut - 1]) { cut -= 1 }
 
 		if cut > 0 {
-			job.dir  = fs.clean(full[:cut], al)
+			job.dir  = fs.clean_path(full[:cut], al)
 			job.rest = (strings.clone(full[cut:], al) or_else "")
 		}
 	}
 	places := collections.array_make(Folder_Place, app.recents.count + app.bookmarks.count + app.places.count, al)
 
-	for x in collections.to_slice(&app.recents) { collections.append(&places, Folder_Place { (strings.clone(x, al) or_else ""), lucide.HISTORY }) }
+	for x in collections.to_slice(&app.recents) { _ = collections.append(&places, Folder_Place { (strings.clone(x, al) or_else ""), lucide.HISTORY }) }
 
-	for x in collections.to_slice(&app.bookmarks) { collections.append(&places, Folder_Place { (strings.clone(x, al) or_else ""), lucide.BOOKMARK }) }
+	for x in collections.to_slice(&app.bookmarks) { _ = collections.append(&places, Folder_Place { (strings.clone(x, al) or_else ""), lucide.BOOKMARK }) }
 
-	for x in collections.to_slice(&app.places) { collections.append(&places, Folder_Place { (strings.clone(x.path, al) or_else ""), lucide.HOME }) }
+	for x in collections.to_slice(&app.places) { _ = collections.append(&places, Folder_Place { (strings.clone(x.path, al) or_else ""), lucide.HOME }) }
 
 	job.places = collections.to_slice(&places)
-	tasks.add(&app.pool, folders_run, job)
+	app_task_submit(app, &app.pool, folders_run, job)
 }
 
 // The last folder the folders source listed: its path, its modification time when it was listed, the names of its
@@ -214,7 +213,7 @@ folders_names :: proc(c: ^Folders_Cache, dir: string) -> (names: []string, err: 
 	if e := fs.list(&l, dir); e != .None { return nil, e }
 	out := collections.array_make(string, l.entries.count, context.temp_allocator)
 
-	for e in fs.entries_slice(&l) { if e.kind == .Directory { collections.append(&out, (strings.clone(e.name, context.temp_allocator) or_else "")) } }
+	for e in fs.entries_slice(&l) { if e.kind == .Directory { _ = collections.append(&out, (strings.clone(e.name, context.temp_allocator) or_else "")) } }
 
 	if known {
 		heap := os.heap_allocator()
@@ -227,7 +226,7 @@ folders_names :: proc(c: ^Folders_Cache, dir: string) -> (names: []string, err: 
 		if c.names.allocator.procedure == nil { c.names.allocator = heap }
 		c.path, c.mtime = (strings.clone(dir, heap) or_else ""), info.mtime
 
-		for n in collections.to_slice(&out) { collections.append(&c.names, (strings.clone(n, heap) or_else "")) }
+		for n in collections.to_slice(&out) { _ = collections.append(&c.names, (strings.clone(n, heap) or_else "")) }
 
 		sync.mutex_unlock(&c.mutex)
 	}
@@ -252,8 +251,8 @@ folders_run :: proc(data: rawptr) {
 
 			for name in names {
 				if !job.show_hidden && strings.has_prefix(name, ".") && !strings.has_prefix(job.rest, ".") { continue }
-				if job.rest == "" { collections.append(&found, Found { name, 0 }); continue }
-				if score, _, ok := ui.fuzzy_score(job.rest, name); ok { collections.append(&found, Found { name, score }) }
+				if job.rest == "" { _ = collections.append(&found, Found { name, 0 }); continue }
+				if score, _, ok := ui.fuzzy_score(job.rest, name); ok { _ = collections.append(&found, Found { name, score }) }
 			}
 
 			slice.sort_by(collections.to_slice(&found), proc(a, b: Found) -> bool { return a.score != b.score ?a.score > b.score: fs.name_compare(a.name, b.name) < 0 })
@@ -261,8 +260,8 @@ folders_run :: proc(data: rawptr) {
 
 			for f in collections.to_slice(&found) {
 				path := fs.join(job.dir, f.name, al)
-				collections.set(&seen, path, true)
-				collections.append(&items, ui.Palette_Item {id = path, title = (strings.clone(f.name, al) or_else ""), detail = (strings.clone(shown, al) or_else ""), icon = lucide.FOLDER, completion = folder_completion(path, al)})
+				_ = collections.set(&seen, path, true)
+				_ = collections.append(&items, ui.Palette_Item {id = path, title = (strings.clone(f.name, al) or_else ""), detail = (strings.clone(shown, al) or_else ""), icon = lucide.FOLDER, completion = folder_completion(path, al)})
 			}
 		}
 	}
@@ -273,10 +272,10 @@ folders_run :: proc(data: rawptr) {
 		if job.words != "" {
 			if _, _, ok := ui.fuzzy_score(job.words, label); !ok { continue }
 		}
-		collections.set(&seen, x.path, true)
+		_ = collections.set(&seen, x.path, true)
 		name := fs.base(x.path)
 		if name == "" { name = x.path }
-		collections.append(&items, ui.Palette_Item {id = x.path, title = (strings.clone(name, al) or_else ""), detail = (strings.clone(label, al) or_else ""), icon = x.icon, completion = folder_completion(x.path, al)})
+		_ = collections.append(&items, ui.Palette_Item {id = x.path, title = (strings.clone(name, al) or_else ""), detail = (strings.clone(label, al) or_else ""), icon = x.icon, completion = folder_completion(x.path, al)})
 	}
 
 	job.answer.items = collections.to_slice(&items)

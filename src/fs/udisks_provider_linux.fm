@@ -30,14 +30,14 @@ udisks_blocks :: proc(objects: []UDisks_Object) -> []Block_Volume {
 
 	for o, i in objects {
 		if o.object == "" do continue
-		collections.set(&by_path, o.object, i)
+		_ = collections.set(&by_path, o.object, i)
 		if !o.is_block || o.loop || !strings.has_prefix(o.device, "/dev/") do continue
 		if o.backing != "" {
-			collections.set(&unlocked, o.backing, i)
+			_ = collections.set(&unlocked, o.backing, i)
 		} else if o.is_partition {
-			collections.append(&partitions, i)
+			_ = collections.append(&partitions, i)
 		} else if o.drive != "" && o.size > 0 {
-			collections.append(&disks, i)
+			_ = collections.append(&disks, i)
 		}
 	}
 
@@ -54,12 +54,12 @@ udisks_blocks :: proc(objects: []UDisks_Object) -> []Block_Volume {
 			part := objects[j]
 			if part.table != disk.object do continue
 			inner := collections.get(&unlocked, part.object) or_else j
-			collections.append(&rows, udisks_block(drive, disk, part, objects[inner]))
+			_ = collections.append(&rows, udisks_block(drive, disk, part, objects[inner]))
 		}
 
 		if rows.count == first {
 			inner := collections.get(&unlocked, disk.object) or_else i
-			collections.append(&rows, udisks_block(drive, disk, disk, objects[inner]))
+			_ = collections.append(&rows, udisks_block(drive, disk, disk, objects[inner]))
 		}
 		slice.sort_by(collections.to_slice(&rows)[first:], proc(a, b: Block_Volume) -> bool {
 				return name_compare(a.volume.device, b.volume.device) < 0

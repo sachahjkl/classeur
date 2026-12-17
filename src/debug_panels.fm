@@ -194,7 +194,7 @@ debug_updates :: proc(app: ^App) {
 	watch_val("result", st.result)
 	watch_val("failed", st.failed)
 	watch_val("this version", APP_VERSION)
-	if debug.act("Check now") { update.check_now(u) }
+	if debug.act("Check now") { act_app_update_check(app) }
 }
 
 // What the program draws in its own way, tuned live.

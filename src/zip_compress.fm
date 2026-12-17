@@ -48,14 +48,14 @@ zip_collect :: proc(job: ^Job, members: ^collections.Array(Zip_Member), names: ^
 			if !zip_collect(job, members, names, masks, dir.path, fs.join(path, e.name, context.temp_allocator), name, output, false) { return false }
 		}
 
-		if name != "" && members.count == before { collections.append(members, { path, name, info }) }
+		if name != "" && members.count == before { _ = collections.append(members, { path, name, info }) }
 	case .File:
 		if !zip_claim_name(names, name, false) { job_error(job, path, .Exists); return false }
 		if info.size < 0 || info.size > ZIP_READ_LIMIT {
 			zip_archive_error(job, name, .Too_Large)
 			return false
 		}
-		collections.append(members, {path, name, info})
+		_ = collections.append(members, {path, name, info})
 	case:
 		job_error(job, path, .Denied)
 		return false

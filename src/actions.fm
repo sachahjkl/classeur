@@ -15,7 +15,6 @@ fsx :: #import "trame:fsx"
 i18n :: #import "trame:i18n"
 platform :: #import "trame:platform"
 setup :: #import "trame:setup"
-tasks :: #import "trame:tasks"
 ui :: #import "trame:ui"
 fs :: #import "fs"
 
@@ -117,7 +116,7 @@ open_system :: proc(app: ^App, path: string, in_archive: bool) {
 		heap := os.heap_allocator()
 		job  := (memory.new(Take_Out, heap) or_else nil)
 		job^  = {.app, path = (strings.clone(path, heap) or_else "")}
-		tasks.add(&app.pool, proc(data: rawptr) {
+		app_task_submit(app, &app.pool, proc(data: rawptr) {
 				job    := (^Take_Out)(data)
 				heap   := os.heap_allocator()
 				job.out = (strings.clone(fs.archive_take_out(job.path), heap) or_else "")
@@ -146,7 +145,6 @@ open_system :: proc(app: ^App, path: string, in_archive: bool) {
 // What a worker starts: the system's application for a file, a chosen one (Open with), a terminal in a folder.
 Launch_Kind :: enum u8 { Open, Open_With, Terminal }
 
-@(private = "file")
 Launch :: struct {
 	app:      ^App,
 	kind:     Launch_Kind,
@@ -164,15 +162,27 @@ launch :: proc(app: ^App, kind: Launch_Kind, path: string, id := "", name := "")
 	heap := os.heap_allocator()
 	if app.headless {
 		switch kind {
-		case .Open: collections.append(&app.opened, (strings.clone(path, heap) or_else ""))
-		case .Open_With: collections.append(&app.opened, strings.concatenate([]string {id, ":", path}, heap) or_else "")
-		case .Terminal: collections.append(&app.opened, strings.concatenate([]string {"terminal:", path}, heap) or_else "")
+		case .Open: _ = collections.append(&app.opened, (strings.clone(path, heap) or_else ""))
+		case .Open_With: _ = collections.append(&app.opened, strings.concatenate([]string {id, ":", path}, heap) or_else "")
+		case .Terminal: _ = collections.append(&app.opened, strings.concatenate([]string {"terminal:", path}, heap) or_else "")
 		}
 	}
 	l := (memory.new(Launch, heap) or_else nil)
 	l^ = {.app, .kind, path = (strings.clone(path, heap) or_else ""), id = (strings.clone(id, heap) or_else ""), name = (strings.clone(name, heap) or_else ""), headless = app.headless}
-	if kind == .Terminal && !app.headless && platform.request_activation_token(app.main.win, launch_ready, l) { return }
+	if kind == .Terminal && !app.headless {
+		if collections.append(&app.terminal_pending, l) != .None { launch_free(l) }
+		app_frames(app)
+		return
+	}
 	launch_ready(l, "")
+}
+
+terminal_flush :: proc(app: ^App) {
+	for l in collections.to_slice(&app.terminal_pending) {
+		if app.closing { launch_free(l); continue }
+		if !platform.request_activation_token(app.main.win, launch_ready, l) { launch_ready(l, "") }
+	}
+	collections.clear(&app.terminal_pending)
 }
 
 @(private = "file")
@@ -180,7 +190,7 @@ launch_ready :: proc(data: rawptr, token: string) {
 	l      := (^Launch)(data)
 	l.token = strings.clone(token, os.heap_allocator()) or_else ""
 	// Closing the window can complete the request after the pool stops.
-	if !tasks.add(&l.app.pool, launch_run, l) { launch_free(l) }
+	if !app_task_submit(l.app, &l.app.pool, launch_run, l) { launch_free(l) }
 }
 
 @(private = "file")
@@ -415,7 +425,7 @@ act_select_invert :: proc(app: ^App) { if t := current_tab(app); t != nil { fold
 // The task posts its answer with ui.post; the procedure the answer runs calls answer_came.
 edit_submit :: proc(app: ^App, run: proc(data: rawptr), data: rawptr) {
 	app.answers_due += 1
-	tasks.add(&app.edit_pool, run, data)
+	app_task_submit(app, &app.edit_pool, run, data)
 }
 
 answer_came :: proc(app: ^App) {
@@ -764,12 +774,12 @@ act_copy_path :: proc(app: ^App) {
 	targets := folder_targets(&t.folder)
 
 	for e, i in targets {
-		if i > 0 { strings.builder_write_byte(&b, '\n') }
-		strings.builder_write_string(&b, fs.join(t.path, e.name, context.temp_allocator))
+		if i > 0 { _ = strings.builder_write_byte(&b, '\n') }
+		_, _ = strings.builder_write_string(&b, fs.join(t.path, e.name, context.temp_allocator))
 	}
 
-	if len(targets) == 0 { strings.builder_write_string(&b, t.path) }
-	platform.set_clipboard(app.main.win, strings.to_string(&b))
+	if len(targets) == 0 { _, _ = strings.builder_write_string(&b, t.path) }
+	ui.window_clipboard_set(strings.to_string(&b))
 	if len(targets) > 1 {
 		announce(app, .Good, i18n.tr(len(targets), "{} path copied.", "{} paths copied."), len(targets))
 	} else {
@@ -832,16 +842,34 @@ clipboard_put :: proc(app: ^App, cut: bool) {
 	if t == nil do return
 	paths := target_paths(t)
 	if len(paths) == 0 do return
-	platform.clipboard_set(app.main.win, {files = paths, files_cut = cut, text = strings.join(paths, "\n", context.temp_allocator) or_else ""})
+	if !platform.clipboard_set_later(app.main.win, {files = paths, files_cut = cut, text = strings.join(paths, "\n", context.temp_allocator) or_else ""}) do return
+	app.clipboard_write_due = true
+	app_frames(app)
 	// (what is cut is drawn dimmed until it is pasted: what was cut before is not any more)
 	cut_forget(app)
 	heap := os.heap_allocator()
 	if cut {
 		for p in paths {
-			if !collections.has(&app.cut, p) { collections.set(&app.cut, (strings.clone(p, heap) or_else ""), true) }
+			if !collections.has(&app.cut, p) { _ = collections.set(&app.cut, (strings.clone(p, heap) or_else ""), true) }
 		}
 	}
 	announce(app, .Good, cut ?i18n.tr(len(paths), "{} item cut: paste them to move them.", "{} items cut: paste them to move them."): i18n.tr(len(paths), "{} item copied.", "{} items copied."), len(paths))
+}
+
+clipboard_flush :: proc(app: ^App) {
+	if app.clipboard_write_due {
+		// The platform publishes the files on its next event poll, before Windows can read them.
+		app.clipboard_write_due = false
+		return
+	}
+	if app.paste.pending {
+		app.paste.pending = false
+		app.paste.id = platform.clipboard_request(app.main.win, .Files)
+	}
+	if app.batch.list_due {
+		app.batch.list_due = false
+		app.batch.list_asked = platform.clipboard_request(app.main.win, .Text)
+	}
 }
 
 // The paths cut forgotten: none is drawn dimmed.
@@ -886,6 +914,7 @@ act_paste_into :: proc(app: ^App) {
 Paste_Asked :: struct {
 	id:  u64, // the request (platform.clipboard_request); 0: none
 	dir: string, // owned
+	pending: bool, // ask the system after the frame
 }
 
 // What the clipboard holds goes into `dir`, a folder of tab `t`. The files are asked for: the clipboard's owner may be
@@ -895,7 +924,8 @@ paste_to :: proc(app: ^App, t: ^Tab, dir: string) {
 	if is_group_page(dir) || read_only_here(app, t) do return
 	heap := os.heap_allocator()
 	memory.free(app.paste.dir, heap) // (a paste asked again: the last one's answer is not waited for)
-	app.paste = {id = platform.clipboard_request(app.main.win, .Files), dir = (strings.clone(dir, heap) or_else "")}
+	app.paste = {dir = (strings.clone(dir, heap) or_else ""), pending = true}
+	app_frames(app)
 }
 
 // An answer of the clipboard (app_input): the files of a paste, or the batch rename's names.
@@ -915,7 +945,7 @@ paste_answer :: proc(app: ^App, r: platform.Clipboard_Reply) {
 	}
 	// (a cut, here or in another file manager, moves; once moved, the files are no longer where the clipboard says)
 	job_add(app, r.cut ? .Move: .Copy, r.files, dir)
-	if r.cut { platform.clipboard_set(app.main.win, {}) }
+	if r.cut { _ = platform.clipboard_set_later(app.main.win, {}) }
 	cut_forget(app)
 }
 
@@ -937,7 +967,7 @@ act_trash :: proc(app: ^App) {
 	if t == nil do return
 	if read_only_here(app, t) do return
 	// (an item of the trash goes nowhere else: deleted for good, after the question, as a file manager's trash does)
-	if shows_trash(t) {
+	if shows_trash(app, t) {
 		act_delete(app)
 		return
 	}
@@ -959,12 +989,12 @@ act_delete :: proc(app: ^App) {
 
 	for e, i in targets { names[i] = e.name }
 
-	confirm_delete(app, paths, names = names, records = shows_trash(t))
+	confirm_delete(app, paths, names = names, records = shows_trash(app, t))
 }
 
 // Whether the tab shows the trash itself (not a folder in it, nor its search): its items can be put back.
-shows_trash :: proc(t: ^Tab) -> bool {
-	dir := fs.trash_files_dir()
+shows_trash :: proc(app: ^App, t: ^Tab) -> bool {
+	dir := app.zip.trash_path
 	return dir != "" && t.path == dir && !t.folder.flat
 }
 
@@ -972,7 +1002,7 @@ shows_trash :: proc(t: ^Tab) -> bool {
 act_put_back :: proc(app: ^App) {
 	t := current_tab(app)
 	if t == nil do return
-	if !shows_trash(t) { say(app, i18n.tr("Put back works in the trash (trash:///).")); return }
+	if !shows_trash(app, t) { say(app, i18n.tr("Put back works in the trash (trash:///).")); return }
 	paths := target_paths(t)
 	if len(paths) == 0 do return
 	job_add(app, .Restore, paths)
@@ -982,7 +1012,7 @@ act_put_back :: proc(app: ^App) {
 act_empty_trash :: proc(app: ^App) {
 	t := current_tab(app)
 	if t == nil do return
-	if !shows_trash(t) { say(app, i18n.tr("Open the trash (trash:///) to empty it.")); return }
+	if !shows_trash(app, t) { say(app, i18n.tr("Open the trash (trash:///) to empty it.")); return }
 	entries := fs.entries_slice(&t.folder.listing)
 	if len(entries) == 0 { say(app, i18n.tr("The trash is empty.")); return }
 	paths := (memory.make_slice(string, len(entries), context.temp_allocator) or_else nil)
@@ -1015,7 +1045,7 @@ bookmark_toggle :: proc(app: ^App, path: string) {
 		}
 	}
 
-	collections.append(&app.bookmarks, (strings.clone(path, heap) or_else ""))
+	_ = collections.append(&app.bookmarks, (strings.clone(path, heap) or_else ""))
 }
 
 act_bookmark :: proc(app: ^App) { if t := current_tab(app); t != nil { bookmark_toggle(app, t.path) } }
@@ -1045,7 +1075,7 @@ act_recents_clear :: proc(app: ^App) {
 
 // `path` on the clipboard, as text (a place of the sidebar).
 path_to_clipboard :: proc(app: ^App, path: string) {
-	platform.set_clipboard(app.main.win, path)
+	ui.window_clipboard_set(path)
 	announce(app, .Good, i18n.tr("The path is copied."))
 }
 
@@ -1094,12 +1124,12 @@ act_copy_name :: proc(app: ^App) {
 	targets := folder_targets(&t.folder)
 
 	for e, i in targets {
-		if i > 0 { strings.builder_write_byte(&b, '\n') }
-		strings.builder_write_string(&b, fs.base(e.name))
+		if i > 0 { _ = strings.builder_write_byte(&b, '\n') }
+		_, _ = strings.builder_write_string(&b, fs.base(e.name))
 	}
 
 	if len(targets) == 0 do return
-	platform.set_clipboard(app.main.win, strings.to_string(&b))
+	ui.window_clipboard_set(strings.to_string(&b))
 	if len(targets) > 1 {
 		announce(app, .Good, i18n.tr(len(targets), "{} name copied.", "{} names copied."), len(targets))
 	} else {
