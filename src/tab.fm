@@ -156,6 +156,7 @@ panel_tab_edge_set :: proc(panel: ^Panel, choice: ui.Tab_Edge, all: bool) {
 		return
 	}
 	panel.edge = choice
+
 	for tab in collections.to_slice(&panel.tabs) { tab.edge = .Inherit }
 }
 
@@ -733,7 +734,7 @@ tab_close :: proc(app: ^App, p: ^Panel, i: int) {
 	t := p.tabs.data[i]
 	if t.kind == .Location { _ = collections.append(&app.closed_tabs, (strings.clone(t.path, context.allocator) or_else "")) }
 	last_panel := app.panels.count == 1
-	settings := t.kind == .Settings
+	settings   := t.kind == .Settings
 	was_active := p.active == i && p == current_panel(app)
 	tab_destroy(tab_detach(app, p, i))
 	if last_panel && p.tabs.count == 0 { tab_open(app, p, app.home) }

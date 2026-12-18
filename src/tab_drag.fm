@@ -249,6 +249,7 @@ tab_move :: proc(app: ^App, from, index, to, at: int, split: Split) {
 	}
 
 	for q, i in collections.to_slice(&app.panels) { if q == target { app.focus = i } }
+
 	if split != .None { target.active = dest } else {
 		if target.active >= dest { target.active += 1 }
 		tab_activate(app, target, dest)

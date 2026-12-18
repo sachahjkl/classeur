@@ -290,9 +290,9 @@ act_shortcuts :: proc(app: ^App) { shortcuts_open(app) }
 // Tabs and panels
 
 act_tab_new :: proc(app: ^App) {
-	p := current_panel(app)
+	p     := current_panel(app)
 	index := panel_location_index(p)
-	t := index >= 0 ?p.tabs.data[index]: nil
+	t     := index >= 0 ?p.tabs.data[index]: nil
 	tab_open(app, p, t != nil ?t.path: app.home, p.active + 1)
 }
 

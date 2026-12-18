@@ -132,7 +132,7 @@ sidebar_build :: proc(app: ^App, em: f32) {
 						for sh, i in app.shares {
 							if !keeps(query, sh.label) do continue
 							sig := side_folder(app, fmt.temp("###share{}", i), sh.path, sh.label, "", here, side_next(app, sh.path), em)
-								go_from(app, sig, sh.path)
+							go_from(app, sig, sh.path)
 						}
 
 						side_devices(app, query, em)

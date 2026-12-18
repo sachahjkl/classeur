@@ -608,15 +608,15 @@ app_open :: proc(o: Open_Options) -> ^App {
 		return nil
 	}
 	ui.set_app_look(&app.shared.theme, ui.App_Look {
-		form = {
-			shape = ui.Theme_Shape {
-				.Control = CONTROL_RADIUS_EM, .Row = CONTROL_RADIUS_EM, .Card = 0.15,
-				.Dialog = 0.2, .Menu = 0.15, .Tooltip = 0.15, .Scroll_Thumb = 1, .Scroll_Arrow = 1,
+			form = {
+				shape = ui.Theme_Shape {
+					.Control = CONTROL_RADIUS_EM, .Row = CONTROL_RADIUS_EM, .Card = 0.15,
+					.Dialog = 0.2, .Menu = 0.15, .Tooltip = 0.15, .Scroll_Thumb = 1, .Scroll_Arrow = 1,
+				},
+				toggle = .Check, knob = .Keys,
 			},
-			toggle = .Check, knob = .Keys,
-		},
-		selection = {.Nav = 0.16},
-	})
+			selection = {.Nav = 0.16},
+		})
 	app.icons_cache  = collections.map_make(string, Sys_Icon, 0, heap)
 	app.icon_keys    = collections.map_make(string, string, 0, heap)
 	app.type_names   = collections.map_make(string, Type_Name, 0, heap)

@@ -56,7 +56,7 @@ tabs_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette
 		group := app.panels.count > 1 ?fmt.temp(i18n.tr("Panel {}"), pi + 1): ""
 
 		for t in collections.to_slice(&panel.tabs) {
-			icon := t.kind == .Settings ?lucide.SETTINGS: lucide.FOLDER
+			icon   := t.kind == .Settings ?lucide.SETTINGS: lucide.FOLDER
 			detail := t.kind == .Settings ?"": tab_detail(app, t)
 			_ = collections.append(&items, ui.palette_item_clone({
 						id = fmt.temp("{}", t.id), title = tab_title(app, t), .detail, .icon, .group,

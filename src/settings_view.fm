@@ -63,7 +63,7 @@ options_open :: proc(app: ^App) {
 @(private = "file")
 options_insert :: proc(app: ^App, panel: ^Panel, tab: ^Tab) {
 	at := panel.active + 1
-	_ = collections.insert(&panel.tabs, at, tab)
+	_   = collections.insert(&panel.tabs, at, tab)
 
 	for candidate, index in collections.to_slice(&app.panels) {
 		if candidate == panel { app.focus = index; break }
@@ -89,9 +89,11 @@ OPTIONS_PAGES := [10]prefs_page.Page_Info {
 
 options_follow :: proc(app: ^App) {
 	shown := false
+
 	for panel in collections.to_slice(&app.panels) {
 		if tab := panel_active_tab(panel); tab != nil && tab.kind == .Settings { shown = true; break }
 	}
+
 	if !shown && app.options.shown { options_unpreview(app) }
 	app.options.shown = shown
 }
