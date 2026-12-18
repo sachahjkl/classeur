@@ -3,6 +3,14 @@
 All notable changes to classeur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.69.0] - 2026-12-18 14:41
+
+### Added
+- **Tab corners.** Choose rounded or straight corners for a tab or for all tabs in its panel.
+
+### Changed
+- **Settings in a tab.** Open Settings in the active panel and return to the same folder and selection when you close it.
+
 ## [0.68.3] - 2026-12-17 22:20
 
 ### Fixed
@@ -995,6 +1003,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   window per person: a second `classeur <folder>` opens a tab in it.
 - Options (Ctrl+,): the theme, the font size, hidden files, extensions, folders first, single click, the measures.
 
+[0.69.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.69.0
 [0.68.3]: https://github.com/sachahjkl/classeur/releases/tag/v0.68.3
 [0.68.2]: https://github.com/sachahjkl/classeur/releases/tag/v0.68.2
 [0.68.1]: https://github.com/sachahjkl/classeur/releases/tag/v0.68.1
