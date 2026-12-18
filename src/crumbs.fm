@@ -43,12 +43,6 @@ crumb_fit :: proc(parts: []Crumb_Segment, room, separator, more: f32) -> (first,
 	return
 }
 
-path_ground :: proc(app: ^App, t: ^Tab) -> ui.Color {
-	base := draw.hex(surfaces(app).list)
-	if current_tab(app) == t { return draw.mix(base, ui.color("accent"), 0.1) }
-	return base
-}
-
 crumb_segments :: proc(app: ^App, t: ^Tab, em: f32) {
 	ui.next_merge({axis = .X, cross = .Center})
 	frame := ui.build_box({.Clip}, "###folders")
@@ -64,15 +58,13 @@ crumb_segments :: proc(app: ^App, t: ^Tab, em: f32) {
 		sep_width := math.round(em * 0.95)
 		if is_group_page(t.path) || fs.trash_title(t.path) != "" { sep_width = 0 }
 		style := ui.top_style()
-		current_face := ui.styled_face(style.font, true, false)
 
 		for part, i in parts {
 			label := part.name
 			if (label == part.path && fs.is_root(part.path)) || (share && i == 0) {
 				label = strings.trim_suffix(label, sep)
 			}
-			face := i == len(parts) - 1 ?current_face: style.font
-			seg[i] = {ui.text_shown(label), math.ceiling(ui.text_width(face, style.font_size, label)) + 2 * pad, label == ""}
+			seg[i] = {ui.text_shown(label), math.ceiling(ui.text_width(style.font, style.font_size, label)) + 2 * pad, label == ""}
 			if seg[i].root_icon { seg[i].width = height }
 		}
 
@@ -83,7 +75,7 @@ crumb_segments :: proc(app: ^App, t: ^Tab, em: f32) {
 		more     := min(height, room * 0.27)
 		sep_width = min(sep_width, room * 0.35)
 		hidden_first, hidden_last, current_width := crumb_fit(seg, room, sep_width, more)
-		ground := path_ground(app, t)
+		ground := draw.hex(surfaces(app).list)
 		weak   := ui.readable(ui.color("weak text"), ground, 4.5)
 		normal := ui.readable(ui.color("text"), ground, 4.5)
 		anchor: ^ui.Box
@@ -99,7 +91,6 @@ crumb_segments :: proc(app: ^App, t: ^Tab, em: f32) {
 			width := final ?current_width: item.width
 			ui.next({width = ui.px(width), height = ui.px(height), text_pad = pad, fg = final ?normal: weak})
 			ui.next_merge(control_look(em))
-			if final { ui.next_merge({font = current_face}) }
 			text := item.label
 			if item.root_icon {
 				text = lucide.HARD_DRIVE

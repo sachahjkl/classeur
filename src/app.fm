@@ -607,17 +607,6 @@ app_open :: proc(o: Open_Options) -> ^App {
 		memory.free(app, heap)
 		return nil
 	}
-	ui.set_app_look(&app.shared.theme, ui.App_Look {
-		form = {
-			shape = ui.Theme_Shape {.Control = 0.42, .Row = 0.34, .Card = 0.7, .Dialog = 0.85, .Menu = 0.55, .Tooltip = 0.4, .Scroll_Thumb = 4, .Scroll_Arrow = 2},
-			focus = {style = .Ring},
-		},
-		type = {.Heading = {1.35, .Bold}, .Note = {0.94, .Regular}},
-		spacing = {.Page = 1.35, .Card = 1, .Group = 1.15, .Item = 0.6, .Control = 0.5},
-		control_height = 2.15, button_inset = 0.8, icon_size = 1.12, slider_track = 0.32,
-		selection = {.Nav = 0.26, .List = 0.23, .Weak = 0.14, .Menu = 0.23},
-		hover_strength = 1.2, press_strength = 1.35,
-	})
 	app.icons_cache  = collections.map_make(string, Sys_Icon, 0, heap)
 	app.icon_keys    = collections.map_make(string, string, 0, heap)
 	app.type_names   = collections.map_make(string, Type_Name, 0, heap)
