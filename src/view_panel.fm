@@ -167,18 +167,16 @@ panel_build :: proc(app: ^App, p: ^Panel, index: int, em: f32) -> ui.Rect {
 			t        := panel_tab(p)
 			if t != nil && t.focus_due == .None && !slice.contains(collections.to_slice(&app.text_keys_before), ui.hot_key()) { t.focus_due = .List }
 		}
-		t := panel_tab(p)
-		if t == nil do return box.rect
 		// the mouse's side buttons: back and forward in the panel under it
 		if ui.hot_within(box.key) {
 			if ui.mouse_pressed(.Back) { app.focus = index; command_find("back").run(app) }
 			if ui.mouse_pressed(.Forward) { app.focus = index; command_find("forward").run(app) }
 		}
-		drop_zone(app, box.rect, t.path)
+		if index >= app.panels.count || app.panels.data[index] != p do return box.rect
 		room := box.rect.max.x - box.rect.min.x
 		// (a panel below another: its tabs at its own top, on the window's top surface)
 		if p.below {
-			if ui.tabs_over(.Folder, { ground = draw.hex(surfaces(app).list), edge = draw.hex(surfaces(app).edge) }) {
+			if ui.tabs_over(.Folder, panel_tab_surface(app, p)) {
 				ui.next({width = ui.fill(), height = ui.px(ui.dense(em * TOP_EM)), bg = draw.hex(surfaces(app).top)})
 				if ui.row(.Start, { .Draw_Background }, "###below_tabs") {
 					bar := ui.parent_box()
@@ -187,6 +185,14 @@ panel_build :: proc(app: ^App, p: ^Panel, index: int, em: f32) -> ui.Rect {
 				}
 			}
 		}
+		if index >= app.panels.count || app.panels.data[index] != p do return box.rect
+		t := panel_active_tab(p)
+		if t == nil do return box.rect
+		if t.kind == .Settings {
+			options_build(app, t, index == app.focus)
+			return box.rect
+		}
+		drop_zone(app, box.rect, t.path)
 		toolbar(app, p, t, index, em)
 		if is_group_page(t.path) {
 			storage_page(app, t, em)

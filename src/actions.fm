@@ -96,7 +96,7 @@ open_other_panel_at :: proc(app: ^App, path: string) {
 		return
 	}
 	other := app.panels.data[(app.focus + 1) % app.panels.count]
-	if o := panel_tab(other); o != nil { tab_go(app, o, path) }
+	panel_go(app, other, path)
 	app.focus = (app.focus + 1) % app.panels.count
 }
 
@@ -252,7 +252,10 @@ launch_free :: proc(l: ^Launch) {
 
 act_up :: proc(app: ^App) { if t := current_tab(app); t != nil { tab_up(app, t) } }
 
-act_back :: proc(app: ^App) { if t := current_tab(app); t != nil { tab_back(app, t) } }
+act_back :: proc(app: ^App) {
+	if current_settings(app) { act_tab_close(app); return }
+	if t := current_tab(app); t != nil { tab_back(app, t) }
+}
 
 act_forward :: proc(app: ^App) { if t := current_tab(app); t != nil { tab_forward(app, t) } }
 
@@ -288,7 +291,8 @@ act_shortcuts :: proc(app: ^App) { shortcuts_open(app) }
 
 act_tab_new :: proc(app: ^App) {
 	p := current_panel(app)
-	t := current_tab(app)
+	index := panel_location_index(p)
+	t := index >= 0 ?p.tabs.data[index]: nil
 	tab_open(app, p, t != nil ?t.path: app.home, p.active + 1)
 }
 
@@ -324,12 +328,12 @@ act_tab_reopen :: proc(app: ^App) {
 
 act_tab_next :: proc(app: ^App) {
 	p := current_panel(app)
-	if p.tabs.count > 0 { p.active = (p.active + 1) % p.tabs.count }
+	if p.tabs.count > 1 { tab_activate(app, p, (p.active + 1) % p.tabs.count) }
 }
 
 act_tab_previous :: proc(app: ^App) {
 	p := current_panel(app)
-	if p.tabs.count > 0 { p.active = (p.active + p.tabs.count - 1) % p.tabs.count }
+	if p.tabs.count > 1 { tab_activate(app, p, (p.active + p.tabs.count - 1) % p.tabs.count) }
 }
 
 act_tab_duplicate :: proc(app: ^App) {
@@ -389,7 +393,9 @@ keys_to :: proc(app: ^App, at: Keys_At) {
 	app.keys_at = at
 	switch at {
 	case .List:
-		if t := current_tab(app); t != nil { t.focus_due = .List }
+		if p := current_panel(app); p != nil {
+			if t := panel_active_tab(p); t != nil { t.focus_due = .List }
+		}
 	case .Sidebar:
 		ui.set_focus(app.side_keys.box)
 		app.side_keys.moved = true
@@ -1163,7 +1169,7 @@ tab_pick :: proc(app: ^App, i: int) {
 	p := current_panel(app)
 	if p == nil || p.tabs.count == 0 do return
 	at := i < 0 ?p.tabs.count - 1: i
-	if at < p.tabs.count { p.active = at }
+	if at < p.tabs.count && at != p.active { tab_activate(app, p, at) }
 }
 
 // In an archive (a folder of one, or its top): what writes is refused at once, said (the read's answer: no stat on this

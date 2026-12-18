@@ -12,7 +12,6 @@ ui :: #import "trame:ui"
 SIDEBAR_VIEW :: "sidebar"
 INSPECTOR_VIEW :: "inspector"
 GOTO_VIEW :: "goto"
-OPTIONS_VIEW :: "options"
 CONFLICT_VIEW :: "conflict"
 BATCH_VIEW :: "batch"
 // The ready-made views of the toolkit that classeur opens.
@@ -38,7 +37,6 @@ views_start :: proc(app: ^App) {
 			panel = {place = {edge = .Right}, extent_em = INSPECTOR_EM, fold_below_em = INSPECTOR_MIN_EM},
 			dialog = {width_em = INSPECTOR_EM, min_width_em = INSPECTOR_MIN_EM}})
 	goto_register(app)
-	options_register(app)
 	conflict_register(app)
 	batch_register(app)
 	// (as they were at the last quit; the sidebar open at the very first start)

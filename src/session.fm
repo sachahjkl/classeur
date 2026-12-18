@@ -9,7 +9,9 @@
 //
 //   focus <panel>
 //   panel <active tab>
+//   panel-edge <edge> (when set)
 //   tab <zoom> <locked 0|1> <sort key> <descending 0|1> <path>
+//   tab-edge <edge> (when set)
 //   bookmark <path>
 //   recent <path>
 //
@@ -96,13 +98,31 @@ session_autosave :: proc(app: ^App) {
 
 // The panels and their tabs as lines (the session's, a layout's).
 panels_text :: proc(app: ^App, b: ^strings.Builder) {
-	_, _ = fmt.writeln(b, "focus {}", app.focus)
+	focus, kept := 0, 0
+	for panel, index in collections.to_slice(&app.panels) {
+		if panel_location_index(panel) < 0 do continue
+		if index <= app.focus { focus = kept }
+		kept += 1
+	}
+	_, _ = fmt.writeln(b, "focus {}", focus)
 
+	column_kept := false
 	for p in collections.to_slice(&app.panels) {
-		_, _ = fmt.writeln(b, "panel {}{}", p.active, p.below ?" below": "")
+		if !p.below { column_kept = false }
+		active := panel_location_index(p)
+		if active < 0 do continue
+		saved_active := active
+		for tab in collections.to_slice(&p.tabs)[:active] {
+			if tab.kind == .Settings { saved_active -= 1 }
+		}
+		_, _ = fmt.writeln(b, "panel {}{}", saved_active, p.below && column_kept ?" below": "")
+		if p.edge != .Inherit { _, _ = fmt.writeln(b, "panel-edge {}", int(p.edge)) }
+		column_kept = true
 
 		for t in collections.to_slice(&p.tabs) {
+			if t.kind == .Settings do continue
 			_, _ = fmt.writeln(b, "tab {} {} {} {} {}", t.zoom, t.locked ?1: 0, int(t.folder.sort.key), t.folder.sort.descending ?1: 0, t.path)
+			if t.edge != .Inherit { _, _ = fmt.writeln(b, "tab-edge {}", int(t.edge)) }
 		}
 	}
 }
@@ -112,6 +132,7 @@ panels_text :: proc(app: ^App, b: ^strings.Builder) {
 panels_open :: proc(app: ^App, text: string) -> bool {
 	rest_text := text
 	panel: ^Panel
+	last_tab: ^Tab
 	focus := 0
 	first := app.panels.count
 
@@ -121,12 +142,19 @@ panels_open :: proc(app: ^App, text: string) -> bool {
 		case "focus":
 			focus, _ = strconv.parse_int(rest)
 		case "panel":
+			last_tab = nil
 			panel = (memory.new(Panel, context.allocator) or_else nil)
 			_     = collections.append(&app.panels, panel)
 			active_text, _, flags := strings.partition(rest, " ")
 			panel.active, _        = strconv.parse_int(active_text)
 			panel.below = flags == "below" && app.panels.count > first + 1
+		case "panel-edge", "tab-edge":
+			edge, ok := strconv.parse_int(rest)
+			if !ok || edge < int(ui.Tab_Edge.Inherit) || edge > int(ui.Tab_Edge.Straight) do continue
+			if word == "panel-edge" && panel != nil { panel.edge = ui.Tab_Edge(edge) }
+			if word == "tab-edge" && last_tab != nil { last_tab.edge = ui.Tab_Edge(edge) }
 		case "tab":
+			last_tab = nil
 			if panel == nil do continue
 			parts: [4]string
 			dir := rest
@@ -141,6 +169,7 @@ panels_open :: proc(app: ^App, text: string) -> bool {
 			tab_open(app, panel, dir)
 			panel.active = active
 			t       := panel.tabs.data[panel.tabs.count - 1]
+			last_tab = t
 			t.zoom   = clamp(zoom, 0, len(ZOOMS) - 1)
 			t.locked = parts[1] == "1"
 			if key >= 0 && key <= int(fs.Sort_Key.Type) {

@@ -44,7 +44,7 @@ CATALOGUES := [1]i18n.Catalog {{"fr", #load("../i18n/fr.txt", string)}}
 @(private = "file")
 standard_defaults :: proc() -> prefs_page.Standard_Defaults {
 	d := prefs_page.STANDARD_DEFAULTS
-	d.theme, d.app_name = "Graphite", APP_TITLE
+	d.theme, d.app_name, d.finish = "Graphite", APP_TITLE, "flat"
 	return d
 }
 

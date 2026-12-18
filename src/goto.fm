@@ -321,11 +321,11 @@ goto_root :: proc(app: ^App) -> string {
 // Goes to `path` in the current tab (a file's path, or one that is gone: the read, on a worker, goes to the folder that
 // holds it, the tab module load done).
 goto_path :: proc(app: ^App, path: string) -> bool {
-	t := current_tab(app)
-	if t == nil do return false
+	p := current_panel(app)
+	if p == nil do return false
 	deep_note_opened(app, path)
-	t.focus_due = .List
-	tab_go(app, t, path)
+	panel_go(app, p, path)
+	keys_to(app, .List)
 	return true
 }
 

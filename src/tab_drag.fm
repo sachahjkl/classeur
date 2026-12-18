@@ -95,7 +95,7 @@ tab_insert_mark :: proc(app: ^App, x, width, em: f32) {
 		if t := find_tab(source, id); t != nil {
 			ui.space(ui.SPACE_2)
 			if width > em * 8 {
-				path_icon(app, t.path, true, em * 1.6)
+				tab_icon(app, t, em * 1.6)
 				ui.space(ui.ICON_GAP)
 			}
 			ui.next({width = ui.fill(), height = ui.pct(1), fg = accent, text_pad = 0})
@@ -191,7 +191,7 @@ tab_drag_signal :: proc(app: ^App, panel, index: int, sig: ui.Signal) {
 		m    := ui.mouse_pos()
 		size := app.window_px
 		edge := ui.font_size() * TAB_OUT_EDGE_EM
-		if m.x < edge || m.x >= size.x - edge || m.y >= size.y - edge || m.y < 0 {
+		if app.panels.data[panel].tabs.data[index].kind == .Location && (m.x < edge || m.x >= size.x - edge || m.y >= size.y - edge || m.y < 0) {
 			d.active    = false
 			app.tab_out = d.tab
 		}
@@ -220,6 +220,7 @@ tab_move :: proc(app: ^App, from, index, to, at: int, split: Split) {
 		return
 	}
 	if split != .None && src.tabs.count == 1 && from == to do return // (the panel's one tab beside itself: nothing)
+	if src.active == index && t.kind == .Settings { src.active = panel_location_index(src) }
 	collections.ordered_remove(&src.tabs, index)
 	target: ^Panel
 	if split != .None {
@@ -231,7 +232,6 @@ tab_move :: proc(app: ^App, from, index, to, at: int, split: Split) {
 	}
 	dest := split != .None ?0: clamp(at, 0, target.tabs.count)
 	_     = collections.insert(&target.tabs, dest, t)
-	target.active = dest
 	// (the tab shown stays shown: one left of it went)
 	if src.active > index { src.active -= 1 }
 	if src.active >= src.tabs.count { src.active = src.tabs.count - 1 }
@@ -249,6 +249,10 @@ tab_move :: proc(app: ^App, from, index, to, at: int, split: Split) {
 	}
 
 	for q, i in collections.to_slice(&app.panels) { if q == target { app.focus = i } }
+	if split != .None { target.active = dest } else {
+		if target.active >= dest { target.active += 1 }
+		tab_activate(app, target, dest)
+	}
 
 	app_frames(app)
 }

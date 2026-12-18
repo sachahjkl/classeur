@@ -14,7 +14,7 @@ GROUP_MENU :: "custom_group_menu"
 GROUP_PROMPT :: "group_prompt"
 GROUP_DELETE :: "group_delete"
 
-custom_sidebar :: proc(app: ^App, t: ^Tab, query, here: string, em: f32) {
+custom_sidebar :: proc(app: ^App, query, here: string, em: f32) {
 	for &g in collections.to_slice(&app.groups.list) {
 		active := here == g.path
 		cursor := side_next(app, g.path)
@@ -33,7 +33,7 @@ custom_sidebar :: proc(app: ^App, t: ^Tab, query, here: string, em: f32) {
 			if icon_action(app, "fold", g.folded ?lucide.CHEVRON_RIGHT: lucide.CHEVRON_DOWN, g.folded ?i18n.tr("Open the section"): i18n.tr("Close the section"), em) { g.folded = !g.folded }
 			ui.space(ui.SPACE_2)
 		}
-		if sig.clicked && t != nil { tab_go(app, t, g.path) }
+		if sig.clicked { panel_go(app, current_panel(app), g.path) }
 		if sig.middle_clicked { tab_open(app, current_panel(app), g.path, current_panel(app).active + 1) }
 		if sig.right_clicked { group_menu_open(app, g.id, "") }
 		if g.folded do continue
@@ -44,7 +44,7 @@ custom_sidebar :: proc(app: ^App, t: ^Tab, query, here: string, em: f32) {
 			if name == "" { name = p }
 			if !keeps(filter, name) do continue
 			row := side_folder(app, fmt.temp("###shortcut{}_{}", g.id, i), p, name, "", here, side_next(app, p), em)
-			if row.right_clicked { group_menu_open(app, g.id, p) } else { go_from(app, t, row, p) }
+			if row.right_clicked { group_menu_open(app, g.id, p) } else { go_from(app, row, p) }
 		}
 	}
 }
@@ -65,7 +65,7 @@ group_menu :: proc(app: ^App) {
 		folder := s.shortcut != ""
 		path   := folder ?s.shortcut: g.path
 		t      := current_tab(app)
-		if side_item("open") && t != nil { tab_go(app, t, path) }
+		if side_item("open") { panel_go(app, current_panel(app), path) }
 		if side_item("open_new_tab") { tab_open(app, current_panel(app), path, current_panel(app).active + 1) }
 		if side_item("open_other_panel") { open_other_panel_at(app, path) }
 		ui.menu_separator()

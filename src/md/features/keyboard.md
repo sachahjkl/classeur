@@ -9,7 +9,7 @@ keyboard is a small state machine (`app.keys_at`: the sidebar, a panel's list, t
 0. `view_build` reads the palette's keys first, Ctrl+K and Ctrl+Shift+P (the toolkit's `ui.palette_keys`, in
    `palette_keys_read`: the command is the toolkit's, `ui.palette_command`, with no line in `COMMANDS`), then the keys of the
    window's commands (`window_keys`: the keys, the settings, quit; `scope = .Window`). They work in every page and
-   whatever has the keyboard: a field, the sidebar, a view, and over a view shown as a dialog (the settings are one). The
+   whatever has the keyboard: a field, the sidebar, the Settings tab, or a view shown as a dialog. The
    toolkit's `ui.command_pressed` takes their chords from wherever the focus is. One exception: while the toolkit's
    recorder of a command's keys is open, they wait. It records any chord, Ctrl+K too, and claims them all
    (`ui.keys_claim`).
@@ -47,6 +47,8 @@ took its design, and classeur keeps none of it.
 
 - A press in a panel gives it the keyboard. Unless the press is on a text field, the list gets the focus back at the
   next build (`Tab.focus_due`).
+- The Settings tab is a panel stop. Tab moves through its controls. Escape returns to the previous tab when its
+  editors do not need the key. The window and tab navigation shortcuts also work on this page.
 - F6 and Ctrl+Shift+F6 move the keyboard round its stops: the sidebar, each panel's list, the inspector. While the
   sidebar or the inspector has it, the list's keys do not run. Escape returns focus to the list.
   The inspector keeps its toggle shortcut so one press closes it after scrolling.

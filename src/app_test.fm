@@ -451,7 +451,7 @@ test_options :: proc(t: ^testing.T) {
 			s, app := start(t, []string {dir})
 			tab    := current_tab(app)
 			session.key(s, .Comma, {.Ctrl})
-			testing.expect(t, ui.view_is_open(&app.views, OPTIONS_VIEW))
+			testing.expect(t, current_settings(app))
 			// the settings' search finds it by its words; its switch flips it
 			session.frames(s, 2)
 			session.type_text(s, "hidden")
@@ -461,7 +461,7 @@ test_options :: proc(t: ^testing.T) {
 			testing.expect(t, app.show_hidden)
 			testing.expect(t, slice.contains(shown_names(tab), ".hidden"))
 			session.key(s, .Escape)
-			testing.expect(t, !ui.view_is_open(&app.views, OPTIONS_VIEW))
+			testing.expect(t, !current_settings(app))
 			// the extensions left out of the names shown
 			session.key(s, .Comma, {.Ctrl})
 			session.frames(s, 2)
@@ -2072,7 +2072,7 @@ test_settings_look :: proc(t: ^testing.T) {
 			session.frames(s, 3)
 			#if SHOTS { session.save_png(s, "settings_round.png") }
 			// the rounding's slider held at its start: square at once, before it is let go (the page shows its row alone, as
-			// the palette does: the Appearance page is longer than the dialog)
+			// the palette does: the Appearance page is longer than the visible area)
 			prefs_page.show(&app.options.page, &app.prefs, options_page(app), "appearance.rounding")
 			session.frames(s, 3)
 			sl   := session.get(s, "slider", within = session.get(s, "set_appearance.rounding"))
@@ -2091,7 +2091,7 @@ test_settings_look :: proc(t: ^testing.T) {
 			session.move(s, {sl.rect.max.x - 1, from.y})
 			session.frames(s, 2)
 			testing.expect(t, ui.rounding(&app.main.state) > 1.5, "shown")
-			ui.view_close(&app.views, OPTIONS_VIEW)
+			act_tab_close(app)
 			session.frames(s, 2)
 			testing.expect_value(t, ui.rounding(&app.main.state), written)
 			session.release(s, {sl.rect.max.x - 1, from.y})
@@ -3213,7 +3213,7 @@ test_keypad_binding :: proc(t: ^testing.T) {
 		})
 }
 
-// The window's commands work over the settings (a view shown as a dialog), their search with the keyboard: the palette
+// The window's commands work over the Settings tab, their search with the keyboard: the palette
 // opens there and lists the settings; F1 shows the keys; Ctrl+, closes the settings.
 @(test)
 test_window_commands_from_the_settings :: proc(t: ^testing.T) {
@@ -3223,7 +3223,7 @@ test_window_commands_from_the_settings :: proc(t: ^testing.T) {
 			s, app := start(t, []string {dir}, size = [2]int {1200, 800})
 			session.key(s, .Comma, {.Ctrl})
 			session.frames(s, 2)
-			testing.expect(t, ui.view_is_open(&app.views, OPTIONS_VIEW), "the settings open")
+			testing.expect(t, current_settings(app), "the settings open")
 			session.type_text(s, "hid")
 			testing.expect_value(t, ui.line_edit_string(&app.options.page.query), "hid")
 			session.key(s, .K, {.Ctrl})
@@ -3235,7 +3235,7 @@ test_window_commands_from_the_settings :: proc(t: ^testing.T) {
 			testing.expect(t, session.find_text(s, "Rounding") != nil, "the palette lists the settings")
 			session.key(s, .Escape)
 			session.frames(s, 2)
-			testing.expect(t, !ui.palette_is_open(&app.palette.pal) && ui.view_is_open(&app.views, OPTIONS_VIEW), "the settings under it")
+			testing.expect(t, !ui.palette_is_open(&app.palette.pal) && current_settings(app), "the settings under it")
 			session.key(s, .F1)
 			session.frames(s, 2)
 			testing.expect(t, ui.shortcuts_sheet_is_open(&app.palette.sheet), "F1 shows the keys over the settings")
@@ -3243,7 +3243,7 @@ test_window_commands_from_the_settings :: proc(t: ^testing.T) {
 			session.frames(s, 2)
 			session.key(s, .Comma, {.Ctrl})
 			session.frames(s, 2)
-			testing.expect(t, !ui.view_is_open(&app.views, OPTIONS_VIEW), "Ctrl+, closes the settings")
+			testing.expect(t, !current_settings(app), "Ctrl+, closes the settings")
 		})
 }
 
@@ -3261,9 +3261,9 @@ test_palette_settings :: proc(t: ^testing.T) {
 			session.frames(s, 2)
 			testing.expect(t, session.find_text(s, "Rounding") != nil, "the rounding, by its tag")
 			session.key(s, .Return, {.Shift})
-			session.wait_until(s, proc(s: ^session.Session) -> bool { return ui.view_is_open(&(^App)(s.user).views, OPTIONS_VIEW) }, "the settings open")
+			session.wait_until(s, proc(s: ^session.Session) -> bool { return current_settings((^App)(s.user)) }, "the settings open")
 			session.frames(s, 3)
-			testing.expect(t, !ui.palette_is_open(&app.palette.pal) && ui.view_is_open(&app.views, OPTIONS_VIEW), "the settings open")
+			testing.expect(t, !ui.palette_is_open(&app.palette.pal) && current_settings(app), "the settings open")
 			testing.expect(t, session.find(s, "set_appearance.rounding") != nil, "on the rounding")
 			// Documentation captures omit the release number and the local settings path.
 			version_visible := session.find_text(s, fmt.temp("Classeur {}", APP_VERSION)) != nil

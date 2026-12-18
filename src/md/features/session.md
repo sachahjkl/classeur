@@ -16,6 +16,12 @@ Each window writes a complete profile, so copy section moves to all windows usin
 A new window takes the live user layer before the first frame, even when the disk write is pending.
 Keep the live sidebar settings when a command-line override changes them in the source window.
 
+The Settings tab is transient. Save the previous location tab as active when Settings is visible.
+If a panel only contains Settings, omit that panel from the session or layout.
+
+The tab edge belongs to a panel unless a tab has an exception. Save the panel edge and location tab exceptions
+with the layout. Applying an edge to the panel clears its exceptions so new tabs use the same edge.
+
 ## Group pages
 
 The tab path identifies a location. A group URI such as `computer:///` survives history, layouts and session restore

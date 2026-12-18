@@ -205,7 +205,7 @@ commands_make :: proc(out: []ui.Command) {
 }
 
 // The keys of the window's commands (scope .Window), before the interface sees them: in every page and mode, whatever
-// has the keyboard, over a dialog too (the settings are one). The toolkit takes their keys from wherever the focus is,
+// has the keyboard, over a dialog too. The toolkit takes their keys from wherever the focus is,
 // the person's keys first (ui.command_pressed reads the window's keymap).
 window_keys :: proc(app: ^App) {
 	for &c in COMMANDS {

@@ -27,7 +27,8 @@ The frame reads visible rows and follows parent indices for the selected path.
 | `src/menu.fm` | Entry and folder context menus. Toolbar menus follow their button. The window menu lists tabs by panel. |
 | `src/crumbs.fm`, `src/crumb_menu.fm` | Folder and separator targets. A worker reads and sorts the subfolders. The popup builds only visible rows. |
 | `src/view.fm` | The window: the top row (the sidebar's head, each panel's tabs as wide as the panel under them, from the last frame's boxes; the window's buttons), then the views' frame (`ui.views_frame`) around the panels; the keys of the commands and of the selection. |
-| `src/views.fm` | The views (trame's `ui.Views`, `app.views`): the sidebar and the inspector (home: docked at the left and the right of the frame), GoTo, the settings, the name-taken question, batch rename; the memory of where each is shown (`<state>/FromentSoftware/Classeur/views.txt`). |
+| `src/views.fm` | The views (trame's `ui.Views`, `app.views`): the sidebar, inspector, GoTo, name-taken question and batch rename. The view state is in `<state>/FromentSoftware/Classeur/views.txt`. |
+| `src/settings_view.fm` | The Settings tab and its preference page. |
 | `src/view_panel.fm` | A panel: toolbar (back, forward, up, history, lock, bookmark, the crumbs or the typed path, the panel's menu), the columns' header, the virtual list (a box per row, the measures of folders), the footer (the filter, the counts). |
 | `src/sidebar.fm`, `src/groups*.fm` | The sidebar, its built-in sections and the profile's shortcut groups. |
 | `src/icons.fm` | The sidebar and file views share system icons. Linux caches theme icons by type or special location. Windows caches each path separately because Shell overlays can differ. |

@@ -151,7 +151,7 @@ storage_select :: proc(t: ^Tab, device: string) {
 storage_show :: proc(app: ^App, v: fs.Volume, new_tab: bool) {
 	p := current_panel(app)
 	if p == nil do return
-	if new_tab { tab_open(app, p, THIS_PC, p.active + 1) }
+	if new_tab || panel_tab(p) == nil { tab_open(app, p, THIS_PC, p.active + 1) }
 	t := panel_tab(p)
 	if t == nil do return
 	if t.path != THIS_PC { tab_go(app, t, THIS_PC) }
@@ -160,7 +160,7 @@ storage_show :: proc(app: ^App, v: fs.Volume, new_tab: bool) {
 }
 
 act_this_pc :: proc(app: ^App) {
-	if t := current_tab(app); t != nil { tab_go(app, t, THIS_PC) }
+	if p := current_panel(app); p != nil { panel_go(app, p, THIS_PC) }
 }
 
 storage_selected :: proc(app: ^App, t: ^Tab) -> int {

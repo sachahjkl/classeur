@@ -56,8 +56,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	// (a view shown as a dialog, or About, holds the keys; one that floats or is docked keeps those it is given)
 	app.no_dialog = !ui.views_hold_keys(&app.views) && !app.about_open && app.groups.edit == .None
 	keys_follow(app)
-	// the palette's choice, before anything is built: a value its run mode writes shows on the settings' view in the
-	// same frame (the views are built first, in views_frame)
+	// A choice from the palette can open a tab or change a value before the tab is built.
 	palette_choose(app)
 
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y, bg = draw.hex(surfaces(app).list)})
@@ -71,7 +70,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 			app.content_rect = ui.parent_box().rect
 			// the program's keys, after the views' (built first in the frame: a view with the focus reads its keys
 			// first; the toolkit's F6 comes last, only when nothing took it). The window's commands first, over a
-			// dialog too (the settings are one); the toolkit's recorder claims every chord while it records
+			// dialog too; the toolkit's recorder claims every chord while it records
 			// (the palette's keys first: they are the toolkit's)
 			palette_keys_read(app)
 			window_keys(app)
@@ -80,8 +79,9 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 				// (the sidebar, the inspector or another view has the keyboard: its moves are its own, the commands
 				// that act on the list's rows (Enter, Delete...) wait; those that work while typing still run)
 				elsewhere := app.keys_at != .List || focus_in_view(app) || jobs_view_focused(app)
-				commands_keys(app, typing, elsewhere)
+				commands_keys(app, typing || current_settings(app), elsewhere)
 				if !typing && !elsewhere { list_keys(app) }
+				if current_settings(app) && !elsewhere && !prefs_page.editing(&app.options.page) && ui.key_press(.Escape) { act_tab_close(app) }
 			}
 			ui.next({width = ui.fill(), height = ui.fill()})
 			if ui.row() { build_body(app, em) }
@@ -190,7 +190,7 @@ command_keys :: proc(app: ^App, c: ^Command) -> string {
 
 @(private = "file")
 build_top :: proc(app: ^App, em: f32) {
-	if ui.tabs_over(.Folder, { ground = draw.hex(surfaces(app).list), edge = draw.hex(surfaces(app).edge) }) {
+	if ui.tabs_over(.Folder, panel_tab_surface(app, nil)) {
 		ui.next({width = ui.fill(), height = ui.px(ui.dense(em * TOP_EM)), bg = draw.hex(surfaces(app).top)})
 		ui.push_tags("bar")
 		defer ui.pop_tags()
@@ -240,6 +240,7 @@ build_top :: proc(app: ^App, em: f32) {
 				// (the last region ends at the window's buttons: what is left of the bar)
 				w: ui.Size = last ?ui.fill(): ui.px(col_w + line)
 				tab_region(app, p, i, w, col_w, em)
+				if app.panels.count != len(panels) { app_frames(app); return }
 			}
 
 			// (an update to install, coming, or in place: a button before the window's own; nothing otherwise)
@@ -262,7 +263,7 @@ tab_radius :: proc(em: f32) -> f32 { return em * TAB_RADIUS_EM * ui.rounding(ui.
 // toolkit's Folder face. More tabs than the row holds at TAB_MIN_EM scroll on the toolkit's strip (its
 // arrows, the wheel), with the shown one brought into view.
 tab_region :: proc(app: ^App, p: ^Panel, index: int, width: ui.Size, room: f32, em: f32) {
-	if ui.tabs_over(.Folder, { ground = draw.hex(surfaces(app).list), edge = draw.hex(surfaces(app).edge) }) {
+	if ui.tabs_over(.Folder, panel_tab_surface(app, p)) {
 		focused := index == app.focus
 		id      := fmt.temp("###tabs{}", index)
 		// the tabs' room: the row's as laid out last time, less the new tab's button and the Folder strip lead
@@ -298,8 +299,10 @@ tab_region :: proc(app: ^App, p: ^Panel, index: int, width: ui.Size, room: f32, 
 					if on { ui.strip_reveal(tab) }
 					// (a tab scrolled out of the row takes no drop where it lies, over what is beside the row)
 					part := ui.Rect {{max(tab.rect.min.x, view.rect.min.x), tab.rect.min.y}, {min(tab.rect.max.x, view.rect.max.x), tab.rect.max.y}}
-					if part.max.x > part.min.x { drop_zone(app, part, t.path) }
-					if app.drop_hover == t.path && !on { drop_mark(tab) }
+					if t.kind == .Location {
+						if part.max.x > part.min.x { drop_zone(app, part, t.path) }
+						if app.drop_hover == t.path && !on { drop_mark(tab) }
+					}
 					sig := ui.signal(tab)
 					if ui.parent(tab) {
 						if ui.tab_body() {
@@ -307,7 +310,7 @@ tab_region :: proc(app: ^App, p: ^Panel, index: int, width: ui.Size, room: f32, 
 							ui.parent_box().pref[.X] = ui.pct(1)
 							ui.space(ui.SPACE_3)
 							if tab_w > em * 8 {
-								path_icon(app, t.path, true, em * 1.6)
+								tab_icon(app, t, em * 1.6)
 								ui.space(ui.ICON_GAP)
 							}
 							ui.next({width = ui.fill(), height = ui.pct(1)})
@@ -325,7 +328,7 @@ tab_region :: proc(app: ^App, p: ^Panel, index: int, width: ui.Size, room: f32, 
 							ui.space(ui.SPACE_2)
 						}
 					}
-					if sig.pressed { p.active = i; app.focus = index }
+					if sig.pressed && (!on || !focused) { app.focus = index; tab_activate(app, p, i) }
 					// Nudges affect the painted rect, never the midpoint used for a drop.
 					base_rect := tab.rect
 					if i == 0 { start = tab.rel_pos.x }
@@ -333,7 +336,7 @@ tab_region :: proc(app: ^App, p: ^Panel, index: int, width: ui.Size, room: f32, 
 					base_rect.max.x = base_rect.min.x + tab.size.x
 					_ = collections.append(&app.tab_rects, Tab_Rect {index, i, base_rect})
 					tab_drag_signal(app, index, i, sig)
-					if !sig.dragging && !d.active && !carried && !app.tab_coming { hover_tip(sig, home_path(app, t.path), t.locked ?i18n.tr("Locked: folders open in a new tab"): "") }
+					if !sig.dragging && !d.active && !carried && !app.tab_coming { hover_tip(sig, tab_detail(app, t), t.locked ?i18n.tr("Locked: folders open in a new tab"): "") }
 					if carried && slot < 0 {
 						tab.transparency = 0.65
 					} else if d.active || app.tab_coming {
@@ -347,7 +350,8 @@ tab_region :: proc(app: ^App, p: ^Panel, index: int, width: ui.Size, room: f32, 
 					}
 					if sig.middle_clicked { close = i }
 					if sig.right_clicked {
-						p.active, app.focus = i, index
+						app.focus = index
+						if !on || !focused { tab_activate(app, p, i) }
 						tab_menu_open(app)
 					}
 				}
@@ -371,6 +375,20 @@ tab_region :: proc(app: ^App, p: ^Panel, index: int, width: ui.Size, room: f32, 
 
 ////////////////////////////////
 // The body
+
+tab_icon :: proc(app: ^App, tab: ^Tab, width: f32) {
+	if tab.kind == .Settings { glyph(app, lucide.SETTINGS, width); return }
+	path_icon(app, tab.path, true, width)
+}
+
+tab_detail :: proc(app: ^App, tab: ^Tab) -> string {
+	return tab.kind == .Settings ?tab_title(app, tab): home_path(app, tab.path)
+}
+
+panel_tab_surface :: proc(app: ^App, panel: ^Panel) -> ui.Tab_Surface {
+	surface := surfaces(app)
+	return {ground = draw.hex(surface.list), edge = draw.hex(surface.edge), radius_em = 0.45, flush = panel_tab_flush(panel)}
+}
 
 @(private = "file")
 build_body :: proc(app: ^App, em: f32) {
@@ -396,7 +414,9 @@ build_body :: proc(app: ^App, em: f32) {
 					ui.build_box({.Draw_Background}, fmt.temp("###panel_hsep{}", k))
 				}
 				ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
+				count := app.panels.count
 				app.panel_rects.data[k] = panel_build(app, app.panels.data[k], k, em)
+				if app.panels.count != count { app_frames(app); return }
 			}
 		}
 		i = end

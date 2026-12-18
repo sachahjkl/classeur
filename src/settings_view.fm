@@ -1,22 +1,18 @@
 #module classeur
 
-// The settings (Ctrl+,): the toolkit's settings page (trame:prefs_page) in a view, a dialog over the window at
-// home that the person resizes by its edges and corner. Every preference of the registry that is not the program's own has its line there: its title,
-// what it does, its control; the search on the left finds them by their words. The themes are cards.
+// The window keeps one Settings page. A transient tab gives it a place in the active panel.
 
+#import "std:collections"
+#import "std:memory"
 config :: #import "trame:config"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 prefs_page :: #import "trame:prefs_page"
 ui :: #import "trame:ui"
 
-// Its size when first opened, and the least it can be made (em).
-OPTIONS_PREFERRED_EM :: [2]f32 {56, 40}
-OPTIONS_MIN_EM :: [2]f32 {34, 20}
-
 Options :: struct {
 	page:  prefs_page.Page,
-	shown: bool, // it was open at the last build (closed since: a slider's preview undone)
+	shown: bool, // visible at the last build
 }
 
 options_free :: proc(o: ^Options) {
@@ -24,37 +20,66 @@ options_free :: proc(o: ^Options) {
 	o^ = {}
 }
 
-options_register :: proc(app: ^App) {
-	ui.view_register(&app.views, OPTIONS_VIEW, options_view, ui.View_Options {title = i18n.later("Settings"), icon = lucide.SETTINGS, icon_font = app.icons,
-			panel = {fold_below_em = OPTIONS_MIN_EM.x, size_em = {OPTIONS_PREFERRED_EM.x, OPTIONS_PREFERRED_EM.y}},
-			dialog = {resizable = true, width_em = OPTIONS_PREFERRED_EM.x, height_em = OPTIONS_PREFERRED_EM.y, min_width_em = OPTIONS_MIN_EM.x, min_height_em = OPTIONS_MIN_EM.y}})
-}
-
 act_options :: proc(app: ^App) {
-	if ui.view_is_open(&app.views, OPTIONS_VIEW) {
-		ui.view_close(&app.views, OPTIONS_VIEW)
+	if current_settings(app) {
+		act_tab_close(app)
 		return
 	}
 	prefs_page.focus_search(&app.options.page)
-	ui.view_open(&app.views, OPTIONS_VIEW, app)
+	options_open(app)
 }
 
 // The settings open on the setting `name` alone (the palette's).
 options_show :: proc(app: ^App, name: string) {
-	ui.view_open(&app.views, OPTIONS_VIEW, app)
 	prefs_page.show(&app.options.page, &app.prefs, options_page(app), name)
+	options_open(app)
 }
 
-// The pages in their order: the toolkit's standard groups (docs/settings.md) and classeur's own (files, open); General
-// first, as in every program of the family, so the settings open on it.
+options_open :: proc(app: ^App) {
+	target := current_panel(app)
+	if target == nil do return
+
+	for panel in collections.to_slice(&app.panels) {
+		for tab, index in collections.to_slice(&panel.tabs) {
+			if tab.kind != .Settings do continue
+			if panel != target {
+				_ = tab_detach(app, panel, index)
+				options_insert(app, target, tab)
+			} else {
+				tab_activate(app, panel, index)
+			}
+			app_frames(app)
+			return
+		}
+	}
+
+	tab := memory.new(Tab, context.allocator) or_else nil
+	app.next_tab_id += 1
+	tab^ = {id = app.next_tab_id, kind = .Settings}
+	options_insert(app, target, tab)
+	app_frames(app)
+}
+
+@(private = "file")
+options_insert :: proc(app: ^App, panel: ^Panel, tab: ^Tab) {
+	at := panel.active + 1
+	_ = collections.insert(&panel.tabs, at, tab)
+
+	for candidate, index in collections.to_slice(&app.panels) {
+		if candidate == panel { app.focus = index; break }
+	}
+
+	tab_activate(app, panel, at)
+}
+
 // (not rodata: i18n.later marks the titles for the catalogue; the page translates them where it shows them)
 @(private = "file")
 OPTIONS_PAGES := [10]prefs_page.Page_Info {
+	{category = "files", title = i18n.later("Files"), icon = lucide.FILE},
+	{category = "open", title = i18n.later("Opening"), icon = lucide.FOLDER_OPEN},
 	{category = "general", title = i18n.later("General"), icon = lucide.SETTINGS},
 	{category = "appearance", title = i18n.later("Appearance"), icon = lucide.PALETTE},
 	{category = "window", title = i18n.later("Window"), icon = lucide.APP_WINDOW},
-	{category = "files", title = i18n.later("Files"), icon = lucide.FILE},
-	{category = "open", title = i18n.later("Opening"), icon = lucide.FOLDER_OPEN},
 	{category = "scrolling", title = i18n.later("Scrolling"), icon = lucide.MOUSE},
 	{category = "input", title = i18n.later("Input"), icon = lucide.KEYBOARD},
 	{category = "timing", title = i18n.later("Delays and menus"), icon = lucide.TIMER},
@@ -62,22 +87,23 @@ OPTIONS_PAGES := [10]prefs_page.Page_Info {
 	{category = "rendering", title = i18n.later("Rendering"), icon = lucide.MONITOR},
 }
 
-// Each frame: the settings closed, however (their command, Escape, the close cross, the view's menu), while a slider was
-// held: what it showed and did not write goes back to the preferences.
 options_follow :: proc(app: ^App) {
-	o    := &app.options
-	open := ui.view_is_open(&app.views, OPTIONS_VIEW)
-	if !open && o.shown { options_unpreview(app) }
-	o.shown = open
+	shown := false
+	for panel in collections.to_slice(&app.panels) {
+		if tab := panel_active_tab(panel); tab != nil && tab.kind == .Settings { shown = true; break }
+	}
+	if !shown && app.options.shown { options_unpreview(app) }
+	app.options.shown = shown
 }
 
-@(private = "file", active, nonblocking)
-options_view :: proc(v: ^ui.View, app: ^App) {
-	o := &app.options
-	// (Escape closes it, unless a field of the page has the keyboard: that Escape is the field's)
-	if !prefs_page.editing(&o.page) && ui.key_press(.Escape) { ui.view_end(v, ui.VIEW_CANCELLED) }
+options_build :: proc(app: ^App, tab: ^Tab, focused: bool) {
+	if focused && app.keys_at == .List && tab.focus_due == .List {
+		ui.set_focus(0)
+		prefs_page.focus_search(&app.options.page)
+		tab.focus_due = .None
+	}
 	ui.next({width = ui.fill(), height = ui.fill()})
-	prefs_page.build(&o.page, &app.prefs, options_page(app))
+	prefs_page.build(&app.options.page, &app.prefs, options_page(app))
 }
 
 // What a held slider showed and did not write, back to the preferences' values.
@@ -98,6 +124,7 @@ options_page :: proc(app: ^App) -> prefs_page.Page_Options {
 		version = SHOTS_BUILD ?"": APP_TITLE + " " + APP_VERSION,
 		user    = app,
 		pages   = OPTIONS_PAGES[:],
+		title_scale = 1.18, nav_height = 2.15, page_margin = 1.1, row_pad = 0.38,
 		icon_font = app.icons, search_icon = lucide.SEARCH, reset_icon = lucide.ROTATE_CCW,
 		file    = SHOTS_BUILD ?"": app.files.prefs,
 		changed = proc(user: rawptr, _: string) { settings_apply((^App)(user)) },

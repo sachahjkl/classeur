@@ -51,7 +51,7 @@ watcher_update :: proc(app: ^App) {
 
 	for p in collections.to_slice(&app.panels) {
 		for t in collections.to_slice(&p.tabs) {
-			if !is_group_page(t.path) && !slice.contains(collections.to_slice(&paths), t.path) { _ = collections.append(&paths, t.path) }
+			if t.kind == .Location && !is_group_page(t.path) && !slice.contains(collections.to_slice(&paths), t.path) { _ = collections.append(&paths, t.path) }
 		}
 	}
 

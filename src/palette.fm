@@ -94,8 +94,7 @@ palette_start :: proc(app: ^App) {
 			return options_page((^App)(user))
 		}, proc(user: rawptr) {
 			// (the setting chosen is already alone on its page: prefs_page.show)
-			app := (^App)(user)
-			ui.view_open(&app.views, OPTIONS_VIEW, app)
+			options_open((^App)(user))
 		}, app)
 	palette_sources_add(app)
 }
@@ -157,7 +156,7 @@ shortcuts_open :: proc(app: ^App) {
 }
 
 // At the top of each build, before anything is built: the commands given (compared by their version), then the choice.
-// palette_chosen makes the run mode's writes (a setting changed in the palette): before the settings' view is built,
+// palette_chosen makes the run mode's writes (a setting changed in the palette): before the Settings tab is built,
 // the page shows the value in the same frame as the palette.
 palette_choose :: proc(app: ^App) {
 	p := &app.palette

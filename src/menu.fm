@@ -335,39 +335,47 @@ tab_menu_open :: proc(_: ^App) {
 tab_menu_build :: proc(app: ^App, _: f32) {
 	if ui.menu(TAB_MENU) {
 		p := current_panel(app)
-		t := current_tab(app)
+		t := panel_active_tab(p)
 		if t == nil { ui.menu_close(); return }
 		menu_command(app, "tab_new")
-		menu_command(app, "tab_duplicate")
-		menu_command(app, "tab_window", enabled = !(app.panels.count == 1 && app.panels.data[0].tabs.count == 1))
-		menu_command(app, "lock", checked = t.locked)
-		menu_command(app, "bookmark")
+		if t.kind == .Location {
+			menu_command(app, "tab_duplicate")
+			menu_command(app, "tab_window", enabled = !(app.panels.count == 1 && p.tabs.count == 1))
+			menu_command(app, "lock", checked = t.locked)
+			menu_command(app, "bookmark")
+		}
+		if choice, all, changed := ui.tab_edge_menu(t.edge, p.edge); changed {
+			panel_tab_edge_set(p, choice, all)
+			app_frames(app)
+		}
 		ui.menu_separator()
 		menu_command(app, "tab_close")
 		menu_command(app, "tab_close_others", enabled = p.tabs.count > 1)
 		menu_command(app, "tab_close_left", enabled = p.active > 0)
 		menu_command(app, "tab_close_right", enabled = p.active < p.tabs.count - 1)
 		menu_command(app, "tab_reopen", enabled = app.closed_tabs.count > 0)
-		ui.menu_separator()
-		menu_command(app, "terminal")
-		menu_command(app, "copy_path")
+		if t.kind == .Location {
+			ui.menu_separator()
+			menu_command(app, "terminal")
+			menu_command(app, "copy_path")
+		}
 	}
 }
 
 @(private = "file")
 tabs_menu_build :: proc(app: ^App, em: f32) {
 	if ui.menu(TABS_MENU, em * MENU_WIDTH_EM) {
-		active := current_tab(app)
+		active := panel_active_tab(current_panel(app))
 
 		for p, pi in collections.to_slice(&app.panels) {
 			if app.panels.count > 1 { ui.menu_heading(fmt.temp(i18n.tr("Panel {}"), pi + 1)) }
 
 			for t, i in collections.to_slice(&p.tabs) {
 				row := ui.menu_item(fmt.temp("{}###tl{}", ui.text_shown(tab_title(app, t)), t.id), checked = t == active)
-				if row.hovering { hover_tip(row, home_path(app, t.path)) }
+				if row.hovering { hover_tip(row, tab_detail(app, t)) }
 				if row.clicked {
-					p.active, app.focus = i, pi
-					keys_to(app, .List)
+					app.focus = pi
+					tab_activate(app, p, i)
 				}
 			}
 		}

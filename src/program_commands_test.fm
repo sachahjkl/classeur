@@ -268,7 +268,7 @@ test_about_modal :: proc(t: ^testing.T) {
 			session.click(s, "about_whats_new")
 			session.frames(s, 3)
 			testing.expect(t, !app.about_open, "What's new closes About")
-			testing.expect(t, ui.view_is_open(&app.views, OPTIONS_VIEW), "Settings opened")
+			testing.expect(t, current_settings(app), "Settings opened")
 			session.key(s, .Escape)
 			session.frames(s, 2)
 

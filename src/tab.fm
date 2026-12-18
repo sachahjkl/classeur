@@ -1,7 +1,7 @@
 #module classeur
 
-// Tabs and panels. A tab is a place in the file system with its history (back, forward) and the folder it shows; a
-// panel holds tabs, one shown; the window shows its panels side by side. Reading a folder is a task of the workers
+// Tabs and panels. A panel holds location tabs and can hold the window's Settings tab; the window shows its panels
+// side by side. Reading a folder is a task of the workers
 // (trame:tasks): the tab asks, the answer comes back through ui.post, and only the last answer asked counts.
 
 #import "base:intrinsics"
@@ -17,10 +17,15 @@ fs :: #import "fs"
 
 THIS_PC :: "computer:///"
 
+Tab_Kind :: enum u8 { Location, Settings }
+
 Tab :: struct {
 	resort_due: bool, // folders measured since its sort by size: sorted again before the next build
 	walk_shown: u64, // the serial of the walk whose batches it shows (the first one replaced its rows)
 	id:         u64,
+	kind:       Tab_Kind,
+	edge:       ui.Tab_Edge,
+	return_tab: u64, // Settings only: the location tab to show on close
 	path:       string, // owned: a clean folder path or a group URI
 	storage_device:  string, // owned
 	storage_details: bool,
@@ -135,7 +140,23 @@ Focus_Due :: enum u8 { None, List, Filter, Address }
 Panel :: struct {
 	tabs:   collections.Array(^Tab),
 	active: int,
+	edge:   ui.Tab_Edge,
 	below:  bool, // under the panel before it, in its column (File Pilot's split below); else a column of its own
+}
+
+panel_tab_flush :: proc(panel: ^Panel) -> bool {
+	if panel == nil do return false
+	tab := panel_active_tab(panel)
+	return ui.tab_edge_flush(tab != nil ?tab.edge: .Inherit, panel.edge, .Rounded)
+}
+
+panel_tab_edge_set :: proc(panel: ^Panel, choice: ui.Tab_Edge, all: bool) {
+	if !all {
+		if tab := panel_active_tab(panel); tab != nil { tab.edge = choice }
+		return
+	}
+	panel.edge = choice
+	for tab in collections.to_slice(&panel.tabs) { tab.edge = .Inherit }
 }
 
 tab_path :: proc(app: ^App, path: string) -> string {
@@ -188,6 +209,7 @@ tab_destroy :: proc(t: ^Tab) {
 }
 
 tab_title :: proc(app: ^App, t: ^Tab) -> string {
+	if t.kind == .Settings do return i18n.tr("Settings")
 	if is_group_page(t.path) do return group_page_title(app, t.path)
 	if t.path == app.home do return i18n.tr("Home")
 	// (a share's root is named by its URI's label, asked with the folder's read: never here, each frame)
@@ -353,6 +375,7 @@ Load_Job :: struct {
 
 // Asks the workers to read the tab's folder again.
 tab_load :: proc(app: ^App, t: ^Tab) {
+	if t.kind == .Settings do return
 	t.serial    += 1
 	t.loading    = !is_group_page(t.path)
 	t.reload_due = false // (this read starts after the change: it sees it)
@@ -594,9 +617,38 @@ find_tab :: proc(app: ^App, id: u64) -> ^Tab {
 	return nil
 }
 
-panel_tab :: proc(p: ^Panel) -> ^Tab {
-	if p.tabs.count == 0 do return nil
+panel_active_tab :: proc(p: ^Panel) -> ^Tab {
+	if p == nil || p.tabs.count == 0 do return nil
 	return p.tabs.data[clamp(p.active, 0, p.tabs.count - 1)]
+}
+
+// File actions only take the location on screen.
+panel_tab :: proc(p: ^Panel) -> ^Tab {
+	t := panel_active_tab(p)
+	return t != nil && t.kind == .Location ?t: nil
+}
+
+// The location to return to when Settings goes away, or -1 if the panel has no location.
+panel_location_index :: proc(p: ^Panel) -> int {
+	t := panel_active_tab(p)
+	if t == nil do return -1
+	if t.kind == .Location do return p.active
+
+	for candidate, i in collections.to_slice(&p.tabs) {
+		if candidate.id == t.return_tab do return i
+	}
+
+	if p.tabs.count == 1 do return -1
+	return p.active > 0 ?p.active - 1: 1
+}
+
+tab_activate :: proc(app: ^App, p: ^Panel, index: int) {
+	t := p.tabs.data[index]
+	if t.kind == .Settings {
+		if previous := panel_tab(p); previous != nil { t.return_tab = previous.id }
+	}
+	p.active = index
+	keys_to(app, .List)
 }
 
 panel_destroy :: proc(p: ^Panel) {
@@ -612,6 +664,13 @@ current_tab :: proc(app: ^App) -> ^Tab {
 	return panel_tab(app.panels.data[clamp(app.focus, 0, app.panels.count - 1)])
 }
 
+current_settings :: proc(app: ^App) -> bool {
+	p := current_panel(app)
+	if p == nil do return false
+	t := panel_active_tab(p)
+	return t != nil && t.kind == .Settings
+}
+
 current_panel :: proc(app: ^App) -> ^Panel {
 	if app.panels.count == 0 do return nil
 	return app.panels.data[clamp(app.focus, 0, app.panels.count - 1)]
@@ -625,6 +684,15 @@ tab_open :: proc(app: ^App, p: ^Panel, path: string, at: int = -1) {
 	_        = collections.insert(&p.tabs, i, t)
 	p.active = i
 	if uri { tab_go(app, t, path, history = false) }
+}
+
+// An explicit destination leaves a utility tab open and keeps the previous location intact.
+panel_go :: proc(app: ^App, panel: ^Panel, path: string) {
+	if tab := panel_tab(panel); tab != nil {
+		tab_go(app, tab, path)
+	} else {
+		tab_open(app, panel, path, panel.active + 1)
+	}
 }
 
 // Moves an existing tab (from another window in this process) into panel `p` of `app`, keeping its loaded listing,
@@ -652,9 +720,10 @@ tab_adopt :: proc(app: ^App, p: ^Panel, t: ^Tab, at: int = -1) {
 tab_detach :: proc(app: ^App, p: ^Panel, i: int) -> ^Tab {
 	if i < 0 || i >= p.tabs.count do return nil
 	t := p.tabs.data[i]
+	if t.kind == .Settings && p.active == i { p.active = panel_location_index(p) }
 	collections.ordered_remove(&p.tabs, i)
-	if p.active >= p.tabs.count { p.active = p.tabs.count - 1 }
 	if p.active > i { p.active -= 1 }
+	if p.active >= p.tabs.count { p.active = p.tabs.count - 1 }
 	if p.tabs.count == 0 && app.panels.count > 1 { panel_close(app, p) }
 	return t
 }
@@ -662,20 +731,13 @@ tab_detach :: proc(app: ^App, p: ^Panel, i: int) -> ^Tab {
 tab_close :: proc(app: ^App, p: ^Panel, i: int) {
 	if i < 0 || i >= p.tabs.count do return
 	t := p.tabs.data[i]
-	// (kept to open again: Ctrl+Shift+T)
-	_ = collections.append(&app.closed_tabs, (strings.clone(t.path, context.allocator) or_else ""))
-	tab_destroy(t)
-	collections.ordered_remove(&p.tabs, i)
-	if p.active >= p.tabs.count { p.active = p.tabs.count - 1 }
-	if p.active > i { p.active -= 1 }
-	if p.tabs.count == 0 {
-		// the last tab of a panel closes the panel, the last panel keeps one tab at home
-		if app.panels.count > 1 {
-			panel_close(app, p)
-		} else {
-			tab_open(app, p, app.home)
-		}
-	}
+	if t.kind == .Location { _ = collections.append(&app.closed_tabs, (strings.clone(t.path, context.allocator) or_else "")) }
+	last_panel := app.panels.count == 1
+	settings := t.kind == .Settings
+	was_active := p.active == i && p == current_panel(app)
+	tab_destroy(tab_detach(app, p, i))
+	if last_panel && p.tabs.count == 0 { tab_open(app, p, app.home) }
+	if settings && was_active { keys_to(app, .List) }
 }
 
 // A new panel after the focused one: beside it (a column of its own), or `below` it in its column.

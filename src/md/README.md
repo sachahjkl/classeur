@@ -1,5 +1,11 @@
 # classeur: intent
 
+Settings belong to the same workspace as the file panels. Use the panels' small corner radius,
+flat surfaces and checkboxes. Keep the person's finish and rounding choices. Files and Opening come first.
+Each window has one live Settings tab. Its entry points bring it to the active panel.
+The tab has no location, so file commands cannot act on it. Close or go back to return to the
+previous tab with its history and selection intact. Settings never enter sessions, layouts or closed-tab history.
+
 classeur is a file manager: tabs in panels, a command palette, fast search, an inspector, keyboard first. Its model is
 File Pilot. This folder follows <https://srcmd.org>: it records why the code has its shape, the decisions, the refused
 alternatives, the subtle points. The map of the code (packages, files, threads, tests) is

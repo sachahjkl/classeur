@@ -83,12 +83,12 @@ sidebar_build :: proc(app: ^App, em: f32) {
 							name := fs.base(p)
 							if name == "" { name = p }
 							sig := side_folder(app, fmt.temp("###recent{}", i), p, name, p != name ?home_path(app, fs.parent(p)): "", here, side_next(app, p), em)
-							go_from(app, t, sig, p, .Recent)
+							go_from(app, sig, p, .Recent)
 						}
 					}
 				case .Bookmarks:
 					if section(app, .Bookmarks, em) {
-						side_bookmarks(app, t, query, here, em)
+						side_bookmarks(app, query, here, em)
 						if app.bookmarks.count == 0 && query == "" {
 							if ui.tags("weak") {
 								// (a paragraph: a narrow sidebar or a longer language wraps the hint instead of cutting it; the
@@ -115,7 +115,7 @@ sidebar_build :: proc(app: ^App, em: f32) {
 							cursor := side_next(app, v.path)
 							sig    := side_volume(app, i, v, sp, v.path != "" && v.path == here, cursor, em)
 							if v.path != "" {
-								go_from(app, t, sig, v.path, .Volume)
+								go_from(app, sig, v.path, .Volume)
 							} else {
 								if cursor { k.offline = i + 1 }
 								if sig.clicked || sig.right_clicked || sig.middle_clicked { storage_show(app, v, sig.middle_clicked) }
@@ -132,24 +132,24 @@ sidebar_build :: proc(app: ^App, em: f32) {
 						for sh, i in app.shares {
 							if !keeps(query, sh.label) do continue
 							sig := side_folder(app, fmt.temp("###share{}", i), sh.path, sh.label, "", here, side_next(app, sh.path), em)
-							go_from(app, t, sig, sh.path)
+								go_from(app, sig, sh.path)
 						}
 
-						side_devices(app, t, query, em)
+						side_devices(app, query, em)
 					}
 				case .Places:
 					if section(app, .Places, em) {
 						for p, i in collections.to_slice(&app.places) {
 							if !keeps(query, p.name) do continue
 							sig := side_folder(app, fmt.temp("###place{}", i), p.path, p.name, "", here, side_next(app, p.path), em)
-							go_from(app, t, sig, p.path)
+							go_from(app, sig, p.path)
 						}
 					}
 				}
 			}
 
 			app.side_end_y = ui.parent_box().rect.min.y - ui.parent_box().view_off.y + ui.parent_box().view_bounds.y
-			custom_sidebar(app, t, query, here, em)
+			custom_sidebar(app, query, here, em)
 			ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.2))})
 			if ui.row(.Center, { .Clickable, .Draw_Hot_Effects, .Hot_Within }, "###side_group_new") {
 				if ui.signal(ui.parent_box()).clicked { act_group_new(app) }
@@ -180,7 +180,7 @@ sidebar_build :: proc(app: ^App, em: f32) {
 		switch {
 		case ui.key_press(.Return):
 			if k.offline > 0 { storage_show(app, app.volumes[k.offline - 1], false) }
-			if t != nil && k.path != "" { tab_go(app, t, k.path) }
+			if k.path != "" { panel_go(app, current_panel(app), k.path) }
 			keys_to(app, .List)
 		case ui.key_press(.Return, {.Ctrl}):
 			if k.offline > 0 { storage_show(app, app.volumes[k.offline - 1], true) }
@@ -212,8 +212,8 @@ keeps :: proc(query, name: string) -> bool {
 	return query == "" || strings.contains((strings.to_lower(name, context.temp_allocator) or_else ""), query)
 }
 
-go_from :: proc(app: ^App, t: ^Tab, sig: ui.Signal, path: string, kind: Side_Row_Kind = .Place) {
-	if sig.clicked && t != nil { tab_go(app, t, path) }
+go_from :: proc(app: ^App, sig: ui.Signal, path: string, kind: Side_Row_Kind = .Place) {
+	if sig.clicked { panel_go(app, current_panel(app), path) }
 	if sig.middle_clicked { tab_open(app, current_panel(app), path, current_panel(app).active + 1) }
 	if sig.right_clicked { side_row_menu_open(app, path, kind) }
 }
@@ -221,7 +221,7 @@ go_from :: proc(app: ^App, t: ^Tab, sig: ui.Signal, path: string, kind: Side_Row
 // The bookmarks. One dragged past a few pixels lands where it is let go: before the first row whose middle is under
 // the pointer (the line shows where while it is held). A filtered list has gaps: it does not reorder.
 @(private = "file")
-side_bookmarks :: proc(app: ^App, t: ^Tab, query, here: string, em: f32) {
+side_bookmarks :: proc(app: ^App, query, here: string, em: f32) {
 	rects := collections.array_make(ui.Rect, 0, context.temp_allocator)
 
 	for p, i in collections.to_slice(&app.bookmarks) {
@@ -233,7 +233,7 @@ side_bookmarks :: proc(app: ^App, t: ^Tab, query, here: string, em: f32) {
 		cancelled := app.bm_cancelled && app.bm_drag == i
 		if cancelled && !sig.dragging { app.bm_cancelled = false }
 		if query == "" && !moved && !cancelled && !app.gesture_cancelled && sig.dragging && abs(sig.drag_delta.y) > em * 0.5 { app.bm_drag, app.bm_dragging, moved = i, true, true }
-		if moved { app.bm_held = sig.dragging } else if !cancelled { go_from(app, t, sig, p, .Bookmark) }
+		if moved { app.bm_held = sig.dragging } else if !cancelled { go_from(app, sig, p, .Bookmark) }
 	}
 
 	app.bm_line = {}
@@ -278,9 +278,7 @@ side_row_menu_open :: proc(app: ^App, path: string, kind: Side_Row_Kind) {
 side_row_menu_build :: proc(app: ^App) {
 	if ui.menu(SIDE_ROW_MENU) {
 		path := app.side_row_path
-		if side_item("open") {
-			if t := current_tab(app); t != nil { tab_go(app, t, path) }
-		}
+		if side_item("open") { panel_go(app, current_panel(app), path) }
 		if side_item("open_new_tab") { tab_open(app, current_panel(app), path, current_panel(app).active + 1) }
 		if side_item("open_other_panel") { open_other_panel_at(app, path) }
 		ui.menu_separator()
@@ -346,7 +344,7 @@ section :: proc(app: ^App, s: Side_Section, em: f32) -> bool {
 	if app.side_cancelled && s == app.side_drag && !sig.dragging { app.side_cancelled = false }
 	if sig.dragging && abs(sig.drag_delta.y) > em * 0.5 && !app.side_cancelled { app.side_drag, app.side_dragging, app.side_menu_of, app.side_touched = s, true, s, true }
 	if app.side_dragging && app.side_drag == s { app.side_held = sig.dragging }
-	if sig.clicked && t != nil && !(app.side_dragging && app.side_drag == s) { tab_go(app, t, path) }
+	if sig.clicked && !(app.side_dragging && app.side_drag == s) { panel_go(app, current_panel(app), path) }
 	if sig.middle_clicked { tab_open(app, current_panel(app), path, current_panel(app).active + 1) }
 	if sig.clicked || sig.right_clicked { app.side_menu_of, app.side_touched = s, true } // (the section the commands move)
 	if sig.right_clicked { side_menu_open(app, s) }
@@ -594,12 +592,12 @@ DEVICE_ICONS := [fs.Device_Kind]string {.File_Server = lucide.SERVER, .Computer 
 // The devices found on the network: a click opens the first of their services in the tab, a right click lists them
 // all. Under them a weak line while a search runs, or when it found none.
 @(private = "file")
-side_devices :: proc(app: ^App, t: ^Tab, query: string, em: f32) {
+side_devices :: proc(app: ^App, query: string, em: f32) {
 	for d, i in app.devices {
 		if d.services.count == 0 || !keeps(query, d.name) do continue
 		uri := d.services.data[0].uri
 		sig := side_device(app, i, d, side_next(app, uri), em)
-		if sig.clicked && t != nil { tab_go(app, t, uri) }
+		if sig.clicked { panel_go(app, current_panel(app), uri) }
 		if sig.middle_clicked { tab_open(app, current_panel(app), uri, current_panel(app).active + 1) }
 		if sig.right_clicked { side_device_menu_open(app, d) }
 	}
@@ -655,7 +653,7 @@ side_device_menu_build :: proc(app: ^App) {
 		for u, i in collections.to_slice(&app.side_device_uris) {
 			label := fmt.temp(i18n.tr("Open {}"), ui.text_shown(u))
 			if ui.menu_item(fmt.temp("{}###dev_open{}", label, i), icon = lucide.FOLDER_OPEN).clicked {
-				if t := current_tab(app); t != nil { tab_go(app, t, u) }
+				panel_go(app, current_panel(app), u)
 			}
 		}
 
