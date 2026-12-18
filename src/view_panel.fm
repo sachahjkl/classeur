@@ -21,7 +21,7 @@ ui :: #import "trame:ui"
 fs :: #import "fs"
 
 // Heights in ems.
-TOOLBAR_EM :: 2.6
+TOOLBAR_EM :: 2.9
 HEADER_EM :: 2.1
 ROW_EM :: 2.2
 FOOTER_EM :: 2.3
@@ -229,17 +229,18 @@ panel_build :: proc(app: ^App, p: ^Panel, index: int, em: f32) -> ui.Rect {
 @(private = "file")
 toolbar :: proc(app: ^App, _: ^Panel, t: ^Tab, index: int, em: f32) {
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * TOOLBAR_EM))})
-	ui.next_merge({bg = draw.hex(surfaces(app).list)})
-	if ui.row(.Center, { .Draw_Side_Bottom, .Draw_Background }, "###toolbar") {
+	ui.next_merge({bg = draw.hex(surfaces(app).side)})
+	if ui.row(.Center, {.Draw_Background}, "###toolbar") {
 		ui.space(ui.SPACE_1)
 		// (the commands act on the panel with the keyboard: its toolbar's buttons are theirs, the others' only look alike)
 		focused := index == app.focus
+		room := ui.parent_box().size.x
 		if ui.tags("weak") {
 			back    := t.back.count > 0 ?home_path(app, t.back.data[t.back.count - 1].path): ""
 			forward := t.forward.count > 0 ?home_path(app, t.forward.data[t.forward.count - 1].path): ""
 			up      := tab_can_up(t) ?home_path(app, fs.parent(t.path)): ""
 			if icon_action(app, "back", lucide.ARROW_LEFT, "", em, t.back.count > 0, command = "back", focused = focused, detail = back) { tab_back(app, t) }
-			if icon_action(app, "forward", lucide.ARROW_RIGHT, "", em, t.forward.count > 0, command = "forward", focused = focused, detail = forward) { tab_forward(app, t) }
+			if room >= em * 18 && icon_action(app, "forward", lucide.ARROW_RIGHT, "", em, t.forward.count > 0, command = "forward", focused = focused, detail = forward) { tab_forward(app, t) }
 			if icon_action(app, "up", lucide.ARROW_UP, "", em, tab_can_up(t), command = "up", focused = focused, detail = up) { tab_up(app, t) }
 			history := icon_button(app, "history", lucide.CHEVRON_DOWN, i18n.tr("Folder history"), em, t.back.count > 0)
 			if history.clicked {
@@ -247,15 +248,17 @@ toolbar :: proc(app: ^App, _: ^Panel, t: ^Tab, index: int, em: f32) {
 				app.panel_menus.history_tab = t.id
 				toolbar_menu_toggle(HISTORY_MENU, history)
 			}
-			vrule(em)
-			lock := t.locked ?i18n.tr("Unlock tab"): ""
-			if icon_action(app, "lock", lucide.LOCK, lock, em, on = t.locked, command = "lock", focused = focused, detail = t.locked ?i18n.tr("Folders open in this tab"): i18n.tr("Folders open in a new tab")) { t.locked = !t.locked }
-			if !is_group_page(t.path) {
-				marked := slice.contains(collections.to_slice(&app.bookmarks), t.path)
-				title  := marked ?i18n.tr("Remove the bookmark"): ""
-				if icon_action(app, "bookmark", lucide.BOOKMARK, title, em, on = marked, command = "bookmark", focused = focused, detail = home_path(app, t.path)) { bookmark_toggle(app, t.path) }
+			if room >= em * 24 {
+				ui.space(ui.TOOL_GAP)
+				lock := t.locked ?i18n.tr("Unlock tab"): ""
+				if icon_action(app, "lock", lucide.LOCK, lock, em, on = t.locked, command = "lock", focused = focused, detail = t.locked ?i18n.tr("Folders open in this tab"): i18n.tr("Folders open in a new tab")) { t.locked = !t.locked }
+				if !is_group_page(t.path) {
+					marked := slice.contains(collections.to_slice(&app.bookmarks), t.path)
+					title  := marked ?i18n.tr("Remove the bookmark"): ""
+					if icon_action(app, "bookmark", lucide.BOOKMARK, title, em, on = marked, command = "bookmark", focused = focused, detail = home_path(app, t.path)) { bookmark_toggle(app, t.path) }
+				}
+				ui.space(ui.TOOL_GAP)
 			}
-			vrule(em)
 		}
 		ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.0))})
 		if t.address_open {
@@ -278,8 +281,9 @@ toolbar :: proc(app: ^App, _: ^Panel, t: ^Tab, index: int, em: f32) {
 // The path as words, one per folder, the last one bright; a click on the empty part types the path instead.
 @(private = "file")
 crumbs :: proc(app: ^App, t: ^Tab, em: f32) {
-	ui.next_merge({radius = 0})
-	if ui.row(.Center, { .Clickable, .Clip }, "###crumbs") {
+	ui.next_merge(control_look(em))
+	ui.next_merge({bg = path_ground(app, t)})
+	if ui.row(.Center, {.Clickable, .Clip, .Draw_Background}, "###crumbs") {
 		frame := ui.parent_box()
 		ui.next({width = ui.fill(), height = ui.pct(1), flags = {.Fits_Width}})
 		crumb_segments(app, t, em)
@@ -898,11 +902,11 @@ GROUP_HEAD_EM :: 2.2
 
 row_look :: proc(app: ^App, focused: bool, em: f32) -> ^Row_Look {
 	look := ui.frame_new(Row_Look)
-	sel  := selection_color(app)
+	sel  := ui.color("selected background")
 	look^ = {
-		inset = em * ROW_INSET_EM, radius = max(1, ui.scale()) * 2 * corner_k(),
+		inset = em * ROW_INSET_EM, radius = em * 0.32 * corner_k(),
 		line   = app.settings.rows.rules ?ui.color("border") * {1, 1, 1, 0.7}: ui.Color {},
-		fill   = focused ?sel: sel * {1, 1, 1, 0.35},
+		fill   = focused ?sel: sel * {1, 1, 1, 0.52},
 		cursor = ui.color("accent") * {1, 1, 1, 0.16},
 		.focused,
 		stripes = app.settings.rows.zebra,
@@ -1190,14 +1194,15 @@ footer :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 		actions      := focused && (inside_zip || f.selected.count > 1)
 		room         := ui.parent_box().size.x
 		feedback     := focused && app.jobs_view.feedback.active && !app.jobs_view.open
-		compact      := actions && room < em * 48 || feedback && room < em * 58
+		compact      := room < em * 26 || actions && room < em * 48 || feedback && room < em * 58
 		zip_feedback := inside_zip && feedback && compact
 		filter_width := compact ?clamp(room - em * 18, em * 9, em * FILTER_EM): em * FILTER_EM
 		if compact && inside_zip { filter_width = em * 9 }
 		if feedback && room < em * 40 { filter_width = em * 9 }
 		// Leave room for extraction before a wider job message reaches the layout.
 		if zip_feedback { filter_width -= em * FILTER_SEARCH_ICON_EM }
-		filter_field(app, t, focused, em, filter_width, search_icon = !zip_feedback)
+		if room < em * 22 { filter_width = min(filter_width, max(em * 6, room * 0.44)) }
+		filter_field(app, t, focused, em, filter_width, search_icon = !zip_feedback && room >= em * 22)
 		cell_rule()
 		if focused && !actions && ui.toolbar_menu_open("selection_actions") { ui.menu_close() }
 		if actions {
@@ -1218,7 +1223,7 @@ footer :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 				if f.selected.count > 0 && !(compact && (inside_zip || feedback)) {
 					bytes, _ := folder_selection_size(f)
 					sel_text := bytes > 0 ?fmt.temp("{} · {}", f.selected.count, timefmt.size(bytes)): fmt.temp("{}", f.selected.count)
-					stat(app, "sel", lucide.LAYERS_2, sel_text, i18n.tr("Selected, and the size of their files"), em)
+					stat(app, "sel", lucide.LAYERS_2, sel_text, i18n.tr("Selected, and the size of their files"), em, lit = true)
 				}
 				if !compact {
 					stat(app, "fol", lucide.FOLDER, shown_count_text(folders_shown, folders), folders_shown < folders ?i18n.tr("Folders shown, of all: a filter leaves some out"): i18n.tr("Folders"), em, lit = folders_shown < folders)
@@ -1228,9 +1233,11 @@ footer :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 						stat(app, "disk", lucide.HARD_DRIVE, i18n.percent(f64(used) / 100), fmt.temp(i18n.tr("{} free of {}"), timefmt.size(t.space.free), timefmt.size(t.space.total)), em)
 					}
 				}
-				if !zip_feedback { ui.space(ui.SPACE_2) }
-				zoom_pill(app, t, em)
-				if !zip_feedback { ui.space(ui.SPACE_2) }
+				if room >= em * 22 || !actions {
+					if !zip_feedback { ui.space(ui.SPACE_2) }
+					zoom_pill(app, t, em)
+					if !zip_feedback { ui.space(ui.SPACE_2) }
+				}
 			}
 		}
 	}

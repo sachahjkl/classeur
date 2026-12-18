@@ -556,7 +556,7 @@ test_shots :: proc(t: ^testing.T) {
 			}
 			dir := make_fixture(t, home)
 			write_pictures(fs.join(dir, "Pictures", context.temp_allocator), []string {"harbour.png", "mountain 2.png", "mountain 10.png", "lake.png", "valley.png", "sunset.png", "ridge.png", "dawn.png"})
-			s, app := start(t, []string {dir}, size = [2]int {1600, 900}, home = dir)
+			s, app := start(t, []string {dir}, size = [2]int {1400, 900}, home = dir)
 			session.frames(s, 4)
 			session.save_png(s, "main.png")
 

@@ -161,6 +161,12 @@ test_selection_actions :: proc(t: ^testing.T) {
 			session.key(s, .X, {.Ctrl})
 			testing.expect_value(t, app.cut.count, 0)
 			session.key(s, .Escape)
+			session.resize(s, {485, 540})
+			session.frames(s, 4)
+			path := session.get(s, "crumbs")
+			current := session.get(s, "pb_part_0", within = path)
+			testing.expect(t, current.size.x >= ui.text_width(current.font, current.font_size, current.text) &&
+				current.rect.max.x <= path.rect.max.x, "the current folder fits in a narrow panel")
 			session.resize(s, {560, 600})
 			f.flat = true
 			session.frames(s, 4)

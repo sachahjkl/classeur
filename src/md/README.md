@@ -1,5 +1,9 @@
 # classeur: intent
 
+The path identifies each panel. Selection belongs to the file rows, while operations belong to the active panel.
+Rounded controls and a stronger row fill distinguish these targets. File and opening preferences come first.
+The interface uses the chosen palette and keeps the user’s density and rounding.
+
 classeur is a file manager: tabs in panels, a command palette, fast search, an inspector, keyboard first. Its model is
 File Pilot. This folder follows <https://srcmd.org>: it records why the code has its shape, the decisions, the refused
 alternatives, the subtle points. The map of the code (packages, files, threads, tests) is

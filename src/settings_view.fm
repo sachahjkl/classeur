@@ -5,13 +5,14 @@
 // what it does, its control; the search on the left finds them by their words. The themes are cards.
 
 config :: #import "trame:config"
+draw :: #import "trame:draw"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 prefs_page :: #import "trame:prefs_page"
 ui :: #import "trame:ui"
 
 // Its size when first opened, and the least it can be made (em).
-OPTIONS_PREFERRED_EM :: [2]f32 {56, 40}
+OPTIONS_PREFERRED_EM :: [2]f32 {64, 44}
 OPTIONS_MIN_EM :: [2]f32 {34, 20}
 
 Options :: struct {
@@ -45,16 +46,15 @@ options_show :: proc(app: ^App, name: string) {
 	prefs_page.show(&app.options.page, &app.prefs, options_page(app), name)
 }
 
-// The pages in their order: the toolkit's standard groups (docs/settings.md) and classeur's own (files, open); General
-// first, as in every program of the family, so the settings open on it.
+// Put file display and opening together before the shared settings.
 // (not rodata: i18n.later marks the titles for the catalogue; the page translates them where it shows them)
 @(private = "file")
 OPTIONS_PAGES := [10]prefs_page.Page_Info {
+	{category = "files", title = i18n.later("Files"), icon = lucide.FILE},
+	{category = "open", title = i18n.later("Opening"), icon = lucide.FOLDER_OPEN},
 	{category = "general", title = i18n.later("General"), icon = lucide.SETTINGS},
 	{category = "appearance", title = i18n.later("Appearance"), icon = lucide.PALETTE},
 	{category = "window", title = i18n.later("Window"), icon = lucide.APP_WINDOW},
-	{category = "files", title = i18n.later("Files"), icon = lucide.FILE},
-	{category = "open", title = i18n.later("Opening"), icon = lucide.FOLDER_OPEN},
 	{category = "scrolling", title = i18n.later("Scrolling"), icon = lucide.MOUSE},
 	{category = "input", title = i18n.later("Input"), icon = lucide.KEYBOARD},
 	{category = "timing", title = i18n.later("Delays and menus"), icon = lucide.TIMER},
@@ -92,11 +92,31 @@ options_unpreview :: proc(app: ^App) {
 @(private = "file")
 SHOTS_BUILD :: #config(CLASSEUR_SHOTS, false)
 
+file_sample :: proc(user: rawptr, category: string, em: f32) {
+	if category != "files" do return
+	app := (^App)(user)
+	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.5)), bg = draw.hex(surfaces(app).list)})
+	if ui.row(.Center, {.Draw_Background, .Clip}, "###file_sample") {
+		for index in 0..<3 {
+			if index == 2 && !app.show_hidden do break
+			folder := index == (app.default_sort.mixed ?1: 0)
+			ui.space(ui.look_space(.Item))
+			ui.icon(folder ?lucide.FOLDER: lucide.FILE, em)
+			ui.space(ui.look_space(.Icon))
+			name := app.settings.show_extensions ?"budget.xlsx": "budget"
+			ui.next({width = ui.text_size(), height = ui.pct(1)})
+			ui.look_label(.Body, folder ?"Photos": index == 2 ?".settings": name)
+		}
+	}
+	ui.space(ui.look_space(.Item))
+}
+
 // The settings page's options: its build's, and the palette's list of the settings.
 options_page :: proc(app: ^App) -> prefs_page.Page_Options {
 	return {
 		version = SHOTS_BUILD ?"": APP_TITLE + " " + APP_VERSION,
 		user    = app,
+		page_lead = file_sample, title_scale = 1.4, page_margin = 1.25, row_pad = 0.52, nav_height = 2.4, group_panels = true,
 		pages   = OPTIONS_PAGES[:],
 		icon_font = app.icons, search_icon = lucide.SEARCH, reset_icon = lucide.ROTATE_CCW,
 		file    = SHOTS_BUILD ?"": app.files.prefs,
