@@ -1453,6 +1453,9 @@ fr Ouvre un élément en un clic au lieu de deux.
 en The settings cannot be written to {}
 fr Impossible d'enregistrer les réglages dans {}
 
+en Opening
+fr Ouverture
+
 en General
 fr Général
 
@@ -1461,9 +1464,6 @@ fr Apparence
 
 en Window
 fr Fenêtre
-
-en Opening
-fr Ouverture
 
 en Scrolling
 fr Défilement
