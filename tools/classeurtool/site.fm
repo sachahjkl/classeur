@@ -27,7 +27,7 @@ site_meta :: proc() -> tk_site.Meta {
 // The systems classeur is published for: the home page's button is the reader's (Linux when it is not known).
 SITE_DOWNLOADS := [2]tk_site.Download {
 	{os = "linux", label = "Linux", href = "https://github.com/sachahjkl/classeur/releases/download/v{{version}}/classeur-{{version}}-linux-x64.tar.gz", detail = "v{{version}} · x64 · .tar.gz"},
-	{os = "windows", label = "Windows", href = "https://github.com/sachahjkl/classeur/releases/download/v{{version}}/classeur-{{version}}-windows-x64.zip", detail = "v{{version}} · Windows 10 / 11 · x64 · .zip"},
+	{os = "windows", label = "Windows 10/11", href = "https://github.com/sachahjkl/classeur/releases/download/v{{version}}/classeur-{{version}}-windows-x64.zip", detail = "v{{version}} · x64 · .zip"},
 }
 
 site_downloads :: proc(s: ^tk_site.Check) {

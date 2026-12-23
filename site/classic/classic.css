@@ -97,7 +97,6 @@ li + li { margin-top: 0.2rem; }
 p.download { text-wrap: balance; }
 p.download > a { display: inline-block; max-width: 100%; font-weight: bold; }
 p.download > br, p.download [data-download-others] { display: none; }
-p.download .windows-requirements { white-space: nowrap; }
 section.download code { display: inline-block; max-width: 100%; }
 .item { margin-bottom: 0.9rem; }
 .date { font-family: var(--font-mono); color: var(--accent); font-weight: bold; }
