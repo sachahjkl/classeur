@@ -70,6 +70,7 @@ em { font-style: normal; color: var(--accent); }
 .masthead img { width: 48px; height: 48px; }
 .masthead .name { font: bold 2.1rem/1 var(--font-head); letter-spacing: -0.01em; color: var(--fg); text-decoration: none; }
 .masthead .tagline { font-style: italic; color: var(--muted); }
+.masthead:has(~ .columns) .tagline { display: none; }
 nav.site { margin-top: 0.6rem; padding-block: 0.35rem; border-block: 1px solid var(--rule); }
 nav.site a { white-space: nowrap; }
 nav.site a[aria-current="page"] { color: var(--fg); font-weight: bold; text-decoration: none; }
@@ -93,14 +94,14 @@ li + li { margin-top: 0.2rem; }
 .columns aside { border-left: 1px solid var(--rule); padding-left: 1.2rem; min-width: 0; }
 .columns aside h2 { font-size: 1.35rem; margin-top: 0; letter-spacing: 0.04em; text-transform: uppercase; }
 .columns aside ul { padding-left: 1.1rem; margin: 0.2rem 0 0; }
-p.download a { font-weight: bold; }
+p.download { text-wrap: balance; }
+p.download > a { display: inline-block; max-width: 100%; font-weight: bold; }
+p.download > br, p.download [data-download-others] { display: none; }
+p.download .windows-requirements { white-space: nowrap; }
+section.download code { display: inline-block; max-width: 100%; }
 .item { margin-bottom: 0.9rem; }
 .date { font-family: var(--font-mono); color: var(--accent); font-weight: bold; }
 .all { color: var(--muted); }
-section.download h2 { border-bottom: 1px solid var(--rule); padding-bottom: 0.15rem; }
-.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 0 1.5rem; }
-.well h3 { margin-top: 0.4rem; }
-.well p { margin-bottom: 0.3rem; }
 a.btn { font-weight: bold; }
 a.btn::after { content: " \00bb"; }
 @media (max-width: 760px) {

@@ -17,67 +17,58 @@
 
 <main>
   <section class="hero">
-    <img class="mark" src="img/logo.png" alt="Classeur's logo" width="112" height="112">
+    <img class="mark" src="img/logo.png" alt="" width="72" height="72">
     <h1>Classeur</h1>
     <p class="lead">File manager</p>
     <div class="actions">
       <!-- download -->
-      <a class="btn" href="https://github.com/sachahjkl/classeur">Source on GitHub</a>
     </div>
-    <p class="small"><!-- download-others --> &nbsp;·&nbsp; With Nix: <code>nix run github:sachahjkl/classeur</code> &nbsp;·&nbsp; MIT</p>
+    <p class="small"><!-- download-others --> <span class="windows-requirements">10/11 x64</span></p>
+  </section>
+  <section id="download" class="download">
+    <p class="small">Linux: <code>./classeur --install</code> · Vulkan, fontconfig</p>
+    <p class="small">Nix: <code>nix run github:sachahjkl/classeur</code></p>
   </section>
 
   <figure class="shot wide">
-    <a class="frame" href="img/panels.png"><img src="img/panels.png" alt="Classeur with two panels: pictures in a grid on the left, the details of a home folder on the right" loading="lazy"></a>
+    <a class="frame" href="img/panels.png"><img src="img/panels.png" alt="Two panels: a grid of pictures on the left and a detailed file list on the right" width="1600" height="900"></a>
+    <figcaption>Split right <kbd>Ctrl+Shift+D</kbd></figcaption>
   </figure>
 
+  <section class="gallery">
+    <figure class="shot">
+      <a class="frame" href="img/goto.png"><img src="img/goto.png" alt="Folder picker with a path in the search field" width="1600" height="900" loading="lazy"></a>
+      <figcaption>Go to folder <kbd>Ctrl+G</kbd></figcaption>
+    </figure>
+    <figure class="shot">
+      <a class="frame" href="img/batch.png"><img src="img/batch.png" alt="Batch rename dialog for two files and a folder" width="1600" height="900" loading="lazy"></a>
+      <figcaption>Batch rename <kbd>F2</kbd> on multiple items</figcaption>
+    </figure>
+    <figure class="shot">
+      <a class="frame" href="img/search.png"><img src="img/search.png" alt="Search results from folders below the current folder" width="1600" height="900" loading="lazy"></a>
+      <figcaption>Search subfolders <kbd>Ctrl+Shift+F</kbd></figcaption>
+    </figure>
+    <figure class="shot">
+      <a class="frame" href="img/palette.png"><img src="img/palette.png" alt="Command palette with a list of commands and their keys" width="1600" height="900" loading="lazy"></a>
+      <figcaption>Command palette <kbd>Ctrl+K</kbd></figcaption>
+    </figure>
+    <figure class="shot">
+      <a class="frame" href="img/inspector.png"><img src="img/inspector.png" alt="Image preview beside the file list" width="1600" height="900" loading="lazy"></a>
+      <figcaption>Inspector <kbd>Space</kbd></figcaption>
+    </figure>
+    <figure class="shot">
+      <a class="frame" href="img/options.png"><img src="img/options.png" alt="Preferences dialog with a list of settings" width="1600" height="900" loading="lazy"></a>
+      <figcaption>Settings <kbd>Ctrl+,</kbd></figcaption>
+    </figure>
+  </section>
+
   <section id="features" class="grid">
-    <article class="card"><h3>Tabs in panels</h3><p>Ctrl+T, Ctrl+Shift+D, F6</p></article>
-    <article class="card"><h3>Filter and search</h3><p>Ctrl+F, Ctrl+Shift+F</p></article>
-    <article class="card"><h3>GoTo</h3><p>Ctrl+G</p></article>
-    <article class="card"><h3>Command palette</h3><p>Ctrl+K</p></article>
-    <article class="card"><h3>Batch rename</h3><p>F2 on several items</p></article>
-    <article class="card"><h3>Undo</h3><p>Ctrl+Z, Ctrl+Y</p></article>
-    <article class="card"><h3>Drag and drop</h3><p>Files in and out, tabs between panels</p></article>
-    <article class="card"><h3>Inspector</h3><p>Space</p></article>
-    <article class="card"><h3>100 000 files</h3><p>Listed without a wait</p></article>
+    <article class="card"><h3>Filter this folder</h3><p><kbd>Ctrl+F</kbd></p></article>
+    <article class="card"><h3>Reopen closed tab</h3><p><kbd>Ctrl+Shift+T</kbd></p></article>
+    <article class="card"><h3>Undo / redo</h3><p><kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd></p></article>
   </section>
 
   <!-- whats-new -->
-
-  <section class="gallery">
-    <figure class="shot"><a class="frame" href="img/goto.png"><img src="img/goto.png" alt="GoTo with a path being typed" loading="lazy"></a><figcaption>GoTo</figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/batch.png"><img src="img/batch.png" alt="Batch rename of three items" loading="lazy"></a><figcaption>Batch rename</figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/search.png"><img src="img/search.png" alt="The search of every folder below" loading="lazy"></a><figcaption>Every folder below</figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/palette.png"><img src="img/palette.png" alt="The command palette" loading="lazy"></a><figcaption>The command palette</figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/inspector.png"><img src="img/inspector.png" alt="The inspector on a picture" loading="lazy"></a><figcaption>The inspector</figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/options.png"><img src="img/options.png" alt="The options" loading="lazy"></a><figcaption>The options</figcaption></figure>
-  </section>
-
-  <section id="download" class="download">
-    <h2>Get it</h2>
-    <div class="cols">
-      <div class="well">
-        <h3>Linux</h3>
-        <code><a href="https://github.com/sachahjkl/classeur/releases/download/v{{version}}/classeur-{{version}}-linux-x64.tar.gz">classeur-{{version}}-linux-x64.tar.gz</a></code>
-        <p class="small">Then <code>./classeur --install</code>. Needs Vulkan and fontconfig.</p>
-      </div>
-      <div class="well">
-        <h3>Windows</h3>
-        <code><a href="https://github.com/sachahjkl/classeur/releases/download/v{{version}}/classeur-{{version}}-windows-x64.zip">classeur-{{version}}-windows-x64.zip</a></code>
-        <p class="small">Windows 10 and 11, x64.</p>
-      </div>
-      <div class="well">
-        <h3>Nix</h3>
-        <code>nix run github:sachahjkl/classeur</code>
-      </div>
-      <div class="well">
-        <h3>Source</h3>
-        <code>git clone --recursive https://github.com/sachahjkl/classeur && cd classeur && ./build.sh</code>
-      </div>
-    </div>
-    <p class="small">Inspired by <a href="https://filepilot.tech">File Pilot</a>; not affiliated with it.</p>
-  </section>
 </main>
 
 <!-- site-footer -->

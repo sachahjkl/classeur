@@ -61,11 +61,14 @@ em { font-style: normal; color: var(--accent); }
 
 main { max-width: 1100px; margin: 0 auto; padding: 0 16px; }
 
-.hero { text-align: center; padding: 72px 0 40px; }
-.hero .mark { filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.6)); }
-.hero h1 { font: 700 clamp(2.2rem, 6vw, 3.6rem) var(--mono); margin: 18px 0 8px; letter-spacing: -0.02em; }
+.hero { text-align: center; padding: 28px 0 0; }
+.hero .mark { display: block; margin: 0 auto; filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.6)); }
+.hero h1 { font: 700 clamp(2.2rem, 6vw, 3.6rem) var(--mono); margin: 6px 0 0; letter-spacing: -0.02em; }
 .lead { max-width: 640px; margin: 0 auto 28px; color: var(--weak); font-size: 1.12rem; }
-.actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-bottom: 14px; }
+.hero .lead { margin-bottom: 12px; }
+.hero .small { margin: 4px 0 0; }
+.hero [data-download-others="linux"][hidden] ~ .windows-requirements { display: none; }
+.actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
 
 /* machined buttons: a bevel (light along the top, dark along the bottom), sunk when pressed */
 .btn {
@@ -81,8 +84,8 @@ main { max-width: 1100px; margin: 0 auto; padding: 0 16px; }
 .actions { align-items: center; }
 .btn.get {
   display: inline-flex; align-items: center; justify-content: center; gap: 14px; min-width: min(19rem, 100%);
-  padding: 14px 30px 14px 24px; border-radius: 0; text-align: center;
-  transition: transform 0.15s ease, ;
+  padding: 8px 20px; border-radius: 0; text-align: center;
+  transition: transform 0.15s ease;
 }
 .btn.get:hover { transform: translateY(-2px); }
 .btn.get:active { transform: translateY(1px); }
@@ -102,8 +105,9 @@ main { max-width: 1100px; margin: 0 auto; padding: 0 16px; }
 .shot img {
   display: block; width: 100%; height: auto; border-radius: 0; border: 1px solid #000;
 }
-.shot figcaption { color: var(--faint); font-size: 0.85rem; text-align: center; margin-top: 10px; }
-.shot.wide { margin: 8px 0 64px; }
+.shot figcaption { color: var(--weak); font-size: 0.85rem; text-align: center; margin-top: 4px; }
+.shot.wide { margin: 0 0 16px; }
+kbd { color: var(--text); font-family: var(--mono); white-space: nowrap; }
 
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-bottom: 64px; }
 .card {
@@ -112,18 +116,16 @@ main { max-width: 1100px; margin: 0 auto; padding: 0 16px; }
 }
 .card h3 { margin: 0 0 6px; font: 700 1rem var(--mono); color: var(--accent); }
 .card p { margin: 0; color: var(--weak); font-size: 0.95rem; }
+#features { gap: 12px; margin-bottom: 32px; scroll-margin-top: 64px; }
+#features .card { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 8px 12px; }
+#features h3 { margin: 0; }
 
-.gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 28px; margin-bottom: 72px; }
+.gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-bottom: 24px; }
 
-.download { text-align: center; margin-bottom: 72px; }
-.download h2 { font: 700 1.6rem var(--mono); }
-.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; text-align: left; margin-bottom: 24px; }
-/* a sunken well: darker face, the shadow of its rim from above, a lit lip under it */
-.well {
-  padding: 18px 20px; border-radius: 0; background: #080808; border: 1px solid #000;
-}
-.well h3 { margin: 0 0 6px; font: 700 1rem var(--mono); color: var(--cyan); }
-.well p { margin: 0 0 10px; color: var(--weak); font-size: 0.95rem; }
+/* Leave room for the sticky bar and the download button above the anchor. */
+.download { text-align: center; margin: 8px 0 20px; scroll-margin-top: 11rem; }
+.download p { margin: 0; }
+.download code { display: inline-block; max-width: 100%; }
 
 footer { border-top: 1px solid #000; padding: 24px 16px 40px; text-align: center; color: var(--faint); font-size: 0.85rem; }
 footer p { max-width: 760px; margin: 0 auto; }
@@ -182,7 +184,7 @@ footer .small span, footer .small a { white-space: nowrap; }
   .bar nav a.nav-buy, .bar nav a.nav-buy:hover { margin: 8px 0 4px; padding: 10px 14px; text-align: center; font-size: 1rem; }
 }
 @media (max-width: 600px) {
-  .hero { padding-top: 48px; }
+  .hero { padding-top: 20px; }
   .gallery { grid-template-columns: 1fr; }
 }
 
@@ -204,8 +206,3 @@ html.lightbox-open { overflow: hidden; }
 .lightbox-count { margin-right: 6px; color: var(--faint); font-family: var(--mono); font-size: 0.85rem; font-variant-numeric: tabular-nums; }
 .lightbox .btn { font-family: inherit; font-size: 0.9rem; cursor: pointer; }
 .lightbox .btn:hover { text-decoration: none; }
-
-/* why it exists: a plain text block, a line on its left */
-.why { max-width: 760px; margin: 0 auto 48px; padding: 4px 0 4px 20px; border-left: 2px solid var(--accent); }
-.why h2 { margin: 0 0 10px; font: 700 1.15rem var(--mono); }
-.why p { margin: 0 0 12px; color: var(--weak); }
