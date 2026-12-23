@@ -77,8 +77,8 @@ The order in which a build reads the keys, and who has the keyboard, are in
 
 `src/app_test.fm` opens the real program with no window of the system (`app_open({headless = true})`) and drives it
 with trame's `testkit/session`: keys and clicks go through the event path, the workers really read a folder made
-for the test, and `wait_read` makes frames until every tab has its folder. `test_shots` makes the README's pictures
-(`classeurtool shots`).
+for the test, and `wait_read` makes frames until every tab has its folder.
+`classeurtool shots` runs `test_shots` to capture the views that the site and README share.
 
 ## The system and the interface
 

@@ -34,7 +34,7 @@ unwatched :: #import "trame:testkit/unwatched"
 ui :: #import "trame:ui"
 fs :: #import "fs"
 
-// classeurtool shots: the pictures of the README, from test_shots.
+// classeurtool shots: headless capture scenarios.
 SHOTS :: #config(CLASSEUR_SHOTS, false)
 // The tests that measure time run only when asked (classeurtool timed): a loaded machine would fail them for nothing.
 TIMED :: #config(CLASSEUR_TIMED, false)
@@ -539,8 +539,7 @@ test_inspector :: proc(t: ^testing.T) {
 		})
 }
 
-// The pictures of the README (classeurtool shots): a home folder of made-up files; the grid of the pictures beside the
-// details of the home folder; the palette.
+// The site and README share these captures of a sample home folder.
 @(test)
 test_shots :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
@@ -548,45 +547,53 @@ test_shots :: proc(t: ^testing.T) {
 			home := []string {
 				"Desktop/", "Documents/", "Downloads/", "Music/", "Pictures/", "Projects/", "Videos/",
 				"Projects/classeur/", "Projects/website/", "Projects/notes.md", "Projects/classeur/src/", "Projects/classeur/README.md",
-				"Documents/Invoices/", "Documents/Taxes 2025/", "Documents/contract.pdf", "Documents/budget 2026.xlsx", "Documents/letter.odt",
-				"Pictures/Holidays 2026/", "Pictures/Holidays 2026/beach.png",
-				"Downloads/odin-linux-amd64.tar.gz", "Downloads/fonts.zip", "Downloads/manual.pdf", "Downloads/setup.exe",
-				"Music/album/", "Music/track 01.flac", "Music/track 02.flac", "Videos/talk.mp4",
-				"todo.txt", "photo.jpg", "build.sh", "README.md", "archive.zip", "notes 2.txt", "notes 10.txt", ".bashrc",
+				"Documents/Invoices/", "Documents/Taxes 2025/", "Documents/contract.pdf", "Documents/budget 2026.xlsx", "Documents/letter.odt", "Documents/meeting notes.txt",
+				"Pictures/Holidays 2026/", "Pictures/Holidays 2026/beach.png", "Pictures/Holidays 2026/travel notes.txt",
+				"Downloads/fonts.zip", "Downloads/manual.pdf", "Downloads/setup.exe",
+				"Music/album/", "Music/Morning Light.flac", "Music/Night Walk.flac", "Music/Quiet Streets.flac", "Videos/talk.mp4",
+				"todo.txt", "photo.jpg", "build.sh", "README.md", "archive.zip", "notes.txt", ".bashrc",
 			}
 			dir := make_fixture(t, home)
 			write_pictures(fs.join(dir, "Pictures", context.temp_allocator), []string {"harbour.png", "mountain 2.png", "mountain 10.png", "lake.png", "valley.png", "sunset.png", "ridge.png", "dawn.png"})
 			s, app := start(t, []string {dir}, size = [2]int {1600, 900}, home = dir)
-			session.frames(s, 4)
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			platform.set_integrated_title(app.main.win, true)
+			app.side_open[.Storage], app.side_open[.Network] = false, false
+			bookmark_toggle(app, fs.join(dir, "Documents", context.temp_allocator))
+			bookmark_toggle(app, fs.join(dir, "Pictures", context.temp_allocator))
+			ui.set_animations(s.state, .Off)
+			session.wait_idle(s)
+			testing.expect(t, session.find(s, "wb_min") != nil, "window controls")
 			session.save_png(s, "main.png")
 
 			// the grid of the pictures at the left, the details of the home folder at the right with three folders selected
-			ctx := context
-			ctx.allocator = os.heap_allocator() // (what the application keeps is its allocator's)
-			context       = ctx
 			session.key(s, .D, {.Ctrl, .Shift})
-			wait_read(s)
+			if !testing.expect(t, app.panels.count == 2, "two panels") do return
 			left := panel_tab(collections.to_slice(&app.panels)[0])
 			tab_go(app, left, fs.join(dir, "Pictures", context.temp_allocator))
 			left.zoom = ZOOM_GRID
 			wait_read(s)
 			session.wait_until(s, thumbs_ready, "the thumbnails")
-			left.folder.sel = 2
 			session.key(s, .Home)
 			session.key(s, .Down)
 			session.key(s, .Down, {.Shift}, repeat = 2)
-			session.frames(s, 4)
+			session.wait_idle(s)
+			testing.expect(t, tab_mode(left) == .Grid && current_tab(app) != left, "picture grid beside home")
+			testing.expect_value(t, current_tab(app).folder.selected.count, 3)
 			session.save_png(s, "panels.png")
 
 			session.key(s, .P, {.Ctrl, .Shift})
 			session.type_text(s, "open")
 			palette_ranked(s)
-			session.frames(s, 2)
+			session.wait_idle(s)
 			session.save_png(s, "palette.png")
 			session.key(s, .Escape)
 
 			// the inspector on a picture, one panel
-			for app.panels.count > 1 { session.key(s, .W, { .Ctrl, .Shift }) }
+			session.key(s, .W, {.Ctrl, .Shift})
+			testing.expect_value(t, app.panels.count, 1)
 
 			tab_go(app, current_tab(app), fs.join(dir, "Pictures", context.temp_allocator))
 			current_tab(app).zoom = 0
@@ -594,48 +601,53 @@ test_shots :: proc(t: ^testing.T) {
 			point_at(t, current_tab(app), "lake.png")
 			session.key(s, .Space)
 			session.wait_until(s, proc(s: ^session.Session) -> bool { return (^App)(s.user).inspector.ready }, "the inspector")
-			session.frames(s, 3)
+			// The job still owns the original owner string.
+			app.inspector.props.owner = ""
+			session.wait_idle(s)
+			testing.expect(t, app.inspector.has_tex && session.find(s, "insp_pic") != nil, "picture preview")
+			if !testing.expect(t, session.find(s, "p_owner") == nil, "owner hidden") do return
 			session.save_png(s, "inspector.png")
 			session.key(s, .Space)
 
 			session.key(s, .Comma, {.Ctrl})
-			session.frames(s, 3)
+			session.wait_idle(s)
+			testing.expect(t, current_settings(app), "Settings tab")
 			session.save_png(s, "options.png")
 			session.key(s, .Escape)
 
-			// the search: the home folder flattened, "not" typed in the filter
-			session.key(s, .W, {.Ctrl, .Shift})
-			app.focus = 0
-			p0       := collections.to_slice(&app.panels)[0]
-			tab_go(app, panel_tab(p0), dir)
-			panel_tab(p0).zoom = 0
+			tab := current_tab(app)
+			tab_go(app, tab, dir)
 			wait_read(s)
 			session.key(s, .F, {.Ctrl, .Shift})
 			wait_read(s)
-			session.type_text(s, "not")
+			session.type_text(s, "notes")
 			session.key(s, .Down)
-			session.frames(s, 4)
+			session.wait_idle(s)
+			testing.expect(t, tab.folder.flat && slice.contains(shown_names(tab), fs.join("Documents", "meeting notes.txt", context.temp_allocator)), "notes from a subfolder")
 			session.save_png(s, "search.png")
 
 			// GoTo, a path being typed
 			session.key(s, .Escape)
 			session.key(s, .F, {.Ctrl, .Shift})
 			wait_read(s)
-			ui.line_edit_clear(&panel_tab(p0).filter)
+			ui.line_edit_clear(&tab.filter)
 			session.key(s, .G, {.Ctrl})
-			session.type_text(s, "~/Doc")
+			session.type_text(s, "~/Do")
 			session.wait_until(s, proc(s: ^session.Session) -> bool { return (^App)(s.user).goto.names.count > 0 }, "the folders read")
-			session.frames(s, 3)
+			session.wait_idle(s)
+			testing.expect(t, ui.view_is_open(&app.views, GOTO_VIEW) && session.find(s, "goto_row1") != nil, "Go to folder choices")
 			session.save_png(s, "goto.png")
 			session.key(s, .Escape)
 
 			// batch rename of the music
-			tab_go(app, panel_tab(p0), fs.join(dir, "Music", context.temp_allocator))
+			tab_go(app, tab, fs.join(dir, "Music", context.temp_allocator))
 			wait_read(s)
-			session.key(s, .A, {.Ctrl})
+			point_at(t, tab, "Morning Light.flac")
+			session.key(s, .Down, {.Shift}, repeat = 2)
 			session.key(s, .F2)
 			session.type_text(s, "{n:2} - {name}")
-			session.frames(s, 3)
+			session.wait_idle(s)
+			testing.expect(t, ui.view_is_open(&app.views, BATCH_VIEW) && session.find_text(s, "01 - Morning Light.flac") != nil, "batch rename proposal")
 			session.save_png(s, "batch.png")
 			session.key(s, .Escape)
 		})

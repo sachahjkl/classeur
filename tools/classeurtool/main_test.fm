@@ -1,7 +1,10 @@
 #module classeurtool
 
 #import "std:collections"
+fmt :: #import "std:format"
+#import "std:os"
 #import "std:testing"
+testkit :: #import "trame:testkit"
 
 // Each command of the tool has a name of its own and says what it does.
 @(test)
@@ -21,4 +24,24 @@ discover_src_tests_finds_suite :: proc(t: ^testing.T) {
 	tests := discover_src_tests("src")
 	// (guard against silently skipping tests if a test file's syntax changes)
 	testing.expect(t, len(tests) >= 180, "discovers all src @(test) procedures")
+}
+
+@(test)
+copy_shots_rejects_an_incomplete_set :: proc(t: ^testing.T) {
+	source := testkit.temp_folder(t, "shots-source")
+	out    := testkit.temp_folder(t, "shots-out")
+
+	for name in SHOTS_NAMES[:len(SHOTS_NAMES) - 1] {
+		err := os.write_entire_file(fmt.temp("{}/{}.png", source, name), transmute([]u8) string("new"))
+		if !testing.expect(t, err == .None, "write the source file") do return
+	}
+
+	main := fmt.temp("{}/main.png", out)
+	if !testing.expect(t, os.write_entire_file(main, transmute([]u8) string("old")) == .None, "write the existing file") do return
+
+	testing.expect(t, copy_shots(source, out) != "", "reject the incomplete set")
+	data, err := os.read_entire_file(main, context.temp_allocator)
+	testing.expect(t, err == .None && string(data) == "old", "keep the existing file")
+	entries, err := os.read_directory(out, context.temp_allocator)
+	testing.expect(t, err == .None && len(entries) == 1, "leave the output folder unchanged")
 }

@@ -8,7 +8,7 @@ classeur shows your folders in tabs and panels, and does everything from the key
 you type, the path typed or clicked. It runs on Linux and Windows as one native program, written in [Formula](https://github.com/sachahjkl/formula) on
 [Trame](https://github.com/sachahjkl/trame), and its model is [File Pilot](https://filepilot.tech).
 
-![classeur's window](docs/screenshots/main.png)
+![classeur's window](site/screenshots/main.png)
 
 ## Why, and where it comes from
 
@@ -97,12 +97,12 @@ Its site: [classeur.froment.software](https://classeur.froment.software/).
 
 | | |
 |---|---|
-| ![Two panels](docs/screenshots/panels.png) | ![GoTo](docs/screenshots/goto.png) |
-| The grid beside the details | GoTo |
-| ![Batch rename](docs/screenshots/batch.png) | ![The search](docs/screenshots/search.png) |
+| ![Two panels](site/screenshots/panels.png) | ![Go to folder](site/screenshots/goto.png) |
+| The grid beside the details | Go to folder |
+| ![Batch rename](site/screenshots/batch.png) | ![The search](site/screenshots/search.png) |
 | Batch rename | The search of a whole folder |
-| ![The palette](docs/screenshots/palette.png) | ![The options](docs/screenshots/options.png) |
-| The command palette | The options |
+| ![The palette](site/screenshots/palette.png) | ![Settings](site/screenshots/options.png) |
+| The command palette | Settings |
 
 What comes next is in [ROADMAP.md](ROADMAP.md). Why the program has its shape is in [src/md](src/md/README.md).
 

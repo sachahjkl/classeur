@@ -23,8 +23,12 @@ This file keeps, per layer, the decisions that the code does not explain. The pl
   its drop target even when the menu hides intervening folders. A separate gap keeps path entry available when the
   current name fills the bar. The breadcrumb fits its own width. If its buttons contribute a minimum width, the
   previous layout pushes the gap and panel menu past the panel edge. Clipping alone cannot keep them in reach.
-- The tests drive the whole program with no window of the system (`src/app_test.fm`); the README's pictures come from a
-  test.
+- The site and README share the screenshots in `site/screenshots/`. Separate copies let the site keep showing an old
+  interface after a refresh. `test_shots` drives Classeur headlessly with sample files. It keeps local drives, network
+  names and the file owner out of the pictures and waits for transitions to finish. The gallery uses WebP at several
+  widths. The home folder preview stays in PNG because Trame declares that format in the Open Graph metadata.
+  A failed or filtered test can leave files from the previous run. Only a complete set from the current run can
+  replace the published screenshots.
 
 ## Layer 2: change files
 

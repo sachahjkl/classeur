@@ -29,7 +29,7 @@ Every step is a command of `tools/classeurtool`, a list of the toolkit's `toolbo
 | `site build <site> <out>` / `check` / `card` | the site (trame's `site.command`) |
 | `licence keygen` / `pubkey` / `issue` / `verify` / `secrets`, `paddle [-apply]` | classeur's licences and the shop's Paddle catalogue (Trame's `toolbox.licence_commands`, `docs/licence.md`); the product is `src/licence/product.fm`, the development pair's private half `DEV_SEED` |
 | `shop` | the shop's six pages (pricing, thanks, terms, refunds, privacy, imprint) written into `site/` from `shop()` (`tools/classeurtool/shop.fm`) |
-| `shots [--out folder]` | `docs/screenshots/*.png`, from `test_shots` in `src/app_test.fm` |
+| `shots [--out folder]` | Capture the site and README screenshots in `site/screenshots/`. Use `--out` to preview them in a separate folder. |
 | `timed` | the tests that measure time (`CLASSEUR_TIMED=true`): opt-in, a loaded machine fails them for nothing |
 
 ## Tests

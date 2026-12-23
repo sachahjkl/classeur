@@ -17,7 +17,8 @@ Every step is a command of `tools/classeurtool` (`help` lists them). Build `tool
 - `build [release]` builds `build/classeur` (`build.sh` / `build.bat` are shortcuts).
 - `test`: the tests of `src` (the whole program with no window of the system), `src/fs` and the tool.
 - `check`: `formula check` (for Linux, Windows, `src/fs`, and the tool), scopes, system separation, catalogues, flake pin, tests, and a release build.
-- `shots` makes the README's pictures from `test_shots`, `logo` the logo.
+- If a view shown on the site changes, run `shots`. Review the screenshots in `site/screenshots/` before committing.
+  The README uses the same files. `logo` generates the logo.
 - `timed`: the tests that measure time, opt-in (`#if !TIMED { return }`); `check` does not run them.
 - Linux: `nix develop` first (`flake.nix`).
 

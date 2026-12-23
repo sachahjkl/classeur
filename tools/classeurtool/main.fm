@@ -86,8 +86,11 @@ commands :: proc() -> []toolbox.Command {
 			check  = proc() -> cli.Exit { return toolbox.ended(classeur_check()) },
 			update = classeur_update.PRODUCT,
 		})
-	l    := toolbox.licence_commands(LICENCE_TOOL)
-	list := collections.array_make(toolbox.Command, 18, context.temp_allocator)
+	l         := toolbox.licence_commands(LICENCE_TOOL)
+	images    := tk_site.images_default()
+	images.dir = SHOTS_DIR
+	images.keep = SITE_IMAGES_KEEP[:]
+	list       := collections.array_make(toolbox.Command, 18, context.temp_allocator)
 	_ = collections.append_slice(&list, []toolbox.Command {
 			b[0],
 			toolbox.Command {name = "prepare", usage = ": builds the native library and Windows runtime assets (for CI caching)", run = run_prepare, checked = true},
@@ -100,9 +103,9 @@ commands :: proc() -> []toolbox.Command {
 			toolbox.i18n_command(I18N),
 			toolbox.notices_command(p),
 			l[0], l[1],
-			tk_site.command({meta = site_meta(), pages = {version_mark = VERSION_MARK, downloads = SITE_DOWNLOADS[:]}, extra = site_downloads, images = tk_site.images_default()}),
+			tk_site.command({meta = site_meta(), pages = {version_mark = VERSION_MARK, downloads = SITE_DOWNLOADS[:]}, extra = site_downloads, .images}),
 			toolbox.Command {name = "timed", usage = ": the tests that measure time (opt-in: a loaded machine fails them for nothing)", run = run_timed},
-			toolbox.Command {name = "shots", usage = "[--out folder]: the pictures of the README, the program's own frames with no window of the system", run = run_shots},
+			toolbox.Command {name = "shots", usage = SHOTS_USAGE + ": captures for the site and README (default: " + SHOTS_OUT + ")", run = run_shots},
 		})
 	return collections.to_slice(&list)
 }

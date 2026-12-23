@@ -8,6 +8,9 @@
 tk_site :: #import "trame:site"
 
 VERSION_MARK :: "{{version}}"
+SITE_CARD :: "main.png"
+
+@(rodata) SITE_IMAGES_KEEP := [SITE_CARD]
 
 SITE_LD := [3][2]string {
 	{"applicationCategory", "UtilitiesApplication"},
@@ -18,7 +21,8 @@ SITE_LD := [3][2]string {
 // (the fields live as long as the tool: site.command keeps them)
 site_meta :: proc() -> tk_site.Meta {
 	// (where the site is published, what it is: the one place that says it; the vendor's fields are the toolkit's)
-	m := tk_site.meta_default("Classeur", "https://classeur.froment.software/", REPOSITORY, "File manager", "#141517", "#4f9de8")
+	m := tk_site.meta_default("Classeur", "https://classeur.froment.software/", REPOSITORY, "File manager", "#141517", "#4f9de8",
+		card = SHOTS_DIR + "/" + SITE_CARD)
 	m.ld_fields = SITE_LD[:]
 	m.shop      = shop() // (its pages are made with the others)
 	return m
