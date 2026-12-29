@@ -1,7 +1,0 @@
-#+build linux
-#module fs
-
-#import "std:collections"
-
-// Linux: multicast DNS finds the devices by itself (gvfs's network:/// browses through Avahi, often not running).
-system_devices_add :: proc(_: ^collections.Array(Network_Device), _: Allocator = context.allocator) {}

@@ -126,6 +126,10 @@ zip_archive_error :: proc(job: ^Job, name: string, e: archive.Error) {
 
 zip_job_run :: proc(job: ^Job) {
 	if cancelled(job) do return
+	if !fs.ZIP_WRITES && job.kind != .Test_Archive {
+		job_error_reason(job, job.dest, i18n.tr("ZIP writes are unavailable on this system"))
+		return
+	}
 	intrinsics.atomic_store(&job.state, Job_State.Counting)
 	if job.kind == .Compress { zip_compress(job) } else { zip_read_job(job) }
 }

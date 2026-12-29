@@ -67,14 +67,16 @@ App :: struct {
 	theme_shown: ui.Theme_Shown,
 	pool:        tasks.Pool, // the reads of folders, the places, the launches: it grows while a share hangs
 	measure_pool: tasks.Pool,
-	thumb_pool:   tasks.Pool, // the thumbnails of the grid: the newest asked first, the cards on screen
-	edit_pool:    tasks.Pool, // the changes to files the interface asks for (a rename, a new folder, an undo): one
+	thumb\ _pool: tasks.Pool, // the thumbnails of the grid: the newest asked first, the cards on screen
+	edit\  _pool: tasks.Pool, // the changes to files the interface asks for (a rename, a new folder, an undo): one
 	// worker, so that they are done in the order they were asked (edit_submit)
-	task_pending:     collections.Array(Task_Submission), // overflow in submission order
+	task\   _pending: collections.Array(Task_Submission), // overflow in submission order
 	terminal_pending: collections.Array(^Launch), // request activation tokens after the frame
+	document_first, document_last: ^Document_Batch,
+	document_active: ^Document_Batch,
 	closing:         bool,
 	answers_due:     int, // worker answers still due
-	steps_due:       int, // the changes on the edits' worker whose step of the undo is not there yet
+	steps\ _due:     int, // the changes on the edits' worker whose step of the undo is not there yet
 	places_asked:    u64, // the last read of the places asked (an older answer is dropped)
 	places_language: u32, // i18n.version() the places' names were asked in (app_frame reads them again)
 	thumbs:       ui.Thumb_Cache, // the grid's thumbnails, by path, size and date (ui.thumb_key)
@@ -110,7 +112,7 @@ App :: struct {
 	side_dragging:     bool, // ... while it is
 	side_held:         bool, // ... and its button is still down (let go: it lands)
 	gesture_cancelled: bool, // Escape ended a drag or a rectangle, its button still down: nothing starts till its release
-	side_cancelled:    bool, // Escape cancelled it, its button still down
+	side\  _cancelled: bool, // Escape cancelled it, its button still down
 	side_menu_of:      Side_Section,
 	side_touched:      bool,
 	side_row_path:     string, // owned: the place it was opened on
@@ -156,10 +158,10 @@ App :: struct {
 	tab_drag:    Tab_Drag, // a tab dragged
 	columns:     ui.Table_Layout, // the details' columns: their order, the ones shown, their widths (view.columns)
 	column_defs: [Detail]ui.Table_Column, // DETAIL_COLUMNS: the table's columns
-	columns_menu_tab: u64, // the tab whose header's menu is open (its sort is the menu's)
-	zoom_slider_tab:  u64,
-	tab_rects:        collections.Array(Tab_Rect), // the tabs' boxes of this frame
-	tab_rects_last:   collections.Array(Tab_Rect), // and of the last one (what a released tab is tested against)
+	columns_menu\ _tab: u64, // the tab whose header's menu is open (its sort is the menu's)
+	zoom_slider\  _tab: u64,
+	tab_rects:      collections.Array(Tab_Rect), // the tabs' boxes of this frame
+	tab_rects_last: collections.Array(Tab_Rect), // and of the last one (what a released tab is tested against)
 	rename: Rename, // the rename in place
 	cut:    collections.Map(string, bool), // owned keys: the paths cut, drawn dimmed until the paste or another copy or cut (a
 	// set: each row shown asks it at each frame)
@@ -218,15 +220,15 @@ App :: struct {
 	standalone:   bool, // a window of a torn-off tab: no session
 	exe: string, // owned: this program's file, read at the start (after an update puts a new one in
 	// its place, Linux reads the running one as "<path> (deleted)")
-	tab_out:         u64, // a tab dragged out of the window: the drag of the system starts after this frame
-	tab_out_home:    bool, // that drag came back and was dropped in this window
-	open_window_due: bool, // open the home folder after the build
-	tab_window_due:  u64, // move this tab into a new window after the build
-	tab_coming:      bool, // a tab of another window is dragged over this one (tab_drop) ...
-	tab_coming_at:   [2]f32, // ... the pointer there
+	tab_out:      u64, // a tab dragged out of the window: the drag of the system starts after this frame
+	tab_out_home: bool, // that drag came back and was dropped in this window
+	open_window\ _due: bool, // open the home folder after the build
+	tab_window\  _due: u64, // move this tab into a new window after the build
+	tab_coming:        bool, // a tab of another window is dragged over this one (tab_drop) ...
+	tab_coming_at:     [2]f32, // ... the pointer there
 	tab_preview_drawn: bool, // repaint once after the pointer leaves
 	session_writer:    store.Writer, // the files written as the window runs, each by a thread of its own: the window
-	prefs_writer:      config.User_Writer, // never waits for a disk, the latest text wins
+	prefs\ _writer:    config.User_Writer, // never waits for a disk, the latest text wins
 	placement:         prefs_page.Placement_Keeper, // the window's place, the toolkit's window.placement
 	layouts_writer:    store.Writer,
 	prefs_words:       memory.Growing_Arena, // the standard preferences' descriptions (the registry keeps them: the settings module)
@@ -386,11 +388,15 @@ run_windows :: proc(program: ^host.Program_Start, owner: ^instance.Owner, outcom
 	if outcome == .First { server = instance.serve_start(owner^, app_message, &hub) }
 	platform.show_window(app.main.win)
 	// (the install read on a task; offered at the start on Windows. The tests read nothing of the person's)
-	if !app.headless { prefs_page.install_offer(&app.install, &app.main.state, offer = SETUP_AT_START && !setup_asked) }
+	#if INTEGRATED_INSTALL {
+		if !app.headless { prefs_page.install_offer(&app.install, &app.main.state, offer = SETUP_AT_START && !setup_asked) }
+	}
 	// (after an update, once: a message that stays opens the settings at What's new)
 	app.changelog.english = CHANGELOG
 	if !app.headless { prefs_page.changelog_after_update(&app.changelog, &app.prefs, APP_VERSION, &app.announcer, proc(user: rawptr) { options_show((^App)(user), prefs_page.CHANGELOG_PAGE) }, app) }
-	if setup_asked && !app.headless { prefs_page.install_open(&app.install) }
+	#if INTEGRATED_INSTALL {
+		if setup_asked && !app.headless { prefs_page.install_open(&app.install) }
+	}
 	if !options.standalone { updates_start(app) } // (one updater: the main window's; secondary windows leave the file alone)
 
 	for hub.windows.count > 0 {
@@ -677,11 +683,13 @@ app_open :: proc(o: Open_Options) -> ^App {
 	ui.table_layout_init(&app.columns, detail_columns(app)) // (before the preferences: they say its columns)
 	prefs_install(app) // (and h.partial_redraw: rendering.partial_redraw)
 	// (the toolkit follows general.menu and general.autostart for the installed copy, and says here when the desktop refuses)
-	prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer)
-	// (the vendor signs the install's dialog and page: "By <mark> Froment Software"; a texture of this window's renderer)
-	prefs_page.install_vendor_mark(&app.install, &app.shared.r, #load("../assets/froment-software-64.png"))
+	#if INTEGRATED_INSTALL {
+		prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer)
+		prefs_page.install_vendor_mark(&app.install, &app.shared.r, #load("../assets/froment-software-64.png"))
+	}
 	h.params = app_params
 	h.input  = app_input
+	h.open_documents = document_open
 	if first_window {
 		app.devtools   = devtools.start_from_env(win, APP_NAME)
 		h.before_input = proc(h: ^host.Host) { app := (^App)(h.user); devtools.service(app.devtools, &h.state, &app.shared.r) }
@@ -881,6 +889,7 @@ pool_stop_until :: proc(p: ^tasks.Pool, until: time.Monotonic_Instant) -> bool {
 
 app_close :: proc(app: ^App) {
 	app.closing = true
+	document_forget(app)
 	terminal_flush(app)
 	collections.destroy(&app.terminal_pending)
 
@@ -909,6 +918,7 @@ app_close :: proc(app: ^App) {
 	// to the process's end. It still reads the App: then it is not freed.
 	until       := time.monotonic_advance(time.monotonic_now(), QUIT_WAIT_MS * time.Millisecond)
 	reads_ended := pool_stop_until(&app.pool, until)
+	if reads_ended { document_release_active(app) }
 	crumb_menu_free(app, reads_ended)
 	edits_ended := pool_stop_until(&app.edit_pool, until)
 	if !app.headless && platform.is_window_visible(app.main.win) { prefs_page.placement_keep(&app.placement, &app.prefs, app.main.win) }
@@ -918,7 +928,7 @@ app_close :: proc(app: ^App) {
 	// (what is pending written now: the process may end before their threads would)
 	store.writer_flush(&app.layouts_writer)
 	measures_ended := pool_stop_until(&app.measure_pool, until)
-	thumbs_ended   := pool_stop_until(&app.thumb_pool, until)
+	thumbs\ _ended := pool_stop_until(&app.thumb_pool, until)
 	thumbs_free(app)
 	icons_free(app)
 	type_names_free(app)

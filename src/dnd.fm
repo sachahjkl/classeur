@@ -7,7 +7,7 @@
 //     row before the list it is in).
 //   - What it does: Ctrl copies, Shift moves, Alt makes no link (refused); with no key, a move on the same volume and a
 //     copy across volumes (as the systems' file managers do). Into the folder the files are in, or a folder into
-//     itself: refused.
+//     itself: refused. The macOS native file target accepts copies only.
 //   - Wayland takes the drag at the threshold so it can send an offer as soon as the pointer crosses a window edge.
 //     Other backends keep the drag local until it reaches the edge. Once drag_start takes the gesture, the drop callback
 //     alone starts the job. The drag loop draws the target and its action at the compositor's pointer position.
@@ -169,21 +169,23 @@ drop_answer :: proc(app: ^App, kind: platform.Event_Kind, pos: [2]f32, mods: pla
 	data := platform.drop_data(app.main.win)
 	if kind == .Drop_Leave || data == nil {
 		tab_coming_end(app)
-		memory.free(app.drop_hover, heap)
-		app.drop_hover = ""
+		file_drag_hover(app, "", nil)
 		return nil
 	}
 	// (a classeur tab, from this window or another: tab dragging)
 	if e, is_tab := tab_drop(app, data, pos, kind); is_tab { app_frames(app); return e }
 	dir := drop_target(app, pos)
-	// (our own drag: its files are known here; Linux gives a drag's data at its drop only, the enter and the moves came
-	// with none, and the drop was refused everywhere: on a folder, a place of the sidebar, a tab)
+	// The files are already known when this window is the source.
 	files := collections.to_slice(&data.files)
 	if len(files) == 0 && len(app.dragging) > 0 { files = app.dragging }
-	effect := drop_effect(app, files, dir, allowed, mods)
-	// (Linux reads a drag's data at its drop only: before it, files that the drag offers are judged by its types)
-	if kind != .Drop && data.files.count == 0 && dir != "" && slice.contains(platform.drop_types(app.main.win), "text/uri-list") {
-		effect = platform.drop_effect_for(allowed, mods, .Copy)
+	#if COPY_EXTERNAL_DROP {
+		effect := external_copy_effect(kind, files, dir, allowed)
+	} else {
+		effect := drop_effect(app, files, dir, allowed, mods)
+		// Linux reads the file list only at release. The offered types identify files during hover.
+		if kind != .Drop && data.files.count == 0 && dir != "" && slice.contains(platform.drop_types(app.main.win), "text/uri-list") {
+			effect = platform.drop_effect_for(allowed, mods, .Copy)
+		}
 	}
 	memory.free(app.drop_hover, heap)
 	app.drop_hover = effect != nil ? (strings.clone(dir, heap) or_else ""): ""
@@ -191,17 +193,27 @@ drop_answer :: proc(app: ^App, kind: platform.Event_Kind, pos: [2]f32, mods: pla
 		memory.free(app.drop_hover, heap)
 		app.drop_hover = ""
 		if e, ok := effect.?; ok {
-			job_add(app, e == .Move ? .Move: .Copy, files, dir)
+			job := job_add(app, e == .Move ? .Move: .Copy, files, dir)
+			if job == nil { effect = nil }
 		}
 	}
 	app_frames(app)
 	return effect
 }
 
+@(private = "file")
+external_copy_effect :: proc(kind: platform.Event_Kind, files: []string, dir: string, allowed: platform.Drop_Effects) -> Maybe(platform.Drop_Effect) {
+	if dir == "" || len(files) == 0 || .Copy not_in allowed do return nil
+	// The source can offer a large batch. Check it once, when the pointer releases it.
+	if kind == .Drop && !drop_takes(files, dir) do return nil
+	return .Copy
+}
+
 // The window answers its own drags at once (they come back while drag_start blocks).
 dnd_start :: proc(app: ^App) {
 	if !app.headless {
 		platform.drop_target_enable(app.main.win, true)
+		#if COPY_EXTERNAL_DROP { platform.drop_target_effects(app.main.win, { .Copy }) }
 		app.file_drag_early = platform.native_surface_handles(app.main.win).backend == .Wayland
 	}
 	platform.drop_sync_set(app.main.win, proc(user: rawptr, w: ^platform.Window, ev: platform.Event) -> Maybe(platform.Drop_Effect) {
@@ -489,9 +501,9 @@ file_ghost :: proc(app, source: ^App, m: [2]f32, effect: Maybe(platform.Drop_Eff
 	what    := file_drop_action(effect, dir)
 	font    := ui.top_style().font
 	gap, icon, height := em * 0.6, em * 1.6, em * 2.2
-	name_width        := min(math.ceiling(ui.text_width(font, em, name)), em * 16)
-	count_width       := math.ceiling(ui.text_width(font, em, count))
-	what_width        := min(math.ceiling(ui.text_width(font, em, what)), em * 12)
+	name\  _width     := min(math.ceiling(ui.text_width(font, em, name)), em * 16)
+	count\ _width     := math.ceiling(ui.text_width(font, em, count))
+	what\  _width     := min(math.ceiling(ui.text_width(font, em, what)), em * 12)
 	width := 3 * gap + icon + name_width
 	if count != "" { width += gap + count_width }
 	if what != "" { width += gap + what_width }

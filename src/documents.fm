@@ -1,0 +1,152 @@
+#module classeur
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+host :: #import "trame:host"
+i18n :: #import "trame:i18n"
+ui :: #import "trame:ui"
+fs :: #import "fs"
+
+Document :: struct {
+	path: string,
+	info: Maybe(fs.Info),
+}
+
+Document_Batch :: struct {
+	app:   ^App,
+	items: []Document,
+	next:  ^Document_Batch,
+}
+
+document_open :: proc(h: ^host.Host, paths: []string) {
+	app := (^App)(h.user)
+	if app.closing || len(paths) == 0 do return
+	heap  := os.heap_allocator()
+	batch := memory.new(Document_Batch, heap) or { return }
+	items := memory.make_slice(Document, len(paths), heap) or { memory.free(batch, heap); return }
+	batch^ = {.app, .items}
+
+	for path, index in paths {
+		items[index].path = strings.clone(path, heap) or {
+			document_free(batch)
+			return
+		}
+	}
+
+	// Protect the incoming request even if session loading finishes before the worker gets to it.
+	app.start_acted = true
+	if app.document_last != nil { app.document_last.next = batch } else { app.document_first = batch }
+	app.document_last = batch
+	app.answers_due  += 1
+	document_submit(app)
+}
+
+@(private = "file")
+document_submit :: proc(app: ^App) {
+	if app.closing || app.document_active != nil do return
+
+	for app.document_first != nil {
+		batch := app.document_first
+		app.document_first = batch.next
+		if app.document_first == nil { app.document_last = nil }
+		if app_task_submit(app, &app.pool, document_read, batch) {
+			app.document_active = batch
+			return
+		}
+		app.answers_due -= 1
+		document_free(batch)
+	}
+}
+
+@(private = "file")
+document_read :: proc(data: rawptr) {
+	batch := (^Document_Batch)(data)
+
+	for &item in batch.items {
+		if info, found := fs.stat(item.path); found { item.info = info }
+	}
+
+	_ = ui.post(&batch.app.main.state, document_done, batch)
+}
+
+@(private = "file")
+document_done :: proc(data: rawptr, _: u64) {
+	batch := (^Document_Batch)(data)
+	defer document_free(batch)
+	app := batch.app
+	app.answers_due    -= 1
+	app.document_active = nil
+	panel := current_panel(app)
+	if panel != nil {
+		revealed := collections.map_make(^Tab, bool, 0, context.temp_allocator)
+
+		for item in batch.items {
+			info, found := item.info.?
+			if !found {
+				say(app, i18n.tr("{}: cannot open."), item.path)
+				continue
+			}
+			directory := info.kind == .Directory
+			folder    := directory ?item.path: fs.parent(item.path)
+			tab: ^Tab
+
+			for candidate, index in collections.to_slice(&panel.tabs) {
+				if candidate.kind != .Location || candidate.path != folder do continue
+				if !directory && (candidate.filter_open || candidate.flat) do continue
+				tab = candidate
+				tab_activate(app, panel, index)
+				break
+			}
+
+			if tab == nil {
+				tab_open(app, panel, folder, panel.active + 1, literal = true)
+				tab_activate(app, panel, panel.active)
+				tab = panel_tab(panel)
+			}
+			if !directory {
+				name        := fs.base(item.path)
+				show_hidden := !tab.folder.show_hidden && (.Hidden in info.flags || strings.has_prefix(name, "."))
+				_, prepared := collections.get(&revealed, tab)
+				if !prepared { tab_select_forget(tab) }
+				if !prepared || show_hidden {
+					tab.folder.show_hidden = tab.folder.show_hidden || show_hidden
+					tab_load(app, tab)
+					_ = collections.set(&revealed, tab, true)
+				}
+				owned := strings.clone(name, os.heap_allocator()) or { continue }
+				if collections.append(&tab.select_names, owned) != nil { memory.free(owned, os.heap_allocator()) }
+			}
+		}
+	}
+	app_frames(app)
+	document_submit(app)
+}
+
+document_forget :: proc(app: ^App) {
+	for app.document_first != nil {
+		batch := app.document_first
+		app.document_first = batch.next
+		document_free(batch)
+	}
+
+	app.document_last = nil
+}
+
+// Closing discards posted results and can discard work that never started.
+document_release_active :: proc(app: ^App) {
+	if app.document_active == nil do return
+	document_free(app.document_active)
+	app.document_active = nil
+}
+
+@(private = "file")
+document_free :: proc(batch: ^Document_Batch) {
+	heap := os.heap_allocator()
+
+	for item in batch.items { memory.free(item.path, heap) }
+
+	memory.free(batch.items, heap)
+	memory.free(batch, heap)
+}

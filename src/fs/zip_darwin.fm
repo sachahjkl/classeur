@@ -1,0 +1,47 @@
+#+build darwin
+#module fs
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:sys/darwin"
+
+// Darwin's descriptor namespace can reopen a file but cannot resolve children of an open directory.
+ZIP_WRITES :: false
+// sys/fcntl.h: reject symbolic links in any component, including intermediate directories.
+DARWIN_NOFOLLOW_ANY :: i32(0x20000000)
+
+zip_root_allowed :: proc(root: string) -> bool { return root == "/" }
+
+zip_path_name_allowed :: proc(_: string) -> bool { return true }
+
+zip_guard_path :: proc(file: os.File, path: string) -> string {
+	status: darwin.File_Status
+	if darwin.fstat(file.descriptor, &status) == 0 && darwin.S_ISREG(status.st_mode) {
+		return fmt.temp("/dev/fd/{}", file.descriptor)
+	}
+	return path
+}
+
+zip_open_directory :: proc(path: string) -> (os.File, Error) {
+	descriptor := darwin.open(cpath(path), darwin_open_flags({.DIRECTORY, .CLOEXEC}) | DARWIN_NOFOLLOW_ANY)
+	if descriptor < 0 do return {}, darwin_error()
+	return {.descriptor, kind = .Handle}, .None
+}
+
+zip_open_file :: proc(path: string) -> (os.File, Error) {
+	descriptor := darwin.open(cpath(path), darwin_open_flags({.NONBLOCK, .CLOEXEC}) | DARWIN_NOFOLLOW_ANY)
+	if descriptor < 0 do return {}, darwin_error()
+	status: darwin.File_Status
+	if darwin.fstat(descriptor, &status) < 0 || !darwin.S_ISREG(status.st_mode) {
+		_ = darwin.close(descriptor)
+		return {}, .Denied
+	}
+	return {.descriptor, kind = .Handle}, .None
+}
+
+// A draft is private until it passes verification.
+DARWIN_STAGE_MODE :: u16(0o700)
+
+zip_make_stage :: proc(path: string) -> Error { return darwin_result(darwin.mkdir(cpath(path), DARWIN_STAGE_MODE)) }
+
+zip_replace_file :: proc(from, to: string) -> Error { return darwin_result(darwin.rename(cpath(from), cpath(to))) }

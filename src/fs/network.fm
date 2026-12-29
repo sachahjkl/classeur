@@ -12,6 +12,7 @@
 #module fs
 
 #import "base:intrinsics"
+#import "base:target"
 #import "std:collections"
 #import "std:memory"
 addr :: #import "std:net/address"
@@ -442,7 +443,7 @@ network_devices :: proc(allocator: Allocator = context.allocator, cancel: ^bool 
 
 	if cancel != nil && intrinsics.atomic_load(cancel) { return collections.to_slice(&list) }
 	devices_from_records(&list, collections.to_slice(&records), allocator)
-	system_devices_add(&list, allocator)
+	#if target.OS == .Windows { system_devices_add(&list, allocator) }
 	return collections.to_slice(&list)
 }
 

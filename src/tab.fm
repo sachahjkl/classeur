@@ -165,7 +165,7 @@ tab_path :: proc(app: ^App, path: string) -> string {
 	return fs.clean_path(expand_home(app, strings.trim_space(path)))
 }
 
-tab_new :: proc(app: ^App, path: string) -> ^Tab {
+tab_new :: proc(app: ^App, path: string, literal := false) -> ^Tab {
 	app.next_tab_id += 1
 	t   := (memory.new(Tab, context.allocator) or_else nil)
 	t.id = app.next_tab_id
@@ -174,7 +174,7 @@ tab_new :: proc(app: ^App, path: string) -> ^Tab {
 	t.folder.group_tz    = app.tz // (the days kept with each listing are in it: folder_prepare)
 	t.folder.sel         = -1
 	t.zoom = app.default_zoom
-	t.path = tab_path(app, path)
+	t.path = literal ? (strings.clone(path, context.allocator) or_else ""): tab_path(app, path)
 	tab_load(app, t)
 	return t
 }
@@ -677,10 +677,10 @@ current_panel :: proc(app: ^App) -> ^Panel {
 	return app.panels.data[clamp(app.focus, 0, app.panels.count - 1)]
 }
 
-tab_open :: proc(app: ^App, p: ^Panel, path: string, at: int = -1) {
+tab_open :: proc(app: ^App, p: ^Panel, path: string, at: int = -1, literal := false) {
 	// (a place that stands for a path: the tab opens on the home folder and goes there, once mounted for a share)
-	uri     := !is_group_page(path) && is_uri(path)
-	t       := tab_new(app, uri ?app.home: path)
+	uri     := !literal && !is_group_page(path) && is_uri(path)
+	t       := tab_new(app, uri ?app.home: path, literal)
 	i       := at < 0 ?p.tabs.count: min(at, p.tabs.count)
 	_        = collections.insert(&p.tabs, i, t)
 	p.active = i

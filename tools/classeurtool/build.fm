@@ -15,15 +15,6 @@ fsx :: #import "trame:fsx"
 toolbox :: #import "trame:toolbox"
 
 @(private)
-lucide_subset_abs :: proc() -> string {
-	if !os.exists(toolbox.LUCIDE_SUBSET_FILE) do return ""
-	abs, err := os.absolute_path(toolbox.LUCIDE_SUBSET_FILE, context.temp_allocator)
-	if err != .None do return ""
-	slashed, _ := strings.replace_all(abs, "\\", "/", context.temp_allocator)
-	return slashed
-}
-
-@(private)
 classeur_prepare :: proc(p: toolbox.Project, release: bool = false) -> bool {
 	if !toolbox.build_native(p, release) do return false
 	_ = os.make_directory_all(toolbox.BUILD_DIR)
@@ -52,7 +43,7 @@ classeur_build_commands :: proc() -> [3]toolbox.Command {
 		},
 		{
 			name  = "check",
-			usage = ": the changelog and roadmap, scopes, system separation, catalogues, flake pin, formula check for Linux and Windows and this tool, tests, release build",
+			usage = ": the changelog and roadmap, scopes, system separation, catalogues, flake pin, platform and tool checks, tests, release build",
 			run = check_cmd, checked = true,
 		},
 	}
@@ -125,8 +116,7 @@ classeur_test :: proc(only: []string = nil, build_only := false) -> bool {
 	if !classeur_prepare(p) do return false
 	env    := test_env()
 	cols   := toolbox.project_collections(p)
-	gt     := toolbox.toolkit_dir(p)
-	lucide := lucide_subset_abs()
+	lucide := toolbox.lucide_subset_path()
 
 	Test_Target :: struct { name, pkg, exe: string, is_tool, blocking_check: bool }
 	targets := [3]Test_Target {
@@ -147,7 +137,6 @@ classeur_test :: proc(only: []string = nil, build_only := false) -> bool {
 		opts := toolbox.Formula_Build_Options {
 			pkg         = t.pkg,
 			out         = exe,
-			root        = gt,
 			collections = cols,
 			defines     = collections.to_slice(&defs),
 			test        = true,
@@ -257,6 +246,7 @@ discover_src_tests :: proc(dir: string, allocator: Allocator = context.temp_allo
 		if e.is_dir || !strings.has_suffix(e.name, ".fm") do continue
 		if strings.has_suffix(e.name, "_linux.fm") && target.OS != .Linux do continue
 		if strings.has_suffix(e.name, "_windows.fm") && target.OS != .Windows { continue }
+		if strings.has_suffix(e.name, "_darwin.fm") && target.OS != .Darwin do continue
 		full := fmt.temp("{}/{}", dir, e.name)
 		data := fsx.read_all(full, context.temp_allocator) or_continue
 		text := string(data)
@@ -303,6 +293,8 @@ file_matches_os :: proc(text: string) -> bool {
 		case "!linux": return target.OS != .Linux
 		case "windows": return target.OS == .Windows
 		case "!windows": return target.OS != .Windows
+		case "darwin": return target.OS == .Darwin
+		case "!darwin": return target.OS != .Darwin
 		}
 		return true
 	}
@@ -333,12 +325,16 @@ classeur_check :: proc() -> bool {
 	defs := toolbox.project_defines(p, target.OS)
 	if !toolbox.formula_check({ pkg = "src", collections = cols, defines = defs }, { echo = true }) { return false }
 	if !toolbox.formula_check({ pkg = "src/fs", collections = cols, defines = defs }, { echo = true }) { return false }
-	// 7. Cross-platform formula check (Linux checks Windows; Windows checks Linux src/fs)
+	// 7. Cross-platform formula check
 	#if target.OS != .Windows {
 		if !toolbox.check_windows(p) do return false
 		if !toolbox.formula_check({ pkg = "src/fs", target = "windows", collections = cols, defines = toolbox.project_defines(p, .Windows) }, { echo = true }) { return false }
 	} else {
 		if !toolbox.formula_check({ pkg = "src/fs", target = "linux", collections = cols, defines = toolbox.project_defines(p, .Linux) }, { echo = true }) { return false }
+	}
+	#if target.OS == .Linux {
+		if !toolbox.check_darwin(p) do return false
+		if !toolbox.formula_check({ pkg = "src/fs", target = "darwin", collections = cols, defines = toolbox.project_defines(p, .Darwin) }, { echo = true }) { return false }
 	}
 	// 8. formula check of classeurtool
 	if !toolbox.formula_check({ pkg = "tools/classeurtool", collections = cols }, { echo = true }) { return false }

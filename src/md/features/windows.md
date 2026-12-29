@@ -55,6 +55,29 @@ through the system handoff. The shadow margin belongs to the capture, not the vi
   After the call, the target can claim the detached tab from the hub for a bounded number of rounds.
   Match both window and tab identifiers. A path alone loses the selection and history.
 
+### Finder and file drops on macOS
+
+Finder opens folders in tabs and reveals files in their parent folders. Handle the document batch separately from drops.
+Copy borrowed paths before returning to the host. Resolve the file type on a worker and apply each batch in delivery order.
+A Finder request takes precedence over a pending session restore.
+
+Register the native file drop target with a copy-only mask. AppKit intersects the mask with the source's offer
+on entry, on hover and at release. A move-only offer is refused before the source can act on a provisional move.
+Use the folder under the pointer at release for the copy job. Keep Classeur's tab exchange on its separate path.
+The installer is the disk image. Leave bundle replacement to the person; the application does not replace its executable.
+Use Trame's Apple Silicon build and disk image tools so the compiler, native archive and deployment target agree.
+Keep Finder document registration in the bundle. Keep the executable's version command independent of the bundle so
+packaging can read the version without opening a window. A Linux cross-check covers the Darwin source before the
+native macOS build links and packages it.
+
+The native Finder test opens a folder at cold start and reveals a file in a different folder in the same process.
+Give the folders different entry counts to distinguish a completed read from a tab that only changed its path.
+Put a decoy before the requested file so selecting the first row cannot pass.
+Use one debug snapshot per check. After revealing the file, require the cursor's row to be in the selection.
+
+Use the native Trash. Keep the original paths of items Classeur trashes for undo during this run.
+Browse and test ZIP archives. Disable ZIP writes until the archive jobs can publish through open directories on macOS.
+
 ### Refused alternatives
 
 - **Spawning a new OS process (`classeur --window <path>`) on tab tear-off or `Ctrl+N`**: each process paid full dynamic linking, Vulkan/D3D device creation, shader compilation, font loading, preference loading, worker startup, and a fresh folder read (~250–350 ms), and discarded the tab's listing, selection, scroll, and history. `--window` stays on the CLI for external launches only.

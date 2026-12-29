@@ -1,0 +1,63 @@
+#module classeur
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:sync"
+#import "std:testing"
+fs :: #import "fs"
+session :: #import "trame:testkit/session"
+unwatched :: #import "trame:testkit/unwatched"
+
+@(test)
+test_finder_open_keeps_batches_in_order :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			folder_name :: "Photos"
+			file\ _name :: ".Été #1%.txt"
+			root := make_fixture(t, {folder_name + "/", folder_name + "/" + file_name})
+			heap := os.heap_allocator()
+			ctx  := context
+			ctx.allocator = heap
+			context       = ctx
+			folder       := fs.join(root, folder_name, heap)
+			defer memory.free(folder, heap)
+			file := fs.join(folder, file_name, heap)
+			defer memory.free(file, heap)
+			session_path := fs.join(root, ".session", heap)
+			defer memory.free(session_path, heap)
+			previous := fmt.temp("focus 0\npanel 0\ntab 0 0 0 0 {}\n", root)
+			if !testing.expect(t, os.write_entire_file(session_path, transmute([]u8) previous) == .None) do return
+			gate: sync.Sema
+			app := app_open({headless = true, home = root, session = session_path, start_gate = &gate})
+			if !testing.expect(t, app != nil) { sync.sema_post(&gate); return }
+			testing.cleanup(t, proc(data: rawptr) { app_close((^App)(data)) }, app)
+			// Delivery can precede completion of the session read. The callback borrows its strings.
+			app.main.open_documents(&app.main, {folder})
+			borrowed := memory.make_slice(u8, len(file), heap) or_else nil
+			_         = copy(borrowed, transmute([]u8) file)
+			app.main.open_documents(&app.main, {string(borrowed)})
+
+			for &byte in borrowed { byte = ' ' }
+
+			memory.free(borrowed, heap)
+			sync.sema_post(&gate)
+			s := session.attach(t, {win = app.main.win, state = &app.main.state, renderer = &app.shared.r,
+					user = app, allocator = heap, frame = proc(user: rawptr) { app_frame((^App)(user)) } })
+			wait_read(s)
+			testing.expect_value(t, app.start_read, Start_Read.Dropped)
+			tab := current_tab(app)
+			if !testing.expect(t, tab != nil) do return
+			testing.expect_value(t, tab.path, folder)
+			entry := folder_cursor_entry(&tab.folder)
+			if testing.expect(t, entry != nil) { testing.expect_value(t, entry.name, file_name) }
+			testing.expect_value(t, current_panel(app).tabs.count, 2)
+
+			// A later Finder request reuses a tab. No request schedules a file transfer.
+			root_tab := collections.to_slice(&current_panel(app).tabs)[0]
+			app.main.open_documents(&app.main, {root_tab.path})
+			wait_read(s)
+			testing.expect(t, current_tab(app) == root_tab)
+			testing.expect_value(t, app.jobs.next_id, 0)
+		})
+}

@@ -5,6 +5,8 @@
 #import "std:sys/linux"
 fmt :: #import "std:format"
 
+ZIP_WRITES :: true
+
 zip_root_allowed :: proc(root: string) -> bool { return root == "/" }
 
 zip_path_name_allowed :: proc(_: string) -> bool { return true }

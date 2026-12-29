@@ -1,0 +1,13 @@
+#+build darwin
+#module classeur
+
+i18n :: #import "trame:i18n"
+
+// Launch Services registers the application bundle installed from the DMG.
+SETUP_AT_START :: false
+INTEGRATED_INSTALL :: false
+COPY_EXTERNAL_DROP :: true
+PATH_ICONS :: false
+
+PERMISSIONS_WORD: string = i18n.later("Permissions")
+SETUP_FILE_MANAGER_WORDS :: ""

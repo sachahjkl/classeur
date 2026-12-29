@@ -1,0 +1,81 @@
+#+build darwin
+#module classeur
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+fs :: #import "fs"
+platform :: #import "trame:platform"
+session :: #import "trame:testkit/session"
+testkit :: #import "trame:testkit"
+unwatched :: #import "trame:testkit/unwatched"
+
+@(test)
+test_finder_drop_copies_to_hovered_folder :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			destination_name :: "Destination"
+			file\      _name :: "notes.txt"
+			other\     _name :: "Other"
+			root   := make_fixture(t, {destination_name + "/", other_name + "/", file_name})
+			heap   := os.heap_allocator()
+			source := fs.join(root, file_name, heap)
+			defer memory.free(source, heap)
+			folder := fs.join(root, destination_name, heap)
+			defer memory.free(folder, heap)
+			other := fs.join(root, other_name, heap)
+			defer memory.free(other, heap)
+			destination := fs.join(folder, file_name, heap)
+			defer memory.free(destination, heap)
+			wrong_destination := fs.join(other, file_name, heap)
+			defer memory.free(wrong_destination, heap)
+			s, app := start(t, {root})
+			position, other_position: [2]f32
+
+			for zone in collections.to_slice(&app.drop_zones_last) {
+				center := (zone.rect.min + zone.rect.max) * 0.5
+				if zone.path == folder { position = center }
+				if zone.path == other { other_position = center }
+			}
+
+			if !testing.expect(t, position != {} && other_position != {} && position != other_position, "both folders have distinct drop targets") do return
+			data := platform.Drag_Data {files = collections.array_make(string, 0, heap)}
+			defer collections.destroy(&data.files)
+			_    = collections.append(&data.files, source)
+			win := app.main.win
+			move_only    := platform.Drop_Effects {.Move}
+			copy_or_move := platform.Drop_Effects {.Copy, .Move}
+			shift        := platform.Modifiers {.Shift} // A request to move must still produce a copy.
+			testing.expect(t, platform.drop_inject(win, .Drop_Enter, position, &data, move_only))
+			session.frame(s)
+			testing.expect_value(t, app.drop_hover, "")
+			testing.expect(t, platform.drop_inject(win, .Drop, position, allowed = move_only))
+			session.frame(s)
+			testing.expect_value(t, app.jobs.next_id, 0)
+			testing.expect(t, platform.drop_inject(win, .Drop_Enter, other_position, &data, copy_or_move, shift))
+			session.frame(s)
+			testing.expect_value(t, app.drop_hover, other)
+			testing.expect(t, platform.drop_inject(win, .Drop_Over, position, allowed = copy_or_move, mods = shift))
+			session.frame(s)
+			testing.expect_value(t, app.drop_hover, folder)
+			testing.expect_value(t, app.jobs.next_id, 0)
+			testing.expect(t, platform.drop_inject(win, .Drop_Leave, position))
+			session.frame(s)
+			testing.expect_value(t, app.drop_hover, "")
+			testing.expect(t, platform.drop_inject(win, .Drop_Enter, other_position, &data, copy_or_move, shift))
+			session.frame(s)
+			testing.expect(t, platform.drop_inject(win, .Drop, position, allowed = copy_or_move, mods = shift))
+			session.frame(s)
+			testing.expect_value(t, app.jobs.next_id, 1)
+			testing.expect_value(t, app.drop_hover, "")
+			wait_jobs(s)
+			before, kept := testkit.try_read_fixture(t, source, heap)
+			defer memory.free(before, heap)
+			after, copied := testkit.try_read_fixture(t, destination, heap)
+			defer memory.free(after, heap)
+			testing.expect(t, kept && copied && string(before) == string(after))
+			unexpected, copied_to_previous_hover := testkit.try_read_fixture(t, wrong_destination, heap)
+			defer memory.free(unexpected, heap)
+			testing.expect(t, !copied_to_previous_hover, "release uses the current target instead of the previous hover")
+		})
+}

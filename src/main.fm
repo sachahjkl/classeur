@@ -1,4 +1,4 @@
-// classeur: a file manager for Linux and Windows, on trame. Tabs in panels, a list that reads a folder of a
+// classeur: a file manager on trame. Tabs in panels, a list that reads a folder of a
 // hundred thousand files without a wait, the keyboard for everything (a command palette), a preview.
 #module classeur
 
@@ -28,6 +28,7 @@ USAGE :: `classeur: a file manager
   classeur --window <folder>  a window of its own (a tab torn off), with no session
   classeur --select <path...>  select items in their parent folders
   classeur --properties <path>  select the item and open its inspector
+` + (INTEGRATED_INSTALL ?`
   classeur --setup            the window, the install's dialog open: install classeur for you, repair or upgrade the
                               install, or uninstall it (also in the settings: Installation)
   classeur --install          install this copy for you: the program, its launcher in the applications menu, its
@@ -35,6 +36,7 @@ USAGE :: `classeur: a file manager
   classeur --uninstall        take the install away (your settings stay)
   classeur --status           what is installed, and whether classeur runs (exit 0 installed, 2 to repair,
                               1 not installed)
+`: "") + `
   classeur version
   --pref name=value           a preference for this run only
 `
@@ -47,7 +49,14 @@ run :: proc(given: []string) -> cli.Exit {
 	if len(given) == 1 && given[0] == "--file-manager-service" { return file_manager_service() }
 	// (--install, --uninstall and --status: no window; --setup: the window, the install's dialog open)
 	cmd, rest := setup.command_of(given)
-	if setup.command_alone(cmd) { return setup.command_run(cmd, setup_options(), process.console_write) }
+	#if INTEGRATED_INSTALL {
+		if setup.command_alone(cmd) { return setup.command_run(cmd, setup_options(), process.console_write) }
+	} else {
+		if cmd == .Setup || setup.command_alone(cmd) {
+			_ = os.write_standard_error("Install or update Classeur from its macOS disk image.\n")
+			return .Usage
+		}
+	}
 	args    := collections.to_slice(&rest)
 	folders := collections.array_make(string, 0, context.temp_allocator)
 	// (the toolkit's `--pref name=value`, as every program takes it: kept for the registry, which app_run makes, and

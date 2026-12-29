@@ -1,6 +1,8 @@
 #+build windows
 #module fs
 
+ZIP_WRITES :: true
+
 #import "std:os"
 #import "std:strings"
 ascii :: #import "std:text/ascii"

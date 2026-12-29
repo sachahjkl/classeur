@@ -21,7 +21,7 @@ fs :: #import "fs"
 // Heights in ems.
 TOP_EM :: 2.6
 // A tab's width, at most and at least, in ems.
-TAB_EM :: 14
+TAB\   _EM :: 14
 TAB_MIN_EM :: 5
 // What a row of tabs holds after them: the new tab's button, the gap before it and the room around it, in ems.
 TAB_ROW_END_EM :: 2 + ui.TOOL_GAP + 0.5
@@ -95,7 +95,9 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	panel_menus_build(app, em)
 	layouts_build(app, em)
 	// (the installed copy starts once this one has ended: app_run)
-	if prefs_page.install_frame(&app.install) == .Launched { platform.request_close(app.main.win) }
+	#if INTEGRATED_INSTALL {
+		if prefs_page.install_frame(&app.install) == .Launched { platform.request_close(app.main.win) }
+	}
 	zoom_slider_build(app, em)
 	columns_menu_build(app, em)
 	jobs_view_build(app, em)

@@ -1,7 +1,8 @@
 // classeurtool: the project's machinery, one program, whatever the shell.
 //
 //   formula build --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/classeurtool -o build/classeurtool.o
-//   cc -no-pie build/classeurtool.o -lm -ldl -lpthread -o build/classeurtool && rm -f build/classeurtool.o
+//   cc -no-pie build/classeurtool.o -lm -ldl -lpthread -o build/classeurtool && rm -f build/classeurtool.o (Linux)
+//   See docs/development.md for the Apple Silicon build.
 //   ./build/classeurtool <command>
 //   (build.sh and build.bat are its shortcuts for `build`)
 //
@@ -37,7 +38,7 @@ project :: proc() -> toolbox.Project {
 		name = "classeur", repository = REPOSITORY, changelog = "CHANGELOG.md",
 		version_file = "src/main.fm", version_line = "APP_VERSION :: ", program = PROGRAM,
 		linux_defines = LINUX_DEFINES[:],
-		systems       = {.Windows, .Linux},
+		systems       = {.Windows, .Linux, .Darwin},
 		// (every icon is named by its lucide constant: the subset holds them all, and the program 900 KB less)
 		features = {.Lucide_Subset, .Webp, .Jpeg, .Filesearch},
 		launcher = {default_rule = "detach", others = "install,uninstall,status,version,--version,help,-h,--help"},
@@ -96,6 +97,7 @@ commands :: proc() -> []toolbox.Command {
 			toolbox.Command {name = "prepare", usage = ": builds the native library and Windows runtime assets (for CI caching)", run = run_prepare, checked = true},
 			b[1],
 			b[2],
+			toolbox.finder_command("Classeur", prepare_finder, validate_finder),
 			toolbox.logo_command(logo()),
 			r[0], r[1], r[2],
 			toolbox.Command { name = "update", usage = "keygen <file> | pubkey | manifest <program> <version> - <out> | verify <manifest> -: classeur's update key and manifests", run = proc(args: []string) -> cli.Exit { return toolbox.update_command(classeur_update.PRODUCT, args) } },

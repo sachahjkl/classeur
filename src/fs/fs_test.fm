@@ -283,6 +283,9 @@ test_trash_linux :: proc(t: ^testing.T) {
 test_trash_path :: proc(t: ^testing.T) {
 	#if target.OS == .Windows {
 		testing.expect_value(t, trash_path("/old", context.temp_allocator), RECYCLE_BIN)
+	} else #if target.OS == .Darwin {
+		root :: "/temporary/.Trash"
+		testing.expect_value(t, trash_path_from_root(root, "/old", context.temp_allocator), root + "/old")
 	} else {
 		testing.expect_value(t, trash_path("/", context.temp_allocator), trash_files_dir())
 		testing.expect(t, strings.has_suffix(trash_path("/old", context.temp_allocator), "/Trash/files/old"), "a folder of the trash's files")

@@ -1,0 +1,30 @@
+#module classeur
+
+#import "std:strings"
+#import "std:testing"
+debug :: #import "trame:debug"
+unwatched :: #import "trame:testkit/unwatched"
+
+@(test)
+test_debug_finder_selection_watch :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			decoy :: "Earlier decoy.txt"
+			requested :: "Selected Piñata.txt"
+			selection_watch :: `"path":"Selection/selected cursor name","kind":"watch","value":`
+
+			folder := make_fixture(t, {decoy, requested})
+			_, app := start(t, {folder}, home = folder)
+			view   := &current_tab(app).folder
+			if !testing.expect(t, folder_cursor_to_name(view, requested)) do return
+			folder_pick(view, view.sel)
+
+			snapshot := strings.builder_make(0, context.temp_allocator)
+			debug.list(&app.main.state, &snapshot)
+			testing.expect(t, strings.contains(strings.to_string(&snapshot), selection_watch + `"` + requested + `"`))
+
+			if !testing.expect(t, folder_cursor_to_name(view, decoy)) do return
+			decoy_snapshot := strings.builder_make(0, context.temp_allocator)
+			debug.list(&app.main.state, &decoy_snapshot)
+			testing.expect(t, strings.contains(strings.to_string(&decoy_snapshot), selection_watch + `""`))
+		})
+}

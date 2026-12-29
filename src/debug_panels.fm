@@ -81,6 +81,9 @@ debug_selection :: proc(app: ^App) {
 	f := &t.folder
 	watch_val("selected", f.selected.count)
 	watch_val("cursor", f.sel)
+	selected_cursor_name := ""
+	if folder_row_selected(f, f.sel) { selected_cursor_name = folder_cursor_entry(f).name }
+	watch_val("selected cursor name", selected_cursor_name)
 	watch_val("version", f.version)
 	watch_val("bytes", f.sel_bytes)
 	watch_val("bytes known", f.bytes_known && f.bytes_of == f.version)

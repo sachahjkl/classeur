@@ -1,0 +1,109 @@
+#+build darwin
+#module fs
+
+#import "std:memory"
+#import "std:os"
+#import "std:sys/darwin"
+
+// sys/errno.h: errors that have more precise file manager messages.
+DARWIN_EXDEV :: 18
+DARWIN_ENOTEMPTY :: 66
+DARWIN_EDQUOT :: 69
+// Copy in chunks so a cancelled job can stop before it reads the whole file.
+DARWIN_COPY_BYTES :: 256 * 1024
+
+darwin_error :: proc() -> Error {
+	switch darwin.__error()^ {
+	case 0: return .None
+	case darwin.ENOENT: return .Not_Found
+	case darwin.EACCES, darwin.EPERM, darwin.EROFS, darwin.ELOOP: return .Denied
+	case darwin.ENOTDIR: return .Not_A_Folder
+	case darwin.EEXIST, DARWIN_ENOTEMPTY: return .Exists
+	case DARWIN_EXDEV: return .Cross_Volume
+	case darwin.ENOSPC, DARWIN_EDQUOT: return .No_Space
+	}
+	return .Other
+}
+
+darwin_result :: proc(result: i32) -> Error {
+	return result < 0 ?darwin_error(): .None
+}
+
+darwin_open_flags :: proc(flags: darwin.Open_Flags) -> i32 {
+	return transmute(i32) flags
+}
+
+copy_file_native :: proc(from, to: string, progress: ^Progress = nil) -> Error {
+	source := darwin.open(cpath(from), darwin_open_flags({.CLOEXEC, .NONBLOCK}))
+	if source < 0 do return darwin_error()
+	defer _ = darwin.close(source)
+	status: darwin.File_Status
+	if darwin.fstat(source, &status) < 0 do return darwin_error()
+	if !darwin.S_ISREG(status.st_mode) do return .Denied
+
+	destination_name := cpath(to)
+	options     := darwin_open_flags({.WRONLY, .CREAT, .EXCL, .CLOEXEC})
+	destination := darwin.open(destination_name, options, i32(transmute(u32) os.Permissions_Default_File))
+	if destination < 0 do return darwin_error()
+	published := false
+	defer if !published { _ = darwin.unlink(destination_name) }
+	source\    _file := os.File {descriptor = source, kind = .Handle}
+	destination_file := os.File {descriptor = destination, kind = .Handle}
+	defer if destination >= 0 { _ = os.close(destination_file) }
+	buffer := memory.make_slice(u8, DARWIN_COPY_BYTES, context.temp_allocator) or { return .Other }
+
+	for {
+		if progress != nil && progress.cancelled != nil && progress.cancelled(progress.user) do return .Cancelled
+		count, read_error := os.read(source_file, buffer)
+		if read_error != .None && read_error != .EOF do return darwin_error()
+		if count == 0 do break
+		written, write_error := os.write(destination_file, buffer[:count])
+		if write_error != .None do return darwin_error()
+		if written != count do return .Other
+		if progress != nil && progress.on_bytes != nil { progress.on_bytes(progress.user, i64(written)) }
+	}
+
+	if darwin.fcopyfile(source, destination, nil, darwin.COPYFILE_METADATA) < 0 do return darwin_error()
+	result     := darwin.close(destination)
+	destination = -1
+	if result < 0 do return darwin_error()
+	published = true
+	return .None
+}
+
+copy_link :: proc(from, to: string) -> Error {
+	target: [darwin.PATH_MAX]u8
+	count := darwin.readlink(cpath(from), &target[0], len(target))
+	if count < 0 do return darwin_error()
+	if count >= len(target) do return .Other
+	target[count] = 0
+	return darwin_result(darwin.symlink(cstring(&target[0]), cpath(to)))
+}
+
+make_folder_native :: proc(path: string) -> Error {
+	return darwin_result(darwin.mkdir(cpath(path), u16(transmute(u32) os.Permissions_Default_Directory)))
+}
+
+make_file_native :: proc(path: string) -> Error {
+	descriptor := darwin.open(cpath(path), darwin_open_flags({.WRONLY, .CREAT, .EXCL, .CLOEXEC}),
+		i32(transmute(u32) os.Permissions_Default_File))
+	if descriptor < 0 do return darwin_error()
+	return darwin_result(darwin.close(descriptor))
+}
+
+rename_native :: proc(from, to: string) -> Error {
+	return darwin_result(darwin.renamex_np(cpath(from), cpath(to), darwin.RENAME_EXCL))
+}
+
+remove_native :: proc(path: string) -> Error { return darwin_result(darwin.remove(cpath(path))) }
+
+exists_native :: proc(path: string) -> bool {
+	status: darwin.File_Status
+	return darwin.lstat(cpath(path), &status) == 0
+}
+
+same_volume :: proc(first, second: string) -> bool {
+	first_status, second_status: darwin.File_Status
+	return darwin.stat(cpath(first), &first_status) == 0 && darwin.stat(cpath(second), &second_status) == 0 &&
+	first_status.st_dev == second_status.st_dev
+}

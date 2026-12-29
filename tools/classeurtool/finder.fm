@@ -1,0 +1,64 @@
+#module classeurtool
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:path"
+time :: #import "std:temporal"
+cdp :: #import "trame:cdp"
+
+@(private = "file") FINDER_COLD_FOLDER :: "Cold Café"
+@(private = "file") FINDER_WARM_FOLDER :: "Warm Résumé"
+@(private = "file") FINDER_REVEALED_FILE :: "Selected Piñata.txt"
+@(private = "file") FINDER_COLD_WITNESS :: "Read witness.txt"
+@(private = "file") FINDER_WARM_DECOY :: "Earlier decoy.txt"
+@(private = "file") FINDER_FILE_CONTENT :: "Classeur Finder test fixture\n"
+@(private = "file") FINDER_READ_LIMIT :: 10 * time.Second
+
+prepare_finder :: proc(directory: string) -> (cold, warm, why: string) {
+	allocator   := context.temp_allocator
+	cold_folder := path.join(directory, FINDER_COLD_FOLDER, allocator = allocator)
+	warm_folder := path.join(directory, FINDER_WARM_FOLDER, allocator = allocator)
+	warm_file   := path.join(warm_folder, FINDER_REVEALED_FILE, allocator = allocator)
+
+	for folder in [cold_folder, warm_folder] {
+		if err := os.make_directory(folder); err != .None {
+			return "", "", fmt.temp("cannot create Finder fixture folder {:q}: {}", folder, err)
+		}
+	}
+
+	for file in [
+		path.join(cold_folder, FINDER_COLD_WITNESS, allocator = allocator),
+		path.join(warm_folder, FINDER_WARM_DECOY, allocator = allocator),
+		warm_file,
+	] {
+		if err := os.write_entire_file(file, transmute([]u8) FINDER_FILE_CONTENT); err != .None {
+			return "", "", fmt.temp("cannot write Finder fixture file {:q}: {}", file, err)
+		}
+	}
+
+	return cold_folder, warm_file, ""
+}
+
+validate_finder :: proc(c: ^cdp.Client, document: string, warm: bool) -> string {
+	folder        := document
+	entries       := "1"
+	selected      := "0"
+	selected_name := ""
+	if warm {
+		folder        = path.parent(document)
+		entries       = "2"
+		selected      = "1"
+		selected_name = path.base_name(document)
+	}
+
+	expected := []cdp.Watch {
+		{path = "Tabs/Folder/path", value = folder},
+		{path = "Tabs/Folder/loaded", value = "true"},
+		{path = "Tabs/Folder/loading", value = "false"},
+		{path = "Tabs/Folder/error", value = "None"},
+		{path = "Tabs/Folder/entries", value = entries},
+		{path = "Selection/selected", value = selected},
+		{path = "Selection/selected cursor name", value = selected_name},
+	}
+	return cdp.wait_watches(c, expected, FINDER_READ_LIMIT)
+}

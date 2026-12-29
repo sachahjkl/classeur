@@ -76,7 +76,9 @@ prefs_prepare :: proc(app: ^App, pref_args: []string, profile: ^config.Prefs = n
 		files.prefs = ""
 		args        = nil
 	}
-	_, pref_problems := prefs_page.prefs_open(&app.prefs, files, prefs_page.STANDARD_ALL + {.Rows}, standard_defaults(), defs, args, memory.allocator(&app.prefs_words))
+	standard := prefs_page.STANDARD_ALL + {.Rows}
+	#if !INTEGRATED_INSTALL { standard -= { .Update } }
+	_, pref_problems := prefs_page.prefs_open(&app.prefs, files, standard, standard_defaults(), defs, args, memory.allocator(&app.prefs_words))
 
 	for p in collections.to_slice(&pref_problems) { log.warn(p) }
 

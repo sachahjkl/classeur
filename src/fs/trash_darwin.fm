@@ -1,0 +1,102 @@
+#+build darwin
+#module fs
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:sys/darwin"
+i18n :: #import "trame:i18n"
+platform :: #import "trame:platform"
+
+// Finder does not publish an API to recover another application's original path.
+// Keep origins in memory. An item at the same name must also match its file identity.
+Trash_Origin :: struct {
+	path:    string,
+	device:  i32,
+	inode:   u64,
+	created: i64,
+}
+
+trash_lock: sync.Mutex
+trash_origins: collections.Map(string, Trash_Origin)
+
+trash_native :: proc(path: string, allocator: Allocator = context.allocator) -> (in_trash: string, error: Error) {
+	if !exists_native(path) do return "", .Not_Found
+	in_trash, moved := platform.move_to_trash(path, allocator)
+	if !moved do return "", .Denied
+	status: darwin.File_Status
+	if in_trash == "" || darwin.lstat(cpath(in_trash), &status) < 0 do return in_trash, .None
+	heap := os.heap_allocator()
+	sync.mutex_lock(&trash_lock)
+	defer sync.mutex_unlock(&trash_lock)
+	if trash_origins.allocator.procedure == nil { trash_origins = collections.map_make(string, Trash_Origin, 0, heap) }
+	origin := Trash_Origin {path = strings.clone(path, heap) or_else "", device = status.st_dev,
+		inode = status.st_ino, created = darwin_time(status.st_birthtimespec)}
+	if previous, found := collections.get(&trash_origins, in_trash); found {
+		memory.free(previous.path, heap)
+		_ = collections.set(&trash_origins, in_trash, origin)
+	} else {
+		key := strings.clone(in_trash, heap) or_else ""
+		_    = collections.set(&trash_origins, key, origin)
+	}
+	return in_trash, .None
+}
+
+trash_origin :: proc(in_trash: string, allocator: Allocator = context.temp_allocator) -> (original: string, ok: bool) {
+	status: darwin.File_Status
+	if darwin.lstat(cpath(in_trash), &status) < 0 do return
+	sync.mutex_lock(&trash_lock)
+	defer sync.mutex_unlock(&trash_lock)
+	origin, found := collections.get(&trash_origins, in_trash)
+	if !found || origin.device != status.st_dev || origin.inode != status.st_ino ||
+	origin.created != darwin_time(status.st_birthtimespec) do return
+	original = strings.clone(origin.path, allocator) or_else ""
+	return original, original != ""
+}
+
+untrash :: proc(in_trash: string, allocator: Allocator = context.allocator, to := "") -> (original: string, error: Error) {
+	target, known := trash_origin(in_trash)
+	if !known do return "", .Not_Found
+	if to != "" { target = to }
+	if failure := rename(in_trash, target); failure != .None do return "", failure
+	return strings.clone(target, allocator) or_else "", .None
+}
+
+// The native Trash has no sidecar record for Classeur to remove.
+trash_record :: proc(_: string, _: Allocator = context.temp_allocator) -> string { return "" }
+
+// The user's Trash is a directory. Normal listing resolves its entries.
+list_trash :: proc(_: ^Listing, _: string) -> (Error, bool) { return .None, false }
+
+trash_title :: proc(path: string) -> string {
+	return base(path) == ".Trash" ?i18n.tr("Trash"): ""
+}
+
+trash_files_dir :: proc(allocator: Allocator = context.temp_allocator) -> string {
+	return join(home(context.temp_allocator), ".Trash", allocator)
+}
+
+trash_path :: proc(rest: string, allocator: Allocator = context.allocator) -> string {
+	return trash_path_from_root(trash_files_dir(), rest, allocator)
+}
+
+trash_path_from_root :: proc(root, rest: string, allocator: Allocator = context.allocator) -> string {
+	relative := strings.trim(rest, "/")
+	if root == "" do return ""
+	if relative == "" do return strings.clone(root, allocator) or_else ""
+	return join(root, relative, allocator)
+}
+
+System_Place :: struct { name, path: string }
+
+system_places :: proc(allocator: Allocator = context.allocator) -> []System_Place {
+	result := collections.array_make(System_Place, 0, allocator)
+	_       = collections.append(&result, System_Place {i18n.tr("Computer"), strings.clone("/", allocator) or_else ""})
+	trash  := trash_files_dir()
+	if exists_native(trash) {
+		_ = collections.append(&result, System_Place {i18n.tr("Trash"), strings.clone(trash, allocator) or_else ""})
+	}
+	return collections.to_slice(&result)
+}
