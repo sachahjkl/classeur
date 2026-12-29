@@ -18,6 +18,27 @@ names. Never replace an unreadable archive or silently drop a member. Rebuild in
 the worker confirms the original still matches. Archive paths and exclusions apply to incoming files only.
 Reject duplicate paths rather than letting input order decide which file survives.
 
+Resolve each ZIP child by one validated name in an open directory. Keep display paths for conflict prompts and
+job history. A parent rename cannot send writes or cleanup to the new occupant of its old path. A new
+destination uses an exclusive rename, even when the name was free at the conflict check.
+
+Keep the staging directory open through publication and cleanup. Remove only entries recorded when the job created them.
+
+On macOS, exchange an existing destination with the draft. Check the displaced file before discarding it.
+An update also compares the displaced archive with its snapshot. If the check or cancellation stops publication,
+move the draft aside and restore the displaced entry into a free name. Never exchange back blindly: the destination
+can have changed again. If recovery cannot complete, retain the displaced entry and report its location.
+If the volume does not support exchange, fail the replacement without falling back to an overwriting rename.
+
+On macOS, cleanup first moves each candidate to a fresh name and checks the moved entry. Restore a substituted entry
+without overwriting an occupied name. A recovery message takes precedence over cancellation. Cleanup stays inside
+private staging except when moving the stage directory itself. The last removal there only removes an empty
+directory at a fresh name. The file system cannot compare an
+inode and remove it in one operation. Private staging and fresh names limit exposure; neither locks out another
+process with the same permissions. If a parent moves, report recovery paths through the open directory handles.
+An archive creation or update publishes one file. Extraction publishes each complete file or new directory in order.
+Cancellation stops further publication. It does not undo entries that a merge has already published.
+
 Use the existing Jobs cell in the focused footer. Its icon, short label and measured progress share one hit target.
 A second floating surface obscures the list and duplicates the operation controls.
 In a compact ZIP footer, give the extraction commands the space of the filter's search icon and the zoom margins

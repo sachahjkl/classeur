@@ -61,6 +61,7 @@ App :: struct {
 	hub:         ^App_Hub, // the process's windows (nil in single-window tests)
 	window_id:   u64, // unique within the process (same-process tab drag)
 	main:        host.Host,
+	native_menu: App_Native_Menu,
 	icons:       font.Font_Id, // Lucide: the thin icons of the bars' buttons
 	mono:        font.Font_Id, // classeur's own monospace face (Standard_Targets.faces; drawn: ui.mono_font())
 	devtools:    ^devtools.Server, // TRAME_DEVTOOLS=<port>: driven and captured over the Chrome DevTools Protocol
@@ -740,6 +741,7 @@ app_open :: proc(o: Open_Options) -> ^App {
 	if t := current_tab(app); t != nil { t.focus_due = .List }
 	app.start_gate = o.start_gate
 	start_read_ask(app, o.folders)
+	app_menu_update(app)
 	return app
 }
 
@@ -820,6 +822,7 @@ app_frame :: proc(app: ^App) {
 	app_open_requested_window(app)
 	// (the places' names are translated on the worker that reads them: a new language reads them again)
 	if app.places_language != i18n.version() { places_load(app) }
+	app_menu_update(app)
 }
 
 // How long closing waits for the workers' tasks (a walk, a measure stop at their next folder; a read of one folder
@@ -1091,6 +1094,7 @@ themes :: proc(app: ^App) -> []ui.Theme_Def { return collections.to_slice(&app.t
 @(private = "file")
 app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 	app := (^App)(h.user)
+	app_menu_input(app)
 	out := collections.array_make(platform.Event, len(events), context.temp_allocator)
 
 	for e in events {

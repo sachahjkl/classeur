@@ -201,16 +201,34 @@ zip_update_test_publish_worker :: proc(t: ^testing.T) {
 	testing.expect_value(t, os.write_entire_file(dest, []u8 {'b'}), .None)
 	testing.expect_value(t, os.write_entire_file(snapshot, []u8 {'a'}), .None)
 	testing.expect_value(t, os.write_entire_file(draft, []u8 {'c'}), .None)
-	stamp, err := zip_update_stamp(dest)
+	parent: Zip_Path
+	defer zip_path_close(&parent)
+	if !testing.expect_value(t, zip_path_open(&parent, folder), .None) do return
+	output     := fs.zip_child(parent.folder, fs.base(dest))
+	work       := fs.zip_child(parent.folder, fs.base(draft))
+	snap       := fs.zip_child(parent.folder, fs.base(snapshot))
+	stamp, err := zip_update_stamp(output)
 	if !testing.expect_value(t, err, .None) do return
+	draft_stamp, draft_error := zip_update_stamp(work)
+	if !testing.expect_value(t, draft_error, .None) do return
+	saved_stamp, saved_error := zip_update_stamp(snap)
+	if !testing.expect_value(t, saved_error, .None) do return
 	ctx := context
 	ctx.allocator = context.temp_allocator
 	context       = ctx
 	job := Job {kind = .Compress, .dest, errors = collections.array_make(string, 0, context.allocator)}
-	testing.expect(t, !zip_update_publish(&job, dest, draft, draft, snapshot, stamp))
+	{
+		saved, e := fs.zip_open_file(snap)
+		if !testing.expect_value(t, e, .None) do return
+		defer _ = os.close(saved)
+		testing.expect(t, !zip_update_publish(&job, nil, output, work, saved, draft_stamp, saved_stamp, stamp))
+	}
 	testing.expect_value(t, job.errors.count, 1)
 	testing.expect_value(t, os.write_entire_file(snapshot, []u8 {'b'}), .None)
+	saved, e := fs.zip_open_file(snap)
+	if !testing.expect_value(t, e, .None) do return
+	defer _ = os.close(saved)
 	intrinsics.atomic_store(&job.cancel, true)
-	testing.expect(t, !zip_update_publish(&job, dest, draft, draft, snapshot, stamp))
+	testing.expect(t, !zip_update_publish(&job, nil, output, work, saved, draft_stamp, saved_stamp, stamp))
 	zip_test_text(t, dest, "b")
 }

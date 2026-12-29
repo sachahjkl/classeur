@@ -1,0 +1,30 @@
+#+build !darwin
+#module classeur
+
+#import "std:os"
+fs :: #import "fs"
+
+zip_publish_file :: proc(job: ^Job, _: ^Zip_Stage, draft, output: fs.Zip_Child, stamp: fs.Zip_Info,
+	replacement: ^fs.Zip_Info, _: ^Zip_Original = nil) -> bool {
+	if cancelled(job) do return false
+	if err := fs.zip_rename(draft, output, stamp.identity, replacement); err != .None {
+		job_error(job, fs.zip_display(output), err)
+		return false
+	}
+	return true
+}
+
+zip_stage_discard :: proc(_: ^Job, child: fs.Zip_Child, _: fs.Zip_Directory, identity: fs.Zip_Identity, directory: bool) -> bool {
+	return fs.zip_remove(child, identity, directory) == .None
+}
+
+zip_stage_finish :: proc(job: ^Job, stage: ^Zip_Stage) {
+	// The Windows directory handle prevents removal while it is open.
+	_ = os.close(stage.folder.file)
+	stage.folder.file = {}
+	if !zip_stage_discard(job, stage.location, stage.location.parent, stage.identity, true) {
+		zip_stage_recovery(job, stage.location.parent, stage.location.name)
+	}
+}
+
+zip_stage_path :: proc(folder: fs.Zip_Directory) -> string { return folder.path }

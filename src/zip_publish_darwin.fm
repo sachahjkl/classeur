@@ -1,0 +1,109 @@
+#+build darwin
+#module classeur
+
+i18n :: #import "trame:i18n"
+fs :: #import "fs"
+
+// Tests inject changes at the destructive-operation boundary without scheduling another thread.
+Zip_Interference :: #type proc(job: ^Job, from, to: fs.Zip_Child)
+
+zip_publish_file :: proc(job: ^Job, stage: ^Zip_Stage, draft, output: fs.Zip_Child, stamp: fs.Zip_Info,
+	replacement: ^fs.Zip_Info, snapshot: ^Zip_Original = nil) -> bool {
+	if replacement != nil do return zip_darwin_replace(job, stage, draft, output, stamp, replacement^, snapshot)
+	if cancelled(job) do return false
+	if err := fs.zip_rename(draft, output, stamp.identity); err != .None {
+		job_error(job, fs.zip_display(output), err)
+		return false
+	}
+	return true
+}
+
+zip_darwin_replace :: proc(job: ^Job, stage: ^Zip_Stage, draft, output: fs.Zip_Child, incoming, expected: fs.Zip_Info,
+	snapshot: ^Zip_Original = nil, before_exchange: Zip_Interference = nil, after_exchange: Zip_Interference = nil,
+	before_restore: Zip_Interference = nil) -> bool {
+	display      := fs.zip_display(output)
+	draft\  _now := zip_update_stamp(draft) or err { job_error(job, display, err); return false }
+	output\ _now := zip_update_stamp(output) or err { job_error(job, display, err); return false }
+	if draft_now != incoming || output_now != expected {
+		job_error(job, display, .Denied)
+		return false
+	}
+	if cancelled(job) do return false
+	if before_exchange != nil { before_exchange(job, draft, output) }
+	if err := fs.zip_exchange(draft, output); err != .None { job_error(job, display, err); return false }
+	if after_exchange != nil { after_exchange(job, draft, output) }
+
+	// The draft name now holds the actual displaced file, which can differ from the last path check.
+	displaced, failure := zip_update_stamp(draft)
+	verified := failure == .None && displaced == expected
+	if verified && snapshot != nil {
+		verified = zip_update_unchanged(job, draft, snapshot.file, expected)
+		saved_now, saved_error := fs.zip_file_info(snapshot.file)
+		verified = verified && saved_error == .None && saved_now == snapshot.stamp
+	}
+	published, published_error := zip_update_stamp(output)
+	if verified && published_error == .None && published == incoming && !cancelled(job) {
+		if zip_darwin_discard(job, draft, stage.folder, expected.identity, false, stamp = &expected) do return true
+		// Once disposal has started, keep the remaining entries for recovery on any failure.
+		stage.retain = true
+		zip_stage_recovery(job, stage.folder)
+		return false
+	}
+
+	if !zip_darwin_restore(job, stage, draft, output, incoming, before_restore) {
+		stage.retain = true
+		zip_stage_recovery(job, stage.folder, draft.name)
+	} else if !cancelled(job) {
+		job_error_reason(job, output.name, i18n.tr("the destination changed during ZIP publication"))
+	}
+	return false
+}
+
+@(private = "file")
+zip_darwin_restore :: proc(job: ^Job, stage: ^Zip_Stage, displaced, output: fs.Zip_Child, incoming: fs.Zip_Info,
+	before_restore: Zip_Interference) -> bool {
+	current := zip_update_stamp(output) or { return false }
+	if current != incoming do return false
+	aside := fs.zip_child(stage.folder, zip_stage_name())
+	if fs.zip_move_aside(output, aside) != .None do return false
+	moved, failure := zip_update_stamp(aside)
+	if failure != .None || moved != incoming {
+		if fs.zip_move_aside(aside, output) != .None { zip_stage_recovery(job, stage.folder, aside.name) }
+		return false
+	}
+	// Even after taking our draft aside, another process can claim the destination.
+	if before_restore != nil { before_restore(job, displaced, output) }
+	if fs.zip_move_aside(displaced, output) != .None do return false
+	_ = zip_stage_record(stage, aside, moved.identity)
+	return true
+}
+
+zip_stage_discard :: proc(job: ^Job, child: fs.Zip_Child, folder: fs.Zip_Directory, identity: fs.Zip_Identity, directory: bool) -> bool {
+	return zip_darwin_discard(job, child, folder, identity, directory)
+}
+
+zip_darwin_discard :: proc(job: ^Job, child: fs.Zip_Child, private_folder: fs.Zip_Directory, identity: fs.Zip_Identity,
+	directory: bool, stamp: ^fs.Zip_Info = nil, before_move: Zip_Interference = nil,
+	before_restore: Zip_Interference = nil) -> bool {
+	if !fs.zip_matches(child, identity) do return false
+	aside := fs.zip_child(private_folder, zip_stage_name())
+	if before_move != nil { before_move(job, child, aside) }
+	if fs.zip_move_aside(child, aside) != .None do return false
+	moved, failure := fs.zip_stat(aside)
+	if failure == .None && moved.identity == identity && (stamp == nil || moved == stamp^) {
+		if fs.zip_remove(aside, identity, directory) == .None do return true
+	}
+	if before_restore != nil { before_restore(job, aside, child) }
+	if fs.zip_move_aside(aside, child) != .None { zip_stage_recovery(job, aside.parent, aside.name) }
+	return false
+}
+
+zip_stage_finish :: proc(job: ^Job, stage: ^Zip_Stage) {
+	if !zip_stage_discard(job, stage.location, stage.location.parent, stage.identity, true) {
+		zip_stage_recovery(job, stage.folder)
+	}
+}
+
+zip_stage_path :: proc(folder: fs.Zip_Directory) -> string {
+	return fs.zip_directory_path(folder)
+}

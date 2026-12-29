@@ -1,17 +1,18 @@
 #+build windows
 #module fs
 
-ZIP_WRITES :: true
-
 #import "std:os"
 #import "std:strings"
 ascii :: #import "std:text/ascii"
 win :: #import "std:sys/windows"
 
+// The Windows ABI splits the file index into high and low DWORDs.
+WIN_FILE_INDEX_WORD_BITS :: 32
+
 zip_root_allowed :: proc(root: string) -> bool {
 	if len(root) < 3 do return false
 	if root[1] == ':' {
-		c := root[0] | 32
+		c := ascii.lower_byte(root[0])
 		return c >= 'a' && c <= 'z' && is_separator(root[2])
 	}
 	if !is_separator(root[0]) || !is_separator(root[1]) || root[2] == '?' || root[2] == '.' { return false }
@@ -25,7 +26,7 @@ zip_path_name_allowed :: proc(name: string) -> bool {
 	if strings.has_suffix(name, ".") || strings.has_suffix(name, " ") { return false }
 
 	for b in transmute([]u8) name {
-		if b < 32 || b == ':' || b == '<' || b == '>' || b == '"' || b == '|' || b == '?' || b == '*' { return false }
+		if b < ' ' || b == ':' || b == '<' || b == '>' || b == '"' || b == '|' || b == '?' || b == '*' { return false }
 	}
 
 	stem := name
@@ -43,7 +44,7 @@ zip_path_name_allowed :: proc(name: string) -> bool {
 }
 
 // The open handles deny deletion and renames of the directories that make up this path.
-zip_guard_path :: proc(_: os.File, path: string) -> string { return path }
+zip_archive_path :: proc(_: os.File, child: Zip_Child) -> string { return zip_display(child) }
 
 @(private = "file")
 zip_open_entry :: proc(path: string, directory: bool) -> (os.File, Error) {
@@ -62,13 +63,53 @@ zip_open_entry :: proc(path: string, directory: bool) -> (os.File, Error) {
 	return {handle = h, kind = .Handle}, .None
 }
 
-zip_open_directory :: proc(path: string) -> (os.File, Error) { return zip_open_entry(path, true) }
+zip_native_root :: proc(path: string) -> (os.File, Error) { return zip_open_entry(path, true) }
 
-zip_open_file :: proc(path: string) -> (os.File, Error) { return zip_open_entry(path, false) }
+zip_native_open :: proc(child: Zip_Child, directory: bool) -> (os.File, Error) {
+	return zip_open_entry(zip_display(child), directory)
+}
 
-zip_make_stage :: proc(path: string) -> Error { return make_folder_native(path) }
+zip_native_create :: proc(child: Zip_Child) -> (os.File, Error) {
+	// The borrowed ZIP writer queries the new handle's size before writing.
+	return os.open(zip_display(child), { .Read, .Write, .Create, .Excl }, os.Permissions_Default_File) or err {
+		return {}, zip_os_error(err)
+	}, .None
+}
 
-zip_replace_file :: proc(from, to: string) -> Error {
-	if bool(win.MoveFileExW(wide(from), wide(to), win.MOVEFILE_REPLACE_EXISTING)) { return .None }
+zip_native_mkdir :: proc(child: Zip_Child, _: bool) -> Error {
+	return make_folder_native(zip_display(child))
+}
+
+zip_native_stat :: proc(child: Zip_Child) -> (Zip_Info, Error) {
+	flags  := win.FILE_FLAG_BACKUP_SEMANTICS | win.FILE_FLAG_OPEN_REPARSE_POINT
+	share  := win.FILE_SHARE_READ | win.FILE_SHARE_WRITE | win.FILE_SHARE_DELETE
+	handle := win.CreateFileW(wide(zip_display(child)), win.FILE_READ_ATTRIBUTES, share, nil, win.OPEN_EXISTING, flags, nil)
+	if handle == win.INVALID_HANDLE_VALUE do return {}, op_error(win.GetLastError())
+	defer _ = win.CloseHandle(handle)
+	return zip_file_info({.handle, kind = .Handle})
+}
+
+zip_file_info :: proc(file: os.File) -> (Zip_Info, Error) {
+	status: win.BY_HANDLE_FILE_INFORMATION
+	if !bool(win.GetFileInformationByHandle(file.handle, &status)) do return {}, op_error(win.GetLastError())
+	entry := Entry {size = -1}
+	attributes_entry(status.dwFileAttributes, status.nFileSizeHigh, status.nFileSizeLow, status.ftLastWriteTime, &entry)
+	return {{u64(status.dwVolumeSerialNumber), u64(status.nFileIndexHigh) << WIN_FILE_INDEX_WORD_BITS | u64(status.nFileIndexLow)},
+		{size = entry.size, mtime = entry.mtime, kind = entry.kind, flags = entry.flags}}, .None
+}
+
+zip_list :: proc(folder: Zip_Directory) -> ([]string, Error) { return zip_list_path(folder.path) }
+
+zip_native_remove :: proc(child: Zip_Child, directory: bool) -> Error {
+	path := wide(zip_display(child))
+	if directory {
+		if bool(win.RemoveDirectoryW(path)) do return .None
+	} else if bool(win.DeleteFileW(path)) { return .None }
+	return op_error(win.GetLastError())
+}
+
+zip_native_rename :: proc(from, to: Zip_Child, replace: bool) -> Error {
+	flags := replace ?win.MOVEFILE_REPLACE_EXISTING: 0
+	if bool(win.MoveFileExW(wide(zip_display(from)), wide(zip_display(to)), flags)) do return .None
 	return op_error(win.GetLastError())
 }

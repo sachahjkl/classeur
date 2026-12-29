@@ -9,28 +9,40 @@ fmt :: #import "std:format"
 archive :: #import "trame:archive"
 fs :: #import "fs"
 
+// Check cancellation between each MiB of ZIP input or output.
 ZIP_IO_CHUNK :: 1024 * 1024
+// ZIP64 replaces these two classic ZIP fields when they reach their maximum values.
+ZIP64_COUNT\  _MARKER :: int(max(u16))
+ZIP64_OFFSET\ _MARKER :: i64(max(u32))
+// The name length includes the trailing slash written for a directory.
+ZIP_NAME_LIMIT :: int(max(u16))
+// The end-of-central-directory record stores the comment length in a 16-bit field.
+ZIP_COMMENT_LIMIT :: int(max(u16))
+// Keep executable inputs executable in Unix ZIP readers. Other inputs use the default file mode.
+ZIP_EXECUTABLE_PERMISSIONS :: os.Permissions_Default_File + os.Permissions {.Execute_User, .Execute_Group, .Execute_Other}
 
 Zip_Member :: struct {
 	path, name: string,
 	info:       fs.Info,
+	identity:   fs.Zip_Identity,
 }
 
 @(private = "file")
-zip_collect :: proc(job: ^Job, members: ^collections.Array(Zip_Member), names: ^Zip_Names, masks: []string, folder, path, prefix, output: string, root: bool) -> bool {
+zip_collect :: proc(job: ^Job, members: ^collections.Array(Zip_Member), names: ^Zip_Names, masks: []string, child, output: fs.Zip_Child, prefix: string, root: bool) -> bool {
 	if cancelled(job) do return false
-	base := fs.base(path)
-	disk := fs.join(folder, base, context.temp_allocator)
-	if zip_same_name(path, job.dest) || zip_same_entry(disk, output) do return true
+	base := child.name
+	path := fs.zip_display(child)
+	if zip_same_name(path, job.dest) do return true
 	if job.zip.skip_hidden && strings.has_prefix(base, ".") do return true
 
 	for mask in masks { if mask != "" && zip_mask_match(mask, base) do return true }
 
-	info, found := fs.stat(disk)
-	if !found { job_error(job, path, .Not_Found); return false }
+	stamp := fs.zip_stat(child) or err { job_error(job, path, err); return false }
+	if fs.zip_matches(output, stamp.identity) do return true
+	info := stamp.info
 	if job.zip.skip_hidden && .Hidden in info.flags do return true
 	name := prefix == "" ?base: fmt.temp("{}/{}", prefix, base)
-	if !zip_component(base) || len(name) >= 0xFFFF {
+	if !zip_component(base) || len(name) > ZIP_NAME_LIMIT || info.kind == .Directory && len(name) == ZIP_NAME_LIMIT {
 		zip_archive_error(job, name, .Unsafe_Name)
 		return false
 	}
@@ -39,23 +51,23 @@ zip_collect :: proc(job: ^Job, members: ^collections.Array(Zip_Member), names: ^
 	case .Directory:
 		if job.zip.paths == .Flat || root && job.zip.paths == .Contents { name = "" }
 		if name != "" && !zip_claim_name(names, name, true) { job_error(job, path, .Exists); return false }
-		dir := zip_open_folder(disk) or err { job_error(job, path, err); return false }
+		dir := zip_checked_directory(child, stamp.identity) or err { job_error(job, path, err); return false }
 		defer _ = os.close(dir.file)
-		entries := os.read_directory(dir.path, context.temp_allocator) or { job_error(job, path, .Denied); return false }
+		entries := fs.zip_list(dir) or err { job_error(job, path, err); return false }
 		before  := members.count
 
-		for e in entries {
-			if !zip_collect(job, members, names, masks, dir.path, fs.join(path, e.name, context.temp_allocator), name, output, false) { return false }
+		for entry in entries {
+			if !zip_collect(job, members, names, masks, fs.zip_child(dir, entry), output, name, false) { return false }
 		}
 
-		if name != "" && members.count == before { _ = collections.append(members, { path, name, info }) }
+		if name != "" && members.count == before { _ = collections.append(members, { path, name, info, stamp.identity }) }
 	case .File:
 		if !zip_claim_name(names, name, false) { job_error(job, path, .Exists); return false }
 		if info.size < 0 || info.size > ZIP_READ_LIMIT {
 			zip_archive_error(job, name, .Too_Large)
 			return false
 		}
-		_ = collections.append(members, {path, name, info})
+		_ = collections.append(members, {path, name, info, stamp.identity})
 	case:
 		job_error(job, path, .Denied)
 		return false
@@ -78,8 +90,8 @@ zip_write_member :: proc(job: ^Job, w: ^archive.Zip_Writer, m: Zip_Member) -> bo
 	dir: Zip_Path
 	defer zip_path_close(&dir)
 	if e := zip_path_open(&dir, fs.parent(m.path)); e != .None { job_error(job, m.path, e); return false }
-	input := fs.join(dir.path, fs.base(m.path), context.temp_allocator)
-	file  := fs.zip_open_file(input) or err { job_error(job, m.path, err); return false }
+	input := fs.zip_child(dir.folder, fs.base(m.path))
+	file  := zip_checked_file(input, m.identity) or err { job_error(job, m.path, err); return false }
 	defer _ = os.close(file)
 	if size, err := os.file_size(file); err != .None || size != m.info.size {
 		job_error(job, m.path, .Other)
@@ -97,8 +109,8 @@ zip_write_member :: proc(job: ^Job, w: ^archive.Zip_Writer, m: Zip_Member) -> bo
 	}
 
 	if cancelled(job) do return false
-	mode: u32 = 0o644
-	if .Executable in m.info.flags { mode = 0o755 }
+	permissions := .Executable in m.info.flags ?ZIP_EXECUTABLE_PERMISSIONS: os.Permissions_Default_File
+	mode        := transmute(u32) permissions
 	if e := archive.zip_add(w, m.name, data, mode = mode, compression = job.zip.level); e != .None {
 		zip_archive_error(job, m.name, e)
 		return false
@@ -106,9 +118,22 @@ zip_write_member :: proc(job: ^Job, w: ^archive.Zip_Writer, m: Zip_Member) -> bo
 	return true
 }
 
-zip_write :: proc(job: ^Job, path: string, members: []Zip_Member, original: ^archive.Index = nil, retained: []archive.Entry = nil) -> bool {
+zip_write :: proc(job: ^Job, stage: ^Zip_Stage, draft: fs.Zip_Child, members: []Zip_Member, original: ^archive.Index = nil, retained: []archive.Entry = nil) -> bool {
+	file    := zip_stage_create_file(stage, draft) or err { job_error(job, job.dest, err); return false }
+	ok      := zip_write_items(job, file, members, original, retained)
+	flushed := os.flush(file)
+	closed  := os.close(file)
+	if ok && (flushed != .None || closed != .None) {
+		zip_archive_error(job, fs.base(job.dest), .Unreadable)
+		return false
+	}
+	return ok
+}
+
+@(private = "file")
+zip_write_items :: proc(job: ^Job, file: os.File, members: []Zip_Member, original: ^archive.Index, retained: []archive.Entry) -> bool {
 	w: archive.Zip_Writer
-	if e := archive.zip_begin(&w, path); e != .None {
+	if e := archive.zip_begin_file(&w, file); e != .None {
 		_ = archive.zip_end(&w)
 		zip_archive_error(job, fs.base(job.dest), e)
 		return false
@@ -135,10 +160,6 @@ zip_write :: proc(job: ^Job, path: string, members: []Zip_Member, original: ^arc
 		intrinsics.atomic_add(&job.files_done, 1)
 	}
 
-	// Trame writes classic ZIP fields, in which the maximum field value marks a ZIP64 extension.
-	if w.at >= 0xFFFFFFFF || w.central.count >= 0xFFFFFFFF || w.count >= 0xFFFF {
-		w.err = .Too_Large
-	}
 	err := archive.zip_end(&w, comment = original == nil ?job.zip.comment: original.zip_comment)
 	if err != .None { zip_archive_error(job, fs.base(job.dest), err); return false }
 	return true
@@ -154,7 +175,7 @@ zip_compress :: proc(job: ^Job) {
 	dest: Zip_Path
 	defer zip_path_close(&dest)
 	if err := zip_path_open(&dest, dest_folder); err != .None { job_error(job, job.dest, err); return }
-	output  := fs.join(dest.path, name, context.temp_allocator)
+	output  := fs.zip_child(dest.folder, name)
 	members := collections.array_make(Zip_Member, 0, context.temp_allocator)
 	names   := collections.map_make(string, Zip_Name, len(job.sources), context.temp_allocator)
 	masks   := strings.split(job.zip.exclude, ";", context.temp_allocator) or_else nil
@@ -170,18 +191,19 @@ zip_compress :: proc(job: ^Job) {
 		parent: Zip_Path
 		defer zip_path_close(&parent)
 		if e := zip_path_open(&parent, fs.parent(source)); e != .None { job_error(job, source, e); return }
-		if zip_same_entry(fs.join(parent.path, fs.base(source), context.temp_allocator), output) {
+		input := fs.zip_child(parent.folder, fs.base(source))
+		if stamp, err := fs.zip_stat(input); err == .None && fs.zip_matches(output, stamp.identity) {
 			job_error(job, source, .Denied)
 			return
 		}
-		if !zip_collect(job, &members, &names, masks, parent.path, source, "", output, true) { return }
+		if !zip_collect(job, &members, &names, masks, input, output, "", true) do return
 	}
 
 	if job.zip.update != .Create {
-		zip_update(job, dest.path, output, collections.to_slice(&members))
+		zip_update(job, output, collections.to_slice(&members))
 		return
 	}
-	if members.count >= 0xFFFF {
+	if members.count >= ZIP64_COUNT_MARKER {
 		zip_archive_error(job, name, .Too_Large)
 		return
 	}
@@ -192,18 +214,20 @@ zip_compress :: proc(job: ^Job) {
 	passes := job.zip.verify ?2: 1
 	intrinsics.atomic_store(&job.bytes_total, total * i64(passes))
 	intrinsics.atomic_store(&job.files_total, members.count * passes)
-	stage := zip_stage_open(dest.path) or err { job_error(job, job.dest, err); return }
-	defer zip_stage_close(stage)
-	draft := fs.join(stage.folder.path, "archive.zip", context.temp_allocator)
+	stage := zip_stage_open(dest.folder, job) or err { job_error(job, job.dest, err); return }
+	defer zip_stage_close(&stage, job)
+	draft := fs.zip_child(stage.folder, "archive.zip")
 	intrinsics.atomic_store(&job.state, Job_State.Running)
-	if !zip_write(job, draft, collections.to_slice(&members)) do return
+	if !zip_write(job, &stage, draft, collections.to_slice(&members)) do return
 	if job.zip.verify {
-		idx := archive.open_as(draft, .Zip, strict = true) or err {
+		file := zip_stage_open_file(&stage, draft) or err { job_error(job, job.dest, err); return }
+		defer _ = os.close(file)
+		idx := archive.open_as(fs.zip_archive_path(file, draft), .Zip, strict = true) or err {
 			zip_archive_error(job, name, err)
 			return
 		}
 		defer archive.index_destroy(&idx)
 		if !zip_verify_entries(job, &idx) do return
 	}
-	if !cancelled(job) { _ = zip_publish(job, draft, dest.path, dest_folder, name, "") }
+	if !cancelled(job) { _ = zip_publish(job, &stage, draft, output, nil) }
 }

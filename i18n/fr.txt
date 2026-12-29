@@ -1984,6 +1984,12 @@ fr Le ZIP de destination fait partie de la sélection.
 en Could not start compression.
 fr Impossible de lancer la compression.
 
+en ZIP recovery is required at {}.
+fr Récupérez les fichiers de l’opération ZIP à cet emplacement : {}.
+
+en ZIP recovery is required. The last known staging location was {}.
+fr Récupérez les fichiers de l’opération ZIP. Dernier emplacement temporaire connu : {}.
+
 en not a ZIP archive
 fr ce fichier n'est pas une archive ZIP
 
@@ -2005,11 +2011,11 @@ fr le nom d'un élément de l'archive ZIP est dangereux
 en cannot read or write ZIP data
 fr impossible de lire ou d'écrire les données de l'archive ZIP
 
-en ZIP writes are unavailable on this system
-fr ce système ne prend pas en charge l'écriture d'archives ZIP
-
 en it is a source archive
 fr ce fichier est une archive source
+
+en the destination changed during ZIP publication
+fr la destination a changé pendant la publication du ZIP
 
 en the original archive changed or is unreadable
 fr l’archive d’origine a changé ou est illisible

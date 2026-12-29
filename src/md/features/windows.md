@@ -26,6 +26,10 @@ Keep one tab menu beside the window controls so tab switching does not depend on
 List the tabs in panel order, including panels below other panels. Mark only the tab shown in the focused panel.
 Selecting a tab gives its panel the keyboard. The strips keep their scroll controls when tabs do not fit.
 
+On macOS, the tab bar is the unified caption unless the person chooses the system title bar.
+Trame reserves space for the native buttons on the left. Keep the sidebar toggle and tab menu usable
+when the tab strips shrink. Offscreen windows keep their own chrome.
+
 Use the unshifted layout for drop decisions. Slide neighbouring tabs with Trame's strip offsets.
 The dragged tab leaves one gap. Another window reserves room for one incoming tab, without a second title.
 When the pointer enters the strip, replace the floating card with a tinted tab in the exact slot.
@@ -84,6 +88,14 @@ Use one debug snapshot per check. After revealing the file, require the cursor's
 
 Use the native Trash. Keep the original paths of items Classeur trashes for undo during this run.
 Browse and test ZIP archives. Disable ZIP writes until the archive jobs can publish through open directories on macOS.
+
+### macOS menus
+
+AppKit owns About, standard editing, window controls, Hide and Quit.
+The window publishes its file, navigation and view commands from the same table as the palette.
+Read only cached folder state to build the menu. Publish again only when labels, shortcuts or item states change.
+Use the window that received the choice. After the event poll, discard choices for a closed or unfocused window
+or a tab whose location or selection changed. Recheck availability before running the command.
 
 ### Refused alternatives
 

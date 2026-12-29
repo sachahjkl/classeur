@@ -17,13 +17,13 @@ DIRENT_BUFFER :: 64 * 1024
 @(private = "file")
 STATX_WANTED :: linux.Statx_Mask {.TYPE, .MODE, .SIZE, .MTIME}
 
-@(private = "file")
+@(private)
 S_IFMT :: u32(0o170000)
 @(private = "file")
 S_IFDIR :: u32(0o040000)
 @(private = "file")
 S_IFREG :: u32(0o100000)
-@(private = "file")
+@(private)
 S_IFLNK :: u32(0o120000)
 
 @(private = "file")
@@ -114,12 +114,17 @@ stat_entry :: proc(dfd: i32, name: cstring, e: ^Entry) -> bool {
 			return true
 		}
 	}
+	statx_entry(sx, e)
+	return true
+}
+
+@(private)
+statx_entry :: proc(sx: linux.Statx, e: ^Entry) {
 	e.kind  = statx_kind(sx.mode)
 	e.mtime = statx_time(sx.mtime)
 	if e.kind == .File { e.size = i64(sx.size) }
 	if e.kind == .File && (u32(sx.mode) & 0o111) != 0 { e.flags += { .Executable } }
 	if (u32(sx.mode) & 0o222) == 0 { e.flags += { .Read_Only } }
-	return true
 }
 
 stat_native :: proc(path: string) -> (info: Info, ok: bool) {

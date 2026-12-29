@@ -8,54 +8,65 @@
 archive :: #import "trame:archive"
 fs :: #import "fs"
 
-ZIP_READ_LIMIT :: i64(1 << 31)
+// Bound each member's in-memory data to 2 GiB, including when reading ZIP64.
+ZIP_READ_LIMIT :: i64(2) * 1024 * 1024 * 1024
 
 @(private = "file")
-zip_read_entry :: proc(job: ^Job, idx: ^archive.Index, entry: archive.Entry, stage, name: string, dirs: ^collections.Map(string, bool)) -> bool {
+zip_read_entry :: proc(job: ^Job, idx: ^archive.Index, entry: archive.Entry, stage: ^Zip_Stage, name: string) -> bool {
 	arena := memory.growing_arena_make(os.page_allocator())
 	defer memory.destroy(&arena)
 	ctx := context
 	ctx.temp_allocator = memory.growing_arena_allocator(&arena)
 	context = ctx
-	if entry.dir {
-		return stage == "" || zip_stage_dirs(job, stage, name, dirs)
-	}
+	if entry.dir && stage == nil do return true
+	dirs: Zip_Path
+	defer zip_path_close(&dirs)
+	if entry.dir do return zip_stage_dirs(job, stage, name, &dirs)
 	data := archive.read(idx, entry.name, limit = ZIP_READ_LIMIT, allocator = context.temp_allocator) or err {
 		zip_archive_error(job, entry.name, err)
 		return false
 	}
 	if cancelled(job) do return false
-	if stage == "" {
+	if stage == nil {
 		intrinsics.atomic_add(&job.bytes_done, i64(len(data)))
 		return true
 	}
 	parent := name[:max(0, strings.last_index_byte(name, '/'))]
-	if !zip_stage_dirs(job, stage, parent, dirs) do return false
-	return zip_write_entry(job, name, stage, data)
+	if !zip_stage_dirs(job, stage, parent, &dirs) do return false
+	base := name[strings.last_index_byte(name, '/') + 1:]
+	return zip_write_entry(job, stage, fs.zip_child(dirs.folder, base), name, data)
 }
 
 @(private = "file")
-zip_stage_dirs :: proc(job: ^Job, stage, name: string, dirs: ^collections.Map(string, bool)) -> bool {
-	for end in 1..=len(name) {
-		if end < len(name) && name[end] != '/' do continue
-		part := name[:end]
-		if collections.has(dirs, part) do continue
-		out := fs.join(stage, part, context.temp_allocator)
+zip_stage_dirs :: proc(job: ^Job, stage: ^Zip_Stage, name: string, dirs: ^Zip_Path) -> bool {
+	dirs.folder  = stage.folder
+	dirs.folders = collections.array_make(fs.Zip_Directory, 0, context.temp_allocator)
+	if name == "" do return true
+	rest := name
+
+	for part in strings.split_iterator(&rest, "/") {
+		child := fs.zip_child(dirs.folder, part)
+		identity, known := collections.get(&stage.entries, fs.zip_display(child))
 		// Reuse only a directory created for the same ZIP path. Other spellings can alias it on disk.
-		if os.make_directory(out) != .None { job_error(job, part, .Denied); return false }
-		_ = collections.set(dirs, part, true)
+		if !known {
+			if err := fs.zip_make_directory(child); err != .None { job_error(job, name, err); return false }
+			stamp   := fs.zip_stat(child) or err { job_error(job, name, err); return false }
+			identity = stamp.identity
+			if !zip_stage_record(stage, child, identity) {
+				job_error(job, name, .Other)
+				return false
+			}
+		}
+		folder := zip_checked_directory(child, identity) or err { job_error(job, name, err); return false }
+		if err := zip_path_keep(dirs, folder); err != .None { job_error(job, name, err); return false }
 	}
 
 	return true
 }
 
 @(private = "file")
-zip_write_entry :: proc(job: ^Job, name, stage: string, data: []u8) -> bool {
-	out := fs.join(stage, name, context.temp_allocator)
-	f := os.open(out, { .Write, .Create, .Excl }, os.Permissions_Default_File) or {
-		job_error(job, name, .Denied)
-		return false
-	}
+zip_write_entry :: proc(job: ^Job, stage: ^Zip_Stage, out: fs.Zip_Child, name: string, data: []u8) -> bool {
+	f  := zip_stage_create_file(stage, out) or err { job_error(job, name, err); return false }
 	ok := true
 
 	for at := 0; at < len(data); {
@@ -143,10 +154,11 @@ zip_read_job :: proc(job: ^Job) {
 	from: Zip_Path
 	defer zip_path_close(&from)
 	if err := zip_path_open(&from, fs.parent(source)); err != .None { job_error(job, source, err); return }
-	input := fs.join(from.path, fs.base(source), context.temp_allocator)
+	input := fs.zip_child(from.folder, fs.base(source))
 	file  := fs.zip_open_file(input) or err { job_error(job, source, err); return }
 	defer _ = os.close(file)
-	idx := archive.open_as(fs.zip_guard_path(file, input), .Zip, strict = true) or err {
+	stamp := fs.zip_file_info(file) or err { job_error(job, source, err); return }
+	idx := archive.open_as(fs.zip_archive_path(file, input), .Zip, strict = true) or err {
 		zip_archive_error(job, fs.base(source), err)
 		return
 	}
@@ -185,24 +197,21 @@ zip_read_job :: proc(job: ^Job) {
 		_ = zip_verify_entries(job, &idx)
 		return
 	}
-	zip_extract(job, &idx, entries, offset, input)
+	zip_extract(job, &idx, entries, offset, &stamp.identity)
 }
 
 zip_verify_entries :: proc(job: ^Job, idx: ^archive.Index) -> bool {
-	return zip_read_entries(job, idx, collections.to_slice(&idx.entries), "", 0)
+	return zip_read_entries(job, idx, collections.to_slice(&idx.entries), nil, 0)
 }
 
 @(private = "file")
-zip_read_entries :: proc(job: ^Job, idx: ^archive.Index, entries: []archive.Entry, stage: string, offset: int) -> bool {
+zip_read_entries :: proc(job: ^Job, idx: ^archive.Index, entries: []archive.Entry, stage: ^Zip_Stage, offset: int) -> bool {
 	intrinsics.atomic_store(&job.state, Job_State.Running)
-	dirs: collections.Map(string, bool)
-	if stage != "" { dirs = collections.map_make(string, bool, 64, context.temp_allocator) }
-	defer collections.destroy(&dirs)
 
 	for entry in entries {
 		if cancelled(job) do return false
 		set_current(job, entry.name)
-		if !zip_read_entry(job, idx, entry, stage, entry.name[offset:], &dirs) { return false }
+		if !zip_read_entry(job, idx, entry, stage, entry.name[offset:]) do return false
 		intrinsics.atomic_add(&job.files_done, 1)
 	}
 
@@ -210,17 +219,17 @@ zip_read_entries :: proc(job: ^Job, idx: ^archive.Index, entries: []archive.Entr
 }
 
 @(private = "file")
-zip_extract :: proc(job: ^Job, idx: ^archive.Index, entries: []archive.Entry, offset: int, input: string) {
+zip_extract :: proc(job: ^Job, idx: ^archive.Index, entries: []archive.Entry, offset: int, source: ^fs.Zip_Identity) {
 	to: Zip_Path
 	defer zip_path_close(&to)
 	if err := zip_path_open(&to, job.dest, create = true); err != .None { job_error(job, job.dest, err); return }
-	stage := zip_stage_open(to.path) or err { job_error(job, job.dest, err); return }
-	defer zip_stage_close(stage)
+	stage := zip_stage_open(to.folder, job) or err { job_error(job, job.dest, err); return }
+	defer zip_stage_close(&stage, job)
 
-	if !zip_read_entries(job, idx, entries, stage.folder.path, offset) do return
-	outputs := os.read_directory(stage.folder.path, context.temp_allocator) or { job_error(job, job.dest, .Denied); return }
+	if !zip_read_entries(job, idx, entries, &stage, offset) do return
+	outputs := fs.zip_list(stage.folder) or err { job_error(job, job.dest, err); return }
 
-	for entry in outputs {
-		if !zip_publish(job, entry.fullpath, to.path, job.dest, entry.name, input) { return }
+	for name in outputs {
+		if !zip_publish(job, &stage, fs.zip_child(stage.folder, name), fs.zip_child(to.folder, name), source) { return }
 	}
 }

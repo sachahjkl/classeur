@@ -27,6 +27,12 @@ darwin_entry :: proc(descriptor: i32, name: cstring, entry: ^Entry) -> bool {
 			return true
 		}
 	}
+	darwin_status_entry(status, entry)
+	return true
+}
+
+@(private)
+darwin_status_entry :: proc(status: darwin.File_Status, entry: ^Entry) {
 	entry.kind = .Other
 	if darwin.S_ISDIR(status.st_mode) { entry.kind = .Directory }
 	if darwin.S_ISREG(status.st_mode) {
@@ -36,7 +42,6 @@ darwin_entry :: proc(descriptor: i32, name: cstring, entry: ^Entry) -> bool {
 	}
 	if status.st_mode & DARWIN_WRITE_PERMISSIONS == {} { entry.flags += { .Read_Only } }
 	entry.mtime = darwin_time(status.st_mtim)
-	return true
 }
 
 stat_native :: proc(path: string) -> (info: Info, ok: bool) {

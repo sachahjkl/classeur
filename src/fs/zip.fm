@@ -1,0 +1,112 @@
+#module fs
+
+#import "std:os"
+#import "std:strings"
+
+// A directory owns its file. A child borrows that file for the duration of the operation.
+Zip_Directory :: struct {
+	file: os.File,
+	path: string,
+}
+
+Zip_Child :: struct {
+	parent: Zip_Directory,
+	name:   string,
+}
+
+Zip_Identity :: struct {
+	volume, index: u64,
+}
+
+Zip_Info :: struct {
+	identity: Zip_Identity,
+	info:     Info,
+}
+
+zip_name_allowed :: proc(name: string) -> bool {
+	if name == "" || name == "." || name == ".." || strings.index_byte(name, 0) >= 0 do return false
+
+	for byte in transmute([]u8) name { if is_separator(byte) do return false }
+
+	return zip_path_name_allowed(name)
+}
+
+zip_child :: proc(parent: Zip_Directory, name: string) -> Zip_Child {
+	if !os.file_is_valid(parent.file) || !zip_name_allowed(name) do return {}
+	return {parent, name}
+}
+
+@(private)
+zip_child_valid :: proc(child: Zip_Child) -> bool {
+	return os.file_is_valid(child.parent.file) && zip_name_allowed(child.name)
+}
+
+zip_display :: proc(child: Zip_Child, allocator: Allocator = context.temp_allocator) -> string {
+	return join(child.parent.path, child.name, allocator)
+}
+
+zip_open_root :: proc(path: string) -> (Zip_Directory, Error) {
+	if !zip_root_allowed(path) || strings.index_byte(path, 0) >= 0 do return {}, .Denied
+	file := zip_native_root(path) or err { return {}, err }
+	return {file, path}, .None
+}
+
+zip_open_directory :: proc(child: Zip_Child) -> (Zip_Directory, Error) {
+	if !zip_child_valid(child) do return {}, .Denied
+	file := zip_native_open(child, true) or err { return {}, err }
+	return {file, zip_display(child)}, .None
+}
+
+zip_open_file :: proc(child: Zip_Child) -> (os.File, Error) {
+	if !zip_child_valid(child) do return {}, .Denied
+	return zip_native_open(child, false)
+}
+
+zip_create_file :: proc(child: Zip_Child) -> (os.File, Error) {
+	if !zip_child_valid(child) do return {}, .Denied
+	return zip_native_create(child)
+}
+
+zip_make_directory :: proc(child: Zip_Child, private_stage: bool = false) -> Error {
+	if !zip_child_valid(child) do return .Denied
+	return zip_native_mkdir(child, private_stage)
+}
+
+zip_stat :: proc(child: Zip_Child) -> (Zip_Info, Error) {
+	if !zip_child_valid(child) do return {}, .Denied
+	return zip_native_stat(child)
+}
+
+zip_matches :: proc(child: Zip_Child, identity: Zip_Identity) -> bool {
+	stamp := zip_stat(child) or { return false }
+	return stamp.identity == identity && .Link not_in stamp.info.flags
+}
+
+zip_remove :: proc(child: Zip_Child, identity: Zip_Identity, directory: bool) -> Error {
+	if !zip_matches(child, identity) do return .Denied
+	return zip_native_remove(child, directory)
+}
+
+// A nil replacement means the destination must still be free when the rename takes place.
+zip_rename :: proc(from, to: Zip_Child, identity: Zip_Identity, replacement: ^Zip_Info = nil) -> Error {
+	if !zip_child_valid(to) || !zip_matches(from, identity) do return .Denied
+	if replacement != nil {
+		current := zip_stat(to) or err { return err }
+		if current != replacement^ || .Link in current.info.flags do return .Denied
+	}
+	return zip_native_rename(from, to, replacement != nil)
+}
+
+zip_free_child :: proc(child: Zip_Child) -> (Zip_Child, Error) {
+	candidate := child
+
+	// The original is the first name; the first alternative has suffix 2.
+	FIRST_ALTERNATIVE :: 2
+
+	for number := FIRST_ALTERNATIVE;; number += 1 {
+		_, err := zip_stat(candidate)
+		if err == .Not_Found do return candidate, .None
+		if err != .None do return {}, err
+		candidate = zip_child(child.parent, numbered_name(child.name, number, context.temp_allocator))
+	}
+}

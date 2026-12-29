@@ -1,47 +1,148 @@
 #+build darwin
 #module fs
 
+#import "std:collections"
 fmt :: #import "std:format"
 #import "std:os"
+#import "std:slice"
+#import "std:strings"
 #import "std:sys/darwin"
 
-// Darwin's descriptor namespace can reopen a file but cannot resolve children of an open directory.
-ZIP_WRITES :: false
-// sys/fcntl.h: reject symbolic links in any component, including intermediate directories.
-DARWIN_NOFOLLOW_ANY :: i32(0x20000000)
+// Keep a draft private until verification and publication finish.
+DARWIN_ZIP_STAGE_PERMISSIONS :: os.Permissions {.Read_User, .Write_User, .Execute_User}
 
 zip_root_allowed :: proc(root: string) -> bool { return root == "/" }
 
 zip_path_name_allowed :: proc(_: string) -> bool { return true }
 
-zip_guard_path :: proc(file: os.File, path: string) -> string {
-	status: darwin.File_Status
-	if darwin.fstat(file.descriptor, &status) == 0 && darwin.S_ISREG(status.st_mode) {
-		return fmt.temp("/dev/fd/{}", file.descriptor)
-	}
-	return path
+zip_archive_path :: proc(file: os.File, _: Zip_Child) -> string {
+	// archive.open_as and its readers need to reopen the same regular file.
+	stamp := zip_file_info(file) or { return "" }
+	if stamp.info.kind != .File do return ""
+	return fmt.temp("/dev/fd/{}", file.descriptor)
 }
 
-zip_open_directory :: proc(path: string) -> (os.File, Error) {
-	descriptor := darwin.open(cpath(path), darwin_open_flags({.DIRECTORY, .CLOEXEC}) | DARWIN_NOFOLLOW_ANY)
+@(private = "file")
+zip_darwin_open :: proc(parent: i32, name: string, directory: bool) -> (os.File, Error) {
+	flags      := directory ?darwin.Open_Flags {.DIRECTORY, .CLOEXEC}: darwin.Open_Flags {.NONBLOCK, .CLOEXEC}
+	descriptor := darwin.openat(parent, cpath(name), darwin_open_flags(flags) | darwin.O_NOFOLLOW_ANY)
 	if descriptor < 0 do return {}, darwin_error()
-	return {.descriptor, kind = .Handle}, .None
-}
-
-zip_open_file :: proc(path: string) -> (os.File, Error) {
-	descriptor := darwin.open(cpath(path), darwin_open_flags({.NONBLOCK, .CLOEXEC}) | DARWIN_NOFOLLOW_ANY)
-	if descriptor < 0 do return {}, darwin_error()
+	file := os.File {.descriptor, kind = .Handle}
+	if directory do return file, .None
 	status: darwin.File_Status
 	if darwin.fstat(descriptor, &status) < 0 || !darwin.S_ISREG(status.st_mode) {
-		_ = darwin.close(descriptor)
+		_ = os.close(file)
 		return {}, .Denied
 	}
+	return file, .None
+}
+
+zip_native_root :: proc(path: string) -> (os.File, Error) {
+	return zip_darwin_open(darwin.AT_FDCWD, path, true)
+}
+
+zip_native_open :: proc(child: Zip_Child, directory: bool) -> (os.File, Error) {
+	return zip_darwin_open(child.parent.file.descriptor, child.name, directory)
+}
+
+zip_native_create :: proc(child: Zip_Child) -> (os.File, Error) {
+	flags := darwin_open_flags({.WRONLY, .CREAT, .EXCL, .CLOEXEC}) | darwin.O_NOFOLLOW_ANY
+	descriptor := darwin.openat(child.parent.file.descriptor, cpath(child.name), flags,
+		i32(transmute(u32) os.Permissions_Default_File))
+	if descriptor < 0 do return {}, darwin_error()
 	return {.descriptor, kind = .Handle}, .None
 }
 
-// A draft is private until it passes verification.
-DARWIN_STAGE_MODE :: u16(0o700)
+zip_native_mkdir :: proc(child: Zip_Child, private_stage: bool) -> Error {
+	permissions := private_stage ?DARWIN_ZIP_STAGE_PERMISSIONS: os.Permissions_Default_Directory
+	mode        := u16(transmute(u32) permissions)
+	return darwin_result(darwin.mkdirat(child.parent.file.descriptor, cpath(child.name), mode))
+}
 
-zip_make_stage :: proc(path: string) -> Error { return darwin_result(darwin.mkdir(cpath(path), DARWIN_STAGE_MODE)) }
+@(private = "file")
+zip_darwin_info :: proc(status: darwin.File_Status) -> Zip_Info {
+	entry := Entry {size = -1}
+	darwin_status_entry(status, &entry)
+	if status.st_flags & darwin.UF_HIDDEN != 0 { entry.flags += { .Hidden } }
+	if darwin.S_ISLNK(status.st_mode) { entry.flags += { .Link } }
+	return {{u64(status.st_dev), status.st_ino}, {size = entry.size, mtime = entry.mtime, kind = entry.kind, flags = entry.flags}}
+}
 
-zip_replace_file :: proc(from, to: string) -> Error { return darwin_result(darwin.rename(cpath(from), cpath(to))) }
+zip_native_stat :: proc(child: Zip_Child) -> (Zip_Info, Error) {
+	status: darwin.File_Status
+	if darwin.fstatat(child.parent.file.descriptor, cpath(child.name), &status, darwin.AT_SYMLINK_NOFOLLOW) < 0 {
+		return {}, darwin_error()
+	}
+	return zip_darwin_info(status), .None
+}
+
+zip_file_info :: proc(file: os.File) -> (Zip_Info, Error) {
+	status: darwin.File_Status
+	if darwin.fstat(file.descriptor, &status) < 0 do return {}, darwin_error()
+	return zip_darwin_info(status), .None
+}
+
+zip_list :: proc(folder: Zip_Directory) -> ([]string, Error) {
+	// Open a fresh stream so repeated listings do not share the directory offset.
+	file      := zip_darwin_open(folder.file.descriptor, ".", true) or err { return nil, err }
+	directory := darwin.fdopendir(file.descriptor)
+	if directory == nil {
+		err := darwin_error()
+		_    = os.close(file)
+		return nil, err
+	}
+	defer _ = darwin.closedir(directory)
+	names := collections.array_make(string, 0, context.temp_allocator)
+
+	for {
+		darwin.__error()^ = 0
+		row := darwin.readdir(directory)
+		if row == nil {
+			if err := darwin_error(); err != .None do return nil, err
+			break
+		}
+		if int(row.name_length) >= len(row.name) do return nil, .Other
+		name := string(row.name[:row.name_length])
+		if name == "." || name == ".." do continue
+		owned := strings.clone(name, context.temp_allocator) or { return nil, .Other }
+		if collections.append(&names, owned) != .None do return nil, .Other
+	}
+
+	result := collections.to_slice(&names)
+	slice.sort(result)
+	return result, .None
+}
+
+zip_native_remove :: proc(child: Zip_Child, directory: bool) -> Error {
+	flags := directory ?darwin.AT_REMOVEDIR: 0
+	return darwin_result(darwin.unlinkat(child.parent.file.descriptor, cpath(child.name), flags))
+}
+
+zip_native_rename :: proc(from, to: Zip_Child, replace: bool) -> Error {
+	if replace do return .Denied
+	return zip_move_aside(from, to)
+}
+
+// The caller must verify the entry that arrived. EXCL only checks that the destination is free.
+zip_move_aside :: proc(from, to: Zip_Child) -> Error {
+	return zip_darwin_rename(from, to, darwin.RENAME_EXCL)
+}
+
+// Neither side is discarded. The caller must verify both entries after the exchange.
+zip_exchange :: proc(from, to: Zip_Child) -> Error {
+	return zip_darwin_rename(from, to, darwin.RENAME_SWAP)
+}
+
+@(private = "file")
+zip_darwin_rename :: proc(from, to: Zip_Child, flags: u32) -> Error {
+	if !zip_child_valid(from) || !zip_child_valid(to) do return .Denied
+	return darwin_result(darwin.renameatx_np(from.parent.file.descriptor, cpath(from.name),
+			to.parent.file.descriptor, cpath(to.name), flags))
+}
+
+// A display path predates any moves of this directory.
+zip_directory_path :: proc(folder: Zip_Directory) -> string {
+	buffer: [darwin.PATH_MAX]u8
+	if darwin.fcntl(folder.file.descriptor, darwin.F_GETPATH, &buffer[0]) < 0 do return ""
+	return strings.clone_from_cstring(cstring(&buffer[0]), context.temp_allocator) or_else ""
+}

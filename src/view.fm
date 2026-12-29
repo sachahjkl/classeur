@@ -127,6 +127,9 @@ glyph :: proc(app: ^App, g: string, width: f32, fg: Maybe(ui.Color) = nil) {
 CONTROL_RADIUS_EM :: 0.15
 control_look :: proc(em: f32) -> ui.Style_Mod { return { radius = em * CONTROL_RADIUS_EM * corner_k(), flags = { .Fixed_Radius } } }
 
+// Square icon buttons leave room for their glyph and its margins at every text size.
+ICON_BUTTON_EM :: 2.0
+
 // A small flat button with a Lucide icon; its tooltip says what it does. `on`: lit in the accent (a toggle that is on).
 // `command`: the id of the command its click runs, and acts on what that command acts on (the palette's Shift+Enter on
 // the command comes to this button); "": it runs none.
@@ -143,7 +146,7 @@ icon_action :: proc(app: ^App, id, g, tip: string, em: f32, enabled: bool = true
 }
 
 icon_button :: proc(app: ^App, id, g, tip: string, em: f32, enabled: bool = true, on: bool = false, detail: string = "", shortcut: string = "") -> ui.Signal {
-	side := em * 2.0
+	side := em * ICON_BUTTON_EM
 	ui.next({width = ui.px(side), height = ui.px(side), text_pad = 0, fg = on ?ui.color("accent"): nil})
 	ui.next_merge(control_look(em))
 	if detail == "" {
@@ -190,6 +193,13 @@ command_keys :: proc(app: ^App, c: ^Command) -> string {
 ////////////////////////////////
 // The row at the top
 
+// The tab menu keeps its width as the panel strips give up theirs.
+caption_panel_span :: proc(span, width, inset, head, em: f32, columns: int) -> f32 {
+	if inset <= 0 do return span
+	room := width - inset - head - em * ICON_BUTTON_EM
+	return clamp(span, 0, max(0, room) / f32(max(columns, 1)))
+}
+
 @(private = "file")
 build_top :: proc(app: ^App, em: f32) {
 	if ui.tabs_over(.Folder, panel_tab_surface(app, nil)) {
@@ -219,10 +229,13 @@ build_top :: proc(app: ^App, em: f32) {
 			}
 			// (the head holds the logo and the sidebar's button while the sidebar is wide enough; over its folded rail only
 			// the button, which unfolds it: both drawn in the rail's width ran over each other and over the first tab)
-			toggle_w  := em * (2.0 + ui.SPACE_1 + ui.SPACE_2)
-			with_logo := left - line >= toggle_w + em * (1.8 + ui.SPACE_2)
-			head      := max(left - line, toggle_w)
+			toggle_w  := em * (ICON_BUTTON_EM + ui.SPACE_1 + ui.SPACE_2)
+			inset     := app_caption_inset(app)
+			with_logo := left - line - inset >= toggle_w + em * (1.8 + ui.SPACE_2)
+			head      := max(left - line - inset, toggle_w)
 			col_w     := (app.window_px.x - left - right - f32(max(cols - 1, 0)) * line) / f32(max(cols, 1))
+			span      := caption_panel_span(col_w + line, app.window_px.x, inset, head, em, cols)
+			if inset > 0 { col_w = max(0, span - line) }
 			ui.next({width = ui.px(head), height = ui.pct(1)})
 			if ui.row(.Center, {}, "###head") {
 				ui.space(ui.SPACE_2)
@@ -240,7 +253,7 @@ build_top :: proc(app: ^App, em: f32) {
 				for q in panels[i + 1:] { if !q.below { last = false; break } }
 
 				// (the last region ends at the window's buttons: what is left of the bar)
-				w: ui.Size = last ?ui.fill(): ui.px(col_w + line)
+				w: ui.Size = last ?ui.fill(): ui.px(span)
 				tab_region(app, p, i, w, col_w, em)
 				if app.panels.count != len(panels) { app_frames(app); return }
 			}

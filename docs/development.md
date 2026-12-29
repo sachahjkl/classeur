@@ -40,7 +40,8 @@ Open the disk image in Finder and drag `Classeur.app` to Applications.
 Use Finder's **Open With** menu to open folders and volumes in Classeur tabs.
 If macOS sends Classeur a file, Classeur reveals it in its parent folder.
 
-External file drops into Classeur copy the files. ZIP browsing and testing are available; ZIP writes are disabled.
+External file drops into Classeur copy the files. Classeur can browse, test, create, update and extract ZIP archives.
+ZIP replacement requires the destination volume to support exchanging two entries.
 Trash undo only knows the paths of items Classeur moved to the Trash during the current run.
 Use a new disk image to update the app; in-app installation and updates are disabled.
 

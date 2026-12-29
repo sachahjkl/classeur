@@ -1,0 +1,217 @@
+#+build darwin
+#module classeur
+
+#import "base:intrinsics"
+#import "std:collections"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+fs :: #import "fs"
+
+@(private = "file") ZIP_TEST_ORIGINAL :: "original bytes"
+@(private = "file") ZIP_TEST_EDIT :: "modified bytes"
+@(private = "file") ZIP_TEST_SUBSTITUTE :: "replacement document"
+@(private = "file") ZIP_TEST_NEW_OCCUPANT :: "later document"
+@(private = "file") ZIP_TEST_BACKUP_NAME :: "before-interference"
+
+@(test)
+test_zip_darwin_restores_substituted_document :: proc(t: ^testing.T) {
+	zip_test_on_worker(t, proc(t: ^testing.T) { zip_test_exchange(t, .Substitute) })
+}
+
+@(test)
+test_zip_darwin_retains_displaced_document_when_restore_blocked :: proc(t: ^testing.T) {
+	zip_test_on_worker(t, proc(t: ^testing.T) { zip_test_exchange(t, .Blocked) })
+}
+
+@(test)
+test_zip_darwin_restores_edited_archive :: proc(t: ^testing.T) {
+	zip_test_on_worker(t, proc(t: ^testing.T) { zip_test_exchange(t, .Edit) })
+}
+
+@(test)
+test_zip_darwin_cancels_after_exchange :: proc(t: ^testing.T) {
+	zip_test_on_worker(t, proc(t: ^testing.T) { zip_test_exchange(t, .Cancel) })
+}
+
+@(test)
+test_zip_darwin_retains_displaced_document_on_cancel :: proc(t: ^testing.T) {
+	zip_test_on_worker(t, proc(t: ^testing.T) { zip_test_exchange(t, .Cancel_Blocked) })
+}
+
+@(private = "file")
+Zip_Test_Interference :: enum { Substitute, Blocked, Edit, Cancel, Cancel_Blocked }
+
+@(private = "file")
+zip_test_exchange :: proc(t: ^testing.T, mode: Zip_Test_Interference) {
+	fixture := make_fixture(t, {})
+	root, root_error := os.canonical_path(fixture, context.temp_allocator)
+	if !testing.expect_value(t, root_error, .None) do return
+	path: Zip_Path
+	defer zip_path_close(&path)
+	if !testing.expect_value(t, zip_path_open(&path, root), .None) do return
+	output      := fs.zip_child(path.folder, "output.zip")
+	output_path := fs.zip_display(output)
+	if !testing.expect_value(t, os.write_entire_file(output_path, transmute([]u8) ZIP_TEST_ORIGINAL), .None) do return
+	expected, failure := zip_update_stamp(output)
+	if !testing.expect_value(t, failure, .None) do return
+	workspace := context
+	workspace.allocator = context.temp_allocator
+	context   = workspace
+	updating := mode == .Edit || mode == .Cancel
+	job := Job {kind = updating ? .Compress: .Extract, dest = output_path, errors = collections.array_make(string, 0),
+		zip = {update = updating ? .Add: .Create}}
+	stage, stage_error := zip_stage_open(path.folder, &job)
+	if !testing.expect_value(t, stage_error, .None) do return
+	draft := fs.zip_child(stage.folder, "draft.zip")
+	{
+		defer zip_stage_close(&stage, &job)
+		saved_name := fs.zip_child(stage.folder, "snapshot.zip")
+		if !testing.expect(t, zip_update_snapshot(&job, output, &stage, saved_name, expected)) do return
+		saved, saved_error := zip_stage_open_file(&stage, saved_name)
+		if !testing.expect_value(t, saved_error, .None) do return
+		defer _ = os.close(saved)
+		saved_stamp, saved_stamp_error := fs.zip_file_info(saved)
+		if !testing.expect_value(t, saved_stamp_error, .None) do return
+		snapshot := Zip_Original {saved, saved_stamp}
+		if !testing.expect(t, zip_update_unchanged(&job, output, saved, expected)) do return
+		writer, writer_error := zip_stage_create_file(&stage, draft)
+		if !testing.expect_value(t, writer_error, .None) do return
+		_, write_error := os.write(writer, transmute([]u8) string("job draft"))
+		close_error    := os.close(writer)
+		if !testing.expect_value(t, write_error, .None) || !testing.expect_value(t, close_error, .None) do return
+		incoming, stamp_error := zip_stage_info(&stage, draft)
+		if !testing.expect_value(t, stamp_error, .None) do return
+		before, after, restore: Zip_Interference
+		switch mode {
+		case .Substitute, .Blocked, .Cancel_Blocked:
+			before = proc(_: ^Job, _, output: fs.Zip_Child) { zip_test_substitute(output) }
+			if mode != .Substitute {
+				restore = proc(_: ^Job, _, output: fs.Zip_Child) {
+					assert(os.write_entire_file(fs.zip_display(output), transmute([]u8) ZIP_TEST_NEW_OCCUPANT) == .None)
+				}
+			}
+		case .Edit:
+			before = proc(_: ^Job, _, output: fs.Zip_Child) {
+				assert(os.write_entire_file(fs.zip_display(output), transmute([]u8) ZIP_TEST_EDIT) == .None)
+			}
+		case .Cancel:
+		}
+		if mode == .Cancel || mode == .Cancel_Blocked {
+			after = proc(job: ^Job, _, _: fs.Zip_Child) { intrinsics.atomic_store(&job.cancel, true) }
+		}
+		testing.expect(t, !zip_darwin_replace(&job, &stage, draft, output, incoming, expected,
+				updating ? & snapshot: nil, before, after, restore))
+	}
+
+	blocked := mode == .Blocked || mode == .Cancel_Blocked
+	if mode == .Substitute || blocked {
+		zip_test_text(t, fs.join(root, ZIP_TEST_BACKUP_NAME, context.temp_allocator), ZIP_TEST_ORIGINAL)
+	}
+	switch mode {
+	case .Substitute: zip_test_text(t, output_path, ZIP_TEST_SUBSTITUTE)
+	case .Blocked, .Cancel_Blocked:
+		zip_test_text(t, output_path, ZIP_TEST_NEW_OCCUPANT)
+		zip_test_text(t, fs.zip_display(draft), ZIP_TEST_SUBSTITUTE)
+		if testing.expect_value(t, job.errors.count, 1) {
+			testing.expect(t, strings.contains(job.zip_recovery, fs.zip_display(draft)))
+		}
+	case .Edit: zip_test_text(t, output_path, ZIP_TEST_EDIT)
+	case .Cancel:
+		zip_test_text(t, output_path, ZIP_TEST_ORIGINAL)
+		testing.expect_value(t, job.errors.count, 0)
+	}
+	testing.expect_value(t, os.is_dir(stage.folder.path), blocked)
+}
+
+@(private = "file")
+zip_test_substitute :: proc(child: fs.Zip_Child) {
+	path   := fs.zip_display(child)
+	backup := fs.join(child.parent.path, ZIP_TEST_BACKUP_NAME, context.temp_allocator)
+	assert(fs.rename(path, backup) == .None)
+	assert(os.write_entire_file(path, transmute([]u8) ZIP_TEST_SUBSTITUTE) == .None)
+}
+
+@(test)
+test_zip_darwin_cleanup_restores_reassigned_stage_name :: proc(t: ^testing.T) {
+	zip_test_on_worker(t, proc(t: ^testing.T) {
+			fixture := make_fixture(t, {})
+			root, root_error := os.canonical_path(fixture, context.temp_allocator)
+			if !testing.expect_value(t, root_error, .None) do return
+			path: Zip_Path
+			defer zip_path_close(&path)
+			if !testing.expect_value(t, zip_path_open(&path, root), .None) do return
+			stage, stage_error := zip_stage_open(path.folder)
+			if !testing.expect_value(t, stage_error, .None) do return
+			defer zip_stage_close(&stage)
+			testing.expect(t, !zip_darwin_discard(nil, stage.location, path.folder, stage.identity, true,
+					before_move = proc(_: ^Job, child, _: fs.Zip_Child) { zip_test_substitute(child) }))
+			zip_test_text(t, fs.zip_display(stage.location), ZIP_TEST_SUBSTITUTE)
+			testing.expect(t, os.is_dir(fs.join(root, ZIP_TEST_BACKUP_NAME, context.temp_allocator)))
+		})
+}
+
+@(test)
+test_zip_darwin_cleanup_restores_reassigned_staged_file :: proc(t: ^testing.T) {
+	zip_test_on_worker(t, proc(t: ^testing.T) {
+			fixture := make_fixture(t, {})
+			root, root_error := os.canonical_path(fixture, context.temp_allocator)
+			if !testing.expect_value(t, root_error, .None) do return
+			path: Zip_Path
+			defer zip_path_close(&path)
+			if !testing.expect_value(t, zip_path_open(&path, root), .None) do return
+			stage, stage_error := zip_stage_open(path.folder)
+			if !testing.expect_value(t, stage_error, .None) do return
+			child := fs.zip_child(stage.folder, "draft.zip")
+			{
+				defer zip_stage_close(&stage)
+				writer, writer_error := zip_stage_create_file(&stage, child)
+				if !testing.expect_value(t, writer_error, .None) do return
+				if !testing.expect_value(t, os.close(writer), .None) do return
+				stamp, stamp_error := zip_stage_info(&stage, child)
+				if !testing.expect_value(t, stamp_error, .None) do return
+				testing.expect(t, !zip_darwin_discard(nil, child, stage.folder, stamp.identity, false,
+						before_move = proc(_: ^Job, child, _: fs.Zip_Child) { zip_test_substitute(child) }))
+			}
+			zip_test_text(t, fs.zip_display(child), ZIP_TEST_SUBSTITUTE)
+		})
+}
+
+@(test)
+test_zip_darwin_cleanup_preserves_both_documents_when_restore_blocked :: proc(t: ^testing.T) {
+	zip_test_on_worker(t, proc(t: ^testing.T) {
+			fixture := make_fixture(t, {})
+			root, root_error := os.canonical_path(fixture, context.temp_allocator)
+			if !testing.expect_value(t, root_error, .None) do return
+			path: Zip_Path
+			defer zip_path_close(&path)
+			if !testing.expect_value(t, zip_path_open(&path, root), .None) do return
+			stage, stage_error := zip_stage_open(path.folder)
+			if !testing.expect_value(t, stage_error, .None) do return
+			workspace := context
+			workspace.allocator = context.temp_allocator
+			context = workspace
+			job    := Job {kind = .Compress, errors = collections.array_make(string, 0)}
+			{
+				defer zip_stage_close(&stage)
+				testing.expect(t, !zip_darwin_discard(&job, stage.location, path.folder, stage.identity, true,
+						before_move = proc(_: ^Job, current, _: fs.Zip_Child) { zip_test_substitute(current) },
+						before_restore = proc(_: ^Job, _, target: fs.Zip_Child) {
+							assert(os.write_entire_file(fs.zip_display(target), transmute([]u8) ZIP_TEST_NEW_OCCUPANT) == .None)
+						}))
+			}
+			zip_test_text(t, fs.zip_display(stage.location), ZIP_TEST_NEW_OCCUPANT)
+			names, list_error := fs.zip_list(path.folder)
+			if !testing.expect_value(t, list_error, .None) do return
+
+			for name in names {
+				if name == stage.location.name || name == ZIP_TEST_BACKUP_NAME do continue
+				recovery_path := fs.join(root, name, context.temp_allocator)
+				zip_test_text(t, recovery_path, ZIP_TEST_SUBSTITUTE)
+				testing.expect(t, strings.contains(job.zip_recovery, recovery_path))
+				return
+			}
+
+			testing.expect(t, false, "the displaced document remains at a recovery path")
+		})
+}

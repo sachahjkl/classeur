@@ -2,6 +2,7 @@
 
 #import "base:intrinsics"
 #import "std:collections"
+#import "std:os"
 archive :: #import "trame:archive"
 fs :: #import "fs"
 
@@ -35,20 +36,23 @@ zip_update_plan :: proc(job: ^Job, original: ^archive.Index, members: []Zip_Memb
 		_ = collections.append(retained, entry)
 	}
 
-	if incoming.count + retained.count >= 0xFFFF {
+	if incoming.count + retained.count >= ZIP64_COUNT_MARKER {
 		zip_archive_error(job, fs.base(job.dest), .Too_Large)
 		return false
 	}
 	return true
 }
 
-zip_update :: proc(job: ^Job, folder, output: string, members: []Zip_Member) {
+zip_update :: proc(job: ^Job, output: fs.Zip_Child, members: []Zip_Member) {
 	stamp := zip_update_stamp(output) or err { job_error(job, job.dest, err); return }
-	stage := zip_stage_open(folder) or err { job_error(job, job.dest, err); return }
-	defer zip_stage_close(stage)
-	snapshot := fs.join(stage.folder.path, "original.zip", context.temp_allocator)
-	if !zip_update_snapshot(job, output, snapshot, stamp.size) do return
-	original := archive.open_as(snapshot, .Zip, strict = true) or err {
+	stage := zip_stage_open(output.parent, job) or err { job_error(job, job.dest, err); return }
+	defer zip_stage_close(&stage, job)
+	snapshot := fs.zip_child(stage.folder, "original.zip")
+	if !zip_update_snapshot(job, output, &stage, snapshot, stamp) do return
+	saved := zip_stage_open_file(&stage, snapshot) or err { job_error(job, job.dest, err); return }
+	defer _ = os.close(saved)
+	saved_stamp := fs.zip_file_info(saved) or err { job_error(job, job.dest, err); return }
+	original := archive.open_as(fs.zip_archive_path(saved, snapshot), .Zip, strict = true) or err {
 		zip_archive_error(job, fs.base(job.dest), err)
 		return
 	}
@@ -76,15 +80,24 @@ zip_update :: proc(job: ^Job, folder, output: string, members: []Zip_Member) {
 	intrinsics.atomic_store(&job.files_total, files)
 	if !zip_verify_entries(job, &original) || incoming.count == 0 do return
 
-	draft := fs.join(stage.folder.path, "archive.zip", context.temp_allocator)
-	if !zip_write(job, draft, collections.to_slice(&incoming), &original, collections.to_slice(&retained)) { return }
-	result := archive.open_as(draft, .Zip, strict = true) or err {
-		zip_archive_error(job, fs.base(job.dest), err)
+	draft := fs.zip_child(stage.folder, "archive.zip")
+	if !zip_write(job, &stage, draft, collections.to_slice(&incoming), &original, collections.to_slice(&retained)) { return }
+	draft_stamp := zip_stage_info(&stage, draft) or err { job_error(job, job.dest, err); return }
+	{
+		file := zip_checked_file(draft, draft_stamp.identity) or err { job_error(job, job.dest, err); return }
+		defer _ = os.close(file)
+		result := archive.open_as(fs.zip_archive_path(file, draft), .Zip, strict = true) or err {
+			zip_archive_error(job, fs.base(job.dest), err)
+			return
+		}
+		defer archive.index_destroy(&result)
+		if !zip_verify_entries(job, &result) do return
+	}
+	if !fs.zip_matches(stage.location, stage.identity) {
+		job_error(job, job.dest, .Denied)
 		return
 	}
-	defer archive.index_destroy(&result)
-	if !zip_verify_entries(job, &result) do return
-	visible_stage := fs.join(fs.parent(job.dest), fs.base(stage.location), context.temp_allocator)
-	visible_draft := fs.join(visible_stage, fs.base(draft), context.temp_allocator)
-	if zip_update_publish(job, output, draft, visible_draft, snapshot, stamp) { job_did(job, job.sources[0], job.dest) }
+	if zip_update_publish(job, &stage, output, draft, saved, draft_stamp, saved_stamp, stamp) {
+		job_did(job, job.sources[0], job.dest)
+	}
 }

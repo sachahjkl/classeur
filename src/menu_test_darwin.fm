@@ -1,0 +1,109 @@
+#+build darwin
+#module classeur
+
+#import "std:testing"
+#import "trame:platform"
+#import "trame:ui"
+
+@(private = "file")
+macos_menu_test_item :: proc(items: []platform.Menu_Command, id: string) -> platform.Menu_Command {
+	for item in items { if item.command == id do return item }
+
+	return {}
+}
+
+@(test)
+macos_menu_model_uses_the_window_commands :: proc(t: ^testing.T) {
+	dir    := make_fixture(t, {"example.txt"})
+	_, app := start(t, {dir}, home = dir)
+	items  := app_menu_model(app)
+
+	for entry, index in DARWIN_MENU {
+		if entry.id == "" {
+			testing.expect(t, items[index].separator)
+			continue
+		}
+		testing.expect_value(t, items[index].command, entry.id)
+		testing.expect(t, items[index].title != "")
+		testing.expect(t, items[index].menu != .Edit && items[index].menu != .Window)
+	}
+
+	standard_items := []string {"app_about", "app_quit", "app_minimize", "app_maximize", "copy", "cut", "paste"}
+
+	for id in standard_items {
+		testing.expect_value(t, macos_menu_test_item(items, id).command, "")
+	}
+
+	settings := macos_menu_test_item(items, "options")
+	testing.expect_value(t, settings.key, ",")
+	testing.expect_value(t, settings.mods, platform.Modifiers {.Ctrl})
+
+	// A user's single-chord binding replaces the default. A sequence has no AppKit equivalent.
+	ui.keymap_read(&app.keymap, "options=Ctrl+E", "")
+	items = app_menu_model(app)
+	testing.expect_value(t, macos_menu_test_item(items, "options").key, "e")
+	ui.keymap_read(&app.keymap, "options=Ctrl+E, T", "")
+	items = app_menu_model(app)
+	testing.expect_value(t, macos_menu_test_item(items, "options").key, "")
+	testing.expect(t, !app.native_menu.installed)
+}
+
+@(test)
+macos_menu_state_follows_the_active_tab :: proc(t: ^testing.T) {
+	dir    := make_fixture(t, {"example.txt"})
+	_, app := start(t, {dir}, home = dir)
+	items  := app_menu_model(app)
+	testing.expect(t, !macos_menu_test_item(items, "new_folder").disabled)
+	testing.expect(t, macos_menu_test_item(items, "back").disabled)
+	testing.expect(t, macos_menu_test_item(items, "zip_compress").disabled == !can_zip_compress(app))
+	testing.expect(t, macos_menu_test_item(items, "sidebar").checked == sidebar_shown(app))
+
+	act_view_grid(app)
+	items = app_menu_model(app)
+	testing.expect(t, macos_menu_test_item(items, "view_grid").checked)
+	testing.expect(t, !macos_menu_test_item(items, "view_details").checked)
+
+	act_options(app)
+	items = app_menu_model(app)
+	testing.expect(t, macos_menu_test_item(items, "new_folder").disabled)
+	testing.expect(t, macos_menu_test_item(items, "zip_compress").disabled)
+	testing.expect(t, !macos_menu_test_item(items, "back").disabled)
+	testing.expect(t, !macos_menu_test_item(items, "tab_close").disabled)
+}
+
+@(test)
+macos_menu_late_choice_stays_with_its_window :: proc(t: ^testing.T) {
+	first\  _dir := make_fixture(t, {"first.txt"})
+	second\ _dir := make_fixture(t, {"second.txt"})
+	_, first     := start(t, {first_dir}, home = first_dir)
+	second       := hub_open_window(first.hub, {folders = {second_dir}, headless = true, standalone = true, profile_source = first}, show = false)
+	if !testing.expect(t, second != nil) do return
+	first.native_menu  = {installed = true, target = app_menu_target(first), items = app_menu_model(first)}
+	second.native_menu = first.native_menu
+	// Even equal command IDs cannot route the first window's choice to the second.
+	testing.expect(t, !app_menu_choose(second, "jobs"))
+	testing.expect(t, !second.jobs_view.open)
+
+	win        := first.main.win
+	win.focused = false
+	testing.expect(t, !app_menu_choose(first, "jobs"))
+	win.focused = true
+	win.closed  = true
+	testing.expect(t, !app_menu_choose(first, "jobs"))
+	win.closed    = false
+	first.closing = true
+	testing.expect(t, !app_menu_choose(first, "jobs"))
+	first.closing = false
+	testing.expect(t, !first.jobs_view.open)
+
+	// A refresh changes the read generation even when both the tab and the location stay the same.
+	act_refresh(first)
+	testing.expect(t, !app_menu_choose(first, "jobs"))
+	first.native_menu.target = app_menu_target(first)
+	testing.expect(t, !app_menu_choose(first, "app_quit"))
+	first.about_open = true
+	testing.expect(t, !app_menu_choose(first, "jobs"))
+	first.about_open = false
+	testing.expect(t, app_menu_choose(first, "jobs"))
+	testing.expect(t, first.jobs_view.open && !second.jobs_view.open)
+}

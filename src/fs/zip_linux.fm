@@ -5,39 +5,87 @@
 #import "std:sys/linux"
 fmt :: #import "std:format"
 
-ZIP_WRITES :: true
+// statx stores each half of a device number in a 32-bit field.
+LINUX_DEVICE_NUMBER_BITS :: 32
 
 zip_root_allowed :: proc(root: string) -> bool { return root == "/" }
 
 zip_path_name_allowed :: proc(_: string) -> bool { return true }
 
-// Keep the directory open so each child path resolves from this directory, even if its old name changes.
-zip_guard_path :: proc(file: os.File, _: string) -> string {
+zip_archive_path :: proc(file: os.File, _: Zip_Child) -> string {
 	return fmt.temp("/proc/self/fd/{}", file.descriptor)
 }
 
-zip_open_directory :: proc(path: string) -> (os.File, Error) {
-	fd, err := linux.open(cpath(path), {.PATH, .DIRECTORY, .NOFOLLOW, .CLOEXEC})
-	if err != .NONE do return {}, op_error(err)
-	return {descriptor = fd, kind = .Handle}, .None
+@(private = "file")
+zip_linux_path :: proc(child: Zip_Child) -> string {
+	return join(zip_archive_path(child.parent.file, {}), child.name, context.temp_allocator)
 }
 
-zip_open_file :: proc(path: string) -> (os.File, Error) {
-	fd, err := linux.open(cpath(path), {.NOFOLLOW, .NONBLOCK, .CLOEXEC})
+@(private = "file")
+zip_linux_open :: proc(parent: i32, name: string, directory: bool) -> (os.File, Error) {
+	flags := directory ?linux.Open_Flags {.PATH, .DIRECTORY, .NOFOLLOW, .CLOEXEC}: linux.Open_Flags {.NONBLOCK, .NOFOLLOW, .CLOEXEC}
+	descriptor, err := linux.openat(parent, cpath(name), flags)
 	if err != .NONE do return {}, op_error(err)
-	st: linux.Statx
-	e := linux.statx(fd, "", {.EMPTY_PATH}, {.TYPE}, &st)
-	if e != .NONE || statx_kind(st.mode) != .File {
-		_ = linux.close(fd)
+	file := os.File {.descriptor, kind = .Handle}
+	if directory do return file, .None
+	info, status := zip_file_info(file)
+	if status != .None || info.info.kind != .File {
+		_ = os.close(file)
 		return {}, .Denied
 	}
-	return {descriptor = fd, kind = .Handle}, .None
+	return file, .None
 }
 
-zip_make_stage :: proc(path: string) -> Error {
+zip_native_root :: proc(path: string) -> (os.File, Error) {
+	return zip_linux_open(linux.AT_FDCWD, path, true)
+}
+
+zip_native_open :: proc(child: Zip_Child, directory: bool) -> (os.File, Error) {
+	return zip_linux_open(child.parent.file.descriptor, child.name, directory)
+}
+
+zip_native_create :: proc(child: Zip_Child) -> (os.File, Error) {
+	descriptor, err := linux.openat(child.parent.file.descriptor, cpath(child.name),
+		{.WRONLY, .CREAT, .EXCL, .CLOEXEC}, transmute(linux.Mode) os.Permissions_Default_File)
+	if err != .NONE do return {}, op_error(err)
+	return {.descriptor, kind = .Handle}, .None
+}
+
+zip_native_mkdir :: proc(child: Zip_Child, private_stage: bool) -> Error {
+	path := zip_linux_path(child)
+	if !private_stage do return make_folder_native(path)
+	// Keep a draft private until verification and publication finish.
 	return op_error(linux.mkdir(cpath(path), {.IRUSR, .IWUSR, .IXUSR}))
 }
 
-zip_replace_file :: proc(from, to: string) -> Error {
-	return op_error(linux.renameat2(linux.AT_FDCWD, cpath(from), linux.AT_FDCWD, cpath(to), {}))
+@(private = "file")
+zip_linux_stat :: proc(parent: i32, name: cstring, flags: linux.At_Flags) -> (Zip_Info, Error) {
+	status: linux.Statx
+	err := linux.statx(parent, name, flags, {.TYPE, .MODE, .SIZE, .MTIME, .INO}, &status)
+	if err != .NONE do return {}, op_error(err)
+	entry := Entry {size = -1}
+	statx_entry(status, &entry)
+	if u32(status.mode) & S_IFMT == S_IFLNK { entry.flags += { .Link } }
+	return {{u64(status.dev_major) << LINUX_DEVICE_NUMBER_BITS | u64(status.dev_minor), status.ino},
+		{size = entry.size, mtime = entry.mtime, kind = entry.kind, flags = entry.flags}}, .None
+}
+
+zip_native_stat :: proc(child: Zip_Child) -> (Zip_Info, Error) {
+	return zip_linux_stat(child.parent.file.descriptor, cpath(child.name), {.SYMLINK_NOFOLLOW})
+}
+
+zip_file_info :: proc(file: os.File) -> (Zip_Info, Error) {
+	return zip_linux_stat(file.descriptor, "", {.EMPTY_PATH})
+}
+
+zip_list :: proc(folder: Zip_Directory) -> ([]string, Error) {
+	return zip_list_path(zip_archive_path(folder.file, {}))
+}
+
+zip_native_remove :: proc(child: Zip_Child, _: bool) -> Error { return remove_native(zip_linux_path(child)) }
+
+zip_native_rename :: proc(from, to: Zip_Child, replace: bool) -> Error {
+	flags := replace ?linux.Rename_Flags {}: linux.Rename_Flags {.NOREPLACE}
+	return op_error(linux.renameat2(from.parent.file.descriptor, cpath(from.name),
+			to.parent.file.descriptor, cpath(to.name), flags))
 }

@@ -1,0 +1,27 @@
+#+build !darwin
+#module fs
+
+#import "std:memory"
+#import "std:os"
+
+@(private)
+zip_os_error :: proc(err: os.Error) -> Error {
+	#partial switch err {
+	case .None: return .None
+	case .Not_Found: return .Not_Found
+	case .Permission_Denied: return .Denied
+	case .Already_Exists: return .Exists
+	case .Invalid_Dir: return .Not_A_Folder
+	}
+	return .Other
+}
+
+@(private)
+zip_list_path :: proc(path: string) -> ([]string, Error) {
+	entries := os.read_directory(path, context.temp_allocator) or err { return nil, zip_os_error(err) }
+	names   := memory.make_slice(string, len(entries), context.temp_allocator) or { return nil, .Other }
+
+	for entry, index in entries { names[index] = entry.name }
+
+	return names, .None
+}

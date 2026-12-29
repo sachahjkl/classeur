@@ -2,6 +2,7 @@
 
 #import "std:testing"
 session :: #import "trame:testkit/session"
+ui :: #import "trame:ui"
 
 // The sidebar closed: the title bar's head keeps the sidebar's button whole, before the first tabs, with no logo (the
 // head took the sidebar's width, 0 once closed: the logo and the button ran over the first tab).
@@ -18,4 +19,18 @@ test_the_head_keeps_its_button_when_the_sidebar_closes :: proc(t: ^testing.T) {
 	if !testing.expect(t, head != nil && button != nil && tabs != nil, "the head, its button and the first tabs") { return }
 	testing.expectf(t, button.rect.min.x >= head.rect.min.x && button.rect.max.x <= head.rect.max.x, "the button [{:.1f}..{:.1f}] inside the head [{:.1f}..{:.1f}]", button.rect.min.x, button.rect.max.x, head.rect.min.x, head.rect.max.x)
 	testing.expectf(t, tabs.rect.min.x >= head.rect.max.x - 1, "the tabs {:.1f} after the head {:.1f}", tabs.rect.min.x, head.rect.max.x)
+}
+
+@(test)
+macos_menu_caption_keeps_tab_menu_on_a_narrow_window :: proc(t: ^testing.T) {
+	// Use em units so the same case covers the native inset at any text size.
+	EM :: 1.0
+	NATIVE_INSET :: 5 * EM // Three native buttons and their margins.
+	SIDEBAR_HEAD :: (ICON_BUTTON_EM + ui.SPACE_1 + ui.SPACE_2) * EM
+	PANEL_COUNT :: 3 // More than one fixed strip precedes the final flexible strip.
+	TAB_MENU :: ICON_BUTTON_EM * EM
+	WIDTH :: NATIVE_INSET + SIDEBAR_HEAD + TAB_MENU
+	testing.expect_value(t, caption_panel_span(TAB_MIN_EM, WIDTH, NATIVE_INSET, SIDEBAR_HEAD, EM, PANEL_COUNT), 0)
+	wider := WIDTH + PANEL_COUNT * TAB_MIN_EM * EM
+	testing.expect_value(t, caption_panel_span(TAB_MIN_EM, wider, NATIVE_INSET, SIDEBAR_HEAD, EM, PANEL_COUNT), TAB_MIN_EM)
 }

@@ -1,0 +1,207 @@
+#+build darwin
+#module classeur
+
+#import "trame:i18n"
+#import "trame:platform"
+#import "trame:ui"
+
+Darwin_Menu_Entry :: struct { group: platform.Menu_Group, id: string }
+
+DARWIN_MENU := Darwin_Menu_Entry.[
+	{.Application, "options"},
+	{.File, "app_new_window"},
+	{.File, "tab_new"},
+	{.File, "tab_close"},
+	{.File, "tab_reopen"},
+	{.File, "tab_duplicate"},
+	{.File, "tab_window"},
+	{.File, ""},
+	{.File, "open"},
+	{.File, "open_system"},
+	{.File, "new_folder"},
+	{.File, "new_file"},
+	{.File, "rename"},
+	{.File, "copy_path"},
+	{.File, "trash"},
+	{.File, "delete"},
+	{.File, ""},
+	{.File, "zip_open"},
+	{.File, "zip_compress"},
+	{.File, "zip_extract_to"},
+	{.File, "zip_extract_here"},
+	{.File, "zip_extract_all"},
+	{.File, "zip_extract_selected"},
+	{.File, "zip_test"},
+	{.View, "sidebar"},
+	{.View, "inspector"},
+	{.View, "hidden"},
+	{.View, "jobs"},
+	{.View, ""},
+	{.View, "panel_split"},
+	{.View, "panel_split_below"},
+	{.View, "panel_close"},
+	{.View, ""},
+	{.View, "view_details"},
+	{.View, "view_list"},
+	{.View, "view_columns"},
+	{.View, "view_grid"},
+	{.View, "zoom_in"},
+	{.View, "zoom_out"},
+	{.Go, "back"},
+	{.Go, "forward"},
+	{.Go, "up"},
+	{.Go, "home"},
+	{.Go, "goto_popup"},
+	{.Go, "refresh"},
+	{.Go, "terminal"},
+	{.Go, ""},
+	{.Go, "tab_next"},
+	{.Go, "tab_previous"},
+	{.Help, "shortcuts"},
+	{.Help, "app_website"},
+	{.Help, "app_report"},
+	{.Help, "app_changelog"},
+]
+
+App_Menu_Target :: struct {
+	window: ^platform.Window,
+	tab, read_generation, row_version, selection_version: u64,
+	cursor: int,
+}
+
+App_Native_Menu :: struct {
+	target:    App_Menu_Target,
+	items:     [len(DARWIN_MENU)]platform.Menu_Command,
+	language:  u32,
+	installed: bool,
+}
+
+app_caption_inset :: proc(app: ^App) -> f32 { return platform.darwin_caption_left_width(app.main.win) }
+
+app_menu_target :: proc(app: ^App) -> App_Menu_Target {
+	target := App_Menu_Target {window = app.main.win}
+	if tab := panel_active_tab(current_panel(app)); tab != nil {
+		target.tab, target.read_generation = tab.id, tab.serial
+		target.row_version, target.selection_version, target.cursor = tab.folder.ids_version, tab.folder.version, tab.folder.sel
+	}
+	return target
+}
+
+@(private = "file")
+app_menu_state :: proc(app: ^App, command: ui.Command, state: ui.Command_State) -> (disabled, checked: bool) {
+	if state.hidden || state.disabled || state.reason != "" do return true, state.checked
+	if palette_recording(app) || ui.file_dialog_shown(&app.main.state) do return true, state.checked
+	if command.scope != .Window &&
+	(ui.views_hold_keys(&app.views) || app.about_open || app.groups.edit != .None || app.confirm.paths.count > 0) {
+		return true, state.checked
+	}
+	panel   := current_panel(app)
+	tab     := panel_tab(panel)
+	local   := tab != nil && !is_group_page(tab.path)
+	loaded  := local && tab.folder.loaded && tab.folder.listing.path == tab.path && tab.folder.listing.error == .None
+	targets := loaded && (tab.folder.selected.count > 0 || folder_cursor_entry(&tab.folder) != nil)
+	writes  := loaded && !tab.in_archive
+	checked  = state.checked
+	#partial switch command.id {
+	case "tab_new": disabled = panel == nil
+	case "tab_close": disabled = panel_active_tab(panel) == nil
+	case "tab_reopen": disabled = panel == nil || app.closed_tabs.count == 0
+	case "tab_duplicate": disabled = tab == nil
+	case "tab_window": disabled = tab == nil || (app.panels.count == 1 && panel.tabs.count == 1)
+	case "tab_next", "tab_previous": disabled = panel == nil || panel.tabs.count <= 1
+	case "open", "open_system": disabled = !targets
+	case "copy_path": disabled = !loaded
+	case "new_folder", "new_file": disabled = !writes
+	case "rename", "trash", "delete": disabled = !writes || !targets
+	case "panel_split", "panel_split_below": disabled = panel == nil
+	case "panel_close": disabled = app.panels.count <= 1
+	case "back": disabled = !current_settings(app) && (tab == nil || tab.back.count == 0)
+	case "forward": disabled = tab == nil || tab.forward.count == 0
+	case "up": disabled = tab == nil || !tab_can_up(tab)
+	case "home", "goto_popup", "refresh": disabled = tab == nil
+	case "terminal": disabled = !local || tab.in_archive
+	case "sidebar": checked = sidebar_shown(app)
+	case "inspector": checked = inspector_shown(app)
+	case "jobs": checked = app.jobs_view.open
+	case "hidden": checked = app.show_hidden
+	case "view_details": disabled, checked = !local, local && tab_mode(tab) == .Details
+	case "view_list": disabled, checked = !local, local && tab_mode(tab) == .List
+	case "view_columns": disabled, checked = !local, local && tab_mode(tab) == .Columns
+	case "view_grid": disabled, checked = !local, local && tab_mode(tab) == .Grid
+	case "zoom_in": disabled = !local || tab.zoom >= len(ZOOMS) - 1
+	case "zoom_out": disabled = !local || tab.zoom <= 0
+	}
+	return
+}
+
+app_menu_model :: proc(app: ^App) -> (items: [len(DARWIN_MENU)]platform.Menu_Command) {
+	for entry, index in DARWIN_MENU {
+		if entry.id == "" {
+			items[index] = {menu = entry.group, separator = true}
+			continue
+		}
+		command, state, known := ui.command_by_id(&app.palette.actions, entry.id)
+		if !known || state.hidden do continue
+		item := platform.Menu_Command {menu = entry.group, title = command.label, command = entry.id}
+		item.disabled, item.checked = app_menu_state(app, command, state)
+		item.key, item.mods         = ui.command_menu_key(command, &app.keymap)
+		items[index] = item
+	}
+
+	return
+}
+
+app_menu_update :: proc(app: ^App) {
+	win := app.main.win
+	if app.closing || platform.is_closed(win) || platform.is_offscreen(win) do return
+	menu       := &app.native_menu
+	menu.target = app_menu_target(app)
+	items      := app_menu_model(app)
+	language   := i18n.version()
+	if menu.installed && menu.items == items && menu.language == language do return
+
+	translated: [len(DARWIN_MENU)]platform.Menu_Command
+	count := 0
+
+	for item in items {
+		if item.command == "" && !item.separator do continue
+		translated[count] = item
+		if !item.separator { translated[count].title = i18n.tr(item.title) }
+		count += 1
+	}
+
+	if platform.set_menu_commands(win, translated[:count]) {
+		menu.items, menu.language, menu.installed = items, language, true
+	}
+}
+
+app_menu_choose :: proc(app: ^App, id: string) -> bool {
+	win := app.main.win
+	if app.closing || platform.is_closed(win) || !win.focused do return false
+	menu := &app.native_menu
+	if !menu.installed || menu.target != app_menu_target(app) do return false
+
+	for item in menu.items {
+		if item.command != id || item.separator || item.disabled do continue
+		command, state := ui.command_by_id(&app.palette.actions, id) or_return
+		disabled, _    := app_menu_state(app, command, state)
+		if disabled do return false
+		if !ui.command_run(&app.palette.actions, id) do return false
+		if app.start_read == .Reading { app.start_acted = true }
+		app_frames(app)
+		return true
+	}
+
+	return false
+}
+
+app_menu_input :: proc(app: ^App) {
+	win := app.main.win
+	if platform.is_offscreen(win) do return
+
+	for {
+		id := platform.take_menu_command(win, context.temp_allocator)
+		if id == "" do break
+		_ = app_menu_choose(app, id)
+	}
+}

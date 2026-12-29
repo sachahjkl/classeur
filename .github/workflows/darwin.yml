@@ -54,6 +54,32 @@ jobs:
           set -euo pipefail
           ./build/classeurtool test src 2>&1 | tee "$RUNNER_TEMP/finder.log"
           grep -Fx 'PASS 4 FAIL 0 TOTAL 4' "$RUNNER_TEMP/finder.log"
+      - name: Run ZIP tests
+        timeout-minutes: 10
+        env:
+          FORMULA_TEST_FILTER: zip_
+        run: |
+          set -euo pipefail
+          # ZIP path guards reject symlink components, including in the fixture root.
+          fixtures="$(mktemp -d "$RUNNER_TEMP/zip-fixtures.XXXXXXXX")"
+          TEMP="$(cd "$fixtures" && pwd -P)"
+          export TEMP
+          ./build/classeurtool test src 2>&1 | tee "$RUNNER_TEMP/zip.log"
+          grep -Fx 'PASS 41 FAIL 0 TOTAL 41' "$RUNNER_TEMP/zip.log"
+          FORMULA_TEST_FILTER=zip_darwin_ ./build/test_src 2>&1 | tee "$RUNNER_TEMP/zip-darwin.log"
+          grep -Fx 'PASS 12 FAIL 0 TOTAL 12' "$RUNNER_TEMP/zip-darwin.log"
+      - name: Check window menu commands
+        timeout-minutes: 10
+        env:
+          FORMULA_TEST_FILTER: macos_menu_
+        run: |
+          set -euo pipefail
+          fixtures="$(mktemp -d "$RUNNER_TEMP/menu-fixtures.XXXXXXXX")"
+          HOME="$(cd "$fixtures" && pwd -P)"
+          export HOME
+          export TEMP="$HOME"
+          ./build/test_src 2>&1 | tee "$RUNNER_TEMP/menu.log"
+          grep -Fx 'PASS 4 FAIL 0 TOTAL 4' "$RUNNER_TEMP/menu.log"
       - uses: ./ext/trame/.github/actions/package-darwin
         timeout-minutes: 20
         with:

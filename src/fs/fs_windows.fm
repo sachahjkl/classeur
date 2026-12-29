@@ -45,7 +45,7 @@ win_error :: proc(code: win.DWORD) -> Error {
 	return .Other
 }
 
-@(private = "file")
+@(private)
 attributes_entry :: proc(attrs: win.DWORD, size_high, size_low: win.DWORD, mtime: win.FILETIME, e: ^Entry) {
 	e.kind  = attrs & win.FILE_ATTRIBUTE_DIRECTORY != 0 ? .Directory: .File
 	e.mtime = filetime_ns(mtime)

@@ -6,6 +6,7 @@
 #import "std:os"
 #import "std:strings"
 #import "std:testing"
+#import "std:threads"
 archive :: #import "trame:archive"
 tasks :: #import "trame:tasks"
 session :: #import "trame:testkit/session"
@@ -136,7 +137,55 @@ test_zip_jobs_collisions :: proc(t: ^testing.T) {
 			wait_jobs(s)
 			zip_test_state(t, job, .Cancelled)
 			zip_test_text(t, fs.join(out, "docs/page.txt", context.temp_allocator), "the file out/docs/page.txt\n")
+			names, err := os.read_directory(out, context.temp_allocator)
+			if !testing.expect_value(t, err, .None) do return
+
+			for entry in names {
+				testing.expect(t, !strings.has_prefix(entry.name, ZIP_STAGE_PREFIX), "cancellation removes the staging directory")
+			}
 		})
+}
+
+@(test)
+test_zip_jobs_publish_refuses_substituted_target :: proc(t: ^testing.T) {
+	zip_test_on_worker(t, zip_test_publish_refuses_substituted_target)
+}
+
+zip_test_on_worker :: proc(t: ^testing.T, body: proc(t: ^testing.T)) {
+	worker := threads.create_and_start_with_poly_data(t, body, init_context = context)
+	threads.join(worker)
+	threads.destroy(worker)
+}
+
+@(private = "file")
+zip_test_publish_refuses_substituted_target :: proc(t: ^testing.T) {
+	dir := make_fixture(t, {"draft.txt", "target.txt"})
+	if fs.SEPARATOR == '/' {
+		// POSIX temporary directories can have a symbolic link in their path.
+		physical, err := os.canonical_path(dir, context.temp_allocator)
+		if !testing.expect_value(t, err, .None) do return
+		dir = physical
+	}
+	parent: Zip_Path
+	defer zip_path_close(&parent)
+	if !testing.expect_value(t, zip_path_open(&parent, dir), .None) do return
+	draft         := fs.zip_child(parent.folder, "draft.txt")
+	target        := fs.zip_child(parent.folder, "target.txt")
+	original, err := fs.zip_stat(target)
+	if !testing.expect_value(t, err, .None) do return
+	incoming, draft_error := fs.zip_stat(draft)
+	if !testing.expect_value(t, draft_error, .None) do return
+
+	// Keep the old file alive so the new target has a different identity.
+	path  := fs.zip_display(target)
+	moved := fs.join(dir, "moved.txt", context.temp_allocator)
+	if !testing.expect_value(t, fs.rename(path, moved), .None) do return
+	replacement := "another file"
+	if !testing.expect_value(t, os.write_entire_file(path, transmute([]u8) replacement), .None) do return
+	testing.expect_value(t, fs.zip_rename(draft, target, incoming.identity, &original), .Denied)
+	testing.expect_value(t, fs.zip_rename(draft, target, incoming.identity), .Exists)
+	zip_test_text(t, path, replacement)
+	zip_test_text(t, fs.zip_display(draft), "the file draft.txt\n")
 }
 
 @(test)

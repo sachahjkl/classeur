@@ -1,0 +1,178 @@
+#+build darwin
+#module classeur
+
+#import "std:collections"
+#import "std:os"
+#import "std:sys/posix"
+#import "std:testing"
+fs :: #import "fs"
+
+@(test)
+test_zip_darwin_directory_handle :: proc(t: ^testing.T) {
+	zip_test_on_worker(t, zip_darwin_directory_handle)
+}
+
+@(private = "file")
+zip_darwin_directory_handle :: proc(t: ^testing.T) {
+	fixture := make_fixture(t, {"open/", "open/original.txt"})
+	// The system's temporary path can itself start with a symbolic link.
+	root, err := os.canonical_path(fixture, context.temp_allocator)
+	if !testing.expect_value(t, err, .None) do return
+	path  := fs.join(root, "open", context.temp_allocator)
+	moved := fs.join(root, "moved", context.temp_allocator)
+	parent: Zip_Path
+	defer zip_path_close(&parent)
+	if !testing.expect_value(t, zip_path_open(&parent, path), .None) do return
+	if !testing.expect_value(t, fs.rename(path, moved), .None) do return
+	if !testing.expect_value(t, os.make_directory(path), .None) do return
+	decoy := fs.join(path, "decoy.txt", context.temp_allocator)
+	if !testing.expect_value(t, os.write_entire_file(decoy, nil), .None) do return
+
+	// Two listings must read from the beginning of the same original directory.
+	LISTING_REPETITIONS :: 2
+
+	for _ in 0..<LISTING_REPETITIONS {
+		names, list_error := fs.zip_list(parent.folder)
+		if !testing.expect_value(t, list_error, .None) do return
+		if !testing.expect_value(t, len(names), 1) do return
+		testing.expect_value(t, names[0], "original.txt")
+	}
+
+	original := fs.zip_child(parent.folder, "original.txt")
+	target   := fs.zip_child(parent.folder, "new.txt")
+	stamp, stat_error := fs.zip_stat(original)
+	if !testing.expect_value(t, stat_error, .None) do return
+	_, missing := fs.zip_stat(target)
+	testing.expect_value(t, missing, .Not_Found)
+
+	// A file that appears after the free-name check must survive publication.
+	new_path   := fs.join(moved, target.name, context.temp_allocator)
+	constraint := "new occupant"
+	if !testing.expect_value(t, os.write_entire_file(new_path, transmute([]u8) constraint), .None) do return
+	testing.expect_value(t, fs.zip_rename(original, target, stamp.identity), .Exists)
+	zip_test_text(t, new_path, constraint)
+	zip_test_text(t, fs.join(moved, original.name, context.temp_allocator), "the file open/original.txt\n")
+	testing.expect(t, !fs.exists(fs.join(path, target.name, context.temp_allocator)))
+}
+
+@(test)
+test_zip_darwin_stage_substitution :: proc(t: ^testing.T) {
+	zip_test_on_worker(t, zip_darwin_stage_substitution)
+}
+
+@(private = "file")
+zip_darwin_stage_substitution :: proc(t: ^testing.T) {
+	fixture   := make_fixture(t, {})
+	root, err := os.canonical_path(fixture, context.temp_allocator)
+	if !testing.expect_value(t, err, .None) do return
+	parent: Zip_Path
+	defer zip_path_close(&parent)
+	if !testing.expect_value(t, zip_path_open(&parent, root), .None) do return
+	stage, stage_error := zip_stage_open(parent.folder)
+	if !testing.expect_value(t, stage_error, .None) do return
+	location := stage.folder.path
+	moved    := fs.join(root, "moved", context.temp_allocator)
+	owned    := "owned.txt"
+	stranger := "stranger.txt"
+	{
+		defer zip_stage_close(&stage)
+		file, create_error := zip_stage_create_file(&stage, fs.zip_child(stage.folder, owned))
+		if !testing.expect_value(t, create_error, .None) do return
+		testing.expect_value(t, os.close(file), .None)
+		if !testing.expect_value(t, fs.rename(location, moved), .None) do return
+		// An empty replacement detects an unconditional rmdir even when there is nothing to delete within it.
+		if !testing.expect_value(t, os.make_directory(location), .None) do return
+		// An untracked entry in the open directory is not cleanup's property.
+		if !testing.expect_value(t, os.write_entire_file(fs.join(moved, stranger, context.temp_allocator), nil), .None) do return
+	}
+
+	testing.expect(t, os.is_dir(location))
+	testing.expect(t, !fs.exists(fs.join(moved, owned, context.temp_allocator)))
+	testing.expect(t, fs.exists(fs.join(moved, stranger, context.temp_allocator)))
+}
+
+@(test)
+test_zip_darwin_refuses_links_and_denied_writes :: proc(t: ^testing.T) {
+	zip_test_on_worker(t, zip_darwin_refuses_links_and_denied_writes)
+}
+
+@(private = "file")
+zip_darwin_refuses_links_and_denied_writes :: proc(t: ^testing.T) {
+	fixture   := make_fixture(t, {"outside/", "outside/original.txt"})
+	root, err := os.canonical_path(fixture, context.temp_allocator)
+	if !testing.expect_value(t, err, .None) do return
+	parent: Zip_Path
+	defer zip_path_close(&parent)
+	if !testing.expect_value(t, zip_path_open(&parent, root), .None) do return
+	outside := fs.join(root, "outside", context.temp_allocator)
+	link    := fs.zip_child(parent.folder, "link")
+	if !testing.expect_value(t, os.symlink(outside, fs.zip_display(link)), .None) do return
+	stamp, stat_error := fs.zip_stat(link)
+	if !testing.expect_value(t, stat_error, .None) do return
+	testing.expect(t, .Link in stamp.info.flags)
+	dir, open_error := fs.zip_open_directory(link)
+	if open_error == .None { _ = os.close(dir.file) }
+	testing.expect(t, open_error == .Denied || open_error == .Not_A_Folder)
+
+	file_link := fs.zip_child(parent.folder, "file-link")
+	if !testing.expect_value(t, os.symlink(fs.join(outside, "original.txt", context.temp_allocator), fs.zip_display(file_link)), .None) do return
+	file, file_error := fs.zip_open_file(file_link)
+	if file_error == .None { _ = os.close(file) }
+	testing.expect_value(t, file_error, .Denied)
+
+	invalid := []string {"", ".", "..", "outside/new.txt", "nul\0.txt"}
+
+	for name in invalid {
+		testing.expect_value(t, fs.zip_make_directory(fs.zip_child(parent.folder, name)), .Denied)
+	}
+
+	// Root can write despite mode bits. For other users, retain search access but deny creation.
+	if posix.geteuid() != 0 {
+		locked: Zip_Path
+		defer zip_path_close(&locked)
+		if !testing.expect_value(t, zip_path_open(&locked, outside), .None) do return
+		if !testing.expect_value(t, os.chmod(outside, { .Read_User, .Execute_User }), .None) do return
+		defer _ = os.chmod(outside, os.Permissions_Default_Directory)
+		testing.expect_value(t, fs.zip_make_directory(fs.zip_child(locked.folder, "new")), .Denied)
+	}
+}
+
+@(test)
+test_zip_darwin_worker_create_update_extract :: proc(t: ^testing.T) {
+	zip_test_on_worker(t, zip_darwin_worker_create_update_extract)
+}
+
+@(private = "file")
+zip_darwin_worker_create_update_extract :: proc(t: ^testing.T) {
+	fixture   := make_fixture(t, {"notes.txt", "tree/", "tree/empty/", "tree/nested.txt", "out/tree/", "out/tree/nested.txt"})
+	root, err := os.canonical_path(fixture, context.temp_allocator)
+	if !testing.expect_value(t, err, .None) do return
+	archive   := fs.join(root, "bundle.zip", context.temp_allocator)
+	tree      := fs.join(root, "tree", context.temp_allocator)
+	notes     := fs.join(root, "notes.txt", context.temp_allocator)
+	out       := fs.join(root, "out", context.temp_allocator)
+	workspace := context
+	workspace.allocator = context.temp_allocator
+	context = workspace
+
+	create := Job {kind = .Compress, sources = {tree}, dest = archive, zip = {verify = true},
+		errors = collections.array_make(string, 0), done = collections.array_make([2]string, 0)}
+	zip_job_run(&create)
+	if !testing.expect_value(t, create.errors.count, 0) do return
+	if !testing.expect_value(t, create.done.count, 1) do return
+
+	update := Job {kind = .Compress, sources = {notes}, dest = archive, zip = {update = .Add},
+		errors = collections.array_make(string, 0), done = collections.array_make([2]string, 0)}
+	zip_job_run(&update)
+	if !testing.expect_value(t, update.errors.count, 0) do return
+	if !testing.expect_value(t, update.done.count, 1) do return
+
+	extract := Job {kind = .Extract, sources = {archive}, dest = out, policy = .Keep_Both,
+		errors = collections.array_make(string, 0), done = collections.array_make([2]string, 0)}
+	zip_job_run(&extract)
+	if !testing.expect_value(t, extract.errors.count, 0) do return
+	zip_test_text(t, fs.join(out, "notes.txt", context.temp_allocator), "the file notes.txt\n")
+	zip_test_text(t, fs.join(out, "tree/nested.txt", context.temp_allocator), "the file out/tree/nested.txt\n")
+	zip_test_text(t, fs.join(out, "tree/nested 2.txt", context.temp_allocator), "the file tree/nested.txt\n")
+	testing.expect(t, os.is_dir(fs.join(out, "tree/empty", context.temp_allocator)))
+}

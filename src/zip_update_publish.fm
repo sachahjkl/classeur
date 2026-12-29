@@ -4,21 +4,16 @@
 #import "std:os"
 i18n :: #import "trame:i18n"
 fs :: #import "fs"
-fsx :: #import "trame:fsx"
 
-Zip_Update_Stamp :: struct {
-	volume, index:  u64,
-	size, modified: i64,
-	flags: fs.Flags,
+Zip_Original :: struct {
+	file:  os.File,
+	stamp: fs.Zip_Info,
 }
 
-zip_update_stamp :: proc(path: string) -> (Zip_Update_Stamp, fs.Error) {
-	info, found := fs.stat(path)
-	if !found do return {}, .Not_Found
-	if info.kind != .File || .Link in info.flags do return {}, .Denied
-	volume, index, ok := fsx.entry_identity(path)
-	if !ok do return {}, .Other
-	return {volume, index, info.size, info.mtime, info.flags}, .None
+zip_update_stamp :: proc(child: fs.Zip_Child) -> (fs.Zip_Info, fs.Error) {
+	stamp := fs.zip_stat(child) or err { return {}, err }
+	if stamp.info.kind != .File || .Link in stamp.info.flags do return {}, .Denied
+	return stamp, .None
 }
 
 @(private = "file")
@@ -32,17 +27,15 @@ zip_snapshot_read :: proc(file: os.File, at: i64, data: []u8) -> bool {
 	return true
 }
 
-zip_update_snapshot :: proc(job: ^Job, path, snapshot: string, size: i64) -> bool {
-	if size < 0 || size >= 0xFFFFFFFF {
-		zip_archive_error(job, fs.base(path), .Too_Large)
+zip_update_snapshot :: proc(job: ^Job, input: fs.Zip_Child, stage: ^Zip_Stage, snapshot: fs.Zip_Child, expected: fs.Zip_Info) -> bool {
+	size := expected.info.size
+	if size < 0 || size >= ZIP64_OFFSET_MARKER {
+		zip_archive_error(job, input.name, .Too_Large)
 		return false
 	}
-	src := fs.zip_open_file(path) or err { job_error(job, job.dest, err); return false }
+	src := zip_checked_file(input, expected.identity) or err { job_error(job, job.dest, err); return false }
 	defer _ = os.close(src)
-	dst := os.open(snapshot, { .Write, .Create, .Excl }, os.Permissions_Default_File) or {
-		job_error(job, job.dest, .Denied)
-		return false
-	}
+	dst    := zip_stage_create_file(stage, snapshot) or err { job_error(job, job.dest, err); return false }
 	buffer := memory.make_slice(u8, ZIP_IO_CHUNK, context.temp_allocator) or_else nil
 	if buffer == nil { _ = os.close(dst); job_error(job, job.dest, .Other); return false }
 	ok := true
@@ -57,43 +50,44 @@ zip_update_snapshot :: proc(job: ^Job, path, snapshot: string, size: i64) -> boo
 	}
 
 	if os.close(dst) != .None { ok = false }
-	if !ok { job_error(job, job.dest, .Other) }
+	if !ok && !cancelled(job) { job_error(job, job.dest, .Other) }
 	return ok
 }
 
-@(private = "file")
-zip_update_unchanged :: proc(job: ^Job, output, snapshot: string, expected: Zip_Update_Stamp) -> bool {
+zip_update_unchanged :: proc(job: ^Job, output: fs.Zip_Child, saved: os.File, expected: fs.Zip_Info) -> bool {
 	before := zip_update_stamp(output) or { return false }
 	if before != expected do return false
-	current := fs.zip_open_file(output) or { return false }
+	current := zip_checked_file(output, expected.identity) or { return false }
 	defer _ = os.close(current)
-	saved := fs.zip_open_file(snapshot) or { return false }
-	defer _ = os.close(saved)
 	a := memory.make_slice(u8, ZIP_IO_CHUNK, context.temp_allocator) or { return false }
 	b := memory.make_slice(u8, ZIP_IO_CHUNK, context.temp_allocator) or { return false }
 
-	for at: i64; at < expected.size; {
+	for at: i64; at < expected.info.size; {
 		if cancelled(job) do return false
-		n := int(min(i64(len(a)), expected.size - at))
+		n := int(min(i64(len(a)), expected.info.size - at))
 		if !zip_snapshot_read(current, at, a[:n]) || !zip_snapshot_read(saved, at, b[:n]) { return false }
 		if string(a[:n]) != string(b[:n]) do return false
 		at += i64(n)
 	}
 
-	size, err := os.file_size(current)
-	if err != .None || size != expected.size do return false
-	after := zip_update_stamp(output) or { return false }
-	return after == expected
+	after  := fs.zip_file_info(current) or { return false }
+	latest := zip_update_stamp(output) or { return false }
+	return after == expected && latest == expected
 }
 
-zip_update_publish :: proc(job: ^Job, output, draft, visible_draft, snapshot: string, stamp: Zip_Update_Stamp) -> bool {
+zip_update_publish :: proc(job: ^Job, stage: ^Zip_Stage, output, draft: fs.Zip_Child, saved: os.File,
+	draft_stamp, saved_stamp, original_stamp: fs.Zip_Info) -> bool {
 	if cancelled(job) do return false
-	if !zip_update_unchanged(job, output, snapshot, stamp) ||
-	!zip_same_entry(draft, visible_draft) || !zip_same_entry(output, job.dest) {
+	if !zip_update_unchanged(job, output, saved, original_stamp) {
 		if !cancelled(job) { job_error_reason(job, fs.base(job.dest), i18n.tr("the original archive changed or is unreadable")) }
 		return false
 	}
-	if cancelled(job) do return false
-	if e := fs.zip_replace_file(draft, output); e != .None { job_error(job, job.dest, e); return false }
-	return true
+	current_draft := zip_update_stamp(draft) or err { job_error(job, job.dest, err); return false }
+	current_saved := fs.zip_file_info(saved) or err { job_error(job, job.dest, err); return false }
+	if current_draft != draft_stamp || current_saved != saved_stamp {
+		job_error(job, job.dest, .Denied)
+		return false
+	}
+	snapshot := Zip_Original {saved, saved_stamp}
+	return zip_publish_file(job, stage, draft, output, draft_stamp, &original_stamp, &snapshot)
 }

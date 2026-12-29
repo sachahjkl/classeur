@@ -90,16 +90,17 @@ Job :: struct {
 	redo_step: Undo_Step, // an undo's job: the step undone, to the redo stack when the job ends well (else freed)
 
 	// written by the jobs' thread, read by the interface
-	state:       Job_State, // atomic
-	bytes_total: i64, // atomic
-	bytes_done:  i64, // atomic
-	files_total: int, // atomic
-	files_done:  int, // atomic
-	cancel:      bool, // atomic: set by the interface
-	mutex:       sync.Mutex, // guards `current`, `errors` and the two files asked about
-	current:     string, // owned: the name being done
-	errors:      collections.Array(string), // owned: what failed, one line each
-	done:        collections.Array([2]string), // owned: each source done and where it is now (the undo module reads them)
+	state:        Job_State, // atomic
+	bytes_total:  i64, // atomic
+	bytes_done:   i64, // atomic
+	files_total:  int, // atomic
+	files_done:   int, // atomic
+	cancel:       bool, // atomic: set by the interface
+	mutex:        sync.Mutex, // guards `current`, `errors` and the two files asked about
+	current:      string, // owned: the name being done
+	errors:       collections.Array(string), // owned: what failed, one line each
+	zip_recovery: string, // borrows the first recovery message from errors
+	done:         collections.Array([2]string), // owned: each source done and where it is now (the undo module reads them)
 
 	// a name taken: the jobs' thread waits on `answered` until the interface sets `answer`
 	ask_name:   string, // owned (by the jobs' thread while it waits)
@@ -467,7 +468,9 @@ job_run :: proc(job: ^Job) {
 		zip_job_run(job)
 	}
 	end: Job_State = .Done
-	if cancelled(job) { end = .Cancelled } else if job.errors.count > 0 { end = .Failed }
+	if job.zip_recovery != "" { end = .Failed }
+	else if cancelled(job) { end = .Cancelled }
+	else if job.errors.count > 0 { end = .Failed }
 	intrinsics.atomic_store(&job.state, end)
 	_ = ui.post(&job.app.main.state, job_ended, job) // (false: the program ends, nobody reads it)
 }
@@ -758,7 +761,7 @@ job_ended :: proc(data: rawptr, _: u64) {
 		} else {
 			said = fmt.temp(job_done_text(job.kind, n), n)
 		}
-	case .Failed: said = job.errors.data[0]
+	case .Failed: said = job.zip_recovery != "" ?job.zip_recovery: job.errors.data[0]
 	case .Cancelled: said = fmt.temp(i18n.tr("{}: cancelled."), i18n.tr(JOB_VERB[job.kind]))
 	case .Waiting, .Counting, .Running, .Asking:
 	}
