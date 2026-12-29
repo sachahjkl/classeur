@@ -1,5 +1,6 @@
 #module classeur
 
+#import "base:target"
 #import "std:collections"
 #import "std:memory"
 #import "std:os"
@@ -65,7 +66,17 @@ document_read :: proc(data: rawptr) {
 	batch := (^Document_Batch)(data)
 
 	for &item in batch.items {
-		if info, found := fs.stat(item.path); found { item.info = info }
+		info, found := fs.stat(item.path)
+		if !found do continue
+		item.info = info
+		#if target.OS == .Darwin {
+			// The folder index uses the exact names returned by readdir. Finder can decompose accents.
+			if .Link in info.flags do continue
+			heap   := os.heap_allocator()
+			stored := os.canonical_path(item.path, heap) or { continue }
+			memory.free(item.path, heap)
+			item.path = stored
+		}
 	}
 
 	_ = ui.post(&batch.app.main.state, document_done, batch)

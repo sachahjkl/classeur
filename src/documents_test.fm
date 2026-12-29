@@ -1,5 +1,6 @@
 #module classeur
 
+#import "base:target"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
@@ -22,7 +23,9 @@ test_finder_open_keeps_batches_in_order :: proc(t: ^testing.T) {
 			context       = ctx
 			folder       := fs.join(root, folder_name, heap)
 			defer memory.free(folder, heap)
-			file := fs.join(folder, file_name, heap)
+			// Finder can send decomposed accents for a file stored with precomposed letters on APFS.
+			delivered_name :: ".E\u0301te\u0301 #1%.txt" if target.OS == .Darwin else file_name
+			file := fs.join(folder, delivered_name, heap)
 			defer memory.free(file, heap)
 			session_path := fs.join(root, ".session", heap)
 			defer memory.free(session_path, heap)

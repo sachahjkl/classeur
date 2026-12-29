@@ -61,6 +61,10 @@ Finder opens folders in tabs and reveals files in their parent folders. Handle t
 Copy borrowed paths before returning to the host. Resolve the file type on a worker and apply each batch in delivery order.
 A Finder request takes precedence over a pending session restore.
 
+Finder can spell an accent differently from the directory listing. Match the name on the volume before looking up a tab or a row.
+Ask the file system on the worker. A fixed Unicode normalization can identify the wrong entry on a mounted volume.
+Keep a symbolic link as the requested entry. Resolving the link target can reveal a different folder.
+
 Register the native file drop target with a copy-only mask. AppKit intersects the mask with the source's offer
 on entry, on hover and at release. A move-only offer is refused before the source can act on a provisional move.
 Use the folder under the pointer at release for the copy job. Keep Classeur's tab exchange on its separate path.
