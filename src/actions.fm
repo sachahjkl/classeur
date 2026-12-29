@@ -558,7 +558,7 @@ Rename_Ask :: struct {
 	to:        string, // owned: the name typed
 	next:      string, // owned: the row Tab or Shift+Tab goes to after it ("": none)
 	from_path: string, // owned
-	to_path:   string, // owned
+	to\ _path: string, // owned
 	listed:    bool, // the folder lists an entry of the very name typed (then not a change of case alone)
 	taken:     bool, // the answer: a name already there
 	err:       fs.Error, // the answer: why the rename failed

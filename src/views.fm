@@ -9,19 +9,19 @@ i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 ui :: #import "trame:ui"
 
-SIDEBAR_VIEW :: "sidebar"
-INSPECTOR_VIEW :: "inspector"
-GOTO_VIEW :: "goto"
-CONFLICT_VIEW :: "conflict"
-BATCH_VIEW :: "batch"
+SIDEBAR\   _VIEW :: "sidebar"
+INSPECTOR\ _VIEW :: "inspector"
+GOTO\      _VIEW :: "goto"
+CONFLICT\  _VIEW :: "conflict"
+BATCH\     _VIEW :: "batch"
 // The ready-made views of the toolkit that classeur opens.
 CONFIRM_DELETE_VIEW :: "confirm_delete"
-LAYOUT_NAME_VIEW :: "layout_name"
+LAYOUT_NAME\  _VIEW :: "layout_name"
 
 // The panels' widths when first docked, and the least ones (ems).
-SIDEBAR_EM :: 15
-SIDEBAR_MIN_EM :: 11
-INSPECTOR_EM :: 27
+SIDEBAR\     _EM :: 15
+SIDEBAR_MIN\ _EM :: 11
+INSPECTOR\   _EM :: 27
 INSPECTOR_MIN_EM :: 16
 
 // Attach the prepared view state before any view opens so the sidebar and inspector can restore their positions.

@@ -667,6 +667,44 @@ wait_jobs :: proc(s: ^session.Session, loc := #caller_location) {
 	wait_read(s, loc)
 }
 
+@(test)
+test_secondary_window_reuses_base_paths :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			home   := make_fixture(t, {})
+			_, app := start(t, {}, home = home)
+			if !testing.expect(t, app.zip.trash_ready && app.zip.trash_path != "", "the startup worker resolved the Trash") do return
+
+			secondary := hub_open_window(app.hub, {headless = true, standalone = true, profile_source = app}, show = false)
+			if !testing.expect(t, secondary != nil, "the secondary window opens") do return
+			// Check before any frame can deliver another path lookup.
+			testing.expect_value(t, secondary.home, home)
+			testing.expect_value(t, current_tab(secondary).path, home)
+			testing.expect_value(t, secondary.exe, app.exe)
+			testing.expect(t, secondary.zip.trash_ready, "the Trash path is ready at open")
+			testing.expect_value(t, secondary.zip.trash_path, app.zip.trash_path)
+		})
+}
+
+@(test)
+test_trash_jobs_refresh_cached_path :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			trash  := make_fixture(t, {})
+			s, app := start(t, {trash}, home = trash)
+			memory.free(app.zip.trash_path, os.heap_allocator())
+			app.zip.trash_path = strings.clone(trash, os.heap_allocator()) or_else ""
+			tab := current_tab(app)
+			testing.expect(t, shows_trash(app, tab), "the fixture tab represents the Trash")
+
+			// Empty jobs exercise completion without touching a real Trash or giving the job another reason to reload.
+			for kind in ([]Job_Kind { .Trash, .Restore, .Delete }) {
+				serial := tab.serial
+				if !testing.expect(t, job_add(app, kind, {}) != nil, "the job was queued") do return
+				wait_jobs(s)
+				testing.expectf(t, tab.serial == serial + 1, "{} reloaded the cached Trash path once", kind)
+			}
+		})
+}
+
 // Frames until the palette's list is ranked for what its field holds: the ranking runs on a chore, a frame or more after
 // the letters.
 palette_ranked :: proc(s: ^session.Session, loc := #caller_location) {

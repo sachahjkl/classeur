@@ -103,7 +103,7 @@ copy_link :: proc(from, to: string) -> Error {
 	n, err := linux.readlink(cpath(from), buf)
 	if err != .NONE do return op_error(err)
 	target_c := cpath(string(buf[:n]))
-	to_c     := cpath(to)
+	to\   _c := cpath(to)
 	ret      := linux.file_symlink(([^]u8)(rawptr(target_c)), ([^]u8)(rawptr(to_c)))
 	if ret < 0 do return op_error(linux.Errno(-ret))
 	return .None

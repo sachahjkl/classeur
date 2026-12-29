@@ -30,8 +30,8 @@ SECTION_ICONS := [Side_Section]string {.Recents = lucide.HISTORY, .Bookmarks = l
 // How full a volume is: its bar under its name.
 VOLUME_FULL_AT :: 0.9
 
-SIDE_ICON_EM :: 1.6
-SIDE_ICON_GAP_EM :: 0.25
+SIDE_ICON\      _EM :: 1.6
+SIDE_ICON_GAP\  _EM :: 0.25
 SIDE_CHILD_INSET_EM :: 2.0
 
 // The sidebar with the keyboard (F6): a cursor over its rows, the headings left out.

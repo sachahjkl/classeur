@@ -266,7 +266,7 @@ Open_Options :: struct {
 	tab:        ^Tab, // an existing tab moved from another window in this process (nil: open `folders`)
 	headless:   bool, // no window of the system: offscreen, the software renderer, the fonts compiled in (the tests)
 	size:       [2]int, // 0: WINDOW_SIZE
-	home:       string, // "": the person's (the tests give theirs)
+	home:       string, // "": the live window's home, or the person's at startup
 	session:    string, // the session file ("": the person's; headless: none)
 	standalone: bool, // a secondary or torn-off window: no session read or written
 	pref_args:  []string, // the command line's `--pref name=value`: for this run only, over the person's file
@@ -508,13 +508,17 @@ app_message_open :: proc(data: rawptr, _: u64) {
 
 // Prepare file-backed state before the first host opens. A live hub already has a profile in memory.
 @(private = "file")
-window_files_prepare :: proc(app: ^App, pref_args: []string, profile_source: ^App) -> bool {
+window_files_prepare :: proc(app: ^App, pref_args: []string, profile_source: ^App, home: string) -> bool {
 	heap := os.heap_allocator()
 	if app.hub != nil && app.hub.windows.count > 0 {
 		for window in collections.to_slice(&app.hub.windows) {
 			if profile_source != nil && window != profile_source do continue
 			if window.headless != app.headless do continue
 			if app.session_path != "" && window.session_path != app.session_path do continue
+			app.home = home == "" ?strings.clone(window.home, heap) or_else "": fs.clean_path(expand_home(window, strings.trim_space(home)), heap)
+			app.exe  = strings.clone(window.exe, heap) or_else ""
+			app.zip.trash_path  = strings.clone(window.zip.trash_path, heap) or_else ""
+			app.zip.trash_ready = true
 			app.files = {
 				config_dir   = strings.clone(window.files.config_dir, heap) or_else "",
 				state_dir    = strings.clone(window.files.state_dir, heap) or_else "",
@@ -534,13 +538,13 @@ window_files_prepare :: proc(app: ^App, pref_args: []string, profile_source: ^Ap
 
 	// No host is live. A prior offscreen host can still have left the toolkit's thread marker set.
 	// Initialize Views in place because its store writer keeps a pointer into it.
-	Startup :: struct { app: ^App, args: []string }
-	startup        := Startup {app, pref_args}
+	Startup :: struct { app: ^App, args: []string, home: string }
+	startup        := Startup {app, pref_args, home}
 	worker_context := context
 	worker_context.allocator = heap
 	worker := thread.create_and_start_with_data(&startup, proc(data: rawptr) {
 			startup := (^Startup)(data)
-			window_files_read(startup.app, startup.args)
+			window_files_read(startup.app, startup.args, startup.home)
 		}, worker_context)
 	if worker == nil {
 		log.error("classeur: could not start the window's file preparation worker")
@@ -552,8 +556,13 @@ window_files_prepare :: proc(app: ^App, pref_args: []string, profile_source: ^Ap
 }
 
 @(private = "file")
-window_files_read :: proc(app: ^App, pref_args: []string) {
-	heap     := os.heap_allocator()
+window_files_read :: proc(app: ^App, pref_args: []string, home: string) {
+	heap    := os.heap_allocator()
+	app.home = home != "" ?fs.clean(home, heap): fs.home(heap)
+	app.exe  = process.executable_path(heap)
+	// Windows returns a static virtual path. Each window must own its copy.
+	app.zip.trash_path  = strings.clone(fs.trash_files_dir(), heap) or_else ""
+	app.zip.trash_ready = true
 	app.files = prefs_page.program_files(APP_FOLDER, memory = app.headless, allocator = heap)
 	if app.session_path != "" {
 		memory.free(app.files.prefs, heap)
@@ -591,13 +600,11 @@ app_open :: proc(o: Open_Options) -> ^App {
 	app.system_thumbs = !o.headless
 	app.session_path  = (strings.clone(o.session, heap) or_else "")
 	app.standalone    = o.standalone
-	app.exe      = (strings.clone(process.executable_path(), heap) or_else "")
-	app.home     = o.home != "" ?fs.clean(o.home, heap): fs.home(heap)
 	app.tz       = timefmt.local_offset_minutes()
 	app.wall_now = i64(time.instant_to_unix_nanoseconds(time.instant_now()))
 	app.batch.id_generator = random.splitmix64_from_seed(u64(app.wall_now) ~ app.window_id)
 
-	prepared := window_files_prepare(app, o.pref_args, o.profile_source)
+	prepared := window_files_prepare(app, o.pref_args, o.profile_source, o.home)
 	platform.set_app_id(APP_NAME)
 	size := o.size != [2]int {}?o.size: WINDOW_SIZE
 	if !prepared || !host.host_open(&app.main, app.shared, { title = APP_TITLE, .size, integrated_title = !o.headless, headless = o.headless }, view_build, app) {
@@ -610,6 +617,7 @@ app_open :: proc(o: Open_Options) -> ^App {
 		memory.free(app.session_path, heap)
 		memory.free(app.exe, heap)
 		memory.free(app.home, heap)
+		memory.free(app.zip.trash_path, heap)
 		memory.free(app, heap)
 		return nil
 	}
@@ -700,7 +708,6 @@ app_open :: proc(o: Open_Options) -> ^App {
 	// (the desktop icon's own pictures: the title bar and About draw the same mark the system shows)
 	ui.set_logo(&app.main.state, [][]u8 {ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[4].png})
 	pools_start(app)
-	zip_actions_start(app)
 	licence_open(app)
 	palette_start(app)
 	app.side_open = {.Recents = false, .Bookmarks = true, .Storage = true, .Network = true, .Places = true}

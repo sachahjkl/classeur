@@ -14,18 +14,22 @@ unwatched :: #import "trame:testkit/unwatched"
 @(test)
 test_finder_open_keeps_batches_in_order :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
-			folder_name :: "Photos"
-			file\ _name :: ".Été #1%.txt"
-			root := make_fixture(t, {folder_name + "/", folder_name + "/" + file_name})
+			folder\ _name :: "Photos de Noël"
+			file\   _name :: ".Été #1%.txt"
+			first\  _name :: "Archive"
+			root := make_fixture(t, {first_name + "/", folder_name + "/", folder_name + "/" + file_name})
 			heap := os.heap_allocator()
 			ctx  := context
 			ctx.allocator = heap
 			context       = ctx
 			folder       := fs.join(root, folder_name, heap)
 			defer memory.free(folder, heap)
+			first := fs.join(root, first_name, heap)
+			defer memory.free(first, heap)
 			// Finder can send decomposed accents for a file stored with precomposed letters on APFS.
+			delivered_folder :: "Photos de Noe\u0308l" if target.OS == .Darwin else folder_name
 			delivered_name :: ".E\u0301te\u0301 #1%.txt" if target.OS == .Darwin else file_name
-			file := fs.join(folder, delivered_name, heap)
+			file := fs.join(fs.join(root, delivered_folder, context.temp_allocator), delivered_name, heap)
 			defer memory.free(file, heap)
 			session_path := fs.join(root, ".session", heap)
 			defer memory.free(session_path, heap)
@@ -36,7 +40,7 @@ test_finder_open_keeps_batches_in_order :: proc(t: ^testing.T) {
 			if !testing.expect(t, app != nil) { sync.sema_post(&gate); return }
 			testing.cleanup(t, proc(data: rawptr) { app_close((^App)(data)) }, app)
 			// Delivery can precede completion of the session read. The callback borrows its strings.
-			app.main.open_documents(&app.main, {folder})
+			app.main.open_documents(&app.main, {first, folder})
 			borrowed := memory.make_slice(u8, len(file), heap) or_else nil
 			_         = copy(borrowed, transmute([]u8) file)
 			app.main.open_documents(&app.main, {string(borrowed)})
@@ -54,10 +58,14 @@ test_finder_open_keeps_batches_in_order :: proc(t: ^testing.T) {
 			testing.expect_value(t, tab.path, folder)
 			entry := folder_cursor_entry(&tab.folder)
 			if testing.expect(t, entry != nil) { testing.expect_value(t, entry.name, file_name) }
-			testing.expect_value(t, current_panel(app).tabs.count, 2)
+			tabs := collections.to_slice(&current_panel(app).tabs)
+			// The initial tab and the two folders must survive both deliveries in order.
+			if !testing.expect_value(t, len(tabs), 3) do return
+			testing.expect_value(t, tabs[1].path, first)
+			testing.expect(t, tabs[2] == tab)
 
 			// A later Finder request reuses a tab. No request schedules a file transfer.
-			root_tab := collections.to_slice(&current_panel(app).tabs)[0]
+			root_tab := tabs[0]
 			app.main.open_documents(&app.main, {root_tab.path})
 			wait_read(s)
 			testing.expect(t, current_tab(app) == root_tab)

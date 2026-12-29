@@ -56,9 +56,9 @@ the Windows runtime beside the tests. A writable copy can hide accidental writes
   the whole file. The file worker gives Trame the complete text for a JSON document. The inspector owns the
   document after delivery. Changing files cancels both the file read and any outstanding expansion.
 
-- The first window takes preferences and view state prepared on a startup worker. A secondary window uses the
-  live profile and keeps its views in memory, so opening it does not wait on these files. The session and layouts
-  arrive on a worker after opening ([features/session.md](features/session.md)).
+- The startup worker prepares preferences, view state and base paths before the first host opens. A secondary
+  window copies the live profile's paths and keeps its views in memory. It does not start or wait for a worker
+  to resolve these paths. The session and layouts arrive on a worker after opening ([features/session.md](features/session.md)).
 - Frame callbacks submit work without taking the pool's lock. If the submission ring fills, the window hands the
   remaining requests to the pool after the frame. The clock and update status are sampled outside the build.
 - A frame does no work in proportion to the number of entries: orders, counts and sizes are made when the data changes

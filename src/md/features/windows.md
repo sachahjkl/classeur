@@ -64,6 +64,9 @@ A Finder request takes precedence over a pending session restore.
 Finder can spell an accent differently from the directory listing. Match the name on the volume before looking up a tab or a row.
 Ask the file system on the worker. A fixed Unicode normalization can identify the wrong entry on a mounted volume.
 Keep a symbolic link as the requested entry. Resolving the link target can reveal a different folder.
+Read the stored name of each component without following the last link. Keep a changed spelling only for the same entry.
+This keeps `/var` in an existing tab even when the volume links it to `/private/var`.
+`realpath` loses that distinction and opens a second tab for a folder already in view.
 
 Register the native file drop target with a copy-only mask. AppKit intersects the mask with the source's offer
 on entry, on hover and at release. A move-only offer is refused before the source can act on a provisional move.

@@ -4,13 +4,10 @@
 fmt :: #import "std:format"
 #import "std:strings"
 #import "std:sys/darwin"
+#import "trame:fsx"
 
-// sys/fcntl.h: resolve the path relative to the process's working directory.
-DARWIN_AT_FDCWD :: i32(-2)
 DARWIN_WRITE\ _PERMISSIONS :: darwin.Mode {.IWUSR, .IWGRP, .IWOTH}
 DARWIN_EXECUTE_PERMISSIONS :: darwin.Mode {.IXUSR, .IXGRP, .IXOTH}
-// sys/stat.h: flags that hide an entry from the Finder.
-DARWIN_UF_HIDDEN :: u32(0x00008000)
 // POSIX permission bits exclude the file type and special bits from the display.
 DARWIN_PERMISSION_MASK :: u16(0o777)
 NANOSECONDS_PER_SECOND :: i64(1_000_000_000)
@@ -22,7 +19,7 @@ darwin_time :: proc(value: darwin.Timespec) -> i64 {
 darwin_entry :: proc(descriptor: i32, name: cstring, entry: ^Entry) -> bool {
 	status: darwin.File_Status
 	if darwin.fstatat(descriptor, name, &status, darwin.AT_SYMLINK_NOFOLLOW) < 0 do return false
-	if status.st_flags & DARWIN_UF_HIDDEN != 0 { entry.flags += { .Hidden } }
+	if status.st_flags & darwin.UF_HIDDEN != 0 { entry.flags += { .Hidden } }
 	if darwin.S_ISLNK(status.st_mode) {
 		entry.flags += {.Link}
 		if darwin.fstatat(descriptor, name, &status, 0) < 0 {
@@ -44,8 +41,34 @@ darwin_entry :: proc(descriptor: i32, name: cstring, entry: ^Entry) -> bool {
 
 stat_native :: proc(path: string) -> (info: Info, ok: bool) {
 	entry := Entry {kind = .Other, size = -1}
-	if !darwin_entry(DARWIN_AT_FDCWD, cpath(path), &entry) do return
+	if !darwin_entry(darwin.AT_FDCWD, cpath(path), &entry) do return
 	return {kind = entry.kind, size = entry.size, mtime = entry.mtime, flags = entry.flags}, true
+}
+
+// Preserve links in the path. A canonical path would replace a link with its target.
+stored_path_native :: proc(path: string) -> string {
+	buffer: [darwin.PATH_MAX]u8
+	text   := strings.builder_make(len(path), context.temp_allocator)
+	copied := 0
+
+	for part in crumbs(path) {
+		if is_root(part.path) || part.name == "." || part.name == ".." do continue
+		name := darwin.directory_entry_name(cpath(part.path), buffer) or_continue
+		if name == part.name || name == "." || name == ".." || strings.contains_rune(name, '/') do continue
+
+		// The root of a mounted volume can report its volume name in place of the mount point.
+		sibling := join(parent(part.path), name, context.temp_allocator)
+		volume, index, present := fsx.entry_identity(part.path)
+		other_volume, other_index, other_present := fsx.entry_identity(sibling)
+		if !present || !other_present || volume != other_volume || index != other_index do continue
+		_      = strings.builder_write_string(&text, path[copied:len(part.path) - len(part.name)]) or { return path }
+		_      = strings.builder_write_string(&text, name) or { return path }
+		copied = len(part.path)
+	}
+
+	if copied == 0 do return path
+	_ = strings.builder_write_string(&text, path[copied:]) or { return path }
+	return strings.to_string(&text)
 }
 
 list_native :: proc(listing: ^Listing, path: string) -> Error {

@@ -25,35 +25,8 @@ Zip_Actions :: struct {
 	name:        ui.Line_Edit,
 	exclude:     ui.Line_Edit,
 	comment:     ui.Line_Edit,
-	trash_path:  string,
-	trash_ready: bool,
-}
-
-@(private = "file")
-Zip_Trash_Read :: struct {
-	app:  ^App,
-	path: string,
-}
-
-zip_actions_start :: proc(app: ^App) {
-	read    := (memory.new(Zip_Trash_Read, os.heap_allocator()) or_else nil)
-	read.app = app
-	app.answers_due += 1
-	ui.task(&app.main.state, proc(data: rawptr) {
-			read     := (^Zip_Trash_Read)(data)
-			read.path = (strings.clone(fs.trash_files_dir(), os.heap_allocator()) or_else "")
-		}, proc(data: rawptr, _: u64) {
-			read := (^Zip_Trash_Read)(data)
-			app  := read.app
-			app.zip.trash_path, app.zip.trash_ready = read.path, true
-			app.answers_due -= 1
-			memory.free(read, os.heap_allocator())
-			app_frames(app)
-		}, read, proc(data: rawptr) {
-			read := (^Zip_Trash_Read)(data)
-			memory.free(read.path, os.heap_allocator())
-			memory.free(read, os.heap_allocator())
-		})
+	trash_path:  string, // owned: the startup worker's path, reused by every Trash action
+	trash_ready: bool, // a window resolves this path before opening its tabs
 }
 
 zip_actions_free :: proc(z: ^Zip_Actions) {

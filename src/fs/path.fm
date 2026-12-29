@@ -152,6 +152,11 @@ crumbs :: proc(path: string, allocator: Allocator = context.temp_allocator) -> [
 	return collections.to_slice(&out)
 }
 
+// Finder can deliver names that differ from the directory stream. The result uses temporary storage.
+stored_path :: proc(path: string) -> string {
+	#if target.OS == .Darwin { return stored_path_native(path) } else { return path }
+}
+
 // The person's home folder, as the toolkit's platform names it (Linux $HOME; Windows the profile's known folder), else the
 // system's root.
 home :: proc(allocator: Allocator = context.allocator) -> string {

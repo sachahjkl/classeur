@@ -50,7 +50,10 @@ jobs:
         timeout-minutes: 10
         env:
           FORMULA_TEST_FILTER: finder_
-        run: ./build/classeurtool test src
+        run: |
+          set -euo pipefail
+          ./build/classeurtool test src 2>&1 | tee "$RUNNER_TEMP/finder.log"
+          grep -Fx 'PASS 4 FAIL 0 TOTAL 4' "$RUNNER_TEMP/finder.log"
       - uses: ./ext/trame/.github/actions/package-darwin
         timeout-minutes: 20
         with:

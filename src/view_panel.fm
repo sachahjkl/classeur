@@ -21,17 +21,17 @@ ui :: #import "trame:ui"
 fs :: #import "fs"
 
 // Heights in ems.
-TOOLBAR_EM :: 2.6
-HEADER_EM :: 2.1
-ROW_EM :: 2.2
-FOOTER_EM :: 2.3
+TOOLBAR\ _EM :: 2.6
+HEADER\  _EM :: 2.1
+ROW\     _EM :: 2.2
+FOOTER\  _EM :: 2.3
 // The widths of the columns after the name, in ems.
-ROW_LEAD_EM :: ui.SPACE_2 // between a row's edge and its icon
-ICON_CELL_EM :: 1.9 // a row's icon, which is its box too
+ROW_LEAD\   _EM :: ui.SPACE_2 // between a row's edge and its icon
+ICON_CELL\  _EM :: 1.9 // a row's icon, which is its box too
 COL_MODIFIED_EM :: 9.5
-COL_TYPE_EM :: 11 // (the system's names of the types: "Plain text document")
-COL_COUNT_EM :: 5.6
-COL_SIZE_EM :: 6.5
+COL_TYPE\   _EM :: 11 // (the system's names of the types: "Plain text document")
+COL_COUNT\  _EM :: 5.6
+COL_SIZE\   _EM :: 6.5
 // How far the alternating rows go from the list's colour toward the headers' (sRGB).
 STRIPE_SHARE :: 0.35
 
@@ -50,8 +50,8 @@ srgb_mix :: proc(a, b: u32, k: f32) -> u32 {
 // How far the rows' pills and lines stand from the panel's sides, in ems.
 ROW_INSET_EM :: ui.SPACE_2
 // The name's least width, and what a row holds besides its columns (insets, box, icon), in ems.
-NAME_MIN_EM :: 14
-ROW_FIXED_EM :: 7
+NAME_MIN\  _EM :: 14
+ROW_FIXED\ _EM :: 7
 
 // The details' columns: the toolkit's table header (ui.Table_Layout, ui.table_header) over rows classeur builds. A
 // column's rule resizes it, its title dragged moves it, a right click on the header shows or hides them; a panel narrower

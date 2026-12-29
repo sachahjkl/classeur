@@ -26,7 +26,7 @@ fs :: #import "fs"
 
 INSPECTOR_TEXT_BYTES :: 64 * 1024
 INSPECTOR_PICTURE_PX :: 1600
-INSPECTOR_THUMB_PX :: 1024 // freedesktop.org's largest thumbnail (xx-large)
+INSPECTOR_THUMB\ _PX :: 1024 // freedesktop.org's largest thumbnail (xx-large)
 
 Inspect_Kind :: enum u8 { None, Picture, Text, Folder, Other }
 

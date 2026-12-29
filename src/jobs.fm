@@ -719,8 +719,10 @@ job_ended :: proc(data: rawptr, _: u64) {
 
 	for d in collections.to_slice(&job.done) { _ = collections.append(&touched, fs.parent(d[1])) } // (a restore: where the items came back)
 
-	// (the trash's tab: on Windows its items are not in its folder, which is no folder of the disk)
-	if job.kind == .Trash || job.kind == .Restore || job.kind == .Delete { _ = collections.append(&touched, fs.trash_files_dir()) }
+	// The sources and results can lie outside the path of the Trash tab.
+	if trash := app.zip.trash_path; trash != "" && (job.kind == .Trash || job.kind == .Restore || job.kind == .Delete) {
+		_ = collections.append(&touched, trash)
+	}
 	if !job.undoing { undo_push_job(app, job) }
 	if job.redo_step.pairs != nil && intrinsics.atomic_load(&job.state) == .Done {
 		_ = collections.append(&app.redo, job.redo_step)

@@ -103,8 +103,8 @@ test_udisks_device :: proc(w: ^dbus.Writer, key, path: string) {
 
 @(private = "file")
 test_udisks_reply :: proc() -> dbus.Writer {
-	drive_path     := "/org/freedesktop/UDisks2/drives/Portable_drive"
-	disk_path      := "/org/freedesktop/UDisks2/block_devices/sda"
+	drive\   _path := "/org/freedesktop/UDisks2/drives/Portable_drive"
+	disk\    _path := "/org/freedesktop/UDisks2/block_devices/sda"
 	partition_path := "/org/freedesktop/UDisks2/block_devices/sda2"
 	cleartext_path := "/org/freedesktop/UDisks2/block_devices/dm_2d0"
 	w := dbus.body_writer()

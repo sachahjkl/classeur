@@ -52,6 +52,9 @@ This file keeps, per layer, the decisions that the code does not explain. The pl
   not answer never freezes the window.
 - **The trash.** Linux: the freedesktop.org specification (home trash on its volume, else `<top>/.Trash-<uid>`, a
   `.trashinfo` taken with `O_EXCL`). Windows: the Recycle Bin. Shift+Delete deletes for good after a confirmation.
+  - Trash navigation, ZIP actions and job completions use the same path from the startup worker. The path is ready
+    before the first tab opens. It names the user's Trash folder on macOS and the virtual Recycle Bin on Windows.
+    Trash, Restore and Delete reload tabs at that path even when a job's source and result paths are elsewhere.
   - Undo needs the item's place in the Recycle Bin, its `$R` file. On Windows, `IFileOperation` gives it to the sink of
     the delete (`PostDeleteItem`, its new item). Refused: the search of the `$I` records written since the trash began,
     by path and date. A clock or a timestamp off by a moment, or a record not yet seen, lost it now and then. The

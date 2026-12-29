@@ -29,7 +29,7 @@ test_finder_drop_copies_to_hovered_folder :: proc(t: ^testing.T) {
 			defer memory.free(destination, heap)
 			wrong_destination := fs.join(other, file_name, heap)
 			defer memory.free(wrong_destination, heap)
-			s, app := start(t, {root})
+			s, app := start(t, {root}, home = root)
 			position, other_position: [2]f32
 
 			for zone in collections.to_slice(&app.drop_zones_last) {

@@ -1,0 +1,23 @@
+#+build darwin
+#module classeur
+
+#import "std:os"
+#import "std:testing"
+#import "fs"
+#import "trame:testkit/unwatched"
+
+@(test)
+test_finder_keeps_link_names_in_the_folder_and_file :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			// Different spellings of both links must still select the links in the original tab.
+			root   := make_fixture(t, {"Photos/", "Photos/image.png"})
+			folder := fs.join(root, "Allée", context.temp_allocator)
+			link   := fs.join(root, "Photos/Été.png", context.temp_allocator)
+			if !testing.expect_value(t, os.symlink("Photos", folder), .None) do return
+			if !testing.expect_value(t, os.symlink("image.png", link), .None) do return
+			delivered := fs.join(root, "Alle\u0301e/E\u0301te\u0301.png", context.temp_allocator)
+			expected  := fs.join(folder, "Été.png", context.temp_allocator)
+			testing.expect_value(t, fs.stored_path(delivered), expected)
+			testing.expect_value(t, fs.stored_path(expected), expected)
+		})
+}

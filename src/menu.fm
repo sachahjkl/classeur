@@ -22,18 +22,18 @@ SHELL_EXCLUDE_VERBS := [
 ]
 
 // The ids of the menus (the window's: each is open at most once)
-ENTRY_MENU :: "classeur_entry_menu"
-HISTORY_MENU :: "classeur_history_menu"
-PANEL_MENU :: "classeur_panel_menu"
-TAB_MENU :: "classeur_tab_menu"
-TABS_MENU :: "classeur_tabs_menu"
-TYPES_MENU :: "classeur_types_menu"
-RANKS_MENU :: "classeur_ranks_menu" // a column's filter: its dates or its sizes (rank_menu_open)
-LAYOUTS_MENU :: "classeur_layouts_menu"
-SIDE_MENU :: "classeur_side_menu" // a heading's menu: Move up, Move down...
-SIDE_ROW_MENU :: "classeur_side_row_menu" // a row's menu: Open, Copy the path...
+ENTRY\     _MENU :: "classeur_entry_menu"
+HISTORY\   _MENU :: "classeur_history_menu"
+PANEL\     _MENU :: "classeur_panel_menu"
+TAB\       _MENU :: "classeur_tab_menu"
+TABS\      _MENU :: "classeur_tabs_menu"
+TYPES\     _MENU :: "classeur_types_menu"
+RANKS\     _MENU :: "classeur_ranks_menu" // a column's filter: its dates or its sizes (rank_menu_open)
+LAYOUTS\   _MENU :: "classeur_layouts_menu"
+SIDE\      _MENU :: "classeur_side_menu" // a heading's menu: Move up, Move down...
+SIDE_ROW\  _MENU :: "classeur_side_row_menu" // a row's menu: Open, Copy the path...
 SIDE_DEVICE_MENU :: "classeur_side_device_menu" // a device's menu: each of its services
-COLUMNS_MENU :: "classeur_columns_menu"
+COLUMNS\   _MENU :: "classeur_columns_menu"
 ZOOM_SLIDER_MENU :: "classeur_zoom_slider" // the zoom's slider over the footer
 
 Entry_Menu :: struct {
@@ -221,8 +221,8 @@ zip_menu :: proc(app: ^App, t: ^Tab) {
 
 Panel_Menus :: struct {
 	history_tab:     u64,
-	types_tab:       u64,
-	ranks_tab:       u64,
+	types\ _tab:     u64,
+	ranks\ _tab:     u64,
 	ranks_by:        Group_By,
 	rank_counts:     [8]int, // the menu's counts, and what they were counted for
 	rank_counts_key: Rank_Counts_Key,

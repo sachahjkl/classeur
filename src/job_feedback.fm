@@ -5,9 +5,9 @@ fmt :: #import "std:format"
 i18n :: #import "trame:i18n"
 ui :: #import "trame:ui"
 
-JOB_FEEDBACK_START_MS :: 220
-JOB_FEEDBACK_DONE_MS :: 1600
-JOB_FEEDBACK_FAILED_MS :: 3200
+JOB_FEEDBACK_START\  _MS :: 220
+JOB_FEEDBACK_DONE\   _MS :: 1600
+JOB_FEEDBACK_FAILED\ _MS :: 3200
 
 Job_Feedback_Result :: struct {
 	kind:   Job_Kind,
@@ -21,7 +21,7 @@ Job_Feedback :: struct {
 	kind:        Job_Kind,
 	result:      Maybe(Job_Feedback_Result),
 	start_until: f64,
-	end_until:   f64,
+	end\ _until: f64,
 }
 
 job_feedback_begin :: proc(app: ^App, job: ^Job) {
