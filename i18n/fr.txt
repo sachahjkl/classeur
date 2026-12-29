@@ -706,6 +706,9 @@ en+ {} items
 fr {} élément
 fr+ {} éléments
 
+en {}: cannot open.
+fr Impossible d'ouvrir {}.
+
 en Folders
 fr Dossiers
 
@@ -2001,6 +2004,9 @@ fr le nom d'un élément de l'archive ZIP est dangereux
 
 en cannot read or write ZIP data
 fr impossible de lire ou d'écrire les données de l'archive ZIP
+
+en ZIP writes are unavailable on this system
+fr ce système ne prend pas en charge l'écriture d'archives ZIP
 
 en it is a source archive
 fr ce fichier est une archive source
