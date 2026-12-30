@@ -1,0 +1,21 @@
+#+build !darwin
+#module fs
+
+fsx :: #import "trame:fsx"
+
+TRASH_RESTORE_REPLACE :: true
+TRASH_TICKETS_REQUIRED :: false
+
+trash_ticket :: proc(_: string) -> Trash_Ticket { return 0 }
+
+delete_tree :: proc(path: string, records: bool) -> (failed_path: string, error: Error) {
+	if !fsx.remove_tree(path) do return path, .Other
+	if records {
+		if record := trash_record(path); record != "" {
+			if failure := remove(record); failure != .None && failure != .Not_Found {
+				return record, failure
+			}
+		}
+	}
+	return "", .None
+}

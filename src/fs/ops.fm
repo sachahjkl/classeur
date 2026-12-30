@@ -48,8 +48,12 @@ exists :: proc(path: string) -> bool {
 	return exists_native(path)
 }
 
-// Moves `path` to the system's trash; where it went (to put it back).
-trash :: proc(path: string, allocator: Allocator = context.allocator) -> (in_trash: string, e: Error) {
-	if archive_holds(path) do return "", .Read_Only
+// Where a move to the trash went. A ticket identifies a process-owned origin when the system has no record.
+Trash_Ticket :: distinct u64
+Trash_Item :: struct { path: string, ticket: Trash_Ticket }
+
+// A successful move can return an empty item when there is no undo path.
+trash :: proc(path: string, allocator: Allocator = context.allocator) -> (item: Trash_Item, e: Error) {
+	if archive_holds(path) do return {}, .Read_Only
 	return trash_native(path, allocator)
 }

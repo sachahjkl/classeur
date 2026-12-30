@@ -205,9 +205,10 @@ App :: struct {
 	drop_zones:  collections.Array(Drop_Zone), // where a drop goes, noted by this frame
 	drop_zones_last: collections.Array(Drop_Zone), // and by the last one (what a drop is tested against)
 	drop_hover:      string, // owned: the folder a drop would go into now ("": none)
-	drag_transfer:   Transfer_Stream,
-	file_drag_ready: ^File_Transfer,
-	file_gesture:    u64,
+	drop_hover_mount_offer: Maybe(u64), // nil for other targets, zero for a local mount hover
+	drag_transfer:        Transfer_Stream,
+	file_drag_ready:      ^File_Transfer,
+	file_gesture:         u64,
 	file_drag_gesture_id: u64,
 	drag_paths:       collections.Array(string), // borrowed from the prepared transfer
 	drag_preview:     File_Drag_Preview, // image and the item it shows
@@ -219,9 +220,10 @@ App :: struct {
 	file_drop_redraw: bool, // the window still needs a picture after a leave or drop
 	drop_effect_due:  u64, // offer for the deferred effect; zero when no effect is due
 	drop_effect:      Maybe(platform.Drop_Effect),
-	spring_target:    string, // owned: what the dragged files rest on ("": nothing to open), its timer set when it changed
-	spring_done:      bool, // ... and it was opened: not again till the target changes
-	drag_out:         bool, // ... or left it: the system's drag takes them after this frame (drag_run)
+	drop_effect_mount: bool, // a mount table publication can revoke the deferred effect
+	spring_target:     string, // owned: what the dragged files rest on ("": nothing to open), its timer set when it changed
+	spring_done:       bool, // ... and it was opened: not again till the target changes
+	drag_out:  bool, // ... or left it: the system's drag takes them after this frame (drag_run)
 	install:   prefs_page.Install, // the install: its offer, its dialog, the settings' page
 	setup_due: bool,
 	changelog: prefs_page.Changelog, // What's new: CHANGELOG.md on a page of the settings, said once after an update
@@ -253,7 +255,7 @@ App :: struct {
 	layouts_writer:  store.Writer,
 	prefs_words:     memory.Growing_Arena, // the standard preferences' descriptions (the registry keeps them: the settings module)
 	crash_bar:       crash_bar.Bar, // the report of the last session, which did not end cleanly: a bar at the top
-	mounting:        collections.Array(string), // owned: the shares being found or mounted on a worker
+	mounting:        collections.Array(Share_Pending), // location requests awaiting a worker result
 	shares:        []location.Share, // the shares of the network mounted now (the sidebar's Network section)
 	devices:       []fs.Network_Device, // the devices of the network that share files, as last found
 	devices_asked: u64, // the last search asked (an older answer is dropped)
@@ -740,7 +742,7 @@ app_open :: proc(o: Open_Options) -> ^App {
 	app.drop_zones       = collections.array_make(Drop_Zone, 0, heap)
 	app.drop_zones_last  = collections.array_make(Drop_Zone, 0, heap)
 
-	app.mounting         = collections.array_make(string, 0, heap)
+	app.mounting         = collections.array_make(Share_Pending, 0, heap)
 	app.side_device_uris = collections.array_make(string, 0, heap)
 	app.start_folders    = collections.array_make(string, 0, heap)
 	app.opened        = collections.array_make(string, 0, heap)
@@ -812,11 +814,11 @@ app_open :: proc(o: Open_Options) -> ^App {
 		tab_open(app, first, app.home)
 	} else if o.launch_preview {
 		folder := o.folders[0]
-		tab_open(app, first, folder, literal = fs.root_length(folder) != 0)
+		tab_open(app, first, folder, literal = fs.root_length(folder) != 0, intent = .Browse)
 	} else if selecting_items(o.folders) {
-		folders_show(app, o.folders)
+		folders_show(app, o.folders, intent = .Browse)
 	} else {
-		for f in o.folders { tab_open(app, first, f) }
+		for f in o.folders { tab_open(app, first, f, intent = .Browse) }
 
 		first.active = 0
 	}
@@ -839,7 +841,7 @@ selecting_items :: proc(args: []string) -> bool {
 
 // Folders asked for (the command line, a second start): each one's tab in the panel with the keyboard shown, a new one
 // after the shown tab when the panel has none on it.
-folders_show :: proc(app: ^App, folders: []string, literal := false) {
+folders_show :: proc(app: ^App, folders: []string, literal := false, intent: Location_Intent = .Connect) {
 	p := current_panel(app)
 	if p == nil do return
 	if selecting_items(folders) {
@@ -859,7 +861,7 @@ folders_show :: proc(app: ^App, folders: []string, literal := false) {
 				}
 
 				if t == nil {
-					tab_open(app, p, parent, p.active + 1)
+					tab_open(app, p, parent, p.active + 1, intent = intent)
 					t = current_tab(app)
 				}
 				tab_select_forget(app, t)
@@ -887,7 +889,7 @@ folders_show :: proc(app: ^App, folders: []string, literal := false) {
 			}
 		}
 
-		tab_open(app, p, f, p.active + 1, literal)
+		tab_open(app, p, f, p.active + 1, literal, intent)
 	}
 }
 
@@ -1201,6 +1203,15 @@ window_close_work :: proc(data: rawptr) {
 	_ = app_reads_stop(app, nil, joined)
 	jobs_stop_finish(app)
 	if !ui.post_discard_closed(&app.main.state) do return
+	// No reader or pending reply can still borrow the mount table.
+	places_free(app)
+	storage_free(app)
+	collections.destroy(&app.places)
+	collections.destroy(&app.volume_space)
+
+	for &pending in collections.to_slice(&app.mounting) { share_pending_free(&pending) }
+
+	collections.destroy(&app.mounting)
 	goto_close_work(app)
 	crumb_menu_free(app, true)
 	store.writer_close(&app.layouts_writer)
@@ -1241,10 +1252,7 @@ app_free :: proc(app: ^App) {
 	for p in collections.to_slice(&app.closed_tabs) { memory.free(p, heap) }
 
 	collections.destroy(&app.closed_tabs)
-	places_free(app)
 	groups_free(app)
-	storage_free(app)
-	collections.destroy(&app.places)
 	devices_free(app)
 	palette_free(&app.palette)
 	entry_menu_free(&app.menu)
@@ -1290,12 +1298,8 @@ app_free :: proc(app: ^App) {
 	start_read_forget(app) // (a window closed before the start's read came)
 	prefs_page.placement_keeper_destroy(&app.placement)
 
-	for u in collections.to_slice(&app.mounting) { memory.free(u, heap) }
-
-	collections.destroy(&app.mounting)
 	ui.line_edit_destroy(&app.side_filter)
 	memory.free(app.side_row_path, heap)
-	collections.destroy(&app.volume_space)
 	collections.destroy(&app.panel_rects)
 	collections.destroy(&app.text_keys_before)
 

@@ -1200,7 +1200,8 @@ footer :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 	if ui.row(.Center, { .Draw_Background, .Draw_Side_Top }, "###footer") {
 		if is_group_page(t.path) {
 			ui.next({width = ui.fill(), height = ui.pct(1), fg = ui.color("weak text"), text_pad = em * ui.SPACE_2})
-			ui.label(fmt.temp("{}###target", ui.text_shown(t.storage_device)))
+			show_target := !MOUNT_POINT_VOLUMES || t.path != THIS_PC && t.path != side_page(.Network)
+			ui.label(fmt.temp("{}###target", show_target ?ui.text_shown(t.storage_device): ""))
 			if focused {
 				jobs_cell(app, em)
 				zoom_pill(app, t, em)
@@ -1526,14 +1527,22 @@ home_crumbs :: proc(app: ^App, t: ^Tab) -> []fs.Crumb {
 		parts[0].name = n
 		return parts
 	}
-	// (under a share: from its root, named by its URI, "smb://nas/docs"; both read with the folder, on the worker)
+	// Use the worker's share details to start the path at the share root.
 	if t.share_root != "" {
 		for c, i in parts {
 			if c.path != t.share_root do continue
-			out        := parts[i:]
-			out[0].name = t.share_uri
+			out := parts[i:]
+			#if SHARE_PATHS_ONLY {
+				out[0].name = share_title(t.share_label)
+			} else {
+				out[0].name = t.share_uri if t.share_uri != "" else t.share_label
+			}
 			return out
 		}
+	}
+	#if MOUNT_POINT_VOLUMES {
+		if len(parts) > 0 && parts[0].path == "/" { parts[0].name = startup_disk_title(app) }
+		if app.home == "/" do return parts
 	}
 	home := fs.crumbs(app.home)
 	if len(home) == 0 || len(parts) < len(home) || parts[len(home) - 1].path != app.home { return parts }

@@ -228,7 +228,10 @@ instance_request_apply :: proc(app: ^App, request: ^Instance_Request, next: ^int
 		for next^ < stop {
 			target := &request.targets.data[next^]
 			if request.reveal { instance_reveal(app, target) }
-			else { folders_show(app, { target.path }, literal = fs.root_length(target.path) != 0) }
+			else {
+				intent := Location_Intent.Browse if request.initial else Location_Intent.Connect
+				folders_show(app, {target.path}, literal = fs.root_length(target.path) != 0, intent = intent)
+			}
 			next^ += 1
 		}
 

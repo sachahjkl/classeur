@@ -333,6 +333,6 @@ volumes :: proc(allocator: Allocator = context.allocator) -> []Volume {
 	return volume_snapshot(collections.to_slice(&rows), system, allocator)
 }
 
-volume_mount :: proc(_, _: string, _: bool, _: Allocator) -> (ok: bool, why: string) {
+volume_mount :: proc(_, _: string, _: bool, _: Allocator, _: string) -> (ok: bool, why: string) {
 	return false, ""
 }

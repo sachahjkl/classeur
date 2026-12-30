@@ -242,33 +242,34 @@ trash_sink_vtbl := win.IFileOperationProgressSinkVtbl {
 
 // To the Recycle Bin. `in_trash`: where the Recycle Bin put it (its $R file), for untrash, as the shell's operation
 // says it; "" when it made none (a drive without a Recycle Bin deletes for good).
-trash_native :: proc(path: string, allocator: Allocator = context.allocator) -> (in_trash: string, e: Error) {
-	if !exists(path) do return "", .Not_Found
+trash_native :: proc(path: string, allocator: Allocator = context.allocator) -> (item: Trash_Item, e: Error) {
+	if !exists(path) do return {}, .Not_Found
 	// (an apartment of this thread for the operation; one already there in another mode is fine)
 	joined := win.CoInitializeEx(nil, .APARTMENTTHREADED)
 	defer if win.SUCCEEDED(joined) { win.CoUninitialize() }
 	op: ^IFileOperation
-	if !win.SUCCEEDED(win.CoCreateInstance(&CLSID_FileOperation_Data, nil, win.CLSCTX_ALL, &IID_IFileOperation_Data, (^rawptr)(&op))) { return "", .Other }
+	if !win.SUCCEEDED(win.CoCreateInstance(&CLSID_FileOperation_Data, nil, win.CLSCTX_ALL, &IID_IFileOperation_Data, (^rawptr)(&op))) { return {}, .Other }
 	defer _ = op.Vtbl.Release((^win.IUnknown)(op))
-	item: ^win.IShellItem
-	if !win.SUCCEEDED(win.SHCreateItemFromParsingName(wide(path), nil, win.IID_IShellItem, (^rawptr)(&item))) { return "", .Not_Found }
-	defer _ = item.vtbl.Release(item)
+	shell_item: ^win.IShellItem
+	if !win.SUCCEEDED(win.SHCreateItemFromParsingName(wide(path), nil, win.IID_IShellItem, (^rawptr)(&shell_item))) { return {}, .Not_Found }
+	defer _ = shell_item.vtbl.Release(shell_item)
 	sink := Trash_Sink {sink = {Vtbl = &trash_sink_vtbl}}
 	defer if sink.created != nil { win.CoTaskMemFree(rawptr(sink.created)) }
-	if !win.SUCCEEDED(op.Vtbl.SetOperationFlags(op, TRASH_FLAGS)) || !win.SUCCEEDED(op.Vtbl.DeleteItem(op, item, &sink.sink)) { return "", .Other }
+	if !win.SUCCEEDED(op.Vtbl.SetOperationFlags(op, TRASH_FLAGS)) || !win.SUCCEEDED(op.Vtbl.DeleteItem(op, shell_item, &sink.sink)) { return {}, .Other }
 	hr := op.Vtbl.PerformOperations(op)
 	aborted: win.BOOL
 	_ = op.Vtbl.GetAnyOperationsAborted(op, &aborted)
-	if !win.SUCCEEDED(hr) || !win.SUCCEEDED(sink.result) || bool(aborted) { return "", .Other }
-	if sink.created == nil do return "", .None
+	if !win.SUCCEEDED(hr) || !win.SUCCEEDED(sink.result) || bool(aborted) { return {}, .Other }
+	if sink.created == nil do return {}, .None
 	s, err := trame_base.wstring_to_utf8(win.wstring(sink.created), -1, allocator)
-	return err == nil ?s: "", .None
+	return {path = err == nil ?s: ""}, .None
 }
 
 // Puts back an item of the Recycle Bin (its $R path, as trash gave it): renamed to where its $I record says it was (or
 // to `to`, a name of its own beside it), the record removed. Exists: something is there now.
-untrash :: proc(in_trash: string, allocator: Allocator = context.allocator, to := "") -> (original: string, e: Error) {
-	record := trash_record(in_trash)
+untrash :: proc(item: Trash_Item, allocator: Allocator = context.allocator, to := "") -> (original: string, e: Error) {
+	in_trash := item.path
+	record   := trash_record(in_trash)
 	if record == "" do return "", .Other
 	from, _, ok := recycle_record(record)
 	if !ok do return "", .Not_Found
@@ -281,8 +282,9 @@ untrash :: proc(in_trash: string, allocator: Allocator = context.allocator, to :
 }
 
 // Where untrash puts an item of the Recycle Bin back, as its $I record says.
-trash_origin :: proc(in_trash: string, allocator: Allocator = context.temp_allocator) -> (original: string, ok: bool) {
-	record := trash_record(in_trash)
+trash_origin :: proc(item: Trash_Item, allocator: Allocator = context.temp_allocator) -> (original: string, ok: bool) {
+	in_trash := item.path
+	record   := trash_record(in_trash)
 	if record == "" do return
 	from, _, rok := recycle_record(record)
 	if !rok do return

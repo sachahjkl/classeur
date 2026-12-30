@@ -7,61 +7,178 @@
 #import "std:strings"
 #import "std:sync"
 #import "std:sys/darwin"
+fsx :: #import "trame:fsx"
 i18n :: #import "trame:i18n"
 platform :: #import "trame:platform"
 
-// Finder does not publish an API to recover another application's original path.
-// Keep origins in memory. An item at the same name must also match its file identity.
-Trash_Origin :: struct {
-	path:    string,
-	device:  i32,
-	inode:   u64,
-	created: i64,
+@(private)
+Trash_Identity :: struct {
+	device: i32,
+	inode:  u64,
+	created_seconds:     i64,
+	created_nanoseconds: i64,
 }
 
+@(private)
+Trash_Origin :: struct { path: string, identity: Trash_Identity, ticket: Trash_Ticket }
+
+@(private)
+Trash_Origins :: struct {
+	entries:     collections.Map(string, Trash_Origin),
+	last_ticket: Trash_Ticket,
+}
+
+TRASH_RESTORE_REPLACE :: false
+TRASH_TICKETS_REQUIRED :: true
+
+// Stop issuing tickets before the counter can reuse a live or previously issued value.
+@(private = "file") LAST_TRASH_TICKET :: Trash_Ticket(0xFFFF_FFFF_FFFF_FFFF)
+
+@(private = "file")
 trash_lock: sync.Mutex
-trash_origins: collections.Map(string, Trash_Origin)
 
-trash_native :: proc(path: string, allocator: Allocator = context.allocator) -> (in_trash: string, error: Error) {
-	if !exists_native(path) do return "", .Not_Found
-	in_trash, moved := platform.move_to_trash(path, allocator)
-	if !moved do return "", .Denied
-	status: darwin.File_Status
-	if in_trash == "" || darwin.lstat(cpath(in_trash), &status) < 0 do return in_trash, .None
-	heap := os.heap_allocator()
+@(private = "file")
+trash_origins: Trash_Origins
+
+trash_native :: proc(path: string, allocator: Allocator = context.allocator) -> (item: Trash_Item, error: Error) {
 	sync.mutex_lock(&trash_lock)
 	defer sync.mutex_unlock(&trash_lock)
-	if trash_origins.allocator.procedure == nil { trash_origins = collections.map_make(string, Trash_Origin, 0, heap) }
-	origin := Trash_Origin {path = strings.clone(path, heap) or_else "", device = status.st_dev,
-		inode = status.st_ino, created = timespec_nanoseconds(status.st_birthtimespec)}
-	if previous, found := collections.get(&trash_origins, in_trash); found {
-		memory.free(previous.path, heap)
-		_ = collections.set(&trash_origins, in_trash, origin)
-	} else {
-		key := strings.clone(in_trash, heap) or_else ""
-		_    = collections.set(&trash_origins, key, origin)
+	identity, failure := trash_identity(path)
+	if failure != .None do return {}, failure
+	destination, moved := platform.move_to_trash(path, context.temp_allocator)
+	if !moved do return {}, .Denied
+	if trash_origins.entries.allocator.procedure == nil { trash_origins.entries.allocator = os.heap_allocator() }
+	return trash_register(&trash_origins, path, destination, identity, allocator), .None
+}
+
+@(private)
+trash_identity :: proc(path: string) -> (Trash_Identity, Error) {
+	name := cpath(path)
+	if name == nil do return {}, .Other
+	status: darwin.File_Status
+	if darwin.lstat(name, &status) < 0 do return {}, error_from_errno()
+	return {
+		device = status.st_dev, inode = status.st_ino,
+		created_seconds = status.st_birthtimespec.tv_sec, created_nanoseconds = status.st_birthtimespec.tv_nsec,
+	}, .None
+}
+
+@(private)
+trash_forget :: proc(origins: ^Trash_Origins, in_trash: string) {
+	key, origin, found := collections.remove_kv(&origins.entries, in_trash)
+	if !found do return
+	memory.free(key, origins.entries.allocator)
+	memory.free(origin.path, origins.entries.allocator)
+}
+
+// A successful move is still successful when it supplies no usable undo path.
+@(private)
+trash_register :: proc(origins: ^Trash_Origins, path, in_trash: string, before: Trash_Identity, allocator: Allocator) -> Trash_Item {
+	if root_length(in_trash) == 0 do return {}
+	trash_forget(origins, in_trash)
+	// A relative origin depends on the working directory. A missing birth time cannot confirm identity.
+	if root_length(path) == 0 || (before.created_seconds == 0 && before.created_nanoseconds == 0) do return {}
+	after, failure := trash_identity(in_trash)
+	if failure != .None || before != after do return {}
+	if origins.last_ticket == LAST_TRASH_TICKET do return {}
+	ticket := origins.last_ticket + 1
+	heap   := origins.entries.allocator
+	key    := strings.clone(in_trash, heap) or { return {} }
+	original := strings.clone(path, heap) or {
+		memory.free(key, heap)
+		return {}
 	}
-	return in_trash, .None
+	if collections.set(&origins.entries, key, Trash_Origin { path = original, identity = after, .ticket }) != .None {
+		memory.free(original, heap)
+		memory.free(key, heap)
+		return {}
+	}
+	origins.last_ticket = ticket
+	result := strings.clone(in_trash, allocator) or { return {} }
+	return {path = result, .ticket}
 }
 
-trash_origin :: proc(in_trash: string, allocator: Allocator = context.temp_allocator) -> (original: string, ok: bool) {
-	status: darwin.File_Status
-	if darwin.lstat(cpath(in_trash), &status) < 0 do return
+// Borrows the record only while the registry is locked.
+@(private)
+trash_origin_checked :: proc(origins: ^Trash_Origins, item: Trash_Item) -> (Trash_Origin, Error) {
+	origin := collections.get(&origins.entries, item.path) or { return {}, .Not_Found }
+	if item.ticket != origin.ticket do return {}, .Not_Found
+	identity, failure := trash_identity(item.path)
+	if failure == .Not_Found || failure == .Not_A_Folder || (failure == .None && identity != origin.identity) {
+		trash_forget(origins, item.path)
+		return {}, .Not_Found
+	}
+	if failure != .None do return {}, failure
+	return origin, .None
+}
+
+trash_ticket :: proc(path: string) -> Trash_Ticket {
 	sync.mutex_lock(&trash_lock)
 	defer sync.mutex_unlock(&trash_lock)
-	origin, found := collections.get(&trash_origins, in_trash)
-	if !found || origin.device != status.st_dev || origin.inode != status.st_ino ||
-	origin.created != timespec_nanoseconds(status.st_birthtimespec) do return
-	original = strings.clone(origin.path, allocator) or_else ""
-	return original, original != ""
+	origin := collections.get(&trash_origins.entries, path) or { return 0 }
+	return origin.ticket
 }
 
-untrash :: proc(in_trash: string, allocator: Allocator = context.allocator, to := "") -> (original: string, error: Error) {
-	target, known := trash_origin(in_trash)
-	if !known do return "", .Not_Found
-	if to != "" { target = to }
-	if failure := rename(in_trash, target); failure != .None do return "", failure
-	return strings.clone(target, allocator) or_else "", .None
+trash_origin :: proc(item: Trash_Item, allocator: Allocator = context.temp_allocator) -> (original: string, ok: bool) {
+	sync.mutex_lock(&trash_lock)
+	defer sync.mutex_unlock(&trash_lock)
+	origin, failure := trash_origin_checked(&trash_origins, item)
+	if failure != .None do return
+	original = strings.clone(origin.path, allocator) or { return }
+	return original, true
+}
+
+untrash :: proc(item: Trash_Item, allocator: Allocator = context.allocator, to := "") -> (original: string, error: Error) {
+	sync.mutex_lock(&trash_lock)
+	defer sync.mutex_unlock(&trash_lock)
+	return trash_restore(&trash_origins, item, to, allocator)
+}
+
+@(private)
+trash_restore :: proc(origins: ^Trash_Origins, item: Trash_Item, to: string, allocator: Allocator) -> (string, Error) {
+	origin, failure := trash_origin_checked(origins, item)
+	if failure != .None do return "", failure
+	target := to != "" ?to: origin.path
+	if exists_native(target) do return "", .Exists
+	restored := strings.clone(target, allocator) or { return "", .Other }
+	if _, status := trash_origin_checked(origins, item); status != .None {
+		memory.free(restored, allocator)
+		return "", status
+	}
+	if failure = rename(item.path, target); failure != .None {
+		memory.free(restored, allocator)
+		// If another process removed or substituted the entry, retire the stale record.
+		_, _ = trash_origin_checked(origins, item)
+		return "", failure
+	}
+	trash_forget(origins, item.path)
+	return restored, .None
+}
+
+delete_tree :: proc(path: string, _: bool) -> (failed_path: string, error: Error) {
+	sync.mutex_lock(&trash_lock)
+	defer sync.mutex_unlock(&trash_lock)
+	return trash_delete(&trash_origins, path)
+}
+
+@(private)
+trash_delete :: proc(origins: ^Trash_Origins, path: string) -> (string, Error) {
+	if !fsx.remove_tree(path) do return path, .Other
+	trash_forget(origins, path)
+	return "", .None
+}
+
+#if #config(TRAME_DARWIN_DESKTOP_TEST, false) {
+	// Tests supply an ordinary fixture directory in place of Foundation's destination.
+	trash_fixture_move :: proc(path, destination: string, reported := true, allocator: Allocator = context.temp_allocator) -> (Trash_Item, Error) {
+		sync.mutex_lock(&trash_lock)
+		defer sync.mutex_unlock(&trash_lock)
+		identity, failure := trash_identity(path)
+		if failure != .None do return {}, failure
+		if failure = rename(path, destination); failure != .None do return {}, failure
+		if trash_origins.entries.allocator.procedure == nil { trash_origins.entries.allocator = os.heap_allocator() }
+		return trash_register(&trash_origins, path, reported ?destination: "", identity, allocator), .None
+	}
 }
 
 // The native Trash has no sidecar record for Classeur to remove.
@@ -75,7 +192,9 @@ trash_title :: proc(path: string) -> string {
 }
 
 trash_files_dir :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	return join(home(context.temp_allocator), ".Trash", allocator)
+	home_dir := platform.known_folder_path(.Home, context.temp_allocator)
+	if root_length(home_dir) == 0 do return ""
+	return join(home_dir, ".Trash", allocator)
 }
 
 trash_path :: proc(rest: string, allocator: Allocator = context.allocator) -> string {
@@ -83,8 +202,14 @@ trash_path :: proc(rest: string, allocator: Allocator = context.allocator) -> st
 }
 
 trash_path_from_root :: proc(root, rest: string, allocator: Allocator = context.allocator) -> string {
+	if root_length(root) == 0 || strings.index_byte(root, 0) >= 0 || strings.index_byte(rest, 0) >= 0 do return ""
 	relative := strings.trim(rest, "/")
-	if root == "" do return ""
+	parts    := relative
+
+	for part in strings.split_iterator(&parts, "/") {
+		if part == ".." do return ""
+	}
+
 	if relative == "" do return strings.clone(root, allocator) or_else ""
 	return join(root, relative, allocator)
 }
@@ -93,9 +218,8 @@ System_Place :: struct { name, path: string }
 
 system_places :: proc(allocator: Allocator = context.allocator) -> []System_Place {
 	result := collections.array_make(System_Place, 0, allocator)
-	_       = collections.append(&result, System_Place {i18n.tr("Computer"), strings.clone("/", allocator) or_else ""})
 	trash  := trash_files_dir()
-	if exists_native(trash) {
+	if trash != "" && exists_native(trash) {
 		_ = collections.append(&result, System_Place {i18n.tr("Trash"), strings.clone(trash, allocator) or_else ""})
 	}
 	return collections.to_slice(&result)

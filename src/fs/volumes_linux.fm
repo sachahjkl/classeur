@@ -34,7 +34,7 @@ volumes :: proc(allocator: Allocator = context.allocator) -> []Volume {
 	return volume_snapshot(provider.read(), mount_info(), allocator)
 }
 
-volume_mount :: proc(device, uuid: string, mount: bool, allocator: Allocator) -> (ok: bool, why: string) {
+volume_mount :: proc(device, uuid: string, mount: bool, allocator: Allocator, _: string) -> (ok: bool, why: string) {
 	return change_mount(volume_provider(), mount_info(), device, uuid, mount, allocator)
 }
 

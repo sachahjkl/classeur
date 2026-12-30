@@ -1,0 +1,247 @@
+#+build darwin
+#module classeur
+
+#import "base:intrinsics"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+#import "trame:testkit"
+#import "trame:testkit/session"
+#import "trame:testkit/unwatched"
+fs :: #import "fs"
+
+#if #config(TRAME_DARWIN_DESKTOP_TEST, false) {
+	@(private = "file") TRASH_RESTORE_OCCUPANT :: "destination contents"
+	@(private = "file") TRASH_RESTORE_REPLACEMENT :: "different trash item"
+
+	@(private = "file")
+	Trash_Restore_Fixture :: struct {
+		source, destination, occupant: string,
+		reported: bool,
+		ticket:   fs.Trash_Ticket,
+		error:    fs.Error,
+	}
+
+	@(private = "file")
+	trash_restore_move_fixture :: proc(t: ^testing.T, source, destination: string, occupant := "", reported := true) -> (fs.Trash_Item, bool) {
+		fixture := Trash_Restore_Fixture {.source, .destination, .occupant, .reported}
+		if !testkit.run_worker(t, proc(data: rawptr) {
+				f := (^Trash_Restore_Fixture)(data)
+				item, failure    := fs.trash_fixture_move(f.source, f.destination, f.reported)
+				f.ticket, f.error = item.ticket, failure
+				if failure == .None && f.occupant != "" {
+					if os.write_entire_file(f.source, transmute([]u8) f.occupant) != .None { f.error = .Other }
+				}
+			}, &fixture) do return {}, false
+		if !testing.expect_value(t, fixture.error, fs.Error.None) do return {}, false
+		if !reported do return {}, testing.expect_value(t, fixture.ticket, fs.Trash_Ticket(0))
+		return {path = destination, ticket = fixture.ticket}, testing.expect(t, fixture.ticket != 0, "registered fixture")
+	}
+
+	@(private = "file")
+	trash_restore_cleanup_fixture :: proc(t: ^testing.T, path: string) {
+		fixture_path := path
+		_ = testkit.run_worker(t, proc(data: rawptr) { _, _ = fs.delete_tree((^string)(data)^, true) }, &fixture_path)
+	}
+
+	@(private = "file")
+	trash_restore_expect_text :: proc(t: ^testing.T, path, text: string, location := #caller_location) {
+		data := testkit.read_fixture(t, path, loc = location)
+		defer memory.free(data, os.heap_allocator())
+		testing.expect_value(t, string(data), text, loc = location)
+	}
+
+	@(private = "file")
+	trash_restore_history :: proc(t: ^testing.T, app: ^App, pairs: [][2]string, tickets: []fs.Trash_Ticket) -> bool {
+		heap := os.heap_allocator()
+		job  := memory.new(Job, heap) or { return false }
+		defer job_free(job)
+		job.kind, job.allocator = .Trash, heap
+		Fixture_Result :: struct { job: ^Job, pairs: [][2]string, tickets: []fs.Trash_Ticket }
+		result := Fixture_Result {.job, .pairs, .tickets}
+		if !testkit.run_worker(t, proc(data: rawptr) {
+				fixture   := (^Fixture_Result)(data)
+				workspace := context
+				workspace.allocator = fixture.job.allocator
+				context = workspace
+
+				for pair, index in fixture.pairs {
+					job_trash_moved(fixture.job, pair[0], {path = pair[1], ticket = fixture.tickets[index]})
+				}
+
+				job_prepare_result(fixture.job)
+			}, &result) do return false
+		if !testing.expect(t, job.result != nil) do return false
+		undo_push_job(app, job)
+		return true
+	}
+
+	@(test)
+	trash_restore_keep_both_and_redo_paths :: proc(t: ^testing.T) {
+		unwatched.run(t, proc(t: ^testing.T) {
+				root   := make_fixture(t, {"first.txt", "second.txt", "trash/"})
+				s, app := start(t, {root}, home = root)
+				first  := fs.join(root, "first.txt", context.temp_allocator)
+				second := fs.join(root, "second.txt", context.temp_allocator)
+				first\  _trash := fs.join(root, "trash/first.txt", context.temp_allocator)
+				second\ _trash := fs.join(root, "trash/second.txt", context.temp_allocator)
+				defer trash_restore_cleanup_fixture(t, first_trash)
+				defer trash_restore_cleanup_fixture(t, second_trash)
+				first_item, first_ok   := trash_restore_move_fixture(t, first, first_trash, TRASH_RESTORE_OCCUPANT)
+				second_item, second_ok := trash_restore_move_fixture(t, second, second_trash, TRASH_RESTORE_OCCUPANT)
+				if !first_ok || !second_ok do return
+				// A move with no returned path cannot shift the next pair's ticket.
+				if !trash_restore_history(t, app, { { first, first_trash }, { "no-reported-path.txt", "" }, { second, second_trash } },
+					{first_item.ticket, 0, second_item.ticket}) do return
+
+				act_undo(app)
+				session.wait_box(s, "both")
+				question := job_asking(app)
+				if !testing.expect(t, question != nil) do return
+				testing.expect(t, session.find(s, "skip") != nil)
+				testing.expect(t, session.find(s, "replace") == nil)
+				testing.expect(t, conflict_allows_replace(.Copy) && conflict_allows_replace(.Move))
+				session.click(s, "both")
+				session.wait_until(s, proc(s: ^session.Session) -> bool {
+						job := job_asking((^App)(s.user))
+						return job != nil && fs.base(job.ask_name) == "second.txt"
+					}, "the second restore conflict")
+				job_answer(question, .Skip, false)
+				wait_jobs(s)
+
+				numbered := fs.join(root, "first 2.txt", context.temp_allocator)
+				trash_restore_expect_text(t, first, TRASH_RESTORE_OCCUPANT)
+				trash_restore_expect_text(t, numbered, "the file first.txt\n")
+				trash_restore_expect_text(t, second, TRASH_RESTORE_OCCUPANT)
+				trash_restore_expect_text(t, second_trash, "the file second.txt\n")
+				if !testing.expect_value(t, app.redo.count, 1) do return
+				paths := app.redo.data[0].pairs
+				if testing.expect_value(t, len(paths), 1) { testing.expect_value(t, paths[0][1], numbered) }
+			})
+	}
+
+	@(test)
+	trash_restore_refuses_replace_and_reused_retry :: proc(t: ^testing.T) {
+		unwatched.run(t, proc(t: ^testing.T) {
+				root        := make_fixture(t, {"original.txt", "replacement.txt", "trash/"})
+				s, app      := start(t, {root}, home = root)
+				original    := fs.join(root, "original.txt", context.temp_allocator)
+				replacement := fs.join(root, "replacement.txt", context.temp_allocator)
+				in_trash    := fs.join(root, "trash/item", context.temp_allocator)
+				defer trash_restore_cleanup_fixture(t, in_trash)
+				if _, ok := trash_restore_move_fixture(t, original, in_trash, TRASH_RESTORE_OCCUPANT); !ok do return
+
+				refused := job_add(app, .Restore, {in_trash}, policy = .Replace)
+				if !testing.expect(t, refused != nil) do return
+				wait_jobs(s)
+				testing.expect_value(t, intrinsics.atomic_load(&refused.state), Job_State.Failed)
+				trash_restore_expect_text(t, original, TRASH_RESTORE_OCCUPANT)
+				trash_restore_expect_text(t, in_trash, "the file original.txt\n")
+
+				trash_restore_cleanup_fixture(t, in_trash)
+				if _, ok := trash_restore_move_fixture(t, replacement, in_trash); !ok do return
+				job_retry(app, refused)
+				retry := job_front(app)
+				if !testing.expect(t, retry != nil && retry != refused) do return
+				wait_jobs(s)
+				testing.expect_value(t, intrinsics.atomic_load(&retry.state), Job_State.Failed)
+				trash_restore_expect_text(t, in_trash, "the file replacement.txt\n")
+				trash_restore_expect_text(t, original, TRASH_RESTORE_OCCUPANT)
+			})
+	}
+
+	@(test)
+	trash_restore_rechecks_after_answer :: proc(t: ^testing.T) {
+		unwatched.run(t, proc(t: ^testing.T) {
+				root        := make_fixture(t, {"original.txt", "replacement.txt", "trash/"})
+				s, app      := start(t, {root}, home = root)
+				original    := fs.join(root, "original.txt", context.temp_allocator)
+				replacement := fs.join(root, "replacement.txt", context.temp_allocator)
+				in_trash    := fs.join(root, "trash/item", context.temp_allocator)
+				defer trash_restore_cleanup_fixture(t, in_trash)
+				if _, ok := trash_restore_move_fixture(t, original, in_trash, TRASH_RESTORE_OCCUPANT); !ok do return
+				job := job_add(app, .Restore, {in_trash})
+				if !testing.expect(t, job != nil) do return
+				session.wait_box(s, "both")
+				trash_restore_cleanup_fixture(t, in_trash)
+				if _, ok := trash_restore_move_fixture(t, replacement, in_trash, TRASH_RESTORE_REPLACEMENT); !ok do return
+				job_answer(job, .Keep_Both, false)
+				wait_jobs(s)
+				testing.expect_value(t, intrinsics.atomic_load(&job.state), Job_State.Failed)
+				trash_restore_expect_text(t, original, TRASH_RESTORE_OCCUPANT)
+				trash_restore_expect_text(t, in_trash, "the file replacement.txt\n")
+				trash_restore_expect_text(t, replacement, TRASH_RESTORE_REPLACEMENT)
+			})
+	}
+
+	@(test)
+	trash_restore_undo_refuses_reused_path :: proc(t: ^testing.T) {
+		unwatched.run(t, proc(t: ^testing.T) {
+				root        := make_fixture(t, {"original.txt", "replacement.txt", "trash/"})
+				s, app      := start(t, {root}, home = root)
+				original    := fs.join(root, "original.txt", context.temp_allocator)
+				replacement := fs.join(root, "replacement.txt", context.temp_allocator)
+				in_trash    := fs.join(root, "trash/item", context.temp_allocator)
+				defer trash_restore_cleanup_fixture(t, in_trash)
+				item, ok := trash_restore_move_fixture(t, original, in_trash)
+				if !ok || !trash_restore_history(t, app, { { original, in_trash } }, { item.ticket }) do return
+				trash_restore_cleanup_fixture(t, in_trash)
+				current, ready := trash_restore_move_fixture(t, replacement, in_trash)
+				if !ready do return
+				testing.expect(t, current.ticket != item.ticket)
+				act_undo(app)
+				job := job_front(app)
+				if !testing.expect(t, job != nil) do return
+				wait_jobs(s)
+				testing.expect_value(t, intrinsics.atomic_load(&job.state), Job_State.Failed)
+				testing.expect_value(t, app.redo.count, 0)
+				trash_restore_expect_text(t, in_trash, "the file replacement.txt\n")
+			})
+	}
+
+	@(test)
+	trash_restore_cancel_question :: proc(t: ^testing.T) {
+		unwatched.run(t, proc(t: ^testing.T) {
+				root     := make_fixture(t, {"original.txt", "trash/"})
+				s, app   := start(t, {root}, home = root)
+				original := fs.join(root, "original.txt", context.temp_allocator)
+				in_trash := fs.join(root, "trash/item", context.temp_allocator)
+				defer trash_restore_cleanup_fixture(t, in_trash)
+				if _, ok := trash_restore_move_fixture(t, original, in_trash, TRASH_RESTORE_OCCUPANT); !ok do return
+				job := job_add(app, .Restore, {in_trash})
+				if !testing.expect(t, job != nil) do return
+				session.wait_box(s, "cancel")
+				session.click(s, "cancel")
+				wait_jobs(s)
+				testing.expect_value(t, intrinsics.atomic_load(&job.state), Job_State.Cancelled)
+				testing.expect_value(t, app.redo.count, 0)
+				trash_restore_expect_text(t, in_trash, "the file original.txt\n")
+				trash_restore_expect_text(t, original, TRASH_RESTORE_OCCUPANT)
+			})
+	}
+
+	@(test)
+	trash_restore_no_undo_without_path :: proc(t: ^testing.T) {
+		unwatched.run(t, proc(t: ^testing.T) {
+				root     := make_fixture(t, {"older.txt", "original.txt", "trash/"})
+				_, app   := start(t, {root}, home = root)
+				original := fs.join(root, "original.txt", context.temp_allocator)
+				in_trash := fs.join(root, "trash/item", context.temp_allocator)
+				defer trash_restore_cleanup_fixture(t, in_trash)
+				older := job_result_copy({{"before.txt", "older.txt"}}, os.heap_allocator())
+				if !testing.expect(t, older != nil) do return
+				defer job_result_release(older)
+				undo_push(app, .Rename, older)
+
+				item, ok := trash_restore_move_fixture(t, original, in_trash, reported = false)
+				if !ok do return
+				job := Job {kind = .Trash, allocator = os.heap_allocator()}
+				job_trash_moved(&job, original, item)
+				testing.expect_value(t, job_output_count(&job), 1)
+				testing.expect_value(t, job.done.count, 0)
+				undo_push_job(app, &job)
+				if testing.expect_value(t, app.undo.count, 1) { testing.expect(t, app.undo.data[0].result == older) }
+				trash_restore_expect_text(t, in_trash, "the file original.txt\n")
+			})
+	}
+}

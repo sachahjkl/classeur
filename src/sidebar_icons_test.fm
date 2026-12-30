@@ -25,15 +25,19 @@ test_sidebar_native_icons :: proc(t: ^testing.T) {
 			defer memory.free(volume, heap)
 
 			places, volumes, spaces := app.places, app.volumes, app.volume_space
+			index     := app.storage.index
 			app.places = collections.array_make(Place, 1, heap)
 			_        = collections.append(&app.places, Place {name = "Music", path = music})
 			mounted := [1]fs.Volume {{label = "Volume", path = volume}}
-			app.volumes      = mounted[:]
-			app.volume_space = collections.array_make(fs.Space, 1, heap)
+			app.volumes       = mounted[:]
+			app.storage.index = storage_index(app.volumes, heap)
+			app.volume_space  = collections.array_make(fs.Space, 1, heap)
 			_ = collections.append(&app.volume_space, fs.Space {total = 100, free = 50})
 			defer {
 				collections.destroy(&app.places)
 				collections.destroy(&app.volume_space)
+				storage_index_free(&app.storage.index)
+				app.storage.index = index
 				app.places, app.volumes, app.volume_space = places, volumes, spaces
 			}
 

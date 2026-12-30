@@ -1,0 +1,63 @@
+#+build darwin
+#module classeur
+
+#import "std:collections"
+#import "std:memory"
+#import "std:sys/darwin"
+#import "std:testing"
+#import "std:threads"
+
+// Each worker has its own sequence. A second read sees an unavailable table.
+@(thread_local, private = "file")
+storage_test_reads: int
+
+@(test)
+test_storage_volume_snapshot_exchange :: proc(t: ^testing.T) {
+	share\ _path :: "/Volumes/Équipe"
+	unknown_path :: "/Volumes/Other"
+	// The root and both mounts are remote so this fixture never asks Foundation about a path.
+	read :: proc() -> (records: []darwin.File_System_Status, ok: bool) {
+		storage_test_reads += 1
+		if storage_test_reads != 1 do return
+		paths :: ["/", share_path, unknown_path]
+		records = memory.make_slice(darwin.File_System_Status, len(paths), context.temp_allocator) or { return nil, false }
+
+		for path, index in paths { copy(memory.slice_to_bytes(records[index].f_mntonname), transmute([]u8) path) }
+
+		root, share := &records[0], &records[1]
+		root.f_flags = darwin.MNT_ROOTFS
+		copy(memory.slice_to_bytes(share.f_fstypename), transmute([]u8) "smbfs")
+		copy(memory.slice_to_bytes(share.f_mntfromname), transmute([]u8) "//fixture@files.invalid/Équipe")
+		return records, true
+	}
+
+	Result :: struct { reads: int, published, cleared, retired: bool }
+	result: Result
+	worker := threads.create_and_start_with_poly_data(&result, proc(result: ^Result) {
+			app: App
+			first, failed: Storage_Read
+			storage_mounts(&first, context.temp_allocator, read)
+			result.reads = storage_test_reads
+			storage_exchange(&app, &first)
+			visible_rows :: 2 // Storage owns the root and the unknown mount. Network owns the share.
+			result.published = !app.storage.index.unavailable && app.storage.index.items.count == visible_rows &&
+			app.storage.index.sidebar.count == visible_rows && len(app.shares) == 1 &&
+			app.shares[0].label == "Équipe on files.invalid" && collections.has(&app.storage.share_paths, share_path) &&
+			(collections.get(&app.storage.index.by_path, share_path) or_else 0) == -1 &&
+			(collections.get(&app.storage.index.by_path, unknown_path) or_else -1) >= 0
+			storage_mounts(&failed, context.temp_allocator, read)
+			storage_exchange(&app, &failed)
+			result.cleared = app.storage.index.unavailable && len(app.volumes) == 0 && len(app.shares) == 0 &&
+			app.volume_space.count == 0 && !collections.has(&app.storage.share_paths, share_path) &&
+			!collections.has(&app.storage.index.by_path, unknown_path)
+			result.retired = failed.index.items.count == visible_rows && len(failed.shares) == 1 &&
+			collections.has(&failed.share_paths, share_path) && failed.space.count == len(failed.volumes)
+		})
+	if !testing.expect(t, worker != nil) do return
+	threads.join(worker)
+	threads.destroy(worker)
+	testing.expect_value(t, result.reads, 1)
+	testing.expect(t, result.published, "both lists use the same table")
+	testing.expect(t, result.cleared, "an unavailable table clears both sets of drop targets")
+	testing.expect(t, result.retired, "the reply takes ownership of the old rows and indexes")
+}

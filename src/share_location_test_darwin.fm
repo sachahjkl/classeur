@@ -1,0 +1,225 @@
+#+build darwin
+#module classeur
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+location :: #import "trame:location"
+ui :: #import "trame:ui"
+unwatched :: #import "trame:testkit/unwatched"
+fs :: #import "fs"
+
+@(private = "file")
+FIXTURE_SHARE :: "smb://fixture-identity@share.invalid/Documents/child"
+
+@(private = "file")
+FIXTURE_LABEL :: "Documents on share.invalid"
+
+@(private = "file")
+FIXTURE_REFUSAL :: "Fixture access denied"
+
+// These adapters use no mount table or network. A synthetic success exposes an unwanted mount attempt.
+@(private = "file")
+share_location_fixture_unmounted :: proc(text: string, _: Allocator) -> (location.Location, location.Error) {
+	return {kind = .Network, uri = text}, .Not_Mounted
+}
+
+@(private = "file")
+share_location_fixture_ambiguous :: proc(_: string, _: Allocator) -> (location.Location, location.Error) {
+	return {kind = .Network}, .Unsupported
+}
+
+@(private = "file")
+share_location_fixture_mounted :: proc(_: string, _: Allocator) -> (bool, string) { return true, "" }
+
+@(private = "file")
+share_location_fixture_refused :: proc(_: string, _: Allocator) -> (bool, string) { return false, FIXTURE_REFUSAL }
+
+@(private = "file")
+share_location_fixture_cancelled :: proc(_: string, _: Allocator) -> (bool, string) { return false, "" }
+
+@(test)
+share_location_local_addresses :: proc(t: ^testing.T) {
+	// No file read is needed to resolve either input. Preserve the final space in the decoded name.
+	PATH :: "/fixture/space "
+	ADDRESS :: "file://LOCALHOST/fixture/space%20"
+	resolved, error := location.resolve(PATH, context.temp_allocator)
+	testing.expect_value(t, error, location.Error.None)
+	testing.expect_value(t, resolved.kind, location.Location_Kind.Path)
+	testing.expect_value(t, resolved.path, PATH)
+	job := Share_Open {text = ADDRESS, connect = true}
+	defer memory.free(job.path, os.heap_allocator())
+	share_open_resolve(&job, location.resolve, share_location_fixture_mounted)
+	testing.expect_value(t, job.path, PATH)
+	testing.expect_value(t, job.error, location.Error.None)
+	testing.expect(t, !job.mounted)
+}
+
+@(test)
+share_location_invalid_and_ambiguous_addresses :: proc(t: ^testing.T) {
+	// These forms fail validation before the native resolver reads the mount table.
+	invalid := [
+		"smb:/fixture-identity@share.invalid/Documents",
+		"smb://fixture-identity:fixture-value@share.invalid/Documents",
+		"smb://fixture-identity@share.invalid/Documents/../Other",
+		"nfs://share.invalid/export%2fother",
+		"file://share.invalid/folder",
+	]
+
+	for address in invalid {
+		testing.expect(t, is_uri(address), "address does not become a local path")
+		job := Share_Open {text = address, connect = true}
+		share_open_resolve(&job, location.resolve, share_location_fixture_mounted)
+		testing.expect(t, job.error != .None && job.path == "" && !job.mounted && job.label == "")
+	}
+
+	job := Share_Open {text = FIXTURE_SHARE, connect = true}
+	share_open_resolve(&job, share_location_fixture_ambiguous, share_location_fixture_mounted)
+	testing.expect_value(t, job.error, location.Error.Unsupported)
+	testing.expect(t, job.path == "" && !job.mounted)
+}
+
+@(test)
+share_location_passive_resolution_does_not_mount :: proc(t: ^testing.T) {
+	job := Share_Open {text = FIXTURE_SHARE}
+	share_open_resolve(&job, share_location_fixture_unmounted, share_location_fixture_mounted)
+	testing.expect_value(t, job.error, location.Error.Not_Mounted)
+	testing.expect(t, job.path == "" && !job.mounted)
+}
+
+@(private = "file")
+share_location_fixture_reply :: proc(t: ^testing.T, app: ^App, tab: ^Tab, history: bool) -> ^Share_Open {
+	heap    := os.heap_allocator()
+	job     := memory.new(Share_Open, heap) or { testing.expect(t, false, "allocate the share reply"); return nil }
+	job^     = {app, connect = true, connecting_reply = app_reply_reserve(app)}
+	job.text = strings.clone(FIXTURE_SHARE, heap) or_else ""
+	pending := Share_Pending {
+		text    = strings.clone(FIXTURE_SHARE, heap) or_else "",
+		connect = true,
+		targets = collections.array_make(Share_Target, 0, heap),
+	}
+	if job.connecting_reply == nil || job.text == "" || pending.text == "" ||
+	collections.append(&pending.targets, {tab.id, tab.navigation, history}) != .None ||
+	collections.append(&app.mounting, pending) != .None {
+		testing.expect(t, false, "reserve the share reply")
+		share_pending_free(&pending)
+		share_open_free(job)
+		return nil
+	}
+	app.answers_due += 1
+	return job
+}
+
+@(test)
+share_location_notice_and_refusals_keep_the_tab :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			folder := make_fixture(t, {"child/"})
+			s, app := start(t, {folder}, home = folder)
+			tab    := current_tab(app)
+			child  := fs.join(folder, "child", context.temp_allocator)
+			tab_go(app, tab, child)
+			wait_read(s)
+			tab_back(app, tab)
+			wait_read(s)
+			back, forward := tab.back.count, tab.forward.count
+			answers       := app.answers_due
+			job := share_location_fixture_reply(t, app, tab, true)
+			if job == nil do return
+			share_open_resolve(job, share_location_fixture_unmounted, share_location_fixture_refused)
+			ui.use(&app.main.state)
+			_ = ui.drain_posts(&app.main.state)
+			testing.expect_value(t, app.status, "Connecting to Documents on share.invalid…")
+			share_opened(job, 0)
+			testing.expect_value(t, app.status, "Documents on share.invalid: Fixture access denied")
+			testing.expect_value(t, tab.path, folder)
+			testing.expect_value(t, tab.back.count, back)
+			testing.expect_value(t, tab.forward.count, forward)
+			testing.expect_value(t, app.answers_due, answers)
+
+			// A new tab keeps its initial folder and empty history when a cancellation has no reason.
+			tab_open(app, current_panel(app), folder)
+			wait_read(s)
+			opened := current_tab(app)
+			job     = share_location_fixture_reply(t, app, opened, false)
+			if job == nil do return
+			share_open_resolve(job, share_location_fixture_unmounted, share_location_fixture_cancelled)
+			_ = ui.drain_posts(&app.main.state)
+			share_opened(job, 0)
+			testing.expect_value(t, app.status, "Documents on share.invalid: Could not connect to the share.")
+			testing.expect_value(t, opened.path, folder)
+			testing.expect_value(t, opened.back.count, 0)
+			testing.expect_value(t, opened.forward.count, 0)
+			testing.expect_value(t, app.answers_due, answers)
+		})
+}
+
+@(test)
+share_location_ignores_a_stale_notice_and_path :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			folder := make_fixture(t, {"child/"})
+			s, app := start(t, {folder}, home = folder)
+			tab    := current_tab(app)
+			job    := share_location_fixture_reply(t, app, tab, true)
+			if job == nil do return
+			heap     := os.heap_allocator()
+			job.label = strings.clone(FIXTURE_LABEL, heap) or_else ""
+			job.path  = strings.clone(folder, heap) or_else ""
+			share_open_progress(job)
+
+			child := fs.join(folder, "child", context.temp_allocator)
+			tab_go(app, tab, child)
+			STATUS :: "Status for the new folder"
+			status_keep(app, STATUS)
+			ui.use(&app.main.state)
+			_ = ui.drain_posts(&app.main.state)
+			share_opened(job, 0)
+			wait_read(s)
+			testing.expect_value(t, app.status, STATUS)
+			testing.expect_value(t, tab.path, child)
+			// Only the navigation to the child adds a history entry.
+			CHILD_VISITS :: 1
+			testing.expect_value(t, tab.back.count, CHILD_VISITS)
+		})
+}
+
+@(test)
+share_location_invalid_address_stays_private :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			folder := make_fixture(t, {"child/"})
+			s, app := start(t, {folder}, home = folder)
+			ADDRESS :: "smb://fixture-identity:fixture-value@share.invalid/Documents"
+			tab_open(app, current_panel(app), ADDRESS)
+			opened := current_tab(app)
+			wait_read(s)
+			testing.expect_value(t, opened.path, folder)
+			testing.expect_value(t, opened.back.count, 0)
+			testing.expect_value(t, tab_title(app, opened), "Home")
+			testing.expect_value(t, app.status, "This address does not identify a location Classeur knows.")
+		})
+}
+
+@(test)
+share_location_trash_rejects_an_authority_and_parent :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			folder := make_fixture(t, {"child/"})
+			s, app := start(t, {folder}, home = folder)
+			tab    := current_tab(app)
+
+			// A decoded parent component must produce the same refusal before and after the cache is ready.
+			for ready in [false, true] {
+				app.zip.trash_ready = ready
+
+				for text in ["trash://fixture-user@share.invalid/child", "trash://:123/child", "trash:///%2E%2E%2Fchild"] {
+					status_keep(app, "")
+					tab_go(app, tab, text)
+					wait_read(s)
+					testing.expect_value(t, tab.path, folder)
+					testing.expect_value(t, tab.back.count, 0)
+					testing.expect_value(t, tab.forward.count, 0)
+					testing.expect_value(t, app.status, "This address does not identify a location this system can open.")
+				}
+			}
+		})
+}

@@ -192,12 +192,6 @@ fr Disposition
 en The layout that takes the place of the panels shown.
 fr La disposition qui remplace les panneaux affichés.
 
-en This PC
-fr Ce PC
-
-en Disk and partition properties
-fr Propriétés du disque et de la partition
-
 en Open volume
 fr Ouvrir le volume
 
@@ -686,6 +680,9 @@ fr Extrait
 en Replace it, keep both (the new one numbered), or skip it.
 fr Remplacez-le, conservez les deux (le nouveau sera numéroté) ou ignorez-le.
 
+en Keep both (the restored item numbered), or skip it.
+fr Conservez les deux (l’élément restauré sera numéroté) ou ignorez-le.
+
 en Do the same for the next ones
 fr Faire de même pour les conflits suivants
 
@@ -868,8 +865,29 @@ fr Impossible de se connecter au bus système.
 en The storage service did not respond.
 fr Le service de stockage ne répond pas.
 
+en Startup disk
+fr Disque de démarrage
+
+en This volume is not a visible local disk mount.
+fr Ce volume ne correspond à aucun disque local monté et visible.
+
+en The volume identity could not be verified.
+fr Impossible de vérifier l’identité du volume.
+
+en The startup disk cannot be unmounted.
+fr Impossible de démonter le disque de démarrage.
+
+en This disk has more than one mount point.
+fr Ce disque a plusieurs points de montage.
+
 en The volume changed. Refresh and try again.
 fr Le volume a changé. Actualisez la liste et réessayez.
+
+en Mounting is not available for this volume.
+fr Le montage de ce volume est indisponible.
+
+en Disk Utility refused the request.
+fr Utilitaire de disque a refusé la demande.
 
 en File system
 fr Système de fichiers
@@ -1274,17 +1292,32 @@ fr Aucune disposition enregistrée : Ctrl+Alt+S enregistre les panneaux affiché
 en Delete a layout
 fr Supprimer une disposition
 
-en {}: this system reaches no such place by a path.
-fr {} : ce système ne permet pas d'accéder à ce type d'emplacement par un chemin d'accès.
+en Network volume
+fr Volume réseau
 
-en {}: not a place Classeur knows.
-fr {} : emplacement inconnu de Classeur.
+en This address does not identify a location this system can open.
+fr Le système ne peut pas ouvrir l’emplacement à cette adresse.
 
-en it is mounted, but Classeur finds no folder for it
-fr il est monté, mais Classeur ne trouve pas son dossier
+en Classeur could not start the location request.
+fr Classeur n’a pas pu lancer la recherche de l’emplacement.
+
+en Connecting to the share…
+fr Connexion au partage…
 
 en Connecting to {}…
 fr Connexion à {}…
+
+en It is mounted, but Classeur finds no folder for it.
+fr Le partage est monté, mais Classeur ne trouve pas le dossier correspondant.
+
+en The share is not mounted.
+fr Le partage n’est pas monté.
+
+en Could not connect to the share.
+fr Impossible de se connecter au partage.
+
+en This address does not identify a location Classeur knows.
+fr Classeur ne reconnaît pas cette adresse.
 
 en Paste into this folder
 fr Coller dans ce dossier
@@ -1606,11 +1639,26 @@ fr Accès
 en Close
 fr Fermer
 
+en No volumes found
+fr Aucun volume détecté
+
 en No disks found
 fr Aucun disque détecté
 
+en Cannot read the list of mounted volumes.
+fr Impossible de lire la liste des volumes montés.
+
+en Volume Info
+fr Informations sur le volume
+
 en Permissions
 fr Permissions
+
+en This PC
+fr Ce PC
+
+en Disk and partition properties
+fr Propriétés du disque et de la partition
 
 en Classeur as the default file manager
 fr Classeur comme gestionnaire de fichiers par défaut

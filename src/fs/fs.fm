@@ -186,7 +186,7 @@ Volume :: struct {
 	path, label: string,
 	device, disk_id, model, transport:        string,
 	filesystem, uuid, partition_type, scheme: string,
-	size, disk_size: i64,
+	size, disk_size, available: i64,
 	removable, read_only, encrypted, remote, can_mount, can_unmount: bool,
 }
 

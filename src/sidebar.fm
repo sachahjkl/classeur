@@ -8,6 +8,7 @@
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
+#import "std:os"
 #import "std:strings"
 config :: #import "trame:config"
 draw :: #import "trame:draw"
@@ -108,8 +109,8 @@ sidebar_build :: proc(app: ^App, em: f32) {
 					}
 				case .Storage:
 					if section(app, .Storage, em) {
-						for v, i in app.volumes {
-							if v.path == "" && !v.can_mount && !v.encrypted && (v.filesystem == "" || system_partition(v) != "") { continue }
+						for i in collections.to_slice(&app.storage.index.sidebar) {
+							v := app.volumes[i]
 							if !keeps(query, v.label) && !keeps(query, v.device) && !keeps(query, v.model) { continue }
 							sp     := i < app.volume_space.count ?app.volume_space.data[i]: fs.Space {}
 							cursor := side_next(app, v.path)
@@ -118,7 +119,7 @@ sidebar_build :: proc(app: ^App, em: f32) {
 								go_from(app, sig, v.path, .Volume)
 							} else {
 								if cursor { k.offline = i + 1 }
-								if sig.clicked || sig.right_clicked || sig.middle_clicked { storage_show(app, v, sig.middle_clicked) }
+								if sig.clicked || sig.right_clicked || sig.middle_clicked { storage_show(app, i, sig.middle_clicked) }
 							}
 						}
 					}
@@ -130,8 +131,9 @@ sidebar_build :: proc(app: ^App, em: f32) {
 					app.devices_seen_open = open
 					if open {
 						for sh, i in app.shares {
-							if !keeps(query, sh.label) do continue
-							sig := side_folder(app, fmt.temp("###share{}", i), sh.path, sh.label, "", here, side_next(app, sh.path), em)
+							name := share_title(sh.label)
+							if !keeps(query, name) do continue
+							sig := side_folder(app, fmt.temp("###share{}", i), sh.path, name, "", here, side_next(app, sh.path), em, from_mount_table = MOUNT_POINT_VOLUMES)
 							go_from(app, sig, sh.path)
 						}
 
@@ -179,11 +181,11 @@ sidebar_build :: proc(app: ^App, em: f32) {
 	if keys {
 		switch {
 		case ui.key_press(.Return):
-			if k.offline > 0 { storage_show(app, app.volumes[k.offline - 1], false) }
+			if k.offline > 0 { storage_show(app, k.offline - 1, false) }
 			if k.path != "" { panel_go(app, current_panel(app), k.path) }
 			keys_to(app, .List)
 		case ui.key_press(.Return, {.Ctrl}):
-			if k.offline > 0 { storage_show(app, app.volumes[k.offline - 1], true) }
+			if k.offline > 0 { storage_show(app, k.offline - 1, true) }
 			if k.path != "" { tab_open(app, current_panel(app), k.path, current_panel(app).active + 1) }
 			keys_to(app, .List)
 		case ui.key_press(.Escape):
@@ -271,6 +273,14 @@ bookmark_line :: proc(app: ^App) {
 side_row_menu_open :: proc(app: ^App, path: string, kind: Side_Row_Kind) {
 	memory.free(app.side_row_path, context.allocator)
 	app.side_row_path, app.side_row_kind = (strings.clone(path, context.allocator) or_else ""), kind
+	#if MOUNT_POINT_VOLUMES {
+		a := os.heap_allocator()
+		memory.free(app.storage.menu_identity, a)
+		app.storage.menu_identity = ""
+		if index, found := collections.get(&app.storage.index.by_path, path); kind == .Volume && found && index >= 0 {
+			app.storage.menu_identity = strings.clone(app.storage.index.identities.data[index], a) or_else ""
+		}
+	}
 	ui.menu_open(SIDE_ROW_MENU, ui.mouse_pos())
 }
 
@@ -278,6 +288,9 @@ side_row_menu_open :: proc(app: ^App, path: string, kind: Side_Row_Kind) {
 side_row_menu_build :: proc(app: ^App) {
 	if ui.menu(SIDE_ROW_MENU) {
 		path := app.side_row_path
+		#if MOUNT_POINT_VOLUMES {
+			if app.side_row_kind == .Volume && !collections.has(&app.storage.index.by_identity, app.storage.menu_identity) do return
+		}
 		if side_item("open") { panel_go(app, current_panel(app), path) }
 		if side_item("open_new_tab") { tab_open(app, current_panel(app), path, current_panel(app).active + 1) }
 		if side_item("open_other_panel") { open_other_panel_at(app, path) }
@@ -288,7 +301,9 @@ side_row_menu_build :: proc(app: ^App) {
 		case .Volume:
 			ui.menu_separator()
 			if side_item("volume_properties") {
-				for v in app.volumes { if v.path == path { storage_show(app, v, false); break } }
+				if index, found := collections.get(&app.storage.index.by_path, path); found && index >= 0 {
+					storage_show(app, index, false)
+				}
 			}
 		case .Bookmark:
 			ui.menu_separator()
@@ -466,7 +481,7 @@ side_menu_build :: proc(app: ^App, _: f32) {
 }
 
 // A folder's row: its name, and `under` (where it is) after it in the weak colour.
-side_folder :: proc(app: ^App, id, path, name, under: string, here: string, cursor: bool, em: f32) -> (sig: ui.Signal) {
+side_folder :: proc(app: ^App, id, path, name, under: string, here: string, cursor: bool, em: f32, from_mount_table: bool = false) -> (sig: ui.Signal) {
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.2)), radius = 0})
 	flags := ui.Box_Flags {.Clickable, .Draw_Hot_Effects, .Hot_Within, .Middle_Click}
 	on    := path == here
@@ -489,7 +504,7 @@ side_folder :: proc(app: ^App, id, path, name, under: string, here: string, curs
 			ui.next({width = ui.fill(), height = ui.pct(1)})
 			if ui.tags("weak") { ui.label(fmt.temp("{}###under", ui.text_shown(under))) }
 		}
-		drop_zone(app, ui.parent_box().rect, path)
+		drop_zone(app, ui.parent_box().rect, path, from_mount_table)
 		if app.drop_hover == path { drop_mark(ui.parent_box()) }
 	}
 	if sig.hovering {
@@ -522,7 +537,7 @@ side_volume :: proc(app: ^App, i: int, v: fs.Volume, sp: fs.Space, here: bool, c
 		sig = ui.signal(ui.parent_box())
 		if cursor { side_cursor_mark(app, ui.parent_box(), em) }
 		if v.path != "" {
-			drop_zone(app, ui.parent_box().rect, v.path)
+			drop_zone(app, ui.parent_box().rect, v.path, from_mount_table = MOUNT_POINT_VOLUMES)
 			if app.drop_hover == v.path { drop_mark(ui.parent_box()) }
 		}
 		ui.spacer(ui.fill())
@@ -554,7 +569,8 @@ side_volume :: proc(app: ^App, i: int, v: fs.Volume, sp: fs.Space, here: bool, c
 		}
 		ui.spacer(ui.fill())
 	}
-	hover_tip(sig, v.path != "" ?v.path: v.device, sp.total > 0 ?fmt.temp(i18n.tr("{} free of {}"), timefmt.size(sp.free), timefmt.size(sp.total)): volume_status(v))
+	title := volume_title(v) if MOUNT_POINT_VOLUMES else (v.path != "" ?v.path: v.device)
+	hover_tip(sig, title, sp.total > 0 ?fmt.temp(i18n.tr("{} free of {}"), timefmt.size(sp.free), timefmt.size(sp.total)): volume_status(v))
 	return
 }
 
@@ -619,10 +635,12 @@ side_device :: proc(app: ^App, i: int, d: fs.Network_Device, cursor: bool, em: f
 		glyph(app, DEVICE_ICONS[fs.device_kind(d)], em * SIDE_ICON_EM)
 		ui.spacer(ui.px(em * SIDE_ICON_GAP_EM))
 		ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0})
-		ui.label(fmt.temp("{}###n", ui.text_shown(d.name)))
+		ui.label(fmt.temp("{}###n", ui.text_shown(share_title(d.name))))
 	}
 	// (the tip's text made only while it shows)
-	if ui.hovered_for(sig) { hover_tip(sig, fs.device_where(d), d.services.data[0].uri) }
+	if ui.hovered_for(sig) {
+		#if SHARE_PATHS_ONLY { hover_tip(sig, share_title(d.name)) } else { hover_tip(sig, fs.device_where(d), d.services.data[0].uri) }
+	}
 	return
 }
 
@@ -641,7 +659,12 @@ side_device_menu_open :: proc(app: ^App, d: fs.Network_Device) {
 side_device_menu_build :: proc(app: ^App) {
 	if ui.menu(SIDE_DEVICE_MENU) {
 		for u, i in collections.to_slice(&app.side_device_uris) {
-			label := fmt.temp(i18n.tr("Open {}"), ui.text_shown(u))
+			name := u
+			#if SHARE_PATHS_ONLY {
+				at  := strings.index_string(u, "://")
+				name = at > 0 ? (strings.to_upper(u[:at], context.temp_allocator) or_else ""): ""
+			}
+			label := fmt.temp(i18n.tr("Open {}"), ui.text_shown(name))
 			if ui.menu_item(fmt.temp("{}###dev_open{}", label, i), icon = lucide.FOLDER_OPEN).clicked {
 				panel_go(app, current_panel(app), u)
 			}

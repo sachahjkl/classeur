@@ -6,7 +6,7 @@
 //   - a new folder: the folder removed, when it is still empty;
 //   - a copy: the copies to the trash (never deleted for good: an undo loses nothing);
 //   - a move: each item moved back to where it was (a job: a move across volumes copies);
-//   - the trash: each item put back from the trash (Linux's, or the Recycle Bin of Windows, its $I records read).
+//   - the trash: each item put back from the trash using its recorded origin.
 // Deleting for good cannot be undone. What an undo does is not undone in turn; it can be done again (redo, Ctrl+Y,
 // Ctrl+Shift+Z) until something else is done to files. The renames and the new folders are put back by the edits' worker
 // (edit_submit: in the order asked), the others by a job.
@@ -26,11 +26,12 @@ Undo_Kind :: enum u8 { Rename, New_Folder, New_File, Copy, Move, Trash }
 // Jobs, history and folder reads can outlive each other. Pack paths so the last holder releases the result
 // without walking pairs. Edit history uses the same storage because a job can evict an edit or clear its redo.
 Job_Result :: struct {
-	references:   int,
-	pairs:        collections.Array([2]string),
-	paths:        []u8,
-	replay_paths: []string, // before paths, then after paths; both borrow the packed path bytes
-	allocator:    Allocator,
+	references:    int,
+	pairs:         collections.Array([2]string),
+	paths:         []u8,
+	replay_paths:  []string, // before paths, then after paths; both borrow the packed path bytes
+	trash_tickets: collections.Array(fs.Trash_Ticket), // one ticket per pair in a move to the trash
+	allocator:     Allocator,
 }
 
 job_result_copy :: proc(pairs: [][2]string, allocator: Allocator, prepare_replay: bool = false) -> ^Job_Result {
@@ -84,6 +85,7 @@ job_result_retain :: proc(result: ^Job_Result) -> ^Job_Result {
 job_result_release :: proc(result: ^Job_Result) {
 	if result == nil || intrinsics.atomic_sub(&result.references, 1) != 1 do return
 	collections.destroy(&result.pairs)
+	collections.destroy(&result.trash_tickets)
 	memory.free(result.replay_paths, result.allocator)
 	memory.free(result.paths, result.allocator)
 	memory.free(result, result.allocator)
@@ -153,7 +155,9 @@ undo_push_job :: proc(app: ^App, job: ^Job) {
 	switch job.kind {
 	case .Copy: kind = .Copy
 	case .Move: kind = .Move
-	case .Trash: kind = .Trash
+	case .Trash:
+		if job.result == nil && job.files_changed > 0 && !job.redoing { redo_clear(app) }
+		kind = .Trash
 	case .Extract, .Compress:
 		if job.done.count > 0 { redo_clear(app) }
 		return
@@ -212,7 +216,7 @@ act_undo :: proc(app: ^App) {
 	job := undo_replay(app, step, redo = false)
 	if job != nil {
 		_, _ = collections.pop(&app.undo)
-		job.redo_step = step
+		if step.kind == .Trash { undo_step_free(&step) } else { job.redo_step = step }
 		return
 	}
 	say(app, i18n.tr("The file change could not be queued."))
@@ -256,7 +260,7 @@ undo_replay :: proc(app: ^App, step: Undo_Step, redo: bool) -> ^Job {
 		switch step.kind {
 		case .Copy: return job_add(app, .Copy, before, targets = after, replay = result)
 		case .Move: return job_add(app, .Move, before, targets = after, replay = result)
-		case .Trash: return job_add(app, .Trash, before, replay = result)
+		case .Trash: return job_add(app, .Trash, after, replay = result)
 		case: return nil
 		}
 	}

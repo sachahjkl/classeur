@@ -1,0 +1,17 @@
+#+build darwin
+#module classeur
+
+#import "trame:location"
+fs :: #import "fs"
+
+// Keep raw sources on the worker. They can contain a share account.
+@(private)
+storage_mounts :: proc(r: ^Storage_Read, allocator: Allocator, read: type_of(location.mount_table)) {
+	records  := read() or { r.index.unavailable = true; return }
+	r.volumes = fs.volumes_from_mounts(records, allocator)
+	// A complete system table always contains the startup volume.
+	if len(r.volumes) == 0 { r.index.unavailable = true; return }
+	r.shares      = location.shares_from_mounts(records, allocator)
+	r.share_paths = share_path_index(r.shares, allocator)
+	storage_prepare(r, allocator)
+}

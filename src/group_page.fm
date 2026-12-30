@@ -139,6 +139,7 @@ group_empty :: proc(app: ^App, t: ^Tab) {
 group_row :: proc(app: ^App, t: ^Tab, g: Group_Items, i: int, look: ^Row_Look, em, width, height: f32) -> bool {
 	path, name, device := group_item(app, g, i)
 	if path == "" do return false
+	if g.network { name = share_title(name) }
 	if name == "" { name = path }
 	grid := tab_mode(t) == .Grid
 	ui.next({width = ui.px(width), height = ui.px(height), axis = grid ?ui.Axis.Y: ui.Axis.X, cross = .Center, radius = 0})
@@ -159,17 +160,17 @@ group_row :: proc(app: ^App, t: ^Tab, g: Group_Items, i: int, look: ^Row_Look, e
 			ui.space(ui.ICON_GAP)
 			ui.next({width = ui.fill(), height = ui.pct(1)})
 			ui.label(fmt.temp("{}###name", ui.text_shown(name)))
-			if tab_mode(t) == .Details && width > em * 24 && path != name {
+			if tab_mode(t) == .Details && width > em * 24 && path != name && !(MOUNT_POINT_VOLUMES && g.network && device != nil) {
 				ui.next({width = ui.pct(0.55), height = ui.pct(1), fg = ui.color("weak text")})
 				ui.label(fmt.temp("{}###path", ui.text_shown(home_path(app, path))))
 			}
 		}
 	}
 	if device == nil {
-		drop_zone(app, b.rect, path)
+		drop_zone(app, b.rect, path, from_mount_table = MOUNT_POINT_VOLUMES && g.network)
 		if app.drop_hover == path { drop_mark(b) }
 	}
-	hover_tip(sig, path)
+	hover_tip(sig, MOUNT_POINT_VOLUMES && g.network ?name: path)
 	if sig.pressed || sig.right_clicked || sig.middle_clicked {
 		t.group_cursor = i
 		storage_select(t, path)

@@ -112,9 +112,14 @@ Job :: struct {
 	shown_current: string, // the interface's last copy of current
 	errors:        collections.Array(string), // owned: what failed, one line each
 	zip_recovery:  string, // borrows the first recovery message from errors
-	done:    collections.Array([2]string), // owned until publication, then a view of result.pairs
-	result:  ^Job_Result,
-	touched: collections.Map(string, bool), // keys borrow the input paths and the published result
+	done: collections.Array([2]string), // owned until publication, then a view of result.pairs
+	trash_tickets:     collections.Array(fs.Trash_Ticket), // pairs with done for a move to the trash
+	restore_items:     []Restore_Item, // owned by the active attempt; indexed by source
+	restore_allocator: Allocator,
+	restore_retry:     bool,
+	files_changed:     int, // published with the terminal state; a change can have no undo path
+	result:        ^Job_Result,
+	touched:       collections.Map(string, bool), // keys borrow the input paths and the published result
 	result_folder: string, // borrows dest
 	retirement:    Job_Retirement,
 	queue_next:    ^Job,
@@ -138,6 +143,8 @@ Job :: struct {
 	app:       ^App,
 	move_gate: ^Job_Move_Test_Gate, // Headless tests hold a move immediately before the system call.
 }
+
+Restore_Item :: struct { ticket: fs.Trash_Ticket, restored: bool }
 
 Job_Move_Test_Gate :: struct { started, release: sync.Sema }
 
@@ -256,6 +263,11 @@ job_add :: proc(app: ^App, kind: Job_Kind, sources: []string, dest: string = "",
 	job.zip     = zip_options_clone(previous != nil ?previous.zip: zip, context.allocator)
 	job.replay  = job_result_retain(previous != nil ?previous.replay: replay)
 	job.id, job.kind, job.policy, job.app = attempt.serial, kind, policy, app
+	if previous != nil && kind == .Restore {
+		job.restore_retry = true
+		job.restore_items, previous.restore_items = previous.restore_items, nil
+		job.restore_allocator = previous.restore_allocator
+	}
 	// Retry only transfers storage once the registry accepts the completed attempt.
 	received := drop_batch
 	if previous != nil && previous.drop_batch.allocator.procedure != nil {
@@ -374,6 +386,8 @@ job_free :: proc(job: ^Job) {
 	zip_options_free(job.zip, job.allocator)
 
 	collections.destroy(&job.touched)
+	collections.destroy(&job.trash_tickets)
+	memory.free(job.restore_items, job.restore_allocator)
 	if job.result != nil {
 		job_result_release(job.result)
 	} else {
@@ -625,10 +639,25 @@ job_run :: proc(job: ^Job) {
 		intrinsics.atomic_store(&job.files_total, len(job.sources))
 		intrinsics.atomic_store(&job.state, Job_State.Running)
 
-		for s in job.sources {
+		if !restore_prepare(job) {
+			if !cancelled(job) {
+				path := len(job.sources) > 0 ?job.sources[0]: job.selection_name
+				job_error(job, path, .Not_Found)
+			}
+			break
+		}
+
+		for s, index in job.sources {
 			if cancelled(job) do break
 			set_current(job, fs.base(s))
-			restore_one(job, s)
+			item := fs.Trash_Item {path = s}
+			#if fs.TRASH_TICKETS_REQUIRED {
+				attempt    := &job.restore_items[index]
+				item.ticket = attempt.ticket
+				if !attempt.restored { attempt.restored = restore_one(job, item) }
+			} else {
+				_ = restore_one(job, item)
+			}
 			intrinsics.atomic_add(&job.files_done, 1)
 		}
 	case .Trash, .Delete:
@@ -639,16 +668,11 @@ job_run :: proc(job: ^Job) {
 			if cancelled(job) do break
 			set_current(job, fs.base(s))
 			if job.kind == .Trash {
-				in_trash, e := fs.trash(s, context.temp_allocator)
-				if e != .None { job_error(job, s, e) } else if in_trash != "" { job_did(job, s, in_trash) }
+				item, e := fs.trash(s, context.temp_allocator)
+				if e != .None { job_error(job, s, e) } else { job_trash_moved(job, s, item) }
 			} else {
-				if !fsx.remove_tree(s) {
-					job_error(job, s, .Other)
-				} else if job.delete_records {
-					if record := fs.trash_record(s); record != "" {
-						if e := fs.remove(record); e != .None && e != .Not_Found { job_error(job, record, e) }
-					}
-				}
+				failed_path, failure := fs.delete_tree(s, job.delete_records)
+				job_error(job, failed_path, failure)
 			}
 			intrinsics.atomic_add(&job.files_done, 1)
 		}
@@ -673,8 +697,30 @@ is_folder :: proc(path: string) -> bool {
 }
 
 // A source done: where it is now.
-job_did :: proc(job: ^Job, source, now: string) {
-	_ = collections.append(&job.done, [2]string {(strings.clone(source, context.allocator) or_else ""), (strings.clone(now, context.allocator) or_else "")})
+job_did :: proc(job: ^Job, source, now: string) -> bool {
+	before := strings.clone(source, context.allocator) or { return false }
+	after := strings.clone(now, context.allocator) or {
+		memory.free(before, context.allocator)
+		return false
+	}
+	if collections.append(&job.done, [2]string { before, after }) == .None do return true
+	memory.free(after, context.allocator)
+	memory.free(before, context.allocator)
+	return false
+}
+
+@(private)
+job_trash_moved :: proc(job: ^Job, source: string, item: fs.Trash_Item) {
+	job.files_changed += 1
+	if item.path == "" do return
+	#if fs.TRASH_TICKETS_REQUIRED {
+		if item.ticket == 0 do return
+		if job.trash_tickets.allocator.procedure == nil { job.trash_tickets.allocator = job.allocator }
+		if collections.array_reserve(&job.trash_tickets, job.done.count + 1) != .None do return
+	}
+	if job_did(job, source, item.path) {
+		#if fs.TRASH_TICKETS_REQUIRED { _ = collections.append(&job.trash_tickets, item.ticket) }
+	}
 }
 
 set_current :: proc(job: ^Job, name: string) {
@@ -867,28 +913,61 @@ move_one :: proc(job: ^Job, from, target: string) -> (at: string, ok: bool) {
 	return
 }
 
-// Puts an item of the trash back where it was. A name taken there now is asked about, as a copy's is: replaced, skipped
-// or kept beside it under a free name.
-@(private = "file")
-restore_one :: proc(job: ^Job, s: string) {
-	original, e := fs.untrash(s, context.temp_allocator)
-	if e == .Exists {
-		if to, ok := fs.trash_origin(s); ok {
-			there, _  := fs.stat(to)
-			coming, _ := fs.stat(s)
-			switch resolve(job, to, there, coming) {
-			case .Skip, .Ask:
-				return
-			case .Keep_Both:
-				dir        := fs.parent(to)
-				original, e = fs.untrash(s, context.temp_allocator, fs.join(dir, fs.free_name(dir, fs.base(to), context.temp_allocator), context.temp_allocator))
-			case .Replace:
-				if !fsx.remove_tree(to) { job_error(job, to, .Denied); return }
-				original, e = fs.untrash(s, context.temp_allocator)
-			}
+// Bind all sources before a conflict can suspend this attempt. A retry cannot bind a new item.
+@(private)
+restore_prepare :: proc(job: ^Job) -> bool {
+	#if fs.TRASH_TICKETS_REQUIRED {
+		if job.restore_retry do return len(job.restore_items) == len(job.sources)
+		if job.undoing && (job.replay == nil || job.replay.trash_tickets.count != len(job.sources)) do return false
+		job.restore_allocator = job.allocator
+		job.restore_items     = memory.make_slice(Restore_Item, len(job.sources), job.restore_allocator) or { return false }
+
+		for source, index in job.sources {
+			job.restore_items[index].ticket = job.undoing ?job.replay.trash_tickets.data[index]: fs.trash_ticket(source)
 		}
 	}
-	if e != .None { job_error(job, s, e) } else { job_did(job, s, original) }
+	return true
+}
+
+conflict_allows_replace :: proc(kind: Job_Kind) -> bool { return kind != .Restore || fs.TRASH_RESTORE_REPLACE }
+
+// Put back the item identified by the worker or by the original move. Keep its ticket through the question.
+@(private)
+restore_one :: proc(job: ^Job, item: fs.Trash_Item) -> bool {
+	if cancelled(job) do return false
+	s := item.path
+	original, e := fs.untrash(item, context.temp_allocator)
+	if e == .Exists {
+		if to, ok := fs.trash_origin(item); ok {
+			there, _  := fs.stat(to)
+			coming, _ := fs.stat(s)
+			choice    := resolve(job, to, there, coming)
+			if cancelled(job) do return false
+			switch choice {
+			case .Skip, .Ask:
+				return false
+			case .Keep_Both:
+				dir  := fs.parent(to)
+				name := fs.free_name(dir, fs.base(to), context.temp_allocator)
+				if cancelled(job) do return false
+				original, e = fs.untrash(item, context.temp_allocator, fs.join(dir, name, context.temp_allocator))
+			case .Replace:
+				#if fs.TRASH_RESTORE_REPLACE {
+					if !fsx.remove_tree(to) { job_error(job, to, .Denied); return false }
+					original, e = fs.untrash(item, context.temp_allocator)
+				} else {
+					job_error(job, to, .Denied)
+					return false
+				}
+			}
+		} else {
+			e = .Not_Found
+		}
+	}
+	if e != .None { job_error(job, s, e); return false }
+	job.files_changed += 1
+	_ = job_did(job, s, original)
+	return true
 }
 
 append_line :: proc(job: ^Job, line: string) {
@@ -905,14 +984,15 @@ job_pair_strings_free :: proc(pairs: [][2]string, allocator: Allocator) {
 	}
 }
 
-@(private = "file")
+@(private)
 job_prepare_result :: proc(job: ^Job) {
-	replay := !job.undoing && (job.kind == .Copy || job.kind == .Move || job.kind == .Trash)
+	replay := job.undoing ?job.kind == .Restore: job.kind == .Copy || job.kind == .Move || job.kind == .Trash
 	if result := job_result_copy(collections.to_slice(&job.done), context.allocator, prepare_replay = replay); result != nil {
 		job_pair_strings_free(collections.to_slice(&job.done), context.allocator)
 		collections.destroy(&job.done)
 		job.done   = result.pairs
 		job.result = result
+		result.trash_tickets, job.trash_tickets = job.trash_tickets, {}
 	}
 
 	job.result_folder = job.kind == .Compress ?fs.parent(job.dest): job.dest
@@ -947,6 +1027,9 @@ job_refresh :: proc(job: ^Job) {
 	select_outputs := job.kind == .Copy || job.kind == .Move || job.kind == .Compress || job.kind == .Extract
 	touches_trash  := job.kind == .Trash || job.kind == .Restore || job.kind == .Delete
 	if !job.undoing { undo_push_job(app, job) }
+	if job.undoing && job.kind == .Restore && intrinsics.atomic_load(&job.state) == .Done {
+		job.redo_step = undo_step(.Trash, job.result)
+	}
 	if job.redo_step.pairs != nil && intrinsics.atomic_load(&job.state) == .Done {
 		if collections.append(&app.redo, job.redo_step) == .None { job.redo_step = {} }
 	}
@@ -974,7 +1057,9 @@ job_ended :: proc(data: rawptr, id: u64) {
 	st := intrinsics.atomic_load(&job.state)
 	if job.drop_batch.allocator.procedure == nil || job.drop_admitted { job_refresh(job) }
 	n := len(job.sources)
-	if job.kind == .Extract || job.kind == .Compress { n = job.done.count }
+	if job.kind == .Extract || job.kind == .Compress || job.kind == .Trash || job.kind == .Restore {
+		n = job_output_count(job)
+	}
 	said := ""
 	switch st {
 	case .Done:
@@ -1002,6 +1087,10 @@ job_ended :: proc(data: rawptr, id: u64) {
 
 zip_update_result :: proc(outputs: int) -> string {
 	return outputs > 0 ?i18n.tr("Updated ZIP archive"): i18n.tr("No files updated")
+}
+
+job_output_count :: proc(job: ^Job) -> int {
+	return job.kind == .Trash || job.kind == .Restore ?job.files_changed: job.done.count
 }
 
 job_done_text :: proc(kind: Job_Kind, n: int) -> string {

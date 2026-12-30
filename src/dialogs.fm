@@ -17,7 +17,7 @@ timefmt :: #import "trame:timefmt"
 ui :: #import "trame:ui"
 fs :: #import "fs"
 
-CONFLICT_WIDTH_EM :: 38 // its four choices on one line
+CONFLICT_WIDTH_EM :: 38 // fits four buttons when replacement is available
 
 Confirm :: struct {
 	paths:     collections.Array(string), // owned: what Delete for good deletes
@@ -190,6 +190,7 @@ conflict_view :: proc(view: ^ui.View, app: ^App) {
 	if job == nil || job.id != v.job do return
 	em     := ui.font_size()
 	answer := Conflict.Ask
+	replace_allowed := conflict_allows_replace(job.kind)
 	ui.view_title(view, fmt.temp(i18n.tr("{} is already in {}"), ui.text_shown(fs.base(job.ask_name)), ui.text_shown(fs.base(fs.parent(job.ask_name)))))
 	if ui.dialog_body("body") {
 		// (the two files side by side, as the job read them: which to keep is seen before it is chosen)
@@ -207,7 +208,9 @@ conflict_view :: proc(view: ^ui.View, app: ^App) {
 		ui.space(ui.LINE_GAP)
 		if ui.tags("weak") {
 			ui.next({width = ui.fill()})
-			ui.paragraph(fmt.temp("{}###text", i18n.tr("Replace it, keep both (the new one numbered), or skip it.")))
+			message := replace_allowed ?i18n.tr("Replace it, keep both (the new one numbered), or skip it."):
+			i18n.tr("Keep both (the restored item numbered), or skip it.")
+			ui.paragraph(fmt.temp("{}###text", message))
 		}
 		ui.space(ui.LINE_GAP)
 		ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.0))})
@@ -222,8 +225,10 @@ conflict_view :: proc(view: ^ui.View, app: ^App) {
 		if ui.button("skip", i18n.tr("Skip")).clicked { answer = .Skip }
 		bw(em)
 		if ui.button("both", i18n.tr("Keep both (Enter)"), o = { intent = .Primary }).clicked || ui.key_press(.Return) { answer = .Keep_Both }
-		bw(em)
-		if ui.button("replace", i18n.tr("Replace"), o = { intent = .Danger }).clicked { answer = .Replace }
+		if replace_allowed {
+			bw(em)
+			if ui.button("replace", i18n.tr("Replace"), o = { intent = .Danger }).clicked { answer = .Replace }
+		}
 	}
 	// (the job cancelled: its question ends with it; Conflict.Ask is the answer's code)
 	if cancel {

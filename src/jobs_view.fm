@@ -109,7 +109,7 @@ Job_View_Row :: struct {
 
 @(private = "file")
 job_view_detail :: proc(row: Job_View_Row, destination: string) -> string {
-	detail := job_view_verb(row.job.kind, row.state, row.state == .Done ?row.job.done.count: 0, row.job.zip.update)
+	detail := job_view_verb(row.job.kind, row.state, row.state == .Done ?job_output_count(row.job): 0, row.job.zip.update)
 	status := ""
 	switch row.state {
 	case .Waiting: status = i18n.tr("waiting")

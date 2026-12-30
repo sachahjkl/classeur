@@ -8,82 +8,396 @@
 #import "std:strings"
 #import "std:sys/darwin"
 #import "std:temporal"
+i18n :: #import "trame:i18n"
+#import "trame:location"
+trame_base :: #import "trame:base"
 
-// sys/mount.h, Darwin LP64. Mount names include room for their terminating NUL.
-Mount_Record :: struct {
-	block_size: u32,
-	io\  _size: i32,
-	blocks, free_blocks, available_blocks, files, free_files: u64,
-	filesystem_id: [2]i32,
-	owner, kind, flags, subtype: u32,
-	filesystem: [16]u8,
-	mount_point, source: [darwin.PATH_MAX]u8,
-	reserved: [8]u32,
-}
-#assert(size_of(Mount_Record) == 2168)
-
-MOUNT_READ_ONLY :: u32(0x00000001)
-MOUNT_LOCAL :: u32(0x00001000)
-// MNT_NOWAIT returns the kernel's cached mount snapshot without probing other servers.
-MOUNT_NOWAIT :: i32(2)
-// The mount table can grow between sizing and reading it.
-MOUNT_SPARE :: 8
+@(private) SPACE_LIMIT :: 0x7fff_ffff_ffff_ffff // Space and Volume report signed 64-bit byte counts.
 // Disk Arbitration can take time to close open files but must report a bounded result.
-UNMOUNT_TIMEOUT :: 30 * temporal.Second
+@(private) UNMOUNT_TIMEOUT :: 30 * temporal.Second
+@(private) VOLUME_DIRECTORY :: "/Volumes/"
+@(private) DISK_PREFIX :: "/dev/disk"
+@(private) UUID_TEXT_LENGTH :: 36 // Canonical UUID text, including separators.
+@(private) UUID_SEPARATORS :: [8, 13, 18, 23] // Offsets of the canonical UUID separators.
+@(private) UTF8_ENCODING :: u32(0x08000100) // kCFStringEncodingUTF8.
 
-mount_library :: #foreign "/usr/lib/libSystem.B.dylib"
-#foreign mount_library {
-	@(link_name = "statfs") stat_filesystem :: proc "c" (path: cstring, mount: ^Mount_Record) -> i32 ---
-	@(link_name = "getfsstat") mount_snapshot :: proc "c" (mounts: [^]Mount_Record, bytes, flags: i32) -> i32 ---
+@(private = "file")
+volume_foundation :: #foreign "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"
+@(private = "file")
+Foundation_Range :: struct { location, length: int }
+
+#foreign volume_foundation {
+	@(private = "file") kCFURLVolumeLocalizedNameKey: rawptr
+	@(private = "file") kCFURLVolumeUUIDStringKey: rawptr
+	@(private = "file") CFURLCreateFromFileSystemRepresentation :: proc "c" (allocator: rawptr, path: [^]u8, length: int, directory: bool) -> rawptr ---
+	@(private = "file") CFURLCopyResourcePropertyForKey :: proc "c" (url, key: rawptr, value, error: ^rawptr) -> bool ---
+	@(private = "file") CFGetTypeID :: proc "c" (value: rawptr) -> uint ---
+	@(private = "file") CFStringGetTypeID :: proc "c" () -> uint ---
+	@(private = "file") CFStringGetLength :: proc "c" (value: rawptr) -> int ---
+	@(private = "file")
+	CFStringGetBytes :: proc "c" (value: rawptr, range: Foundation_Range, encoding: u32, loss: u8,
+		external: bool, buffer: [^]u8, capacity: int, used: ^int) -> int ---
+	@(private = "file") CFRelease :: proc "c" (value: rawptr) ---
 }
 
 space :: proc(path: string) -> (result: Space, ok: bool) {
-	mount: Mount_Record
-	if stat_filesystem(cpath(path), &mount) < 0 do return
-	return {free = i64(mount.available_blocks * u64(mount.block_size)), total = i64(mount.blocks * u64(mount.block_size))}, true
+	mount: darwin.File_System_Status
+	if darwin.statfs(cpath(path), &mount) < 0 do return
+	return {free = mount_bytes(mount.f_bavail, mount.f_bsize), total = mount_bytes(mount.f_blocks, mount.f_bsize)}, true
 }
 
-volumes :: proc(allocator: Allocator = context.allocator) -> []Volume {
-	count := mount_snapshot(nil, 0, MOUNT_NOWAIT)
-	if count <= 0 do return nil
-	mounts := memory.make_slice(Mount_Record, int(count) + MOUNT_SPARE, context.temp_allocator) or { return nil }
-	count   = mount_snapshot(raw_data(mounts), i32(len(mounts) * size_of(Mount_Record)), MOUNT_NOWAIT)
-	if count <= 0 do return nil
-	result := collections.array_make(Volume, int(count), allocator)
-
-	for &mount in mounts[:min(int(count), len(mounts))] {
-		point := bytes.cstring_at(mount.mount_point, 0) or_continue
-		if point != "/" && !strings.has_prefix(point, "/Volumes/") do continue
-		source, _     := bytes.cstring_at(mount.source, 0)
-		filesystem, _ := bytes.cstring_at(mount.filesystem, 0)
-		local         := mount.flags & MOUNT_LOCAL != 0
-		label         := point == "/" ?point: base(point)
-		_ = collections.append(&result, Volume {
-				path = strings.clone(point, allocator) or_else "", label = strings.clone(label, allocator) or_else "",
-				device = strings.clone(source, allocator) or_else "", disk_id = strings.clone(source, allocator) or_else "",
-				filesystem = strings.clone(filesystem, allocator) or_else "",
-				size = i64(mount.blocks * u64(mount.block_size)), read_only = mount.flags & MOUNT_READ_ONLY != 0,
-				remote = !local, can_unmount = point != "/" && local && strings.has_prefix(source, "/dev/"),
-			})
-	}
-
-	return collections.to_slice(&result)
+@(private)
+mount_bytes :: proc(blocks: u64, block_size: u32) -> i64 {
+	if block_size == 0 || blocks > u64(SPACE_LIMIT) / u64(block_size) do return 0
+	return i64(blocks * u64(block_size))
 }
 
-volume_mount :: proc(device, _: string, mount: bool, allocator: Allocator) -> (ok: bool, why: string) {
-	if !strings.has_prefix(device, "/dev/disk") {
-		return false, strings.clone("Disk Utility requires a disk device.", allocator) or_else ""
+@(private)
+disk_device :: proc(source: string) -> (volume: string, snapshot: bool) {
+	if !strings.has_prefix(source, DISK_PREFIX) do return
+	// BSD names have a disk number and optional numbered slices. The second separator introduces an APFS snapshot.
+	SNAPSHOT_SEPARATOR :: 2
+	separators := 0
+	start      := len(DISK_PREFIX)
+
+	for index in start..<len(source) {
+		value := source[index]
+		if value >= '0' && value <= '9' do continue
+		if value != 's' || index == start do return "", false
+		separators += 1
+		if separators == SNAPSHOT_SEPARATOR { volume = source[:index] }
+		if separators > SNAPSHOT_SEPARATOR do return "", false
+		start = index + 1
 	}
-	command := []string {"/usr/sbin/diskutil", mount ?"mount": "unmount", device}
-	child := os.process_start({ .command }) or error {
+
+	if start == len(source) do return "", false
+	snapshot = separators == SNAPSHOT_SEPARATOR
+	return snapshot ?volume: source, snapshot
+}
+
+@(private)
+mount_field :: proc(field: []i8) -> string {
+	// A full path or source field can be truncated even when it ends in NUL.
+	text := bytes.cstring_at(memory.slice_to_bytes(field), 0) or_else ""
+	return len(text) < len(field) - 1 ?text: ""
+}
+
+@(private)
+mount_path :: proc(record: ^darwin.File_System_Status) -> string {
+	return mount_field(record.f_mntonname)
+}
+
+@(private)
+mount_source :: proc(record: ^darwin.File_System_Status) -> string {
+	return mount_field(record.f_mntfromname)
+}
+
+@(private)
+mount_path_valid :: proc(path: string) -> bool {
+	if path == "/" do return true
+	if path == "" || path[0] != '/' || path[len(path) - 1] == '/' || strings.index_string(path, "//") >= 0 do return false
+	remaining := path
+
+	for part in strings.split_iterator(&remaining, "/") {
+		if part == "." || part == ".." do return false
+	}
+
+	return true
+}
+
+@(private)
+visible_mount :: proc(record: ^darwin.File_System_Status, path: string) -> bool {
+	if path == "/" do return true
+	return strings.has_prefix(path, VOLUME_DIRECTORY) && len(path) > len(VOLUME_DIRECTORY) && mount_path_valid(path) &&
+	record.f_flags & (darwin.MNT_ROOTFS | darwin.MNT_DONTBROWSE) == 0
+}
+
+@(private)
+Unmount_Refusal :: enum {
+	None,
+	Outside_Snapshot,
+	Unverified_Identity,
+	Startup,
+	Ambiguous,
+	Changed,
+}
+
+@(private)
+unmount_candidate :: proc(records: []darwin.File_System_Status, device: string, expected_path: string = "") -> (target: ^darwin.File_System_Status, refusal: Unmount_Refusal) {
+	volume, snapshot := disk_device(device)
+	if volume == "" do return nil, .Unverified_Identity
+	root_count, matches := 0, 0
+	root_verified       := false
+
+	for &record in records {
+		path       := mount_path(&record)
+		source     := mount_source(&record)
+		backing, _ := disk_device(source)
+		if path == "/" || record.f_flags & darwin.MNT_ROOTFS != 0 {
+			if backing == volume || backing != "" && strings.has_prefix(backing, volume) &&
+			backing[len(volume)] == 's' do return nil, .Startup
+			root_count   += 1
+			root_verified = path == "/" && backing != "" && record.f_fsid != {} &&
+			record.f_flags & (darwin.MNT_LOCAL | darwin.MNT_ROOTFS) == (darwin.MNT_LOCAL | darwin.MNT_ROOTFS)
+		}
+		if backing != volume do continue
+		matches += 1
+		if !snapshot && source == device && record.f_flags & darwin.MNT_LOCAL != 0 && path != "/" &&
+		visible_mount(&record, path) {target = &record}
+	}
+
+	if root_count != 1 || !root_verified do return nil, .Unverified_Identity
+	if matches > 1 do return nil, .Ambiguous
+	if target == nil do return nil, .Outside_Snapshot
+	if expected_path != "" && mount_path(target) != expected_path do return nil, .Changed
+	return target, .None
+}
+
+@(private)
+volume_uuid_valid :: proc(value: string) -> bool {
+	if len(value) != UUID_TEXT_LENGTH do return false
+	has_value := false
+	separator := 0
+
+	for index in 0..<len(value) {
+		character := value[index]
+		if separator < len(UUID_SEPARATORS) && index == UUID_SEPARATORS[separator] {
+			if character != '-' do return false
+			separator += 1
+			continue
+		}
+		if !(character >= '0' && character <= '9' || character >= 'a' && character <= 'f' ||
+			character >= 'A' && character <= 'F') do return false
+		if character != '0' { has_value = true }
+	}
+
+	return has_value
+}
+
+@(private)
+Mount_Metadata :: struct { name, uuid: string }
+
+@(private = "file")
+volume_property :: proc(url, key: rawptr, buffer: []u8) -> string {
+	value: rawptr
+	found := CFURLCopyResourcePropertyForKey(url, key, &value, nil)
+	if value == nil do return ""
+	defer CFRelease(value)
+	if !found || CFGetTypeID(value) != CFStringGetTypeID() do return ""
+	length := CFStringGetLength(value)
+	if length <= 0 do return ""
+	used: int
+	count := CFStringGetBytes(value, {.length}, UTF8_ENCODING, 0, false, raw_data(buffer), len(buffer), &used)
+	if count != length || used <= 0 || used > len(buffer) do return ""
+	text := string(buffer[:used])
+	return strings.index_byte(text, 0) < 0 ?text: ""
+}
+
+@(private)
+read_volume_metadata :: proc(path: string, allocator: Allocator) -> Mount_Metadata {
+	url := CFURLCreateFromFileSystemRepresentation(nil, raw_data(path), len(path), true)
+	if url == nil do return {}
+	defer CFRelease(url)
+	name_buffer: [darwin.PATH_MAX]u8
+	uuid_buffer: [UUID_TEXT_LENGTH]u8
+	name := volume_property(url, kCFURLVolumeLocalizedNameKey, name_buffer)
+	uuid := volume_property(url, kCFURLVolumeUUIDStringKey, uuid_buffer)
+	return {name = strings.clone(name, allocator) or_else "", uuid = strings.clone(uuid, allocator) or_else ""}
+}
+
+@(private)
+Mount_Identities :: struct {
+	details:      []Mount_Metadata,
+	startup_uuid: string,
+	complete:     bool,
+}
+
+@(private)
+mount_identities :: proc(records: []darwin.File_System_Status, metadata: proc(path: string, allocator: Allocator) -> Mount_Metadata) -> Mount_Identities {
+	if metadata == nil do return {}
+	allocator := context.temp_allocator
+	details   := memory.make_slice(Mount_Metadata, len(records), allocator) or { return {} }
+	result    := Mount_Identities {.details, complete = true}
+
+	for &record, index in records {
+		point := mount_path(&record)
+		if !mount_path_valid(point) { result.complete = false; continue }
+		if record.f_flags & darwin.MNT_LOCAL == 0 do continue
+		source := mount_source(&record)
+		if source == "" && point != "/" { result.complete = false; continue }
+		device, _ := disk_device(source)
+		if point != "/" && device == "" {
+			if strings.has_prefix(source, DISK_PREFIX) { result.complete = false }
+			continue
+		}
+
+		// A covered path can read the wrong disk. Traversing a remote parent can contact a server.
+		owners, remote_parent := 0, false
+
+		for &other in records {
+			parent := mount_path(&other)
+			if parent == point { owners += 1; continue }
+			if parent != "" && other.f_flags & darwin.MNT_LOCAL == 0 && os.directory_contains(parent, point) {
+				remote_parent = true
+				break
+			}
+		}
+
+		if owners != 1 || remote_parent { result.complete = false; continue }
+		details[index] = metadata(point, allocator)
+		if point == "/" { result.startup_uuid = details[index].uuid }
+		if device == "" || record.f_fsid == {} || !volume_uuid_valid(details[index].uuid) { result.complete = false }
+	}
+
+	return result
+}
+
+@(private)
+mount_uuid_refusal :: proc(identities: Mount_Identities, index: int) -> Unmount_Refusal {
+	if index >= len(identities.details) do return .Unverified_Identity
+	uuid := identities.details[index].uuid
+	if !volume_uuid_valid(uuid) || !volume_uuid_valid(identities.startup_uuid) do return .Unverified_Identity
+	if strings.ascii_equal_fold(uuid, identities.startup_uuid) do return .Startup
+	if !identities.complete do return .Unverified_Identity
+
+	for other, other_index in identities.details {
+		if other_index != index && strings.ascii_equal_fold(uuid, other.uuid) do return .Unverified_Identity
+	}
+
+	return .None
+}
+
+@(private)
+volume_snapshot :: proc(records: []darwin.File_System_Status, metadata: proc(path: string, allocator: Allocator) -> Mount_Metadata,
+	allocator: Allocator) -> []Volume {
+	// A covered mount must not give a different volume its row or its drop target.
+	owners := collections.map_make(string, int, len(records), context.temp_allocator)
+
+	for &record in records {
+		point := mount_path(&record)
+		if !mount_path_valid(point) do return nil
+		count := collections.get(&owners, point) or_else 0
+		if collections.set(&owners, point, count + 1) != .None do return nil
+	}
+
+	// A missing or ambiguous root cannot anchor either list.
+	if (collections.get(&owners, "/") or_else 0) != 1 do return nil
+	count := 0
+
+	for &record in records {
+		point := mount_path(&record)
+		if (collections.get(&owners, point) or_else 0) == 1 && visible_mount(&record, point) { count += 1 }
+	}
+
+	if count == 0 do return nil
+	result     := memory.make_slice(Volume, count, allocator) or { return nil }
+	identities := mount_identities(records, metadata)
+	index      := 0
+
+	for &record, record_index in records {
+		point := mount_path(&record)
+		if (collections.get(&owners, point) or_else 0) != 1 || !visible_mount(&record, point) do continue
+		local        := record.f_flags & darwin.MNT_LOCAL != 0
+		filesystem   := bytes.cstring_at(memory.slice_to_bytes(record.f_fstypename), 0) or_else ""
+		label        := point == "/" ?i18n.tr("Startup disk"): base(point)
+		device, uuid := "", ""
+
+		if local {
+			source := mount_source(&record)
+			if disk, _ := disk_device(source); disk != "" { device = source }
+			if record_index < len(identities.details) {
+				details := identities.details[record_index]
+				if details.name != "" && details.name != "/" { label = details.name }
+				if volume_uuid_valid(details.uuid) { uuid = details.uuid }
+			}
+		}
+
+		can_unmount := false
+		if point != "/" && device != "" && mount_uuid_refusal(identities, record_index) == .None {
+			target, _  := unmount_candidate(records, device)
+			can_unmount = target == &record
+		}
+		result[index] = {
+			path = strings.clone(point, allocator) or_else "", label = strings.clone(label, allocator) or_else "",
+			device  = strings.clone(device, allocator) or_else "",
+			disk_id = strings.clone(device != "" ?device: point, allocator) or_else "",
+			filesystem = strings.clone(filesystem, allocator) or_else "", uuid = strings.clone(uuid, allocator) or_else "",
+			size = mount_bytes(record.f_blocks, record.f_bsize), read_only = record.f_flags & darwin.MNT_RDONLY != 0,
+			available = local ?mount_bytes(record.f_bavail, record.f_bsize): 0,
+			remote    = !local, .can_unmount,
+		}
+		index += 1
+	}
+
+	return result
+}
+
+// The worker passes the same cached table to this projection and to location.shares_from_mounts.
+volumes_from_mounts :: proc(records: []darwin.File_System_Status, allocator: Allocator) -> []Volume {
+	if trame_base.on_interface_thread() do return nil
+	return volume_snapshot(records, read_volume_metadata, allocator)
+}
+
+@(private)
+unmount_command :: proc(first, second: []darwin.File_System_Status, target: ^darwin.File_System_Status,
+	device, path, requested: string, identities: Mount_Identities) -> (command: [3]string, refusal: Unmount_Refusal) {
+	_, confirmation := unmount_candidate(second, device, path)
+	if confirmation != .None do return {}, confirmation
+	// A new or changed mount can invalidate a UUID read, even when the target itself is unchanged.
+	if len(first) != len(second) do return {}, .Changed
+	target_index := -1
+
+	for &record, index in first {
+		confirmed := &second[index]
+		if record.f_fsid != confirmed.f_fsid || record.f_flags != confirmed.f_flags ||
+		mount_path(&record) != mount_path(confirmed) ||
+		(record.f_flags & darwin.MNT_LOCAL != 0 && mount_source(&record) != mount_source(confirmed)) do return {}, .Changed
+		if &record == target { target_index = index }
+	}
+
+	if target_index < 0 || !volume_uuid_valid(requested) do return {}, .Unverified_Identity
+	if identity := mount_uuid_refusal(identities, target_index); identity != .None do return {}, identity
+	current := identities.details[target_index].uuid
+	if !strings.ascii_equal_fold(requested, current) do return {}, .Changed
+	return {"/usr/sbin/diskutil", "unmount", current}, .None
+}
+
+@(private)
+unmount_reason :: proc(refusal: Unmount_Refusal) -> string {
+	switch refusal {
+	case .None: return ""
+	case .Outside_Snapshot: return i18n.tr("This volume is not a visible local disk mount.")
+	case .Unverified_Identity: return i18n.tr("The volume identity could not be verified.")
+	case .Startup: return i18n.tr("The startup disk cannot be unmounted.")
+	case .Ambiguous: return i18n.tr("This disk has more than one mount point.")
+	case .Changed: return i18n.tr("The volume changed. Refresh and try again.")
+	}
+	return ""
+}
+
+volume_mount :: proc(device, uuid: string, mount: bool, allocator: Allocator, path: string) -> (ok: bool, why: string) {
+	if mount do return false, strings.clone(i18n.tr("Mounting is not available for this volume."), allocator) or_else ""
+	if path == "" do return false, strings.clone(unmount_reason(.Changed), allocator) or_else ""
+	first := location.mount_table() or {
+		return false, strings.clone(unmount_reason(.Unverified_Identity), allocator) or_else ""
+	}
+	target, refusal := unmount_candidate(first, device, path)
+	if refusal != .None do return false, strings.clone(unmount_reason(refusal), allocator) or_else ""
+	if !volume_uuid_valid(uuid) do return false, strings.clone(unmount_reason(.Unverified_Identity), allocator) or_else ""
+	identities := mount_identities(first, read_volume_metadata)
+	second := location.mount_table() or {
+		return false, strings.clone(unmount_reason(.Unverified_Identity), allocator) or_else ""
+	}
+	command, command_refusal := unmount_command(first, second, target, device, path, uuid, identities)
+	if command_refusal != .None do return false, strings.clone(unmount_reason(command_refusal), allocator) or_else ""
+	child := os.process_start({command = command[:], stdin = os.null_file, stdout = os.null_file, stderr = os.null_file,
+			kill_tree = true }) or error {
 		return false, strings.clone(os.error_string(error), allocator) or_else ""
 	}
 	defer _ = os.process_close(&child)
-	result, error := os.process_wait(&child, UNMOUNT_TIMEOUT)
-	if error != .None {
-		_ = os.process_kill(&child)
+	result := os.process_wait(&child, UNMOUNT_TIMEOUT) or error {
 		return false, strings.clone(os.error_string(error), allocator) or_else ""
 	}
 	if result.success do return true, ""
-	return false, strings.clone("Disk Utility refused the request.", allocator) or_else ""
+	return false, strings.clone(i18n.tr("Disk Utility refused the request."), allocator) or_else ""
 }

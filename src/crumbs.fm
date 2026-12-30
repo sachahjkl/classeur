@@ -53,7 +53,7 @@ crumb_segments :: proc(app: ^App, t: ^Tab, em: f32) {
 		seg       := memory.make_slice(Crumb_Segment, len(parts), context.temp_allocator) or_else nil
 		height    := math.round(ui.dense(em * 1.55))
 		pad       := math.round(em * 0.26)
-		share     := t.share_uri != "" && parts[0].name == t.share_uri && parts[0].path == t.share_root
+		share     := t.share_root != "" && parts[0].path == t.share_root
 		sep       := share ?"/": fs.SEPARATOR_STRING
 		sep_width := math.round(em * 0.95)
 		if is_group_page(t.path) || fs.trash_title(t.path) != "" { sep_width = 0 }
@@ -61,7 +61,7 @@ crumb_segments :: proc(app: ^App, t: ^Tab, em: f32) {
 
 		for part, i in parts {
 			label := part.name
-			if (label == part.path && fs.is_root(part.path)) || (share && i == 0) {
+			if (label == part.path && fs.is_root(part.path)) || (!MOUNT_POINT_VOLUMES && share && i == 0) {
 				label = strings.trim_suffix(label, sep)
 			}
 			seg[i] = {ui.text_shown(label), math.ceiling(ui.text_width(style.font, style.font_size, label)) + 2 * pad, label == ""}
@@ -103,7 +103,11 @@ crumb_segments :: proc(app: ^App, t: ^Tab, em: f32) {
 			drop_zone(app, box.rect, part.path)
 			if app.drop_hover == part.path { drop_mark(box) }
 			if sig.hovering {
-				hover_tip(sig, home_path(app, part.path), final ?"": i18n.tr("A middle click opens it in a new tab"))
+				title := home_path(app, part.path)
+				#if MOUNT_POINT_VOLUMES {
+					if part.path == "/" || share && i == 0 { title = part.name }
+				}
+				hover_tip(sig, title, final ?"": i18n.tr("A middle click opens it in a new tab"))
 			}
 
 			if sig.clicked || sig.middle_clicked {

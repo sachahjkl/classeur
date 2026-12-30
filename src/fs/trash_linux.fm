@@ -14,18 +14,19 @@ location :: #import "trame:location"
 platform :: #import "trame:platform"
 
 // Moves `path` to the trash; `in_trash` is its path in the trash (files/<name>: what untrash puts back).
-trash_native :: proc(path: string, allocator: Allocator = context.allocator) -> (in_trash: string, e: Error) {
-	if !exists_native(path) do return "", .Not_Found
+trash_native :: proc(path: string, allocator: Allocator = context.allocator) -> (item: Trash_Item, e: Error) {
+	if !exists_native(path) do return {}, .Not_Found
 	// Ensure nested XDG_DATA_HOME parents exist (platform.move_to_trash calls single-level mkdir on data dir).
 	_ = os.make_directory_all(parent(home_trash(context.temp_allocator)))
 	in_trash, ok := platform.move_to_trash(path, allocator)
-	if !ok do return "", .Denied
-	return in_trash, .None
+	if !ok do return {}, .Denied
+	return {path = in_trash}, .None
 }
 
 // Puts back what trash moved to `in_trash` (<trash>/files/<name>): to the path its .trashinfo names (or to `to`, a name
 // of its own beside it), which must be free (fs.rename never goes over a name). `original`: where it is again.
-untrash :: proc(in_trash: string, allocator: Allocator = context.allocator, to := "") -> (original: string, e: Error) {
+untrash :: proc(item: Trash_Item, allocator: Allocator = context.allocator, to := "") -> (original: string, e: Error) {
+	in_trash  := item.path
 	info_path := trash_record(in_trash)
 	data, rok := fsx.read_all(info_path, context.temp_allocator)
 	if !rok do return "", .Not_Found
@@ -38,7 +39,8 @@ untrash :: proc(in_trash: string, allocator: Allocator = context.allocator, to :
 }
 
 // Where untrash puts `in_trash` back, as its .trashinfo says.
-trash_origin :: proc(in_trash: string, allocator: Allocator = context.temp_allocator) -> (original: string, ok: bool) {
+trash_origin :: proc(item: Trash_Item, allocator: Allocator = context.temp_allocator) -> (original: string, ok: bool) {
+	in_trash  := item.path
 	data, rok := fsx.read_all(trash_record(in_trash), context.temp_allocator)
 	if !rok do return
 	from := info_origin(string(data))

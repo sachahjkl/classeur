@@ -293,9 +293,13 @@ tab_destroy :: proc(t: ^Tab, app: ^App = nil) {
 tab_title :: proc(app: ^App, t: ^Tab) -> string {
 	if t.kind == .Settings do return i18n.tr("Settings")
 	if is_group_page(t.path) do return group_page_title(app, t.path)
+	#if MOUNT_POINT_VOLUMES {
+		if t.path == "/" do return startup_disk_title(app)
+	}
 	if t.path == app.home do return i18n.tr("Home")
-	// (a share's root is named by its URI's label, asked with the folder's read: never here, each frame)
-	if t.share_root != "" && t.share_root == t.path do return t.share_label
+	if t.share_root != "" && t.share_root == t.path {
+		if name := share_title(t.share_label); name != "" do return name
+	}
 	if n := fs.trash_title(t.path); n != "" { return n }
 	b := fs.base(t.path)
 	return b != "" ?b: t.path
@@ -316,15 +320,21 @@ tab_display_path :: proc(t: ^Tab, allocator: Allocator = context.temp_allocator)
 
 // Goes to `path` (made clean): a path, or a place that stands for one (a file's URI, trash:///, smb://...: locations;
 // a share not mounted yet: the tab goes there once it is). The place left goes to the history unless `history` is false.
-tab_go :: proc(app: ^App, t: ^Tab, path: string, history: bool = true) {
+tab_go :: proc(app: ^App, t: ^Tab, path: string, history: bool = true, intent: Location_Intent = .Connect) {
 	t.navigation += 1
 	path         := path
 	if is_uri(path) && !is_group_page(path) {
-		p, ok := location_path(app, path, t, history)
+		p, ok := location_path(app, path, t, history, intent)
 		if !ok do return
 		path = p
 	}
-	clean := tab_path(app, path)
+	tab_go_path(app, t, path, history)
+}
+
+// Paths from the mount table and saved visits already name a local folder.
+tab_go_path :: proc(app: ^App, t: ^Tab, path: string, history: bool, literal := false) {
+	clean := (strings.clone(path, context.allocator) or_else "") if literal else tab_path(app, path)
+	if clean == "" do return
 	if clean == t.path {
 		memory.free(clean, context.allocator)
 		tab_load(app, t)
@@ -427,7 +437,8 @@ tab_forward :: proc(app: ^App, t: ^Tab) {
 // Back to a place of the history: the read puts the cursor on the row it was on, and the list where it was.
 @(private = "file")
 tab_return :: proc(app: ^App, t: ^Tab, to: Visit) {
-	tab_go(app, t, to.path, history = false)
+	t.navigation += 1
+	tab_go_path(app, t, to.path, history = false, literal = true)
 	if is_group_page(t.path) {
 		storage_select(t, to.name)
 	} else if t.loading && to.name != "" {
@@ -796,6 +807,10 @@ load_run :: proc(data: rawptr) {
 		job.space, job.has_space = fs.space(job.path)
 		if root, uri, ok := location.share_root(job.path); ok {
 			job.share_root, job.share_uri, job.share_label = root, uri, location.share_label(uri)
+			#if SHARE_PATHS_ONLY {
+				memory.free(job.share_uri, context.allocator)
+				job.share_uri = ""
+			}
 		}
 		// The folder may be in an archive. Only the disk reader resolves the archive path.
 		file, _, inside := fs.archive_split(job.path)
@@ -1330,14 +1345,14 @@ current_panel :: proc(app: ^App) -> ^Panel {
 	return app.panels.data[clamp(app.focus, 0, app.panels.count - 1)]
 }
 
-tab_open :: proc(app: ^App, p: ^Panel, path: string, at: int = -1, literal := false) {
+tab_open :: proc(app: ^App, p: ^Panel, path: string, at: int = -1, literal := false, intent: Location_Intent = .Connect) {
 	// (a place that stands for a path: the tab opens on the home folder and goes there, once mounted for a share)
 	uri     := !literal && !is_group_page(path) && is_uri(path)
 	t       := tab_new(app, uri ?app.home: path, literal)
 	i       := at < 0 ?p.tabs.count: min(at, p.tabs.count)
 	_        = collections.insert(&p.tabs, i, t)
 	p.active = i
-	if uri { tab_go(app, t, path, history = false) }
+	if uri { tab_go(app, t, path, history = false, intent = intent) }
 	if watcher_folder(t) { watcher_invalidate(app) }
 }
 

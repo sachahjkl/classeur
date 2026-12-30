@@ -73,10 +73,16 @@ Its site: [classeur.froment.software](https://classeur.froment.software/).
 - **Sidebar groups**: click a heading to open its page. Middle-click to open a new tab.
   Use the chevron to collapse the group. Select **New group** to collect folder shortcuts.
   Removing a shortcut or its group keeps the files in place. Press F6 to reach the sidebar.
-- **This PC** groups partitions by disk. Select the information icon for the file system, capacity, mount point and identifiers.
+- **Storage** on macOS shows the startup disk and mounted volumes by their Finder names. Double-click a volume to open it.
+  Select **Volume Info** for the file system, capacity and mount point. You can unmount a verified local volume.
+- **Network** on macOS lists recognized SMB and NFS shares. Enter `smb://server/share` or `nfs://server/export` in the path bar.
+  For an unmounted NFS share, enter the export root. Only explicit navigation can ask macOS to connect.
+- **This PC** on Linux and Windows groups partitions by disk. Select the information icon for the file system, capacity, mount point and identifiers.
   Double-click a mounted volume to open it. On Linux, enable the UDisks2 service for disk discovery and mount actions.
   Classeur uses the system D-Bus directly. Without the service, you can still browse mounted folders.
 - **The trash** opens as a folder: put back what it holds, or empty it.
+  On macOS, Classeur can put back an item if it recorded the move during this session and the item still matches.
+  If a name is taken, keep both items or skip the restore.
 - **The inspector** (Space): the picture with its own size, the text in its language's colours, the folder's rows to
   open, a summary of several items. For complete `.json` files up to 64 KiB, press F6 to focus the tree.
   Use Up and Down to move, Right to expand and Left to collapse. Click an ancestor in the path to return to it.

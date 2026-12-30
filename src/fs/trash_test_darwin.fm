@@ -1,0 +1,234 @@
+#+build darwin
+#module fs
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+#import "trame:location"
+#import "trame:testkit"
+
+// Only rename fixture files. Foundation never sees these paths.
+@(private = "file")
+trash_item_fixture :: proc(t: ^testing.T) -> (original, item: string, identity: Trash_Identity, ok: bool) {
+	folder := testkit.temp_folder(t, "trash-item")
+	if !testing.expect(t, root_length(folder) > 0) do return
+	original = join(folder, "original")
+	item     = join(folder, "item")
+	if !testing.expect_value(t, make_file(original), Error.None) do return
+	failure: Error
+	identity, failure = trash_identity(original)
+	if !testing.expect_value(t, failure, Error.None) do return
+	ok = testing.expect_value(t, rename(original, item), Error.None)
+	return
+}
+
+@(test)
+trash_item_restore_collision :: proc(t: ^testing.T) {
+	original, item, identity, ok := trash_item_fixture(t)
+	if !ok do return
+	origins := Trash_Origins {entries = {allocator = os.heap_allocator()}}
+	defer collections.map_destroy(&origins.entries)
+	defer trash_forget(&origins, item)
+	registered := trash_register(&origins, original, item, identity, context.temp_allocator)
+	if !testing.expect_value(t, registered.path, item) do return
+	if !testing.expect_value(t, make_file(original), Error.None) do return
+	occupant, _ := trash_identity(original)
+	_, failure  := trash_restore(&origins, registered, "", context.temp_allocator)
+	testing.expect_value(t, failure, Error.Exists)
+	_, failure = trash_restore(&origins, registered, item, context.temp_allocator)
+	testing.expect_value(t, failure, Error.Exists)
+	after, status := trash_identity(original)
+	testing.expect_value(t, status, Error.None)
+	testing.expect(t, after == occupant)
+	known, lookup := trash_origin_checked(&origins, registered)
+	testing.expect_value(t, lookup, Error.None)
+	testing.expect_value(t, known.path, original)
+
+	alternate        := join(parent(original), "alternate")
+	restored, result := trash_restore(&origins, registered, alternate, context.temp_allocator)
+	testing.expect_value(t, result, Error.None)
+	testing.expect_value(t, restored, alternate)
+	after, status = trash_identity(alternate)
+	testing.expect_value(t, status, Error.None)
+	testing.expect(t, after == identity)
+	testing.expect(t, !exists_native(item))
+	testing.expect_value(t, origins.entries.count, 0)
+}
+
+@(test)
+trash_item_substitution :: proc(t: ^testing.T) {
+	original, item, identity, ok := trash_item_fixture(t)
+	if !ok do return
+	origins := Trash_Origins {entries = {allocator = os.heap_allocator()}}
+	defer collections.map_destroy(&origins.entries)
+	defer trash_forget(&origins, item)
+	registered := trash_register(&origins, original, item, identity, context.temp_allocator)
+	if !testing.expect_value(t, registered.path, item) do return
+	parked := join(parent(item), "parked")
+	if !testing.expect_value(t, rename(item, parked), Error.None) do return
+	if !testing.expect_value(t, make_file(item), Error.None) do return
+	_, failure := trash_restore(&origins, registered, "", context.temp_allocator)
+	testing.expect_value(t, failure, Error.Not_Found)
+	testing.expect(t, exists_native(item) && !exists_native(original))
+	testing.expect_value(t, origins.entries.count, 0)
+	// Even the same file cannot revive an origin after the loss was observed.
+	if !testing.expect_value(t, remove(item), Error.None) do return
+	if !testing.expect_value(t, rename(parked, item), Error.None) do return
+	_, failure = trash_restore(&origins, registered, "", context.temp_allocator)
+	testing.expect_value(t, failure, Error.Not_Found)
+}
+
+@(test)
+trash_item_missing :: proc(t: ^testing.T) {
+	original, item, identity, ok := trash_item_fixture(t)
+	if !ok do return
+	origins := Trash_Origins {entries = {allocator = os.heap_allocator()}}
+	defer collections.map_destroy(&origins.entries)
+	defer trash_forget(&origins, item)
+	registered := trash_register(&origins, original, item, identity, context.temp_allocator)
+	if !testing.expect_value(t, registered.path, item) do return
+	if !testing.expect_value(t, remove(item), Error.None) do return
+	_, failure := trash_origin_checked(&origins, registered)
+	testing.expect_value(t, failure, Error.Not_Found)
+	testing.expect_value(t, origins.entries.count, 0)
+}
+
+@(test)
+trash_item_permanent_delete :: proc(t: ^testing.T) {
+	original, item, identity, ok := trash_item_fixture(t)
+	if !ok do return
+	peer_original, peer_item, peer_identity, peer_ok := trash_item_fixture(t)
+	if !peer_ok do return
+	origins := Trash_Origins {entries = {allocator = os.heap_allocator()}}
+	defer collections.map_destroy(&origins.entries)
+	defer trash_forget(&origins, item)
+	defer trash_forget(&origins, peer_item)
+	deleted := trash_register(&origins, original, item, identity, context.temp_allocator)
+	peer    := trash_register(&origins, peer_original, peer_item, peer_identity, context.temp_allocator)
+	if !testing.expect(t, deleted.ticket != 0 && peer.ticket != 0) do return
+
+	_, failure := trash_delete(&origins, item)
+	if !testing.expect_value(t, failure, Error.None) do return
+	// Only the peer entry remains after the delete.
+	PEER_ENTRY_COUNT :: 1
+	testing.expect_value(t, origins.entries.count, PEER_ENTRY_COUNT)
+	_, failure = trash_origin_checked(&origins, deleted)
+	testing.expect_value(t, failure, Error.Not_Found)
+	known, failure := trash_origin_checked(&origins, peer)
+	testing.expect_value(t, failure, Error.None)
+	testing.expect_value(t, known.path, peer_original)
+
+	if !testing.expect_value(t, make_file(original), Error.None) do return
+	new_identity, status := trash_identity(original)
+	if !testing.expect_value(t, status, Error.None) do return
+	if !testing.expect_value(t, rename(original, item), Error.None) do return
+	reused := trash_register(&origins, original, item, new_identity, context.temp_allocator)
+	testing.expect(t, reused.ticket != 0 && reused.ticket != deleted.ticket)
+	_, failure = trash_origin_checked(&origins, deleted)
+	testing.expect_value(t, failure, Error.Not_Found)
+	known, failure = trash_origin_checked(&origins, reused)
+	testing.expect_value(t, failure, Error.None)
+	testing.expect_value(t, known.path, original)
+}
+
+@(test)
+trash_item_registration :: proc(t: ^testing.T) {
+	original, item, identity, ok := trash_item_fixture(t)
+	if !ok do return
+	heap    := os.heap_allocator()
+	tracker := memory.tracking_allocator_make(heap, heap)
+	defer memory.tracking_allocator_destroy(&tracker)
+	origins := Trash_Origins {entries = {allocator = memory.tracking_allocator(&tracker)}}
+	defer {
+		trash_forget(&origins, item)
+		collections.map_destroy(&origins.entries)
+		testing.expect_value(t, tracker.live_count, 0)
+		testing.expect_value(t, tracker.bad_free_count, 0)
+	}
+	testing.expect_value(t, trash_register(&origins, original, "", identity, context.temp_allocator).path, "")
+	testing.expect_value(t, origins.entries.count, 0)
+	registered := trash_register(&origins, original, item, identity, context.temp_allocator)
+	if !testing.expect_value(t, registered.path, item) do return
+	replacement := join(parent(original), "other-origin")
+	current     := trash_register(&origins, replacement, item, identity, context.temp_allocator)
+	testing.expect_value(t, current.path, item)
+	_, stale := trash_origin_checked(&origins, registered)
+	testing.expect_value(t, stale, Error.Not_Found)
+	known, failure := trash_origin_checked(&origins, current)
+	testing.expect_value(t, failure, Error.None)
+	testing.expect_value(t, known.path, replacement)
+	// A one-nanosecond difference isolates the birth-time check from the inode check.
+	BIRTH_TIME_DELTA :: 1
+	different_birth := identity
+	different_birth.created_nanoseconds += BIRTH_TIME_DELTA
+	testing.expect_value(t, trash_register(&origins, original, item, different_birth, context.temp_allocator).path, "")
+	testing.expect_value(t, origins.entries.count, 0)
+}
+
+// Count allocation requests so each failed step can be tested without exhausting memory.
+@(private = "file")
+Trash_Allocation_Limit :: struct { remaining: int, backing: Allocator }
+
+@(private = "file")
+trash_limited_allocator :: proc(data: rawptr, mode: memory.Allocator_Mode, size, alignment: int,
+	old_memory: rawptr, old_size: int, location: Source_Place) -> ([]u8, memory.Allocator_Error) {
+	limit := (^Trash_Allocation_Limit)(data)
+	if mode == .Allocate || mode == .Allocate_Non_Zeroed {
+		if limit.remaining == 0 do return nil, .Out_Of_Memory
+		limit.remaining -= 1
+	}
+	callback := transmute(memory.Allocator_Proc) limit.backing.procedure
+	return callback(limit.backing.data, mode, size, alignment, old_memory, old_size, location)
+}
+
+@(test)
+trash_item_allocation_failure :: proc(t: ^testing.T) {
+	original, item, identity, ok := trash_item_fixture(t)
+	if !ok do return
+	heap    := os.heap_allocator()
+	tracker := memory.tracking_allocator_make(heap, heap)
+	defer memory.tracking_allocator_destroy(&tracker)
+	limit   := Trash_Allocation_Limit {backing = memory.tracking_allocator(&tracker)}
+	limited := Allocator {procedure = transmute(rawptr) trash_limited_allocator, data = &limit}
+	// The key and origin are the two allocations before the first map allocation.
+	PATH_ALLOCATIONS :: 2
+
+	for allowed in 0..=PATH_ALLOCATIONS {
+		limit.remaining = allowed
+		origins        := Trash_Origins {entries = {allocator = limited}}
+		testing.expect_value(t, trash_register(&origins, original, item, identity, context.temp_allocator).path, "")
+		testing.expect_value(t, origins.entries.count, 0)
+		trash_forget(&origins, item)
+		collections.map_destroy(&origins.entries)
+		testing.expect_value(t, tracker.live_count, 0)
+	}
+
+	origins := Trash_Origins {entries = {allocator = heap}}
+	defer collections.map_destroy(&origins.entries)
+	defer trash_forget(&origins, item)
+	limit.remaining = 0
+	testing.expect_value(t, trash_register(&origins, original, item, identity, limited).path, "")
+	origin     := collections.get(&origins.entries, item) or { testing.expect(t, false, "registered origin"); return }
+	registered := Trash_Item {path = item, ticket = origin.ticket}
+	_, failure := trash_restore(&origins, registered, "", limited)
+	testing.expect_value(t, failure, Error.Other)
+	testing.expect(t, exists_native(item) && !exists_native(original))
+	restored, result := trash_restore(&origins, registered, "", context.temp_allocator)
+	testing.expect_value(t, result, Error.None)
+	testing.expect_value(t, restored, original)
+	testing.expect_value(t, tracker.bad_free_count, 0)
+}
+
+@(test)
+trash_item_path :: proc(t: ^testing.T) {
+	root :: "/fixture/.Trash"
+	testing.expect_value(t, trash_path_from_root("", "/"), "")
+	testing.expect_value(t, trash_path_from_root("relative/.Trash", "/"), "")
+	testing.expect_value(t, trash_path_from_root(root, "///"), root)
+	testing.expect_value(t, trash_path_from_root(root, "/folder/name"), root + "/folder/name")
+	testing.expect_value(t, trash_path_from_root(root, "/folder/../elsewhere"), "")
+	uri, parsed := location.uri_parse("trash:///%2E%2E%2Felsewhere")
+	testing.expect(t, parsed)
+	testing.expect_value(t, trash_path_from_root(root, uri.path), "")
+}

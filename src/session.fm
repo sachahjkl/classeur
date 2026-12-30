@@ -171,7 +171,7 @@ panels_open :: proc(app: ^App, text: string) -> bool {
 			key, _  := strconv.parse_int(parts[2])
 			// (a folder gone since: the read, on a worker, goes up to the nearest one still there)
 			active := panel.active
-			tab_open(app, panel, dir)
+			tab_open(app, panel, dir, literal = SHARE_PATHS_ONLY && fs.root_length(dir) != 0, intent = .Browse)
 			panel.active = active
 			t       := panel.tabs.data[panel.tabs.count - 1]
 			last_tab = t
@@ -341,7 +341,7 @@ start_panels_replace :: proc(app: ^App, text: string) {
 	for p in collections.to_slice(&old) { panel_destroy(p, app) }
 
 	collections.destroy(&old)
-	folders_show(app, collections.to_slice(&app.start_folders))
+	folders_show(app, collections.to_slice(&app.start_folders), intent = .Browse)
 	if t := current_tab(app); t != nil { t.focus_due = .List }
 }
 

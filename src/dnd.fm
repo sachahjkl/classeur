@@ -33,6 +33,7 @@ fs :: #import "fs"
 Drop_Zone :: struct {
 	rect: ui.Rect,
 	path: string, // owned: the folder a drop there goes into
+	mount_generation: Maybe(u64),
 }
 
 File_Drag_Preview :: struct {
@@ -45,20 +46,34 @@ File_Drag_Preview :: struct {
 }
 
 // A place that takes a drop this frame.
-drop_zone :: proc(app: ^App, rect: ui.Rect, path: string) {
+drop_zone :: proc(app: ^App, rect: ui.Rect, path: string, from_mount_table: bool = false) {
 	if is_group_page(path) do return
 	heap := os.heap_allocator()
-	_     = collections.append(&app.drop_zones, Drop_Zone {rect, (strings.clone(path, heap) or_else "")})
+	zone := Drop_Zone {rect, path = strings.clone(path, heap) or_else ""}
+	if from_mount_table { zone.mount_generation = app.storage.mount_generation }
+	_ = collections.append(&app.drop_zones, zone)
 }
 
-// The folder under `pos`, "" none.
+// The frontmost zone owns the hit even if its mount table expired.
 @(private = "file")
-drop_target :: proc(app: ^App, pos: [2]f32) -> string {
+drop_target :: proc(app: ^App, pos: [2]f32) -> Drop_Zone {
 	#reverse for z in collections.to_slice(&app.drop_zones_last) {
-		if pos.x >= z.rect.min.x && pos.x < z.rect.max.x && pos.y >= z.rect.min.y && pos.y < z.rect.max.y { return z.path }
+		if pos.x >= z.rect.min.x && pos.x < z.rect.max.x && pos.y >= z.rect.min.y && pos.y < z.rect.max.y {
+			if generation, mounted := z.mount_generation.?; mounted && generation != app.storage.mount_generation { return {} }
+			return z
+		}
 	}
 
-	return ""
+	return {}
+}
+
+// Revoke the last mount hover without scanning either set of zones.
+dnd_mounts_changed :: proc(app: ^App) {
+	if app.drop_effect_due != 0 && app.drop_effect_mount { app.drop_effect = nil }
+	offer, mounted := app.drop_hover_mount_offer.?
+	if !mounted do return
+	if offer != 0 { platform.drop_set_effect(app.main.win, nil, offer) }
+	file_drag_hover(app, {}, nil)
 }
 
 // The first source's volume sets the default for the whole offer.
@@ -209,14 +224,15 @@ drop_answer :: proc(app: ^App, event: platform.Event, native_sync: bool = true) 
 	}
 	if event.kind == .Drop_Leave {
 		tab_coming_end(app)
-		file_drag_hover(app, "", nil)
+		file_drag_hover(app, {}, nil)
 		return nil
 	}
 	// (a classeur tab, from this window or another: tab dragging)
 	if effect, is_tab := tab_drop(app, data, event); is_tab { app_frames(app); return effect }
-	dir      := drop_target(app, event.pos)
+	target   := drop_target(app, event.pos)
+	dir      := target.path
 	released := event.kind == .Drop
-	if released || dir == "" { file_drag_hover(app, "", nil) }
+	if released || dir == "" { file_drag_hover(app, {}, nil) }
 	if dir == "" do return nil
 
 	effect: Maybe(platform.Drop_Effect)
@@ -238,7 +254,7 @@ drop_answer :: proc(app: ^App, event: platform.Event, native_sync: bool = true) 
 			effect = drop_effect(app, "", dir, event.drop_allowed, event.mods)
 		}
 	}
-	file_drag_hover(app, dir, effect)
+	file_drag_hover(app, target, effect, event.drop_offer)
 	return effect
 }
 
@@ -434,15 +450,15 @@ file_drop_answer :: proc(app, source: ^App, event: platform.Event) -> Maybe(plat
 		file_drop_clear(app)
 		return nil
 	}
-	dir    := drop_target(app, event.pos)
-	effect := file_drag_effect(app, source, dir, event.drop_allowed, event.mods)
+	target := drop_target(app, event.pos)
+	effect := file_drag_effect(app, source, target.path, event.drop_allowed, event.mods)
 	if event.kind == .Drop {
-		if e, ok := effect.?; ok && !file_drag_drop(app, source, dir, e) { effect = nil }
+		if e, ok := effect.?; ok && !file_drag_drop(app, source, target.path, e) { effect = nil }
 		file_drop_clear(app)
 	} else {
 		app.file_drop_over  = event
 		app.drop_effect_due = 0
-		file_drag_hover(app, dir, effect)
+		file_drag_hover(app, target, effect, event.drop_offer)
 	}
 	return effect
 }
@@ -457,12 +473,13 @@ file_drop_clear :: proc(app: ^App) {
 	app.drop_effect_due = 0
 	memory.free(app.spring_target, os.heap_allocator())
 	app.spring_target = ""
-	file_drag_hover(app, "", nil)
+	file_drag_hover(app, {}, nil)
 }
 
 @(private = "file")
-file_drag_hover :: proc(app: ^App, dir: string, effect: Maybe(platform.Drop_Effect)) {
-	path := effect != nil ?dir: ""
+file_drag_hover :: proc(app: ^App, target: Drop_Zone, effect: Maybe(platform.Drop_Effect), offer: u64 = 0) {
+	app.drop_hover_mount_offer = offer if effect != nil && target.mount_generation != nil else nil
+	path := effect != nil ?target.path: ""
 	if app.drop_hover == path do return
 	heap := os.heap_allocator()
 	memory.free(app.drop_hover, heap)
@@ -499,11 +516,13 @@ file_drag_frame :: proc(app: ^App, em: f32) {
 	if source := file_drag_source(app); source != nil {
 		over, ok := app.file_drop_over.?
 		if ok {
-			dir    := drop_target(app, over.pos)
+			target := drop_target(app, over.pos)
+			dir    := target.path
 			mods   := file_preview_mods(app, source, over.mods)
 			effect := file_drag_effect(app, source, dir, over.drop_allowed, mods)
-			file_drag_hover(app, dir, effect)
+			file_drag_hover(app, target, effect, over.drop_offer)
 			app.drop_effect_due, app.drop_effect = over.drop_offer, effect
+			app.drop_effect_mount = target.mount_generation != nil
 			spring(app, over.pos, dir)
 			if size, offset, held := platform.drag_image_held(source.main.win); held {
 				file_drop_hint(app, source, over.pos, size, offset, file_drop_action(effect, dir), em)
@@ -515,15 +534,16 @@ file_drag_frame :: proc(app: ^App, em: f32) {
 		return
 	}
 	if !app.file_drag do return
-	m   := ui.mouse_pos()
-	dir := drop_target(app, m)
+	m      := ui.mouse_pos()
+	target := drop_target(app, m)
+	dir    := target.path
 	// (the modifiers held now, by their own keys: a compositor may leave the modifiers' state stale during a drag)
 	mods: platform.Modifiers
 	if ui.key_held(.Ctrl) { mods += { .Ctrl } }
 	if ui.key_held(.Shift) { mods += { .Shift } }
 	if ui.key_held(.Alt) { mods += { .Alt } }
 	effect := file_drag_effect(app, app, dir, {.Copy, .Move}, mods)
-	file_drag_hover(app, dir, effect)
+	file_drag_hover(app, target, effect)
 	spring(app, m, dir)
 	// (let go: the press's box has no longer the pointer's)
 	if ui.active_key() == 0 {
@@ -539,7 +559,7 @@ file_drag_frame :: proc(app: ^App, em: f32) {
 	if !app.file_drag_ready.drag.used && (m.x < edge || m.x >= size.x - edge || m.y >= size.y - edge || m.y < 0) {
 		if !platform.drag_image_valid(app.drag_preview.image) { app.drag_preview.image_due = true }
 		app.file_drag, app.drag_out = false, true
-		file_drag_hover(app, "", nil)
+		file_drag_hover(app, {}, nil)
 		return
 	}
 	app_frames(app)

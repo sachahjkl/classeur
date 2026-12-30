@@ -6,6 +6,7 @@
 #import "std:strings"
 time :: #import "std:temporal"
 #import "std:testing"
+location :: #import "trame:location"
 tasks :: #import "trame:tasks"
 ui :: #import "trame:ui"
 unwatched :: #import "trame:testkit/unwatched"
@@ -28,6 +29,7 @@ test_location_admission_refusal_keeps_state :: proc(t: ^testing.T) {
 			devices := app.devices_asked
 			answers := app.answers_due
 			tab     := current_tab(app)
+			before, back, forward := tab.path, tab.back.count, tab.forward.count
 
 			places_load(app)
 			network_find(app)
@@ -37,16 +39,22 @@ test_location_admission_refusal_keeps_state :: proc(t: ^testing.T) {
 			// A stopped edit pool refuses the request before the fixture device reaches a mount worker.
 			volumes := [1]fs.Volume {{device = "fixture-device", can_mount = true}}
 			previous_volumes, previous_path := app.volumes, tab.path
+			previous_index       := app.storage.index
 			app.volumes, tab.path = volumes[:], THIS_PC
+			app.storage.index     = storage_index(app.volumes, context.temp_allocator)
 			app.headless = false
 			act_volume_mount(app)
 			app.headless = true
 			app.volumes, tab.path = previous_volumes, previous_path
+			app.storage.index     = previous_index
 
 			testing.expect(t, app.places_asked == places && app.places_language == language)
 			testing.expect(t, app.devices_asked == devices && !app.devices_searching)
 			testing.expect(t, !app.storage.reading && !app.storage.pending && app.storage.busy == "")
 			testing.expect(t, app.mounting.count == 0)
+			testing.expect_value(t, tab.path, before)
+			testing.expect_value(t, tab.back.count, back)
+			testing.expect_value(t, tab.forward.count, forward)
 			testing.expect(t, app.vol_from == "" && app.vol_to == "" && !app.vol_known)
 			testing.expect_value(t, app.answers_due, answers)
 			testing.expect_value(t, link.refs, refs)
@@ -97,7 +105,7 @@ test_location_admission_drag_replaces_mount_guess :: proc(t: ^testing.T) {
 			_, app := start(t, {dir}, home = dir)
 			source := fs.join(dir, "source/item", context.temp_allocator)
 			target := fs.join(dir, "target", context.temp_allocator)
-			_       = collections.set(&app.storage.index.by_path, target, true)
+			_       = collections.set(&app.storage.index.by_path, target, 0)
 			defer { _ = collections.remove(&app.storage.index.by_path, target) }
 
 			testing.expect(t, !same_volume_cached(app, source, target), "the cached target mount makes the guess a copy")
@@ -133,19 +141,45 @@ test_location_admission_share_progress_and_terminal_dispose_separately :: proc(t
 
 				share_open_progress(job)
 				testing.expect(t, job.connecting_reply == nil)
-				testing.expect_value(t, ui.post_stats(state).posted, u64(1))
+				NOTICE_ONLY :: u64(1) // The progress reply owns its own data.
+				NOTICE_AND_RESULT :: u64(2) // An open queue also accepts the terminal reply.
+				testing.expect_value(t, ui.post_stats(state).posted, NOTICE_ONLY)
 
 				// Close before or after the final publication. The independent notice remains queued in both cases.
 				if reject_terminal { ui.post_close(state) }
 				share_open_run(job)
-				published := 1 if reject_terminal else 2
-				testing.expect_value(t, ui.post_stats(state).posted, u64(published))
-				testing.expect_value(t, link.refs, refs + published)
+				published := NOTICE_ONLY if reject_terminal else NOTICE_AND_RESULT
+				testing.expect_value(t, ui.post_stats(state).posted, published)
+				testing.expect_value(t, link.refs, refs + int(published))
 
 				ui.post_close(state)
 				testing.expect(t, ui.post_discard_closed(state))
-				testing.expect_value(t, ui.post_stats(state).dropped, u64(published))
+				testing.expect_value(t, ui.post_stats(state).dropped, published)
 				testing.expect_value(t, link.refs, refs)
 			}
+		})
+}
+
+@(test)
+share_location_same_address_keeps_each_target :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			folder  := make_fixture(t, {"folder with spaces/"})
+			s, app  := start(t, {folder}, home = folder)
+			target  := fs.join(folder, "folder with spaces", context.temp_allocator)
+			address := location.uri_text({scheme = "file", host = "localhost", path = target})
+			first   := current_tab(app)
+			tab_go(app, first, address)
+			tab_open(app, current_panel(app), address)
+			second := current_tab(app)
+			// Both tabs use one reply but have different history policies.
+			SHARED_REQUESTS :: 1
+			testing.expect_value(t, app.mounting.count, SHARED_REQUESTS)
+			wait_read(s)
+			testing.expect_value(t, first.path, target)
+			testing.expect_value(t, second.path, target)
+			FIRST_VISITS :: 1 // Only the existing tab keeps the visit to the original folder.
+			testing.expect_value(t, first.back.count, FIRST_VISITS)
+			testing.expect_value(t, second.back.count, 0)
+			testing.expect_value(t, tab_display_path(second), target)
 		})
 }

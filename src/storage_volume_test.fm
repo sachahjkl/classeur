@@ -1,0 +1,259 @@
+#module classeur
+
+#import "std:collections"
+#import "std:os"
+#import "std:testing"
+location :: #import "trame:location"
+platform :: #import "trame:platform"
+session :: #import "trame:testkit/session"
+ui :: #import "trame:ui"
+fs :: #import "fs"
+
+@(test)
+test_storage_volume_identity_and_shares :: proc(t: ^testing.T) {
+	first :: 0 // This mount holds the original selection.
+	second :: 1 // The same disk backs another visible mount point.
+	known\ _share :: 2 // Network owns this share.
+	unknown_share :: 3 // Storage retains this mount without a recognized share.
+	volumes := []fs.Volume {
+		{path = "/Volumes/First", device = "/dev/disk9s1", uuid = "75b4bfe8-ea45-4fd8-86e2-29aeb193e275", can_unmount = true},
+		{path = "/Volumes/Second", device = "/dev/disk9s1"},
+		{path = "/Volumes/Recognized", remote = true},
+		{path = "/Volumes/Unrecognized", remote = true},
+	}
+	#if !MOUNT_POINT_VOLUMES { volumes[second].device = "/dev/disk9s2" }
+	shares    := []location.Share {{path = volumes[known_share].path, label = "Share on server", uri = "smb://account@server/Share"}}
+	allocator := context.temp_allocator
+	paths     := share_path_index(shares, allocator)
+	app       := App {.volumes, .shares}
+	app.storage.index = storage_index(volumes, allocator, &paths)
+	known       := &app.storage.index
+	shown_count := len(volumes) - len(shares) if MOUNT_POINT_VOLUMES else len(volumes)
+	disk_heading :: 1 // Only one disk group is needed for this fixture on other systems.
+	row_count := shown_count if MOUNT_POINT_VOLUMES else shown_count + disk_heading
+	testing.expect_value(t, known.rows.count, row_count)
+	testing.expect_value(t, known.sidebar.count, shown_count)
+	testing.expect_value(t, known.sidebar.data[shown_count - 1], unknown_share)
+	testing.expect(t, known.identities.data[first] != known.identities.data[second])
+	testing.expect(t, collections.has(&known.by_path, volumes[unknown_share].path))
+	tab := Tab {path = THIS_PC, storage_device = known.identities.data[first]}
+	testing.expect_value(t, storage_selected(&app, &tab), first)
+
+	// A replacement at the same path can reuse the same BSD device name.
+	volumes[first].uuid = "0c12e03f-78e0-41fb-8d48-af5ead43928a"
+	app.storage.index   = storage_index(volumes, allocator, &paths)
+	expected := -1 if MOUNT_POINT_VOLUMES else first
+	testing.expect_value(t, storage_selected(&app, &tab), expected)
+	storage_volume_drop_between_frames(t)
+}
+
+@(test)
+test_storage_volume_screen :: proc(t: ^testing.T) {
+	startup_name :: "Studio System" // A user-chosen Finder name, unrelated to the mount path.
+	extra\ _name :: "Édition" // A localized name which differs from the mount point's last component.
+	font_size :: f32(15) // Match the offscreen session's base font size.
+	sidebar_width :: f32(240) // Leave room for both the sidebar and the Network page.
+	root := fs.SEPARATOR_STRING == "\\" ?"C:\\": "/"
+	volumes := []fs.Volume {
+		{path = root, label = startup_name, device = "/dev/disk1s2s1", filesystem = "apfs"},
+		{path = "/Volumes/First", label = extra_name, device = "/dev/disk9s1", filesystem = "apfs"},
+	}
+	heap := os.heap_allocator()
+	app  := App {.volumes, headless = true, no_dialog = true, keys_at = .List}
+	app.storage.index = storage_index(volumes, context.temp_allocator)
+	app.volume_space  = collections.array_make(fs.Space, len(volumes), context.temp_allocator)
+
+	for _ in volumes { _ = collections.append(&app.volume_space, fs.Space {}) }
+
+	app.drop_zones      = collections.array_make(Drop_Zone, 0, heap)
+	app.drop_zones_last = collections.array_make(Drop_Zone, 0, heap)
+	defer dnd_free(&app)
+	tab := Tab {path = THIS_PC}
+	defer storage_select(&tab, "")
+	panel := Panel {tabs = collections.array_make(^Tab, 1, context.temp_allocator)}
+	_      = collections.append(&panel.tabs, &tab)
+	app.panels = collections.array_make(^Panel, 1, context.temp_allocator)
+	_ = collections.append(&app.panels, &panel)
+	s := session.start(t, { user = &app, no_renderer = true, build = proc(s: ^session.Session) {
+				app := (^App)(s.user)
+				t   := current_tab(app)
+				dnd_frame(app)
+				if t.path == THIS_PC {
+					storage_page(app, t, font_size)
+				} else if t.path == side_page(.Network) {
+					if ui.row() {
+						ui.next({width = ui.px(sidebar_width), height = ui.fill()})
+						sidebar_build(app, font_size)
+						ui.next({width = ui.fill(), height = ui.fill()})
+						if ui.column() { group_page(app, t, font_size) }
+					}
+				} else {
+					ui.next({width = ui.fill(), height = ui.px(font_size * 2)})
+					crumb_segments(app, t, font_size)
+				}
+			}})
+	title := "Storage" if MOUNT_POINT_VOLUMES else "This PC"
+	testing.expect_value(t, group_page_title(&app, THIS_PC), title)
+	testing.expect_value(t, command_find("this_pc").title, title)
+	testing.expect(t, session.find_text(s, startup_name) != nil)
+	testing.expect(t, session.find_text(s, extra_name) != nil)
+	#if MOUNT_POINT_VOLUMES {
+		testing.expect(t, session.find_text(s, root) == nil)
+		testing.expect(t, session.find_text(s, "/dev/disk1s2s1") == nil)
+	}
+	if !testing.expect(t, app.drop_zones.count > 0) do return
+	testing.expect(t, (app.drop_zones.data[0].mount_generation != nil) == MOUNT_POINT_VOLUMES)
+	session.key(s, .End)
+	last := len(volumes) - 1
+	testing.expect_value(t, storage_selected(&app, &tab), last)
+
+	tab.path = root
+	session.wait_idle(s)
+	#if MOUNT_POINT_VOLUMES {
+		testing.expect_value(t, session.get(s, "pb_part_0").text, startup_name)
+		testing.expect_value(t, tab_title(&app, &tab), startup_name)
+		testing.expect_value(t, tab_detail(&app, &tab), startup_name)
+	}
+	testing.expect_value(t, tab_display_path(&tab), root)
+	if !testing.expect(t, app.drop_zones.count > 0) do return
+	testing.expect_value(t, app.drop_zones.data[0].path, root)
+	testing.expect(t, app.drop_zones.data[0].mount_generation == nil, "the root breadcrumb is a folder")
+
+	#if MOUNT_POINT_VOLUMES {
+		share_path :: "/Volumes/Share"
+		share_name :: "Share on server"
+		tab.path, tab.share_root, tab.share_label = share_path, share_path, share_name
+		session.wait_idle(s)
+		testing.expect_value(t, session.get(s, "pb_part_0").text, share_name)
+		testing.expect_value(t, tab_title(&app, &tab), share_name)
+		testing.expect_value(t, tab_display_path(&tab), share_path)
+		if !testing.expect(t, app.drop_zones.count > 0) do return
+		testing.expect_value(t, app.drop_zones.data[0].path, share_path)
+
+		// A refused label must never expose an account, even in a tooltip.
+		tab.share_label = "smb://account@server/Share"
+		session.wait_idle(s)
+		testing.expect_value(t, session.get(s, "pb_part_0").text, "Network volume")
+		testing.expect_value(t, tab_title(&app, &tab), "Network volume")
+		testing.expect_value(t, tab_detail(&app, &tab), share_path)
+		testing.expect(t, session.find_text(s, tab.share_label) == nil)
+	}
+
+	share_path :: "/Volumes/Fixture" // Both views display this synthetic share.
+	commands: [len(COMMANDS)]ui.Command
+	app.commands = commands[:]
+	commands_make(app.commands)
+	app.shares = {{path = share_path, label = "Share"}}
+	bookmark_count :: 1 // The bookmark uses the same path as the mount.
+	app.bookmarks = collections.array_make(string, bookmark_count, context.temp_allocator)
+	_ = collections.append(&app.bookmarks, share_path)
+	app.side_order = {.Storage, .Network, .Bookmarks, .Places, .Recents}
+	app.side_open[.Storage], app.side_open[.Network], app.side_open[.Bookmarks] = true, true, true
+	app.devices_seen_open = true // This fixture renders mounted shares without starting discovery.
+	tab.path = side_page(.Network)
+	session.wait_idle(s)
+
+	mounts, shares, folders: int
+
+	for zone in collections.to_slice(&app.drop_zones) {
+		if zone.path == root {
+			mounts += 1
+			testing.expect(t, (zone.mount_generation != nil) == MOUNT_POINT_VOLUMES)
+		}
+		if zone.path == share_path {
+			if zone.mount_generation != nil { shares += 1 } else { folders += 1 }
+		}
+	}
+
+	sidebar_root :: 1 // Only the sidebar renders the root on the Network page.
+	share_rows :: 2 // The sidebar and the Network page each render a share row.
+	expected_shares := share_rows if MOUNT_POINT_VOLUMES else 0
+	testing.expect_value(t, mounts, sidebar_root)
+	testing.expect_value(t, shares, expected_shares)
+	testing.expect_value(t, folders, bookmark_count + share_rows - expected_shares)
+}
+
+@(private = "file")
+storage_volume_drop_between_frames :: proc(t: ^testing.T) {
+	old\  _path :: "/Volumes/First" // The first table owns this row.
+	new\  _path :: "/Volumes/Replacement" // The next table reuses the row's rectangle.
+	folder_path :: "/" // A normal folder target remains valid even when it shares a mount path.
+	source_path :: "/fixture/source/item" // No job is submitted to the file worker.
+	row_size :: f32(24) // One square per hit target. The regular folder extends behind the mount row.
+	row\  _position := [2]f32 {row_size / 2, row_size / 2}
+	folder_position := row_position + [2]f32 {row_size, 0}
+	row        := ui.Rect {{0, 0}, {row_size, row_size}}
+	background := ui.Rect {{0, 0}, {row_size * 2, row_size}}
+
+	win := platform.open_window_offscreen("storage drop fixture", {int(row_size * 2), int(row_size)})
+	if !testing.expect(t, win != nil) do return
+	defer platform.destroy_window(win)
+	heap := os.heap_allocator()
+	fixture_context := context
+	fixture_context.allocator = heap
+	context      = fixture_context
+	app         := App {headless = true}
+	app.main.win = win
+	app.jobs.list       = collections.array_make(^Job, 0, heap)
+	app.drop_zones      = collections.array_make(Drop_Zone, 0, heap)
+	app.drop_zones_last = collections.array_make(Drop_Zone, 0, heap)
+	defer dnd_free(&app)
+	jobs_start(&app)
+	defer jobs_stop(&app)
+	dnd_start(&app)
+
+	send :: proc(t: ^testing.T, app: ^App, kind: platform.Event_Kind, position: [2]f32, data: ^platform.Drag_Data = nil) -> Maybe(platform.Drop_Effect) {
+		win := app.main.win
+		if !testing.expect(t, platform.drop_inject(win, kind, position, data, { .Copy })) do return nil
+
+		for event in platform.poll_events(win, false) {
+			if event.kind == kind {
+				effect := drop_answer(app, event, native_sync = false)
+				platform.drop_set_effect(win, effect, event.drop_offer)
+				return effect
+			}
+		}
+
+		testing.expect(t, false, "the offscreen window delivers the injected event")
+		return nil
+	}
+
+	source := [source_path]
+	data   := platform.Drag_Data {files = {data = &source[0], count = len(source)}}
+	first  := Storage_Read {volumes = {{path = old_path}}}
+	next   := Storage_Read {volumes = {{path = new_path}}}
+	storage_exchange(&app, &first)
+	drop_zone(&app, background, folder_path)
+	drop_zone(&app, row, app.volumes[0].path, from_mount_table = true)
+	dnd_frame(&app)
+	testing.expect(t, send(t, &app, .Drop_Enter, row_position, &data) == .Copy)
+	testing.expect_value(t, app.drop_hover, old_path)
+	offer := platform.drop_data(win)
+	if !testing.expect(t, offer != nil) do return
+	// A frame can stage the last mount's effect before the application flushes it to the window.
+	app.drop_effect_due, app.drop_effect, app.drop_effect_mount = offer.offer, .Copy, true
+
+	storage_exchange(&app, &next)
+	testing.expect_value(t, app.drop_hover, "")
+	testing.expect(t, app.drop_effect == nil, "the deferred native effect is revoked")
+	file_drag_flush(&app)
+	testing.expect(t, send(t, &app, .Drop_Over, row_position) == nil)
+	testing.expect(t, send(t, &app, .Drop, row_position) == nil)
+	no_drop :: 0 // The stale row must block even the folder behind it.
+	testing.expect(t, app.jobs.list.count == no_drop, "a stale mount row does not admit a job")
+
+	testing.expect(t, send(t, &app, .Drop_Enter, folder_position, &data) == .Copy)
+	testing.expect(t, send(t, &app, .Drop, folder_position) == .Copy)
+	folder_drop :: 0 // The background admits the first job.
+	if !testing.expect(t, app.jobs.list.count == folder_drop + 1) do return
+	testing.expect_value(t, app.jobs.list.data[folder_drop].dest, folder_path)
+
+	drop_zone(&app, background, folder_path)
+	drop_zone(&app, row, app.volumes[0].path, from_mount_table = true)
+	dnd_frame(&app)
+	testing.expect(t, send(t, &app, .Drop_Enter, row_position, &data) == .Copy)
+	testing.expect(t, send(t, &app, .Drop, row_position) == .Copy)
+	replacement_drop :: 1 // Only the fresh frame admits a drop to the replacement.
+	if !testing.expect(t, app.jobs.list.count == replacement_drop + 1) do return
+	testing.expect_value(t, app.jobs.list.data[replacement_drop].dest, new_path)
+}

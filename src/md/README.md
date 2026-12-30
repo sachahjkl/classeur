@@ -89,6 +89,9 @@ Manual builds run their own checks. The Linux package uses Debian for its glibc 
 ## File Index
 
 - [features/crumbs.md](features/crumbs.md): separate targets for folders and their subfolders.
+- [features/volumes.md](features/volumes.md): the startup disk, mounted volumes and unmount checks on macOS.
+- [features/shares.md](features/shares.md): explicit connections, local paths and the target of each navigation.
+- [features/trash.md](features/trash.md): Finder Trash origins, item identity and restoration conflicts.
 - [features/toolbar.md](features/toolbar.md): action hints, menu anchors and system icon identity.
 
 - [features/zip.md](features/zip.md): ZIP navigation, member selection and queued operations.

@@ -6,51 +6,92 @@ fmt :: #import "std:format"
 #import "std:os"
 #import "std:strings"
 i18n :: #import "trame:i18n"
+location :: #import "trame:location"
 ui :: #import "trame:ui"
 fs :: #import "fs"
 
 Storage :: struct {
 	index:       Storage_Index,
-	share_paths: collections.Map(string, bool), // keys borrow the current places result's share paths
+	share_paths: collections.Map(string, bool), // keys borrow the current share paths
+	mount_generation: u64,
 	reading, pending: bool,
 	busy: string,
+	menu_identity: string,
 }
 
 Storage_Index :: struct {
-	by_device: collections.Map(string, int),
-	by_path:   collections.Map(string, bool), // keys borrow the current volume paths
-	rows:      collections.Array(Storage_Row),
-	position:  collections.Array(int),
-	disks:     int,
+	unavailable:    bool,
+	by_identity:    collections.Map(string, int),
+	by_path:        collections.Map(string, int), // keys borrow the current volume paths
+	identities:     collections.Array(string), // indexed by volume
+	identity_bytes: []u8, // the mount point and UUID strings share one allocation
+	items:    collections.Array(int), // visible volume indices in keyboard order
+	sidebar:  collections.Array(int),
+	rows:     collections.Array(Storage_Row),
+	position: collections.Array(int),
 }
 
 Storage_Row :: struct { volume: int, heading: bool }
 
 Storage_Read :: struct {
-	app:     ^App,
-	reply:   ^ui.Task_Reply,
-	index:   Storage_Index,
-	volumes: []fs.Volume,
-	space:   collections.Array(fs.Space),
+	app:         ^App,
+	reply:       ^ui.Task_Reply,
+	retirement:  Job_Retirement,
+	index:       Storage_Index,
+	volumes:     []fs.Volume,
+	space:       collections.Array(fs.Space),
+	shares:      []location.Share,
+	share_paths: collections.Map(string, bool),
 }
 
-volume_id :: proc(v: fs.Volume) -> string { return v.device != "" ?v.device: v.path }
-
-storage_index :: proc(volumes: []fs.Volume, a: Allocator) -> Storage_Index {
+storage_index :: proc(volumes: []fs.Volume, a: Allocator, shares: ^collections.Map(string, bool) = nil) -> Storage_Index {
 	r := Storage_Index {
-		by_device = collections.map_make(string, int, len(volumes), a),
-		by_path   = collections.map_make(string, bool, len(volumes), a),
-		rows      = collections.array_make(Storage_Row, len(volumes) * 2, a),
-		position  = collections.array_make(int, len(volumes), a),
+		by_identity = collections.map_make(string, int, len(volumes), a),
+		by_path     = collections.map_make(string, int, len(volumes), a),
+		identities  = collections.array_make(string, len(volumes), a),
+		items       = collections.array_make(int, len(volumes), a),
+		sidebar     = collections.array_make(int, len(volumes), a),
+		rows        = collections.array_make(Storage_Row, len(volumes), a),
+		position    = collections.array_make(int, len(volumes), a),
 	}
+	#if MOUNT_POINT_VOLUMES {
+		capacity := 0
+
+		for v in volumes { capacity += len(v.path) + 1 + len(v.uuid) }
+
+		r.identity_bytes = memory.make_slice(u8, capacity, a) or { r.unavailable = true; return r }
+	}
+	remaining := r.identity_bytes
 
 	for v, i in volumes {
-		if i == 0 || volumes[i - 1].disk_id != v.disk_id {
-			_        = collections.append(&r.rows, Storage_Row {i, true})
-			r.disks += 1
+		identity: string
+		#if MOUNT_POINT_VOLUMES {
+			if v.path != "/" && shares != nil && collections.has(shares, v.path) {
+				_ = collections.set(&r.by_path, v.path, -1)
+				_ = collections.append(&r.position, -1)
+				_ = collections.append(&r.identities, "")
+				continue
+			}
+			// A path cannot contain NUL. The UUID prevents a new disk at this path from taking the selection.
+			length := len(v.path) + 1 + len(v.uuid)
+			copy(remaining[:len(v.path)], transmute([]u8) v.path)
+			remaining[len(v.path)] = 0
+			copy(remaining[len(v.path) + 1:length], transmute([]u8) v.uuid)
+			identity  = string(remaining[:length])
+			remaining = remaining[length:]
+		} else {
+			if i == 0 || volumes[i - 1].disk_id != v.disk_id {
+				_ = collections.append(&r.rows, Storage_Row {i, true})
+			}
+			identity = v.device != "" ?v.device: v.path
 		}
-		_ = collections.set(&r.by_device, volume_id(v), i)
-		if v.path != "" { _ = collections.set(&r.by_path, v.path, true) }
+		if identity != "" { _ = collections.set(&r.by_identity, identity, i) }
+		if v.path != "" { _ = collections.set(&r.by_path, v.path, i) }
+		_ = collections.append(&r.identities, identity)
+		_ = collections.append(&r.items, i)
+		if v.path != "" || v.can_mount || v.encrypted || (v.filesystem != "" && system_partition(v) == "") {
+			_ = collections.append(&r.sidebar, i)
+		}
 		_ = collections.append(&r.position, r.rows.count)
 		_ = collections.append(&r.rows, Storage_Row {i, false})
 	}
@@ -59,8 +100,12 @@ storage_index :: proc(volumes: []fs.Volume, a: Allocator) -> Storage_Index {
 }
 
 storage_index_free :: proc(r: ^Storage_Index) {
-	collections.destroy(&r.by_device)
+	collections.destroy(&r.by_identity)
 	collections.destroy(&r.by_path)
+	memory.free(r.identity_bytes, r.identities.allocator)
+	collections.destroy(&r.identities)
+	collections.destroy(&r.items)
+	collections.destroy(&r.sidebar)
 	collections.destroy(&r.position)
 	collections.destroy(&r.rows)
 	r^ = {}
@@ -71,6 +116,7 @@ storage_free :: proc(app: ^App) {
 	if app.volumes != nil { fs.volumes_destroy(app.volumes, os.heap_allocator()) }
 	app.volumes = nil
 	memory.free(app.storage.busy, os.heap_allocator())
+	memory.free(app.storage.menu_identity, os.heap_allocator())
 }
 
 storage_refresh :: proc(app: ^App) {
@@ -88,21 +134,31 @@ storage_refresh :: proc(app: ^App) {
 
 @(private = "file")
 storage_run :: proc(data: rawptr) {
-	r        := (^Storage_Read)(data)
-	a        := os.heap_allocator()
-	r.volumes = fs.volumes(a)
-	r.index   = storage_index(r.volumes, a)
-	r.space   = collections.array_make(fs.Space, len(r.volumes), a)
-
-	for v in r.volumes {
-		sp: fs.Space
-		if v.path != "" && !v.remote { sp, _ = fs.space(v.path) }
-		_ = collections.append(&r.space, sp)
+	r := (^Storage_Read)(data)
+	a := os.heap_allocator()
+	#if MOUNT_POINT_VOLUMES {
+		storage_mounts(r, a, location.mount_table)
+	} else {
+		r.volumes = fs.volumes(a)
+		storage_prepare(r, a)
 	}
-
 	reply  := r.reply
 	r.reply = nil
 	_       = ui.task_reply_post(reply, storage_done, r, storage_read_free)
+}
+
+@(private)
+storage_prepare :: proc(r: ^Storage_Read, a: Allocator) {
+	r.index = storage_index(r.volumes, a, &r.share_paths)
+	r.space = collections.array_make(fs.Space, len(r.volumes), a)
+
+	for v in r.volumes {
+		sp: fs.Space
+		if v.path != "" && !v.remote {
+			#if MOUNT_POINT_VOLUMES { sp = { free = v.available, total = v.size } } else { sp, _ = fs.space(v.path) }
+		}
+		_ = collections.append(&r.space, sp)
+	}
 }
 
 @(private = "file")
@@ -112,6 +168,8 @@ storage_read_free :: proc(data: rawptr) {
 	storage_index_free(&r.index)
 	if r.volumes != nil { fs.volumes_destroy(r.volumes, os.heap_allocator()) }
 	collections.destroy(&r.space)
+	collections.destroy(&r.share_paths)
+	location.shares_destroy(r.shares, os.heap_allocator())
 	memory.free(r, os.heap_allocator())
 }
 
@@ -119,14 +177,25 @@ storage_read_free :: proc(data: rawptr) {
 storage_done :: proc(data: rawptr, _: u64) {
 	r   := (^Storage_Read)(data)
 	app := r.app
-	app.answers_due       -= 1
-	app.storage.reading    = false
-	app.volumes, r.volumes = r.volumes, app.volumes
-	app.volume_space, r.space  = r.space, app.volume_space
-	app.storage.index, r.index = r.index, app.storage.index
-	storage_read_free(r)
+	app.answers_due    -= 1
+	app.storage.reading = false
+	storage_exchange(app, r)
+	jobs_retire(&app.jobs, &r.retirement, r, storage_read_free)
 	if app.storage.pending { app.storage.pending = false; storage_refresh(app) }
 	app_frames(app)
+}
+
+@(private)
+storage_exchange :: proc(app: ^App, r: ^Storage_Read) {
+	app.volumes, r.volumes     = r.volumes, app.volumes
+	app.volume_space, r.space  = r.space, app.volume_space
+	app.storage.index, r.index = r.index, app.storage.index
+	#if MOUNT_POINT_VOLUMES {
+		app.shares, r.shares = r.shares, app.shares
+		app.storage.share_paths, r.share_paths = r.share_paths, app.storage.share_paths
+	}
+	app.storage.mount_generation += 1
+	dnd_mounts_changed(app)
 }
 
 side_page :: proc(s: Side_Section) -> string {
@@ -145,12 +214,19 @@ is_group_page :: proc(path: string) -> bool {
 }
 
 group_page_title :: proc(app: ^App, path: string) -> string {
-	if path == THIS_PC do return i18n.tr("This PC")
+	if path == THIS_PC do return i18n.tr(STORAGE_PAGE_WORDS)
 
 	for title, s in SECTION_TITLES { if side_page(s) == path do return i18n.tr(title) }
 
 	name := custom_group_name(app, path)
 	return name != "" ?name: i18n.tr("Group not found")
+}
+
+startup_disk_title :: proc(app: ^App) -> string {
+	if index, found := collections.get(&app.storage.index.by_path, "/"); found && index >= 0 {
+		return volume_title(app.volumes[index])
+	}
+	return i18n.tr("Startup disk")
 }
 
 storage_select :: proc(t: ^Tab, device: string) {
@@ -161,14 +237,14 @@ storage_select :: proc(t: ^Tab, device: string) {
 	t.storage_device = copy
 }
 
-storage_show :: proc(app: ^App, v: fs.Volume, new_tab: bool) {
+storage_show :: proc(app: ^App, index: int, new_tab: bool) {
 	p := current_panel(app)
 	if p == nil do return
 	if new_tab || panel_tab(p) == nil { tab_open(app, p, THIS_PC, p.active + 1) }
 	t := panel_tab(p)
 	if t == nil do return
 	if t.path != THIS_PC { tab_go(app, t, THIS_PC) }
-	storage_select(t, volume_id(v))
+	storage_select(t, app.storage.index.identities.data[index])
 	t.storage_details, t.storage_scroll = true, true
 }
 
@@ -178,8 +254,11 @@ act_this_pc :: proc(app: ^App) {
 
 storage_selected :: proc(app: ^App, t: ^Tab) -> int {
 	if t == nil || t.path != THIS_PC || len(app.volumes) == 0 do return -1
-	if t.storage_device == "" do return 0
-	return collections.get(&app.storage.index.by_device, t.storage_device) or_else -1
+	if t.storage_device == "" {
+		items := &app.storage.index.items
+		return items.count > 0 ?items.data[0]: -1
+	}
+	return collections.get(&app.storage.index.by_identity, t.storage_device) or_else -1
 }
 
 act_volume_properties :: proc(app: ^App) {
@@ -187,13 +266,20 @@ act_volume_properties :: proc(app: ^App) {
 	if t == nil do return
 	if t.path != THIS_PC {
 		if is_group_page(t.path) { group_page_properties(app, t); return }
-		found := -1
+		path := t.path
 
-		for v, i in app.volumes {
-			if v.path != "" && under_or_at(t.path, v.path) && (found < 0 || len(v.path) > len(app.volumes[found].path)) { found = i }
+		for path != "" {
+			if found, known := collections.get(&app.storage.index.by_path, path); known {
+				if found >= 0 { storage_show(app, found, false); return }
+				break
+			}
+			#if MOUNT_POINT_VOLUMES {
+				if collections.has(&app.storage.share_paths, path) do break
+			}
+			path = fs.parent(path)
 		}
 
-		if found >= 0 { storage_show(app, app.volumes[found], false) } else { act_this_pc(app) }
+		act_this_pc(app)
 		return
 	}
 	t.storage_details = !t.storage_details
@@ -231,8 +317,8 @@ storage_other_panel :: proc(app: ^App, t: ^Tab) {
 Mount_Request :: struct {
 	app:   ^App,
 	reply: ^ui.Task_Reply,
-	device, uuid, why: string,
-	mount, ok:         bool,
+	device, uuid, path, title, why: string,
+	mount, ok: bool,
 }
 
 act_volume_mount :: proc(app: ^App) { storage_mount(app, true) }
@@ -245,20 +331,28 @@ storage_can_mount :: proc(app: ^App) -> bool {
 }
 
 storage_can_unmount :: proc(app: ^App) -> bool {
-	i := storage_selected(app, current_tab(app))
+	t := current_tab(app)
+	i := storage_selected(app, t)
+	#if MOUNT_POINT_VOLUMES {
+		if i >= 0 && (t.storage_device == "" || app.volumes[i].uuid == "") do return false
+	}
 	return i >= 0 && app.volumes[i].can_unmount && app.storage.busy == ""
 }
 
 @(private = "file")
 storage_mount :: proc(app: ^App, mount: bool) {
 	if app.headless || !(mount ?storage_can_mount(app): storage_can_unmount(app)) { return }
-	v       := app.volumes[storage_selected(app, current_tab(app))]
+	index   := storage_selected(app, current_tab(app))
+	v       := app.volumes[index]
 	a       := os.heap_allocator()
 	r       := memory.new(Mount_Request, a) or { return }
 	r^       = {.app, .mount, reply = app_reply_reserve(app)}
 	r.device = strings.clone(v.device, a) or { mount_free(r); return }
 	r.uuid   = strings.clone(v.uuid, a) or { mount_free(r); return }
-	busy    := strings.clone(v.device, a) or { mount_free(r); return }
+	r.path   = strings.clone(v.path, a) or { mount_free(r); return }
+	title   := volume_title(v) if MOUNT_POINT_VOLUMES else v.device
+	r.title  = strings.clone(title, a) or { mount_free(r); return }
+	busy    := strings.clone(app.storage.index.identities.data[index], a) or { mount_free(r); return }
 	if r.reply == nil || !app_task_submit(app, &app.edit_pool, mount_run, r, drop = mount_free) {
 		memory.free(busy, a)
 		mount_free(r)
@@ -271,7 +365,7 @@ storage_mount :: proc(app: ^App, mount: bool) {
 @(private = "file")
 mount_run :: proc(data: rawptr) {
 	r := (^Mount_Request)(data)
-	r.ok, r.why = fs.volume_mount(r.device, r.uuid, r.mount, os.heap_allocator())
+	r.ok, r.why = fs.volume_mount(r.device, r.uuid, r.mount, os.heap_allocator(), r.path)
 	reply      := r.reply
 	r.reply     = nil
 	_ = ui.task_reply_post(reply, mount_done, r, mount_free)
@@ -284,6 +378,8 @@ mount_free :: proc(data: rawptr) {
 	a := os.heap_allocator()
 	memory.free(r.device, a)
 	memory.free(r.uuid, a)
+	memory.free(r.path, a)
+	memory.free(r.title, a)
 	memory.free(r.why, a)
 	memory.free(r, a)
 }
@@ -298,7 +394,7 @@ mount_done :: proc(data: rawptr, _: u64) {
 	app.storage.busy = ""
 	if !r.ok {
 		msg := r.mount ?i18n.tr("Cannot mount {}: {}"): i18n.tr("Cannot unmount {}: {}")
-		say(app, fmt.temp(msg, r.device, r.why))
+		say(app, fmt.temp(msg, r.title, r.why))
 	}
 	storage_refresh(app)
 	app_frames(app)

@@ -1,12 +1,5 @@
 #module classeur
 
-// The places that are not plain paths: a file's URI and a share of the network (trame:location), and classeur's own
-// trash:/// (fs.trash_path), read first. Whatever
-// opens a folder (the command line, a second start, the address bar, GoTo, a bookmark) goes through tab_go and tab_open,
-// which read them here. A share is found on a worker (Linux reads gvfs's folder and the mount table), and mounted there
-// when it is not (Linux: gvfs, which may ask for a password through the session's agent); the tab goes there once it
-// is, or the reason it is not is said.
-
 #import "std:collections"
 #import "std:memory"
 #import "std:os"
@@ -16,122 +9,209 @@ location :: #import "trame:location"
 ui :: #import "trame:ui"
 fs :: #import "fs"
 
-// Whether `text` (ignoring surrounding space) is a URI ("scheme://...").
-is_uri :: proc(text: string) -> bool {
-	return location.is_uri(strings.trim_space(text))
+Location_Intent :: enum { Browse, Connect }
+
+// A rejected label can contain a network account. Keep it out of all navigation controls.
+share_title :: proc(label: string) -> string {
+	#if SHARE_PATHS_ONLY {
+		if label == "" || is_uri(label) do return i18n.tr("Network volume")
+	}
+	return label
 }
 
-// The path `text` stands for; ok = false: a share being found or mounted (tab `tab` goes there when it is) or a place
-// this system does not reach (said). `history` is preserved across the async mount so tab_open leaves no bogus entry.
-location_path :: proc(app: ^App, text: string, tab: ^Tab, history := true) -> (path: string, ok: bool) {
-	trimmed   := strings.trim_space(text)
-	u, ok_uri := location.uri_parse(trimmed)
-	if ok_uri && u.scheme == "trash" {
-		p := fs.trash_path_from_root(app.zip.trash_path, u.path, context.temp_allocator)
+is_uri :: proc(text: string) -> bool {
+	trimmed := strings.trim_space(text)
+	if location.is_uri(trimmed) do return true
+	#if SHARE_PATHS_ONLY {
+		// Keep malformed share addresses out of local path completion and tab titles.
+		scheme, colon, _ := strings.partition(trimmed, ":")
+		if colon == "" do return false
+		scheme = strings.to_lower(strings.trim_space(scheme), context.temp_allocator) or_else ""
+		return scheme == "file" || scheme == "trash" || scheme == "ssh" || location.is_network_scheme(scheme)
+	} else {
+		return false
+	}
+}
+
+// Trash keeps its own path mapping. Other URI resolution goes through the read pool.
+location_path :: proc(app: ^App, text: string, tab: ^Tab, history: bool, intent: Location_Intent) -> (path: string, ok: bool) {
+	trimmed     := strings.trim_space(text)
+	uri, parsed := location.uri_parse(trimmed)
+	if parsed && uri.scheme == "trash" {
+		#if SHARE_PATHS_ONLY {
+			// A parsed empty host can still hide an empty user or an invalid port.
+			local_prefix :: "trash:///"
+			if len(trimmed) < len(local_prefix) || !strings.ascii_equal_fold(trimmed[:len(local_prefix)], local_prefix) {
+				say(app, i18n.tr("This address does not identify a location this system can open."))
+				return "", false
+			}
+		}
 		if !app.zip.trash_ready {
-			share_open_start(app, trimmed, tab, history)
+			share_open_start(app, trimmed, tab, history, intent)
 			return "", false
 		}
-		if p == "" { location_say(app, trimmed, .Unsupported) }
-		return p, p != ""
+		path = fs.trash_path_from_root(app.zip.trash_path, uri.path, context.temp_allocator)
+		if path == "" { say(app, i18n.tr("This address does not identify a location this system can open.")) }
+		return path, path != ""
 	}
-	// (gvfs aliases ssh:// to sftp://; normalize before handing off to trame:location so ssh:// works everywhere)
-	if ok_uri && u.scheme == "ssh" {
-		u.scheme = "sftp"
-		trimmed  = location.uri_text(u, context.temp_allocator)
+	// GVfs uses sftp:// for ssh:// addresses.
+	#if !SHARE_PATHS_ONLY {
+		if parsed && uri.scheme == "ssh" {
+			uri.scheme = "sftp"
+			trimmed    = location.uri_text(uri, context.temp_allocator)
+		}
 	}
-	share_open_start(app, trimmed, tab, history)
+	share_open_start(app, trimmed, tab, history, intent)
 	return "", false
 }
 
-// Why a place is not reached, said.
-@(private = "file")
-location_say :: proc(app: ^App, text: string, e: location.Error) {
-	switch e {
-	case .None, .Not_Mounted:
-	case .Unsupported:
-		say(app, i18n.tr("{}: this system reaches no such place by a path."), text)
-	case .Not_A_Location:
-		say(app, i18n.tr("{}: not a place Classeur knows."), text)
-	}
+@(private)
+Share_Target :: struct {
+	tab, navigation: u64,
+	history:         bool,
+}
+
+// The window owns the targets. Workers and posted notices own separate copies of the request key.
+Share_Pending :: struct {
+	text:    string,
+	connect: bool,
+	targets: collections.Array(Share_Target),
 }
 
 Share_Open :: struct {
 	app: ^App,
 	reply, connecting_reply: ^ui.Task_Reply,
-	text:       string, // owned: the URI asked
-	tab:        u64,
-	navigation: u64,
-	history:    bool,
-	path:       string, // owned: its folder ("": not reached)
-	e:       location.Error,
-	mounted: bool, // mounted by this task (the sidebar's shares read again)
-	why:     string, // owned: why the mount failed
-}
-
-// Accept one request per URI. The worker can mount the share before bringing the tab there.
-share_open_start :: proc(app: ^App, text: string, tab: ^Tab, history: bool) {
-	for uri in collections.to_slice(&app.mounting) { if uri == text do return }
-
-	heap := os.heap_allocator()
-	m    := memory.new(Share_Open, heap) or { return }
-	m^    = {.app, tab = tab.id, navigation = tab.navigation, .history, reply = app_reply_reserve(app)}
-	if m.reply == nil { share_open_free(m); return }
-	m.text = strings.clone(text, heap) or { share_open_free(m); return }
-	m.connecting_reply = app_reply_reserve(app)
-
-	uri := strings.clone(text, heap) or { share_open_free(m); return }
-	if collections.reserve(&app.mounting, app.mounting.count + 1) != .None ||
-	!app_task_submit(app, &app.pool, share_open_run, m, drop = share_open_free) {
-		memory.free(uri, heap)
-		share_open_free(m)
-		return
-	}
-	_ = collections.append(&app.mounting, uri)
-	app.answers_due += 1
-}
-
-share_open_run :: proc(data: rawptr) {
-	m    := (^Share_Open)(data)
-	heap := os.heap_allocator()
-	if uri, ok := location.uri_parse(m.text); ok && uri.scheme == "trash" {
-		m.path = fs.trash_path(uri.path, heap)
-		if m.path == "" { m.e = .Unsupported }
-	} else {
-		r, e := location.resolve(m.text, context.temp_allocator)
-		if e == .Not_Mounted {
-			share_open_progress(m)
-			mounted, why := location.mount(r.uri, context.temp_allocator)
-			if mounted {
-				m.mounted = true
-				r, e      = location.resolve(m.text, context.temp_allocator)
-				if e == .Not_Mounted { why = i18n.tr("it is mounted, but Classeur finds no folder for it") }
-			}
-			m.why = strings.clone(why, heap) or_else ""
-		}
-		m.path, m.e = (strings.clone(r.path, heap) or_else ""), e
-	}
-	if m.connecting_reply != nil {
-		ui.task_reply_release(m.connecting_reply)
-		m.connecting_reply = nil
-	}
-	reply  := m.reply
-	m.reply = nil
-	_       = ui.task_reply_post(reply, share_opened, m, share_open_free)
+	text:    string,
+	connect: bool,
+	path, label, why: string,
+	error:   location.Error,
+	mounted: bool,
 }
 
 @(private = "file")
-Share_Connecting :: struct { app: ^App, text: string }
+share_pending_index :: proc(app: ^App, text: string, connect: bool) -> int {
+	for pending, index in collections.to_slice(&app.mounting) {
+		if pending.connect == connect && pending.text == text do return index
+	}
 
-// A mount can wait for credentials. Its notice owns its text independently of the final result.
-share_open_progress :: proc(m: ^Share_Open) {
-	if m.connecting_reply == nil do return
-	heap   := os.heap_allocator()
-	notice := memory.new(Share_Connecting, heap) or { return }
-	text   := strings.clone(m.text, heap) or { memory.free(notice, heap); return }
-	notice^ = {app = m.app, .text}
-	reply  := m.connecting_reply
-	m.connecting_reply = nil
+	return -1
+}
+
+share_pending_free :: proc(pending: ^Share_Pending) {
+	memory.free(pending.text, os.heap_allocator())
+	collections.destroy(&pending.targets)
+}
+
+share_open_start :: proc(app: ^App, text: string, tab: ^Tab, history: bool, intent: Location_Intent = .Connect) {
+	if share_open_admit(app, text, { tab.id, tab.navigation, history }, intent == .Connect || !SHARE_MOUNT_REQUIRES_REQUEST) do return
+	say(app, i18n.tr("Classeur could not start the location request."))
+	app_frames(app)
+}
+
+@(private = "file")
+share_open_admit :: proc(app: ^App, text: string, target: Share_Target, connect: bool) -> bool {
+	if index := share_pending_index(app, text, connect); index >= 0 {
+		targets := &app.mounting.data[index].targets
+
+		for &previous in collections.to_slice(targets) {
+			if previous.tab == target.tab {
+				previous = target
+				return true
+			}
+		}
+
+		return collections.append(targets, target) == .None
+	}
+
+	heap     := os.heap_allocator()
+	pending  := Share_Pending {.connect, targets = collections.array_make(Share_Target, 0, heap)}
+	admitted := false
+	defer if !admitted { share_pending_free(&pending) }
+	pending.text = strings.clone(text, heap) or { return false }
+	if collections.append(&pending.targets, target) != .None ||
+	collections.reserve(&app.mounting, app.mounting.count + 1) != .None do return false
+
+	job := memory.new(Share_Open, heap) or { return false }
+	defer if !admitted { share_open_free(job) }
+	job^ = {app, .connect, reply = app_reply_reserve(app)}
+	if job.reply == nil do return false
+	job.text = strings.clone(text, heap) or { return false }
+	if connect { job.connecting_reply = app_reply_reserve(app) }
+	if !app_task_submit(app, &app.pool, share_open_run, job, drop = share_open_free) do return false
+
+	admitted = true
+	_        = collections.append(&app.mounting, pending)
+	app.answers_due += 1
+	return true
+}
+
+share_open_run :: proc(data: rawptr) {
+	job := (^Share_Open)(data)
+	if uri, ok := location.uri_parse(job.text); ok && uri.scheme == "trash" {
+		job.path = fs.trash_path(uri.path, os.heap_allocator())
+		if job.path == "" { job.error = .Unsupported }
+	} else {
+		share_open_resolve(job, location.resolve, location.mount)
+	}
+	if job.connecting_reply != nil {
+		ui.task_reply_release(job.connecting_reply)
+		job.connecting_reply = nil
+	}
+	reply    := job.reply
+	job.reply = nil
+	_         = ui.task_reply_post(reply, share_opened, job, share_open_free)
+}
+
+@(private)
+share_open_resolve :: proc(job: ^Share_Open, resolve: type_of(location.resolve), mount: type_of(location.mount)) {
+	if !location.is_uri(job.text) {
+		job.error = .Not_A_Location
+		return
+	}
+	heap := os.heap_allocator()
+	result, error := resolve(job.text, context.temp_allocator)
+	if error == .Not_Mounted && job.connect {
+		#if SHARE_PATHS_ONLY { job.label = share_open_label(result.uri, heap) }
+		share_open_progress(job)
+		mounted, why := mount(result.uri, context.temp_allocator)
+		if !mounted {
+			// A missing reason must never turn a failed mount into a successful navigation.
+			job.error = .Not_Mounted
+			#if SHARE_MOUNT_REASON_SAFE { job.why = strings.clone(why, heap) or_else "" }
+			return
+		}
+		job.mounted   = true
+		result, error = resolve(job.text, context.temp_allocator)
+	}
+	job.error = error
+	if error == .None { job.path = strings.clone(result.path, heap) or_else "" }
+}
+
+@(private = "file")
+share_open_label :: proc(canonical: string, allocator: Allocator) -> string {
+	// This URI came from Trame after validation. For SMB, NetFS mounts the share root.
+	uri := location.uri_parse(canonical) or { return "" }
+	if uri.scheme == "smb" && len(uri.path) > 1 {
+		if separator := strings.index_byte(uri.path[1:], '/'); separator >= 0 {
+			uri.path = uri.path[:separator + 1]
+			return location.share_label(location.uri_text(uri), allocator)
+		}
+	}
+	return location.share_label(canonical, allocator)
+}
+
+@(private = "file")
+Share_Connecting :: struct { app: ^App, text, label: string, connect: bool }
+
+share_open_progress :: proc(job: ^Share_Open) {
+	if job.connecting_reply == nil do return
+	heap        := os.heap_allocator()
+	notice      := memory.new(Share_Connecting, heap) or { return }
+	notice^      = {app = job.app, connect = job.connect}
+	notice.text  = strings.clone(job.text, heap) or { share_connecting_free(notice); return }
+	notice.label = strings.clone(job.label, heap) or_else ""
+	reply       := job.connecting_reply
+	job.connecting_reply = nil
 	_ = ui.task_reply_post(reply, share_connecting, notice, share_connecting_free)
 }
 
@@ -140,58 +220,87 @@ share_connecting_free :: proc(data: rawptr) {
 	notice := (^Share_Connecting)(data)
 	heap   := os.heap_allocator()
 	memory.free(notice.text, heap)
+	memory.free(notice.label, heap)
 	memory.free(notice, heap)
 }
 
 share_open_free :: proc(data: rawptr) {
-	m := (^Share_Open)(data)
-	if m.reply != nil { ui.task_reply_release(m.reply) }
-	if m.connecting_reply != nil { ui.task_reply_release(m.connecting_reply) }
+	job := (^Share_Open)(data)
+	if job.reply != nil { ui.task_reply_release(job.reply) }
+	if job.connecting_reply != nil { ui.task_reply_release(job.connecting_reply) }
 	heap := os.heap_allocator()
-	memory.free(m.text, heap)
-	memory.free(m.path, heap)
-	memory.free(m.why, heap)
-	memory.free(m, heap)
+	memory.free(job.text, heap)
+	memory.free(job.path, heap)
+	memory.free(job.label, heap)
+	memory.free(job.why, heap)
+	memory.free(job, heap)
 }
 
-// The share is not mounted: the worker mounts it.
+@(private = "file")
+share_target_tab :: proc(app: ^App, target: Share_Target) -> ^Tab {
+	tab := find_tab(app, target.tab)
+	if tab != nil && tab.navigation == target.navigation do return tab
+	return nil
+}
+
 @(private = "file")
 share_connecting :: proc(data: rawptr, _: u64) {
 	notice := (^Share_Connecting)(data)
 	defer share_connecting_free(notice)
-	say(notice.app, i18n.tr("Connecting to {}…"), notice.text)
-	app_frames(notice.app)
+	app   := notice.app
+	index := share_pending_index(app, notice.text, notice.connect)
+	if index < 0 do return
+
+	for target in collections.to_slice(&app.mounting.data[index].targets) {
+		if share_target_tab(app, target) == nil do continue
+		if notice.label == "" {
+			say(app, i18n.tr("Connecting to the share…"))
+		} else {
+			say(app, i18n.tr("Connecting to {}…"), notice.label)
+		}
+		app_frames(app)
+		return
+	}
 }
 
-// Back on the interface's thread: the share's folder (its tab goes there, the sidebar lists it when it was mounted) or
-// why not.
-@(private = "file")
+@(private)
 share_opened :: proc(data: rawptr, _: u64) {
-	m    := (^Share_Open)(data)
-	app  := m.app
-	heap := os.heap_allocator()
-	defer share_open_free(m)
+	job := (^Share_Open)(data)
+	app := job.app
+	defer share_open_free(job)
 	app.answers_due -= 1
+	index := share_pending_index(app, job.text, job.connect)
+	if index < 0 do return
+	pending := app.mounting.data[index]
+	_        = collections.ordered_remove(&app.mounting, index)
+	defer share_pending_free(&pending)
 
-	for u, i in collections.to_slice(&app.mounting) {
-		if u == m.text {
-			memory.free(u, heap)
-			collections.ordered_remove(&app.mounting, i)
-			break
+	if job.mounted { places_load(app) }
+
+	for target in collections.to_slice(&pending.targets) {
+		tab := share_target_tab(app, target)
+		if tab == nil do continue
+		if job.error != .None || job.path == "" {
+			share_open_say(app, job)
+			app_frames(app)
+			return
+		}
+		tab_go_path(app, tab, job.path, target.history, literal = SHARE_PATHS_ONLY)
+		app_frames(app)
+	}
+}
+
+@(private = "file")
+share_open_say :: proc(app: ^App, job: ^Share_Open) {
+	why := job.why
+	if why == "" {
+		switch {
+		case job.mounted: why = i18n.tr("It is mounted, but Classeur finds no folder for it.")
+		case job.error == .Not_Mounted && !job.connect: why = i18n.tr("The share is not mounted.")
+		case job.error == .Not_Mounted: why = i18n.tr("Could not connect to the share.")
+		case job.error == .Unsupported: why = i18n.tr("This address does not identify a location this system can open.")
+		case: why = i18n.tr("This address does not identify a location Classeur knows.")
 		}
 	}
-
-	if m.mounted { places_load(app) }
-	t := find_tab(app, m.tab)
-	if t == nil || t.navigation != m.navigation do return
-	if m.why != "" {
-		say(app, "{}: {}", m.text, m.why)
-		return
-	}
-	if m.e != .None {
-		location_say(app, m.text, m.e)
-		return
-	}
-	tab_go(app, t, m.path, history = m.history)
-	app_frames(app)
+	if job.label == "" { say(app, "{}", why) } else { say(app, "{}: {}", job.label, why) }
 }

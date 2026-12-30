@@ -229,8 +229,8 @@ test_recycle_bin :: proc(t: ^testing.T) {
 	in_trash, err := trash(file, context.temp_allocator)
 	testing.expect_value(t, err, Error.None)
 	// (found by its record: the item put back below, the person's bin left as it was)
-	testing.expect(t, in_trash != "", "found in the Recycle Bin")
-	if in_trash == "" do return
+	testing.expect(t, in_trash.path != "", "found in the Recycle Bin")
+	if in_trash.path == "" do return
 	testing.expect(t, !exists(file), "gone")
 	from, uerr := untrash(in_trash, context.temp_allocator)
 	testing.expect_value(t, uerr, Error.None)
@@ -261,19 +261,19 @@ test_trash_linux :: proc(t: ^testing.T) {
 	testing.expect(t, os.write_entire_file(file, transmute([]u8) string("first")) == .None)
 	in_trash, err := trash(file, context.temp_allocator)
 	testing.expect_value(t, err, Error.None)
-	testing.expect(t, !exists(file) && exists(in_trash), "moved to trash")
-	testing.expect(t, exists(trash_record(in_trash)), "record created")
+	testing.expect(t, !exists(file) && exists(in_trash.path), "moved to trash")
+	testing.expect(t, exists(trash_record(in_trash.path)), "record created")
 
 	// A second file with the same name gets its own slot in the trash.
 	testing.expect(t, os.write_entire_file(file, transmute([]u8) string("second")) == .None)
 	in_trash2, err2 := trash(file, context.temp_allocator)
 	testing.expect_value(t, err2, Error.None)
-	testing.expect(t, in_trash2 != in_trash && exists(in_trash2), "distinct slot in trash")
+	testing.expect(t, in_trash2.path != in_trash.path && exists(in_trash2.path), "distinct slot in trash")
 
 	from, uerr := untrash(in_trash, context.temp_allocator)
 	testing.expect_value(t, uerr, Error.None)
 	testing.expect_value(t, from, file)
-	testing.expect(t, !exists(trash_record(in_trash)), "record removed on untrash")
+	testing.expect(t, !exists(trash_record(in_trash.path)), "record removed on untrash")
 	got, _ := fsx.read_all(file, context.temp_allocator)
 	testing.expect_value(t, string(got), "first")
 }

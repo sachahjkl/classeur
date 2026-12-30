@@ -401,7 +401,8 @@ tab_icon :: proc(app: ^App, tab: ^Tab, width: f32) {
 }
 
 tab_detail :: proc(app: ^App, tab: ^Tab) -> string {
-	return tab.kind == .Settings ?tab_title(app, tab): home_path(app, tab.path)
+	if tab.kind == .Settings || MOUNT_POINT_VOLUMES && tab.path == "/" do return tab_title(app, tab)
+	return home_path(app, tab.path)
 }
 
 panel_tab_surface :: proc(app: ^App, panel: ^Panel) -> ui.Tab_Surface {

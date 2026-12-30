@@ -1,0 +1,309 @@
+#+build darwin
+#module fs
+
+#import "std:os"
+#import "std:testing"
+#import "std:sys/darwin"
+#import "std:threads"
+#import "trame:location"
+
+@(private = "file") TEST_STARTUP_DEVICE :: "/dev/disk1s2s1" // The root is a signed APFS snapshot.
+@(private = "file") TEST_STARTUP_UUID :: "a201abe0-4623-48cb-af32-8c1364c74b6d"
+@(private = "file") TEST_EXTERNAL_DEVICE :: "/dev/disk9s1"
+@(private = "file") TEST_EXTERNAL_PATH :: "/Volumes/Été" // The path contains non-ASCII UTF-8 bytes.
+@(private = "file") TEST_EXTERNAL_UUID :: "75b4bfe8-ea45-4fd8-86e2-29aeb193e275"
+@(private = "file") TEST_EXTERNAL_UUID_UPPER :: "75B4BFE8-EA45-4FD8-86E2-29AEB193E275"
+@(private = "file") TEST_REPLACEMENT_UUID :: "0c12e03f-78e0-41fb-8d48-af5ead43928a" // Another volume took the BSD name.
+@(private = "file") TEST_NETWORK_SOURCE :: "//person:private@server/share" // The mount table can include credentials.
+@(private = "file") TEST_BLOCK_BYTES :: 4096 // A fixture uses 4 KiB allocation blocks.
+@(private = "file") TEST_BLOCKS :: 32 // Known capacity in the detached mount table.
+@(private = "file") TEST_AVAILABLE_BLOCKS :: TEST_BLOCKS / 2 // The fixture disk is half full.
+
+@(private = "file")
+volume_snapshot_record :: proc(path, source: string, flags: u32, filesystem := "apfs") -> darwin.File_System_Status {
+	// A nonzero signed identity models a disk returned by the kernel.
+	TEST_FILESYSTEM_ID :: darwin.File_System_Id {-1, 0}
+	record := darwin.File_System_Status {f_flags = flags, f_bsize = TEST_BLOCK_BYTES, f_blocks = TEST_BLOCKS,
+		f_bavail = TEST_AVAILABLE_BLOCKS, f_fsid = TEST_FILESYSTEM_ID}
+
+	for index in 0..<len(path) { record.f_mntonname[index] = transmute(i8) path[index] }
+
+	for index in 0..<len(source) { record.f_mntfromname[index] = transmute(i8) source[index] }
+
+	for index in 0..<len(filesystem) { record.f_fstypename[index] = transmute(i8) filesystem[index] }
+
+	return record
+}
+
+@(private = "file")
+volume_snapshot_metadata :: proc(path: string, _: Allocator) -> Mount_Metadata {
+	switch path {
+	case "/": return {name = "Studio System", uuid = TEST_STARTUP_UUID}
+	case TEST_EXTERNAL_PATH: return {name = "Édition", uuid = TEST_EXTERNAL_UUID}
+	case "/Volumes/Second": return {uuid = TEST_REPLACEMENT_UUID}
+	case "/System/Volumes/Data": return {uuid = "c3d5eb86-d3e1-4b6c-901f-9bea7a2ca1c6"}
+	case "/Volumes/Hidden": return {uuid = "cc820a6b-e0be-42ec-a92d-22f36a1aa62b"}
+	}
+	// Any name on a network mount reveals an unexpected metadata read.
+	return {name = "Unexpected metadata lookup", uuid = TEST_EXTERNAL_UUID}
+}
+
+@(test)
+volume_snapshot_visible_paths_and_names :: proc(t: ^testing.T) {
+	table := []darwin.File_System_Status {
+		volume_snapshot_record("/", TEST_STARTUP_DEVICE, darwin.MNT_LOCAL | darwin.MNT_ROOTFS | darwin.MNT_RDONLY | darwin.MNT_DONTBROWSE),
+		volume_snapshot_record("/System/Volumes/Data", "/dev/disk1s3", darwin.MNT_LOCAL),
+		volume_snapshot_record("/Volumes/Hidden", "/dev/disk2s1", darwin.MNT_LOCAL | darwin.MNT_DONTBROWSE),
+		volume_snapshot_record("/Volumes", "autofs", darwin.MNT_LOCAL),
+		volume_snapshot_record(TEST_EXTERNAL_PATH, TEST_EXTERNAL_DEVICE, darwin.MNT_LOCAL),
+		volume_snapshot_record("/Volumes/Second", "/dev/disk9s2", darwin.MNT_LOCAL),
+		volume_snapshot_record("/Volumes/Share", TEST_NETWORK_SOURCE, 0, "smbfs"),
+		volume_snapshot_record("/Volumes/Partagé", TEST_NETWORK_SOURCE, 0, "smbfs"),
+		volume_snapshot_record("/Volumes/Pseudo", "/dev/pty0", darwin.MNT_LOCAL),
+	}
+	allocator := os.heap_allocator()
+	rows      := volume_snapshot(table, volume_snapshot_metadata, allocator)
+	defer volumes_destroy(rows, allocator)
+	expected_paths := ["/", TEST_EXTERNAL_PATH, "/Volumes/Second", "/Volumes/Share", "/Volumes/Partagé", "/Volumes/Pseudo"]
+	testing.expect_value(t, len(rows), len(expected_paths))
+	if len(rows) != len(expected_paths) do return
+
+	for path, index in expected_paths { testing.expect_value(t, rows[index].path, path) }
+
+	root, first, second, share, other, pseudo := rows[0], rows[1], rows[2], rows[3], rows[4], rows[5]
+	testing.expect(t, root.label == "Studio System" && root.device == TEST_STARTUP_DEVICE && root.read_only)
+	testing.expect(t, !root.can_mount && !root.can_unmount && !root.remote)
+	testing.expect(t, first.label == "Édition" && first.uuid == TEST_EXTERNAL_UUID && first.can_unmount)
+	testing.expect(t, first.size == TEST_BLOCKS * TEST_BLOCK_BYTES && !first.can_mount && !first.read_only)
+	testing.expect_value(t, first.available, i64(TEST_AVAILABLE_BLOCKS * TEST_BLOCK_BYTES))
+	testing.expect(t, second.label == "Second" && second.can_unmount)
+	testing.expect(t, share.label == "Share" && other.label == "Partagé" && share.disk_id == share.path && other.disk_id == other.path)
+	testing.expect(t, share.remote && other.remote && share.device == "" && other.device == "")
+	testing.expect(t, share.filesystem == "smbfs" && share.available == 0)
+	testing.expect(t, share.uuid == "" && other.uuid == "" && !share.can_unmount && !other.can_unmount)
+	testing.expect(t, pseudo.label == "Pseudo" && pseudo.device == "" && !pseudo.can_unmount)
+}
+
+@(test)
+volume_snapshot_denied_metadata_and_malformed_fields :: proc(t: ^testing.T) {
+	table := []darwin.File_System_Status {
+		volume_snapshot_record("/", TEST_STARTUP_DEVICE, darwin.MNT_LOCAL | darwin.MNT_ROOTFS),
+		volume_snapshot_record(TEST_EXTERNAL_PATH, TEST_EXTERNAL_DEVICE, darwin.MNT_LOCAL),
+	}
+
+	for &character in table[1].f_mntfromname { character = 'x' }
+
+	for &character in table[1].f_fstypename { character = 'x' }
+
+	metadata_denied :: proc(_: string, _: Allocator) -> Mount_Metadata { return {} }
+	rows := volume_snapshot(table, metadata_denied, context.temp_allocator)
+	testing.expect_value(t, len(rows), len(table))
+	if len(rows) != len(table) do return
+	testing.expect(t, rows[0].label != "" && rows[0].label != "/" && !rows[0].can_unmount)
+	testing.expect(t, rows[1].label == base(TEST_EXTERNAL_PATH) && rows[1].device == "" && rows[1].filesystem == "" && !rows[1].can_unmount)
+
+	table[1] = volume_snapshot_record(TEST_EXTERNAL_PATH, TEST_EXTERNAL_DEVICE, darwin.MNT_LOCAL)
+	rows     = volume_snapshot(table, metadata_denied, context.temp_allocator)
+	testing.expect(t, len(rows) == len(table) && rows[1].device == TEST_EXTERNAL_DEVICE && !rows[1].can_unmount)
+}
+
+@(test)
+volume_snapshot_refuses_truncated_and_overlaid_paths :: proc(t: ^testing.T) {
+	table := []darwin.File_System_Status {
+		volume_snapshot_record("/", TEST_STARTUP_DEVICE, darwin.MNT_LOCAL | darwin.MNT_ROOTFS),
+		volume_snapshot_record(TEST_EXTERNAL_PATH, TEST_EXTERNAL_DEVICE, darwin.MNT_LOCAL),
+		volume_snapshot_record(TEST_EXTERNAL_PATH, TEST_NETWORK_SOURCE, 0, "smbfs"),
+	}
+	allocator  := context.temp_allocator
+	identities := mount_identities(table, volume_snapshot_metadata)
+	// The covering share must keep both rows from querying its mount point.
+	testing.expect(t, !identities.complete && identities.details[1].uuid == "" && identities.details[2].uuid == "")
+	rows := volume_snapshot(table, volume_snapshot_metadata, allocator)
+	// Neither mount owns the path unambiguously. Only the startup row remains.
+	if testing.expect_value(t, len(rows), 1) { testing.expect_value(t, rows[0].path, "/") }
+
+	table[1]   = volume_snapshot_record(TEST_EXTERNAL_PATH + "/Nested", TEST_EXTERNAL_DEVICE, darwin.MNT_LOCAL)
+	identities = mount_identities(table, volume_snapshot_metadata)
+	testing.expect(t, !identities.complete && identities.details[1].uuid == "")
+	table[1] = volume_snapshot_record(TEST_EXTERNAL_PATH, TEST_EXTERNAL_DEVICE, darwin.MNT_LOCAL)
+
+	// The final byte is NUL, but the preceding bytes fill the entire path field.
+	table[2] = volume_snapshot_record("/Volumes/Unknown", "/dev/disk8s1", darwin.MNT_LOCAL)
+
+	for &character in table[2].f_mntonname[len("/Volumes/Unknown"):len(table[2].f_mntonname) - 1] { character = 'x' }
+
+	testing.expect_value(t, mount_path(&table[2]), "")
+	testing.expect_value(t, len(volume_snapshot(table, volume_snapshot_metadata, allocator)), 0)
+	identities = mount_identities(table, volume_snapshot_metadata)
+	testing.expect(t, !identities.complete && identities.details[2].uuid == "")
+
+	// A full source field cannot exclude a second disk with the target's UUID.
+	table[2] = volume_snapshot_record("/Volumes/Unknown", "/dev/disk8s1", darwin.MNT_LOCAL)
+
+	for &character in table[2].f_mntfromname[len("/dev/disk8s1"):len(table[2].f_mntfromname) - 1] { character = '1' }
+
+	testing.expect_value(t, mount_source(&table[2]), "")
+	identities = mount_identities(table, volume_snapshot_metadata)
+	testing.expect_value(t, mount_uuid_refusal(identities, 1), Unmount_Refusal.Unverified_Identity)
+
+	// Two root records leave the identity of "/" unverified.
+	table[2] = table[0]
+	testing.expect_value(t, len(volume_snapshot(table, volume_snapshot_metadata, allocator)), 0)
+	testing.expect_value(t, len(volume_snapshot(table[1:2], volume_snapshot_metadata, allocator)), 0)
+	_, refusal := unmount_candidate(table, TEST_EXTERNAL_DEVICE)
+	testing.expect_value(t, refusal, Unmount_Refusal.Unverified_Identity)
+}
+
+@(test)
+volume_snapshot_refuses_duplicate_uuid :: proc(t: ^testing.T) {
+	duplicate_path :: "/Volumes/Clone"
+	metadata :: proc(path: string, allocator: Allocator) -> Mount_Metadata {
+		if path == duplicate_path do return { uuid = TEST_EXTERNAL_UUID_UPPER }
+		return volume_snapshot_metadata(path, allocator)
+	}
+	first := []darwin.File_System_Status {
+		volume_snapshot_record("/", TEST_STARTUP_DEVICE, darwin.MNT_LOCAL | darwin.MNT_ROOTFS),
+		volume_snapshot_record(TEST_EXTERNAL_PATH, TEST_EXTERNAL_DEVICE, darwin.MNT_LOCAL),
+		volume_snapshot_record(duplicate_path, "/dev/disk8s1", darwin.MNT_LOCAL),
+	}
+	second := []darwin.File_System_Status {first[0], first[1], first[2]}
+	target, candidate := unmount_candidate(first, TEST_EXTERNAL_DEVICE, TEST_EXTERNAL_PATH)
+	if !testing.expect_value(t, candidate, Unmount_Refusal.None) do return
+	rows := volume_snapshot(first, metadata, context.temp_allocator)
+	if !testing.expect_value(t, len(rows), len(first)) do return
+	testing.expect(t, !rows[1].can_unmount && !rows[2].can_unmount)
+	arguments, refusal := unmount_command(first, second, target, TEST_EXTERNAL_DEVICE, TEST_EXTERNAL_PATH,
+		TEST_EXTERNAL_UUID, mount_identities(first, metadata))
+	testing.expect(t, refusal == .Unverified_Identity && arguments[0] == "")
+
+	first[2].f_flags |= darwin.MNT_DONTBROWSE
+	second[2]         = first[2]
+	rows = volume_snapshot(first, metadata, context.temp_allocator)
+	if !testing.expect_value(t, len(rows), len(first) - 1) do return
+	testing.expect(t, !rows[1].can_unmount)
+	arguments, refusal = unmount_command(first, second, target, TEST_EXTERNAL_DEVICE, TEST_EXTERNAL_PATH,
+		TEST_EXTERNAL_UUID, mount_identities(first, metadata))
+	testing.expect(t, refusal == .Unverified_Identity && arguments[0] == "")
+
+	// A hidden disk with an unreadable UUID can also collide with the selected UUID.
+	unknown_uuid :: proc(path: string, allocator: Allocator) -> Mount_Metadata {
+		if path == duplicate_path do return {}
+		return volume_snapshot_metadata(path, allocator)
+	}
+	arguments, refusal = unmount_command(first, second, target, TEST_EXTERNAL_DEVICE, TEST_EXTERNAL_PATH,
+		TEST_EXTERNAL_UUID, mount_identities(first, unknown_uuid))
+	testing.expect(t, refusal == .Unverified_Identity && arguments[0] == "")
+}
+
+@(test)
+volume_snapshot_refuses_protected_and_ambiguous_mounts :: proc(t: ^testing.T) {
+	table := []darwin.File_System_Status {
+		volume_snapshot_record("/", TEST_STARTUP_DEVICE, darwin.MNT_LOCAL | darwin.MNT_ROOTFS),
+		volume_snapshot_record(TEST_EXTERNAL_PATH, TEST_EXTERNAL_DEVICE, darwin.MNT_LOCAL),
+		volume_snapshot_record("/Volumes/Other", TEST_EXTERNAL_DEVICE, darwin.MNT_LOCAL | darwin.MNT_DONTBROWSE),
+	}
+
+	for device in [TEST_STARTUP_DEVICE, "/dev/disk1s2", "/dev/disk1"] {
+		target, refusal := unmount_candidate(table, device)
+		testing.expect(t, target == nil && refusal == .Startup)
+	}
+
+	for device in ["/dev/disks1", "/dev/disk", "/dev/disk1s", "/dev/disk9foo", "/dev/disk9s1/../disk1", "/dev/rdisk9", "/dev/null"] {
+		target, refusal := unmount_candidate(table, device)
+		testing.expect(t, target == nil && refusal == .Unverified_Identity)
+	}
+
+	_, refusal := unmount_candidate(table, TEST_EXTERNAL_DEVICE)
+	testing.expect_value(t, refusal, Unmount_Refusal.Ambiguous)
+	table[2]   = volume_snapshot_record("/Volumes/Snapshot", "/dev/disk9s1s1", darwin.MNT_LOCAL | darwin.MNT_DONTBROWSE)
+	_, refusal = unmount_candidate(table, TEST_EXTERNAL_DEVICE)
+	testing.expect_value(t, refusal, Unmount_Refusal.Ambiguous)
+	_, refusal = unmount_candidate(table[1:], TEST_EXTERNAL_DEVICE)
+	testing.expect_value(t, refusal, Unmount_Refusal.Unverified_Identity)
+
+	table[2] = volume_snapshot_record("/Volumes/Second", TEST_EXTERNAL_DEVICE, darwin.MNT_LOCAL)
+	rows    := volume_snapshot(table, volume_snapshot_metadata, context.temp_allocator)
+	testing.expect(t, len(rows) == len(table) && rows[1].path != rows[2].path &&
+		rows[1].device == rows[2].device && !rows[1].can_unmount && !rows[2].can_unmount)
+
+	table[1].f_flags = darwin.MNT_DONTBROWSE | darwin.MNT_LOCAL
+	_, refusal       = unmount_candidate(table[:2], TEST_EXTERNAL_DEVICE)
+	testing.expect_value(t, refusal, Unmount_Refusal.Outside_Snapshot)
+	table[1].f_flags = 0
+	_, refusal       = unmount_candidate(table[:2], TEST_EXTERNAL_DEVICE)
+	testing.expect_value(t, refusal, Unmount_Refusal.Outside_Snapshot)
+}
+
+@(test)
+volume_snapshot_unmount_parameters_and_revalidation :: proc(t: ^testing.T) {
+	first := []darwin.File_System_Status {
+		volume_snapshot_record("/", TEST_STARTUP_DEVICE, darwin.MNT_LOCAL | darwin.MNT_ROOTFS),
+		volume_snapshot_record(TEST_EXTERNAL_PATH, TEST_EXTERNAL_DEVICE, darwin.MNT_LOCAL),
+	}
+	second   := []darwin.File_System_Status {first[0], first[1]}
+	_, moved := unmount_candidate(first, TEST_EXTERNAL_DEVICE, "/Volumes/Moved")
+	testing.expect_value(t, moved, Unmount_Refusal.Changed)
+	target, matched := unmount_candidate(first, TEST_EXTERNAL_DEVICE, TEST_EXTERNAL_PATH)
+	if !testing.expect_value(t, matched, Unmount_Refusal.None) do return
+	identities := mount_identities(first, volume_snapshot_metadata)
+	identities.details[1].uuid = TEST_EXTERNAL_UUID_UPPER
+	arguments, refusal        := unmount_command(first, second, target, TEST_EXTERNAL_DEVICE, TEST_EXTERNAL_PATH, TEST_EXTERNAL_UUID, identities)
+	testing.expect_value(t, refusal, Unmount_Refusal.None)
+	testing.expect(t, arguments[0] == "/usr/sbin/diskutil" && arguments[1] == "unmount" && arguments[2] == TEST_EXTERNAL_UUID_UPPER)
+	_, refusal = unmount_command(first, second, target, TEST_EXTERNAL_DEVICE, TEST_EXTERNAL_PATH, TEST_REPLACEMENT_UUID, identities)
+	testing.expect_value(t, refusal, Unmount_Refusal.Changed)
+
+	for uuid in ["", "-force", "not-a-uuid", "00000000-0000-0000-0000-000000000000"] {
+		arguments, refusal = unmount_command(first, second, target, TEST_EXTERNAL_DEVICE, TEST_EXTERNAL_PATH, uuid, identities)
+		testing.expect(t, refusal == .Unverified_Identity && arguments[0] == "")
+	}
+
+	identities.startup_uuid = ""
+	_, refusal = unmount_command(first, second, target, TEST_EXTERNAL_DEVICE, TEST_EXTERNAL_PATH, TEST_EXTERNAL_UUID, identities)
+	testing.expect_value(t, refusal, Unmount_Refusal.Unverified_Identity)
+	identities.startup_uuid = TEST_EXTERNAL_UUID
+	_, refusal = unmount_command(first, second, target, TEST_EXTERNAL_DEVICE, TEST_EXTERNAL_PATH, TEST_EXTERNAL_UUID, identities)
+	testing.expect_value(t, refusal, Unmount_Refusal.Startup)
+	identities.startup_uuid = TEST_STARTUP_UUID
+
+	second[1]  = volume_snapshot_record("/Volumes/Moved", TEST_EXTERNAL_DEVICE, darwin.MNT_LOCAL)
+	_, refusal = unmount_command(first, second, target, TEST_EXTERNAL_DEVICE, TEST_EXTERNAL_PATH, TEST_EXTERNAL_UUID, identities)
+	testing.expect_value(t, refusal, Unmount_Refusal.Changed)
+	second[1] = first[1]
+	second[1].f_fsid[0] += 1 // The disk changed between the two reads.
+	_, refusal = unmount_command(first, second, target, TEST_EXTERNAL_DEVICE, TEST_EXTERNAL_PATH, TEST_EXTERNAL_UUID, identities)
+	testing.expect_value(t, refusal, Unmount_Refusal.Changed)
+	second[1] = first[1]
+	second[0].f_fsid[1] -= 1 // The root changed in the second word of fsid_t.
+	arguments, refusal   = unmount_command(first, second, target, TEST_EXTERNAL_DEVICE, TEST_EXTERNAL_PATH, TEST_EXTERNAL_UUID, identities)
+	testing.expect(t, refusal == .Changed && arguments[0] == "")
+
+	// A newly mounted disk was not checked for a duplicate UUID.
+	extra := volume_snapshot_record("/Volumes/New", "/dev/disk8s1", darwin.MNT_LOCAL)
+	second = []darwin.File_System_Status {first[0], first[1], extra}
+	arguments, refusal = unmount_command(first, second, target, TEST_EXTERNAL_DEVICE, TEST_EXTERNAL_PATH, TEST_EXTERNAL_UUID, identities)
+	testing.expect(t, refusal == .Changed && arguments[0] == "")
+}
+
+@(test)
+volume_snapshot_native_startup_name :: proc(t: ^testing.T) {
+	verified := false
+	worker := threads.create_and_start_with_poly_data(&verified, proc(result: ^bool) {
+			// Read only the kernel's cached table and the Finder name of the local root.
+			table := location.mount_table() or { return }
+
+			for &record, index in table {
+				if mount_path(&record) != "/" do continue
+				if record.f_flags & (darwin.MNT_ROOTFS | darwin.MNT_LOCAL) != (darwin.MNT_ROOTFS | darwin.MNT_LOCAL) do return
+				name := read_volume_metadata("/", context.temp_allocator).name
+				if name == "" || name == "/" do return
+				rows   := volumes_from_mounts(table[index:index + 1], context.temp_allocator)
+				result^ = len(rows) == 1 && rows[0].label == name && !rows[0].can_unmount
+				return
+			}
+		})
+	if !testing.expect(t, worker != nil) do return
+	threads.join(worker)
+	threads.destroy(worker)
+	testing.expect(t, verified)
+}

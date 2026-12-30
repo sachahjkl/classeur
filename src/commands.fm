@@ -44,8 +44,8 @@ LAYOUT_OPEN_ARGUMENTS := [1]config.Def {
 
 // (not rodata: i18n.later marks the titles for the catalogue, a call the compiler does not fold)
 COMMANDS := [140]Command {
-	{id = "this_pc", title = i18n.later("This PC"), icon = lucide.MONITOR_PC, tags = {"storage", "disks", "drives", "partitions", "volumes"}, run = act_this_pc},
-	{id = "volume_properties", title = i18n.later("Disk and partition properties"), icon = lucide.DATABASE_SEARCH, run = act_volume_properties},
+	{id = "this_pc", title = STORAGE_PAGE_WORDS, icon = lucide.MONITOR_PC, tags = {"storage", "disks", "drives", "partitions", "volumes"}, run = act_this_pc},
+	{id = "volume_properties", title = VOLUME_PROPERTIES_WORDS, icon = lucide.DATABASE_SEARCH, run = act_volume_properties},
 	{id = "volume_open", title = i18n.later("Open volume"), icon = lucide.HARD_DRIVE, run = act_volume_open},
 	{id = "volume_mount", title = i18n.later("Mount"), icon = lucide.PLUG, run = act_volume_mount, enabled = storage_can_mount},
 	{id = "volume_unmount", title = i18n.later("Unmount"), icon = lucide.EJECT, run = act_volume_unmount, enabled = storage_can_unmount},

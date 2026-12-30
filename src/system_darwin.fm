@@ -8,6 +8,13 @@ SETUP_AT_START :: false
 INTEGRATED_INSTALL :: false
 COPY_EXTERNAL_DROP :: true
 PATH_ICONS :: false
+MOUNT_POINT_VOLUMES :: true
+SHARE_MOUNT_REQUIRES_REQUEST :: true
+SHARE_MOUNT_REASON_SAFE :: true
+SHARE_PATHS_ONLY :: true
+
+STORAGE_PAGE\    _WORDS :: #run i18n.later("Storage")
+VOLUME_PROPERTIES_WORDS :: #run i18n.later("Volume Info")
 
 PERMISSIONS_WORD: string = i18n.later("Permissions")
 SETUP_FILE_MANAGER_WORDS :: ""

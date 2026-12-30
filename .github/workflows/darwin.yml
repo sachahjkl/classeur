@@ -99,6 +99,7 @@ jobs:
             ./build/test_src
           }
 
+          otool -L build/classeur | grep -F '/NetFS.framework/'
           run_tests drop_offer_ 4 ./build/classeurtool test src
           run_tests finder_ 7 check_finder
           run_tests zip_ 44
@@ -119,6 +120,11 @@ jobs:
           run_tests test_back_keeps_the_place 1
           run_tests test_crumb_separator_navigates 1
           run_tests test_location_admission_ 4
+          run_tests storage_volume_ 3
+          run_tests share_location_ 8
+          run_tests trash_restore_ 6
+          run_tests volume_snapshot_ 7 ./build/classeurtool test fs
+          run_tests trash_item_ 7 ./build/test_src_fs
           run_tests test_folder_selection_ 1
           run_tests test_selection_ 7
           run_tests test_prepared_rows_ 6

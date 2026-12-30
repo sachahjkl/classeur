@@ -36,6 +36,7 @@ KNOWN := [7]Known {
 Places_Read :: struct {
 	app:         ^App,
 	reply:       ^ui.Task_Reply,
+	retirement:  Job_Retirement,
 	serial:      u64,
 	home:        string, // owned
 	places:      collections.Array(Place),
@@ -71,23 +72,21 @@ places_run :: proc(data: rawptr) {
 		path     := k.folder == .Home ? (strings.clone(r.home, heap) or_else ""): platform.known_folder_path(k.folder, heap)
 		info, ok := fs.stat(path)
 		// (a folder the system names but that is the home itself, or missing, is left out)
-		if path == "" || !ok || info.kind != .Directory || (k.folder != .Home && path == r.home) {
+		if path == "" || !ok || info.kind != .Directory || (k.folder != .Home && path == r.home) ||
+		(MOUNT_POINT_VOLUMES && path == "/") {
 			memory.free(path, heap)
 			continue
 		}
 		_ = collections.append(&r.places, Place {name = (strings.clone(i18n.tr(k.name), heap) or_else ""), .path})
 	}
 
-	// the root of the system (File Pilot's This PC) and the trash, as the system has them
 	for sp in fs.system_places(context.temp_allocator) {
 		_ = collections.append(&r.places, Place {name = (strings.clone(sp.name, heap) or_else ""), path = (strings.clone(sp.path, heap) or_else "")})
 	}
 
-	r.shares      = location.shares(heap)
-	r.share_paths = collections.map_make(string, bool, len(r.shares), heap)
-
-	for share in r.shares {
-		if share.path != "" { _ = collections.set(&r.share_paths, share.path, true) }
+	#if !MOUNT_POINT_VOLUMES {
+		r.shares      = location.shares(heap)
+		r.share_paths = share_path_index(r.shares, heap)
 	}
 
 	reply  := r.reply
@@ -95,18 +94,29 @@ places_run :: proc(data: rawptr) {
 	_       = ui.task_reply_post(reply, places_done, r, places_read_free)
 }
 
+share_path_index :: proc(shares: []location.Share, allocator: Allocator) -> collections.Map(string, bool) {
+	paths := collections.map_make(string, bool, len(shares), allocator)
+
+	for share in shares {
+		if share.path != "" { _ = collections.set(&paths, share.path, true) }
+	}
+
+	return paths
+}
+
 // On the interface's thread: the new places take the place of the old ones, when they are the last asked.
 @(private = "file")
 places_done :: proc(data: rawptr, _: u64) {
 	r   := (^Places_Read)(data)
 	app := r.app
-	defer places_read_free(r)
+	defer jobs_retire(&app.jobs, &r.retirement, r, places_read_free)
 	app.answers_due -= 1
 	if r.serial != app.places_asked do return
-	places_free(app)
 	app.places, r.places = r.places, app.places
-	app.shares, r.shares = r.shares, nil
-	app.storage.share_paths, r.share_paths = r.share_paths, {}
+	#if !MOUNT_POINT_VOLUMES {
+		app.shares, r.shares = r.shares, app.shares
+		app.storage.share_paths, r.share_paths = r.share_paths, app.storage.share_paths
+	}
 	app_frames(app)
 }
 

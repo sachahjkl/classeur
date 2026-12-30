@@ -38,7 +38,7 @@ job_feedback_finish :: proc(app: ^App, job: ^Job, state: Job_State) {
 	f := &app.jobs_view.feedback
 	// A later success in the same burst must not hide a failure.
 	if result, ok := f.result.?; ok && result.state == .Failed && state != .Failed { return }
-	f.result = Job_Feedback_Result {job.kind, state, state == .Done ?job.done.count: job.errors.count, job.zip.update}
+	f.result = Job_Feedback_Result {job.kind, state, state == .Done ?job_output_count(job): job.errors.count, job.zip.update}
 }
 
 @(private = "file")

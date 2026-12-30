@@ -9,6 +9,13 @@ SETUP_AT_START :: false
 INTEGRATED_INSTALL :: true
 COPY_EXTERNAL_DROP :: false
 PATH_ICONS :: false
+MOUNT_POINT_VOLUMES :: false
+SHARE_MOUNT_REQUIRES_REQUEST :: false
+SHARE_MOUNT_REASON_SAFE :: false
+SHARE_PATHS_ONLY :: false
+
+STORAGE_PAGE\    _WORDS :: #run i18n.later("This PC")
+VOLUME_PROPERTIES_WORDS :: #run i18n.later("Disk and partition properties")
 
 // What the inspector calls the file's mode (i18n.later: tr where it is shown).
 PERMISSIONS_WORD: string = i18n.later("Permissions")

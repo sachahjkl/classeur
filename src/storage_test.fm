@@ -9,14 +9,17 @@ fs :: #import "fs"
 @(test)
 test_storage_selection :: proc(t: ^testing.T) {
 	volumes := []fs.Volume {
-		{device = "a", disk_id = "one"},
-		{device = "b", disk_id = "one", can_mount = true},
-		{device = "c", disk_id = "two"},
+		{device = "a", disk_id = "one", path = "/First"},
+		{device = "b", disk_id = "one", path = "/Second"},
+		{device = "c", disk_id = "two", path = "/Third"},
 	}
 	app := App {.volumes}
-	tab := Tab {path = THIS_PC, storage_device = "b"}
-	app.storage.index = storage_index(volumes, context.temp_allocator)
-	testing.expect_value(t, app.storage.index.rows.count, 5)
+	tab := Tab {path = THIS_PC}
+	app.storage.index  = storage_index(volumes, context.temp_allocator)
+	tab.storage_device = app.storage.index.identities.data[1]
+	disk_headings :: 2 // The first two volumes share a disk; the third starts another disk.
+	expected_rows := len(volumes) if MOUNT_POINT_VOLUMES else len(volumes) + disk_headings
+	testing.expect_value(t, app.storage.index.rows.count, expected_rows)
 	testing.expect_value(t, storage_selected(&app, &tab), 1)
 	app.volumes       = volumes[1:]
 	app.storage.index = storage_index(app.volumes, context.temp_allocator)
