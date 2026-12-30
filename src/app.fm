@@ -571,10 +571,10 @@ app_instance_name :: proc() -> string {
 }
 
 // Whether a classeur runs and answers (--status: setup.Setup_Options.running).
-app_running :: proc() -> bool { return instance.running({ name = app_instance_name() }) }
+app_running :: proc(_: rawptr) -> bool { return instance.running({ name = app_instance_name() }) }
 
 // Asks the classeur that runs to end as its Quit does (--quit: setup.Setup_Options.quit); true when it took the request.
-app_quit :: proc() -> bool { return instance.quit({ name = app_instance_name() }) }
+app_quit :: proc(_: rawptr) -> bool { return instance.quit({ name = app_instance_name() }) }
 
 // Prepare file-backed state before the first host opens. A live hub already has a profile in memory.
 @(private = "file")
