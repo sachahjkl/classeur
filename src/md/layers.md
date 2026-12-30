@@ -79,6 +79,8 @@ This file keeps, per layer, the decisions that the code does not explain. The pl
 - **Batch rename** (`src/batch.fm`): the problems come from the names read at the opening, never from the disk while
   typing. The `{id}` field needs a short label, not a cryptographic token. Each window seeds a generator from its
   startup timestamp. Opening the dialog uses that generator without calling the system, and previews reuse its IDs.
+  F2 requests a snapshot on a worker. The dialog opens only when the interface applies the reply for the current
+  tab and selection. Tests wait for the open view and its controls because input frames do not bound worker delivery.
 - **Drag and drop** (`src/dnd.fm`): the places that take a drop are noted each frame. Tabs dragged and torn off at the
   window's edge (`src/tab_drag.fm`); the rectangle selection (`src/band.fm`).
 - **What the toolkit now holds.** trame 0.329 took classeur's file view into its table (its

@@ -52,3 +52,6 @@ while Jobs shows feedback. The job message can change width while the toolbar st
 
 Every accepted operation needs immediate feedback. Keep a short completion state if the worker finishes before
 the next frame. Show actual progress only when the worker reports it. Do not delay the worker to show an animation.
+
+An idle queue does not prove that a menu click started an extraction. In the menu test, identify the new attempt
+before waiting for its completion. Check the terminal result before reading the destination on a fixture worker.

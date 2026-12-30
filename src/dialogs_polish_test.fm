@@ -60,10 +60,16 @@ test_batch_case_segmented :: proc(t: ^testing.T) {
 				folder_pick(&tab.folder, tab.folder.sel, {.Ctrl})
 			}
 
+			// A frame can handle F2 before it can apply the worker's reply.
+			NO_POST_DELIVERY :: 0
+			post_budget        := s.state.post_budget
+			s.state.post_budget = NO_POST_DELIVERY
 			session.key(s, .F2)
-			session.frames(s, 2)
-			testing.expect(t, ui.view_is_open(&app.views, BATCH_VIEW))
+			testing.expect(t, app.batch_open_pending != nil, "F2 requested a batch snapshot")
+			testing.expect(t, !ui.view_is_open(&app.views, BATCH_VIEW), "the dialog waits for the reply")
+			s.state.post_budget = post_budget
 			session.wait_box(s, "seg2")
+			testing.expect(t, ui.view_is_open(&app.views, BATCH_VIEW))
 			// (pills: the segments sit in the control's inner track, not words in a line)
 			testing.expect(t, session.find(s, "seg_inner") != nil, "a segmented control of pills")
 			session.click(s, "seg2")

@@ -103,7 +103,7 @@ jobs:
           run_tests finder_ 7 check_finder
           run_tests zip_ 44
           run_tests zip_darwin_ 12
-          run_tests macos_menu_ 4
+          run_tests macos_menu_ 6
           run_tests test_controls_follow_the_rounding 1
           run_tests test_instance_ 8
           run_tests test_launch_admission_ 1

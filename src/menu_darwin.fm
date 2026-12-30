@@ -1,13 +1,14 @@
 #+build darwin
 #module classeur
 
+#import "trame:host"
 #import "trame:i18n"
 #import "trame:platform"
 #import "trame:ui"
 
-Darwin_Menu_Entry :: struct { group: platform.Menu_Group, id: string }
+Native_Menu_Entry :: struct { group: platform.Menu_Group, id: string }
 
-DARWIN_MENU := Darwin_Menu_Entry.[
+NATIVE_MENU := Native_Menu_Entry.[
 	{.Application, "options"},
 	{.File, "app_new_window"},
 	{.File, "tab_new"},
@@ -65,22 +66,25 @@ DARWIN_MENU := Darwin_Menu_Entry.[
 
 App_Menu_Target :: struct {
 	window: ^platform.Window,
+	panel:  ^Panel,
 	tab, read_generation, row_version, selection_version: u64,
 	cursor: int,
 }
 
 App_Native_Menu :: struct {
 	target:    App_Menu_Target,
-	items:     [len(DARWIN_MENU)]platform.Menu_Command,
+	items:     [len(NATIVE_MENU)]platform.Menu_Command,
 	language:  u32,
 	installed: bool,
 }
 
 app_caption_inset :: proc(app: ^App) -> f32 { return platform.darwin_caption_left_width(app.main.win) }
 
+app_menu_setup :: proc(h: ^host.Host) { h.menu_command = app_menu_command }
+
 app_menu_target :: proc(app: ^App) -> App_Menu_Target {
-	target := App_Menu_Target {window = app.main.win}
-	if tab := panel_active_tab(current_panel(app)); tab != nil {
+	target := App_Menu_Target {window = app.main.win, panel = current_panel(app)}
+	if tab := panel_active_tab(target.panel); tab != nil {
 		target.tab, target.read_generation = tab.id, tab.serial
 		target.row_version, target.selection_version, target.cursor = tab.folder.ids_version, tab.folder.version, tab.folder.sel
 	}
@@ -134,8 +138,8 @@ app_menu_state :: proc(app: ^App, command: ui.Command, state: ui.Command_State) 
 	return
 }
 
-app_menu_model :: proc(app: ^App) -> (items: [len(DARWIN_MENU)]platform.Menu_Command) {
-	for entry, index in DARWIN_MENU {
+app_menu_model :: proc(app: ^App) -> (items: [len(NATIVE_MENU)]platform.Menu_Command) {
+	for entry, index in NATIVE_MENU {
 		if entry.id == "" {
 			items[index] = {menu = entry.group, separator = true}
 			continue
@@ -154,13 +158,16 @@ app_menu_model :: proc(app: ^App) -> (items: [len(DARWIN_MENU)]platform.Menu_Com
 app_menu_update :: proc(app: ^App) {
 	win := app.main.win
 	if app.closing || platform.is_closed(win) || platform.is_offscreen(win) do return
-	menu       := &app.native_menu
-	menu.target = app_menu_target(app)
-	items      := app_menu_model(app)
-	language   := i18n.version()
-	if menu.installed && menu.items == items && menu.language == language do return
+	menu     := &app.native_menu
+	target   := app_menu_target(app)
+	items    := app_menu_model(app)
+	language := i18n.version()
+	if menu.installed && menu.items == items && menu.language == language {
+		menu.target = target
+		return
+	}
 
-	translated: [len(DARWIN_MENU)]platform.Menu_Command
+	translated: [len(NATIVE_MENU)]platform.Menu_Command
 	count := 0
 
 	for item in items {
@@ -171,37 +178,26 @@ app_menu_update :: proc(app: ^App) {
 	}
 
 	if platform.set_menu_commands(win, translated[:count]) {
-		menu.items, menu.language, menu.installed = items, language, true
+		menu.target, menu.items, menu.language, menu.installed = target, items, language, true
 	}
 }
 
-app_menu_choose :: proc(app: ^App, id: string) -> bool {
-	win := app.main.win
-	if app.closing || platform.is_closed(win) || !win.focused do return false
+app_menu_command :: proc(h: ^host.Host, token: string) -> bool {
+	app := (^App)(h.user)
+	// Refusal only skips this token. The hub retires a closed window after its frame returns.
+	if app.closing || platform.is_closed(h.win) do return false
 	menu := &app.native_menu
-	if !menu.installed || menu.target != app_menu_target(app) do return false
+	if !h.win.focused || !menu.installed || menu.target != app_menu_target(app) do return true
 
 	for item in menu.items {
-		if item.command != id || item.separator || item.disabled do continue
-		command, state := ui.command_by_id(&app.palette.actions, id) or_return
+		if item.command != token || item.separator || item.disabled do continue
+		command, state := ui.command_by_id(&app.palette.actions, token) or { return true }
 		disabled, _    := app_menu_state(app, command, state)
-		if disabled do return false
-		if !ui.command_run(&app.palette.actions, id) do return false
+		if disabled || !ui.command_run(&app.palette.actions, token) do return true
 		if app.start_read == .Reading { app.start_acted = true }
 		app_frames(app)
-		return true
+		return !app.closing && !platform.is_closed(h.win)
 	}
 
-	return false
-}
-
-app_menu_input :: proc(app: ^App) {
-	win := app.main.win
-	if platform.is_offscreen(win) do return
-
-	for {
-		id := platform.take_menu_command(win, context.temp_allocator)
-		if id == "" do break
-		_ = app_menu_choose(app, id)
-	}
+	return true
 }

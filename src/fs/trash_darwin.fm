@@ -33,7 +33,7 @@ trash_native :: proc(path: string, allocator: Allocator = context.allocator) -> 
 	defer sync.mutex_unlock(&trash_lock)
 	if trash_origins.allocator.procedure == nil { trash_origins = collections.map_make(string, Trash_Origin, 0, heap) }
 	origin := Trash_Origin {path = strings.clone(path, heap) or_else "", device = status.st_dev,
-		inode = status.st_ino, created = darwin_time(status.st_birthtimespec)}
+		inode = status.st_ino, created = timespec_nanoseconds(status.st_birthtimespec)}
 	if previous, found := collections.get(&trash_origins, in_trash); found {
 		memory.free(previous.path, heap)
 		_ = collections.set(&trash_origins, in_trash, origin)
@@ -51,7 +51,7 @@ trash_origin :: proc(in_trash: string, allocator: Allocator = context.temp_alloc
 	defer sync.mutex_unlock(&trash_lock)
 	origin, found := collections.get(&trash_origins, in_trash)
 	if !found || origin.device != status.st_dev || origin.inode != status.st_ino ||
-	origin.created != darwin_time(status.st_birthtimespec) do return
+	origin.created != timespec_nanoseconds(status.st_birthtimespec) do return
 	original = strings.clone(origin.path, allocator) or_else ""
 	return original, original != ""
 }

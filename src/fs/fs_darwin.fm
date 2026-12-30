@@ -6,17 +6,17 @@ fmt :: #import "std:format"
 #import "std:sys/darwin"
 #import "trame:fsx"
 
-DARWIN_WRITE\ _PERMISSIONS :: darwin.Mode {.IWUSR, .IWGRP, .IWOTH}
-DARWIN_EXECUTE_PERMISSIONS :: darwin.Mode {.IXUSR, .IXGRP, .IXOTH}
+WRITE\ _PERMISSIONS :: darwin.Mode {.IWUSR, .IWGRP, .IWOTH}
+EXECUTE_PERMISSIONS :: darwin.Mode {.IXUSR, .IXGRP, .IXOTH}
 // POSIX permission bits exclude the file type and special bits from the display.
-DARWIN_PERMISSION_MASK :: u16(0o777)
+PERMISSION_MASK :: u16(0o777)
 NANOSECONDS_PER_SECOND :: i64(1_000_000_000)
 
-darwin_time :: proc(value: darwin.Timespec) -> i64 {
+timespec_nanoseconds :: proc(value: darwin.Timespec) -> i64 {
 	return value.tv_sec * NANOSECONDS_PER_SECOND + value.tv_nsec
 }
 
-darwin_entry :: proc(descriptor: i32, name: cstring, entry: ^Entry) -> bool {
+entry_read_status :: proc(descriptor: i32, name: cstring, entry: ^Entry) -> bool {
 	status: darwin.File_Status
 	if darwin.fstatat(descriptor, name, &status, darwin.AT_SYMLINK_NOFOLLOW) < 0 do return false
 	if status.st_flags & darwin.UF_HIDDEN != 0 { entry.flags += { .Hidden } }
@@ -38,15 +38,15 @@ darwin_status_entry :: proc(status: darwin.File_Status, entry: ^Entry) {
 	if darwin.S_ISREG(status.st_mode) {
 		entry.kind = .File
 		entry.size = status.st_size
-		if status.st_mode & DARWIN_EXECUTE_PERMISSIONS != {} { entry.flags += { .Executable } }
+		if status.st_mode & EXECUTE_PERMISSIONS != {} { entry.flags += { .Executable } }
 	}
-	if status.st_mode & DARWIN_WRITE_PERMISSIONS == {} { entry.flags += { .Read_Only } }
-	entry.mtime = darwin_time(status.st_mtim)
+	if status.st_mode & WRITE_PERMISSIONS == {} { entry.flags += { .Read_Only } }
+	entry.mtime = timespec_nanoseconds(status.st_mtim)
 }
 
 stat_native :: proc(path: string) -> (info: Info, ok: bool) {
 	entry := Entry {kind = .Other, size = -1}
-	if !darwin_entry(darwin.AT_FDCWD, cpath(path), &entry) do return
+	if !entry_read_status(darwin.AT_FDCWD, cpath(path), &entry) do return
 	return {kind = entry.kind, size = entry.size, mtime = entry.mtime, flags = entry.flags}, true
 }
 
@@ -78,22 +78,22 @@ stored_path_native :: proc(path: string) -> string {
 
 list_native :: proc(listing: ^Listing, path: string) -> Error {
 	directory := darwin.opendir(cpath(path))
-	if directory == nil do return darwin_error()
+	if directory == nil do return error_from_errno()
 	defer _ = darwin.closedir(directory)
 	descriptor := darwin.dirfd(directory)
-	if descriptor < 0 do return darwin_error()
+	if descriptor < 0 do return error_from_errno()
 
 	for {
 		// POSIX uses nil both at the end of the stream and on error.
 		darwin.__error()^ = 0
 		row := darwin.readdir(directory)
-		if row == nil do return darwin_error()
+		if row == nil do return error_from_errno()
 		if int(row.name_length) >= len(row.name) do return .Other
 		name := string(row.name[:row.name_length])
 		if name == "" || name == "." || name == ".." do continue
 		entry := Entry {size = -1, kind = .Other}
 		if name[0] == '.' { entry.flags += { .Hidden } }
-		_ = darwin_entry(descriptor, cstring(&row.name[0]), &entry)
+		_ = entry_read_status(descriptor, cstring(&row.name[0]), &entry)
 		entry.name = keep_name(listing, name)
 		listing_append_entry(listing, entry)
 	}
@@ -102,9 +102,9 @@ list_native :: proc(listing: ^Listing, path: string) -> Error {
 properties_native :: proc(path: string) -> (properties: Properties, ok: bool) {
 	status: darwin.File_Status
 	if darwin.stat(cpath(path), &status) < 0 do return
-	properties.created  = darwin_time(status.st_birthtimespec)
-	properties.accessed = darwin_time(status.st_atim)
-	bits    := transmute(u16) status.st_mode & DARWIN_PERMISSION_MASK
+	properties.created  = timespec_nanoseconds(status.st_birthtimespec)
+	properties.accessed = timespec_nanoseconds(status.st_atim)
+	bits    := transmute(u16) status.st_mode & PERMISSION_MASK
 	letters := "rwx"
 	text: [9]u8
 

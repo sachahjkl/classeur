@@ -9,7 +9,7 @@ fmt :: #import "std:format"
 #import "std:sys/darwin"
 
 // Keep a draft private until verification and publication finish.
-DARWIN_ZIP_STAGE_PERMISSIONS :: os.Permissions {.Read_User, .Write_User, .Execute_User}
+ZIP_STAGE_PERMISSIONS :: os.Permissions {.Read_User, .Write_User, .Execute_User}
 
 zip_root_allowed :: proc(root: string) -> bool { return root == "/" }
 
@@ -25,8 +25,8 @@ zip_archive_path :: proc(file: os.File, _: Zip_Child) -> string {
 @(private = "file")
 zip_darwin_open :: proc(parent: i32, name: string, directory: bool) -> (os.File, Error) {
 	flags      := directory ?darwin.Open_Flags {.DIRECTORY, .CLOEXEC}: darwin.Open_Flags {.NONBLOCK, .CLOEXEC}
-	descriptor := darwin.openat(parent, cpath(name), darwin_open_flags(flags) | darwin.O_NOFOLLOW_ANY)
-	if descriptor < 0 do return {}, darwin_error()
+	descriptor := darwin.openat(parent, cpath(name), open_flags(flags) | darwin.O_NOFOLLOW_ANY)
+	if descriptor < 0 do return {}, error_from_errno()
 	file := os.File {.descriptor, kind = .Handle}
 	if directory do return file, .None
 	status: darwin.File_Status
@@ -46,17 +46,17 @@ zip_native_open :: proc(child: Zip_Child, directory: bool) -> (os.File, Error) {
 }
 
 zip_native_create :: proc(child: Zip_Child) -> (os.File, Error) {
-	flags := darwin_open_flags({.WRONLY, .CREAT, .EXCL, .CLOEXEC}) | darwin.O_NOFOLLOW_ANY
+	flags := open_flags({.WRONLY, .CREAT, .EXCL, .CLOEXEC}) | darwin.O_NOFOLLOW_ANY
 	descriptor := darwin.openat(child.parent.file.descriptor, cpath(child.name), flags,
 		i32(transmute(u32) os.Permissions_Default_File))
-	if descriptor < 0 do return {}, darwin_error()
+	if descriptor < 0 do return {}, error_from_errno()
 	return {.descriptor, kind = .Handle}, .None
 }
 
 zip_native_mkdir :: proc(child: Zip_Child, private_stage: bool) -> Error {
-	permissions := private_stage ?DARWIN_ZIP_STAGE_PERMISSIONS: os.Permissions_Default_Directory
+	permissions := private_stage ?ZIP_STAGE_PERMISSIONS: os.Permissions_Default_Directory
 	mode        := u16(transmute(u32) permissions)
-	return darwin_result(darwin.mkdirat(child.parent.file.descriptor, cpath(child.name), mode))
+	return error_from_result(darwin.mkdirat(child.parent.file.descriptor, cpath(child.name), mode))
 }
 
 @(private = "file")
@@ -71,14 +71,14 @@ zip_darwin_info :: proc(status: darwin.File_Status) -> Zip_Info {
 zip_native_stat :: proc(child: Zip_Child) -> (Zip_Info, Error) {
 	status: darwin.File_Status
 	if darwin.fstatat(child.parent.file.descriptor, cpath(child.name), &status, darwin.AT_SYMLINK_NOFOLLOW) < 0 {
-		return {}, darwin_error()
+		return {}, error_from_errno()
 	}
 	return zip_darwin_info(status), .None
 }
 
 zip_file_info :: proc(file: os.File) -> (Zip_Info, Error) {
 	status: darwin.File_Status
-	if darwin.fstat(file.descriptor, &status) < 0 do return {}, darwin_error()
+	if darwin.fstat(file.descriptor, &status) < 0 do return {}, error_from_errno()
 	return zip_darwin_info(status), .None
 }
 
@@ -87,7 +87,7 @@ zip_list :: proc(folder: Zip_Directory) -> ([]string, Error) {
 	file      := zip_darwin_open(folder.file.descriptor, ".", true) or err { return nil, err }
 	directory := darwin.fdopendir(file.descriptor)
 	if directory == nil {
-		err := darwin_error()
+		err := error_from_errno()
 		_    = os.close(file)
 		return nil, err
 	}
@@ -98,7 +98,7 @@ zip_list :: proc(folder: Zip_Directory) -> ([]string, Error) {
 		darwin.__error()^ = 0
 		row := darwin.readdir(directory)
 		if row == nil {
-			if err := darwin_error(); err != .None do return nil, err
+			if err := error_from_errno(); err != .None do return nil, err
 			break
 		}
 		if int(row.name_length) >= len(row.name) do return nil, .Other
@@ -115,7 +115,7 @@ zip_list :: proc(folder: Zip_Directory) -> ([]string, Error) {
 
 zip_native_remove :: proc(child: Zip_Child, directory: bool) -> Error {
 	flags := directory ?darwin.AT_REMOVEDIR: 0
-	return darwin_result(darwin.unlinkat(child.parent.file.descriptor, cpath(child.name), flags))
+	return error_from_result(darwin.unlinkat(child.parent.file.descriptor, cpath(child.name), flags))
 }
 
 zip_native_rename :: proc(from, to: Zip_Child, replace: bool) -> Error {
@@ -136,7 +136,7 @@ zip_exchange :: proc(from, to: Zip_Child) -> Error {
 @(private = "file")
 zip_darwin_rename :: proc(from, to: Zip_Child, flags: u32) -> Error {
 	if !zip_child_valid(from) || !zip_child_valid(to) do return .Denied
-	return darwin_result(darwin.renameatx_np(from.parent.file.descriptor, cpath(from.name),
+	return error_from_result(darwin.renameatx_np(from.parent.file.descriptor, cpath(from.name),
 			to.parent.file.descriptor, cpath(to.name), flags))
 }
 

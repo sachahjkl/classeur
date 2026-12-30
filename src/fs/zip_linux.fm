@@ -6,7 +6,7 @@
 fmt :: #import "std:format"
 
 // statx stores each half of a device number in a 32-bit field.
-LINUX_DEVICE_NUMBER_BITS :: 32
+DEVICE_NUMBER_BITS :: 32
 
 zip_root_allowed :: proc(root: string) -> bool { return root == "/" }
 
@@ -66,7 +66,7 @@ zip_linux_stat :: proc(parent: i32, name: cstring, flags: linux.At_Flags) -> (Zi
 	entry := Entry {size = -1}
 	statx_entry(status, &entry)
 	if u32(status.mode) & S_IFMT == S_IFLNK { entry.flags += { .Link } }
-	return {{u64(status.dev_major) << LINUX_DEVICE_NUMBER_BITS | u64(status.dev_minor), status.ino},
+	return {{u64(status.dev_major) << DEVICE_NUMBER_BITS | u64(status.dev_minor), status.ino},
 		{size = entry.size, mtime = entry.mtime, kind = entry.kind, flags = entry.flags}}, .None
 }
 

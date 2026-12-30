@@ -6,67 +6,67 @@
 #import "std:sys/darwin"
 
 // sys/errno.h: errors that have more precise file manager messages.
-DARWIN_EXDEV :: 18
-DARWIN_ENOTEMPTY :: 66
-DARWIN_EDQUOT :: 69
+EXDEV :: 18
+ENOTEMPTY :: 66
+EDQUOT :: 69
 // Copy in chunks so a cancelled job can stop before it reads the whole file.
-DARWIN_COPY_BYTES :: 256 * 1024
+COPY_BYTES :: 256 * 1024
 
-darwin_error :: proc() -> Error {
+error_from_errno :: proc() -> Error {
 	switch darwin.__error()^ {
 	case 0: return .None
 	case darwin.ENOENT: return .Not_Found
 	case darwin.EACCES, darwin.EPERM, darwin.EROFS, darwin.ELOOP: return .Denied
 	case darwin.ENOTDIR: return .Not_A_Folder
-	case darwin.EEXIST, DARWIN_ENOTEMPTY: return .Exists
-	case DARWIN_EXDEV: return .Cross_Volume
-	case darwin.ENOSPC, DARWIN_EDQUOT: return .No_Space
+	case darwin.EEXIST, ENOTEMPTY: return .Exists
+	case EXDEV: return .Cross_Volume
+	case darwin.ENOSPC, EDQUOT: return .No_Space
 	}
 	return .Other
 }
 
-darwin_result :: proc(result: i32) -> Error {
-	return result < 0 ?darwin_error(): .None
+error_from_result :: proc(result: i32) -> Error {
+	return result < 0 ?error_from_errno(): .None
 }
 
-darwin_open_flags :: proc(flags: darwin.Open_Flags) -> i32 {
+open_flags :: proc(flags: darwin.Open_Flags) -> i32 {
 	return transmute(i32) flags
 }
 
 copy_file_native :: proc(from, to: string, progress: ^Progress = nil) -> Error {
-	source := darwin.open(cpath(from), darwin_open_flags({.CLOEXEC, .NONBLOCK}))
-	if source < 0 do return darwin_error()
+	source := darwin.open(cpath(from), open_flags({.CLOEXEC, .NONBLOCK}))
+	if source < 0 do return error_from_errno()
 	defer _ = darwin.close(source)
 	status: darwin.File_Status
-	if darwin.fstat(source, &status) < 0 do return darwin_error()
+	if darwin.fstat(source, &status) < 0 do return error_from_errno()
 	if !darwin.S_ISREG(status.st_mode) do return .Denied
 
 	destination_name := cpath(to)
-	options     := darwin_open_flags({.WRONLY, .CREAT, .EXCL, .CLOEXEC})
+	options     := open_flags({.WRONLY, .CREAT, .EXCL, .CLOEXEC})
 	destination := darwin.open(destination_name, options, i32(transmute(u32) os.Permissions_Default_File))
-	if destination < 0 do return darwin_error()
+	if destination < 0 do return error_from_errno()
 	published := false
 	defer if !published { _ = darwin.unlink(destination_name) }
 	source\    _file := os.File {descriptor = source, kind = .Handle}
 	destination_file := os.File {descriptor = destination, kind = .Handle}
 	defer if destination >= 0 { _ = os.close(destination_file) }
-	buffer := memory.make_slice(u8, DARWIN_COPY_BYTES, context.temp_allocator) or { return .Other }
+	buffer := memory.make_slice(u8, COPY_BYTES, context.temp_allocator) or { return .Other }
 
 	for {
 		if progress != nil && progress.cancelled != nil && progress.cancelled(progress.user) do return .Cancelled
 		count, read_error := os.read(source_file, buffer)
-		if read_error != .None && read_error != .EOF do return darwin_error()
+		if read_error != .None && read_error != .EOF do return error_from_errno()
 		if count == 0 do break
 		written, write_error := os.write(destination_file, buffer[:count])
-		if write_error != .None do return darwin_error()
+		if write_error != .None do return error_from_errno()
 		if written != count do return .Other
 		if progress != nil && progress.on_bytes != nil { progress.on_bytes(progress.user, i64(written)) }
 	}
 
-	if darwin.fcopyfile(source, destination, nil, darwin.COPYFILE_METADATA) < 0 do return darwin_error()
+	if darwin.fcopyfile(source, destination, nil, darwin.COPYFILE_METADATA) < 0 do return error_from_errno()
 	result     := darwin.close(destination)
 	destination = -1
-	if result < 0 do return darwin_error()
+	if result < 0 do return error_from_errno()
 	published = true
 	return .None
 }
@@ -74,28 +74,28 @@ copy_file_native :: proc(from, to: string, progress: ^Progress = nil) -> Error {
 copy_link :: proc(from, to: string) -> Error {
 	target: [darwin.PATH_MAX]u8
 	count := darwin.readlink(cpath(from), &target[0], len(target))
-	if count < 0 do return darwin_error()
+	if count < 0 do return error_from_errno()
 	if count >= len(target) do return .Other
 	target[count] = 0
-	return darwin_result(darwin.symlink(cstring(&target[0]), cpath(to)))
+	return error_from_result(darwin.symlink(cstring(&target[0]), cpath(to)))
 }
 
 make_folder_native :: proc(path: string) -> Error {
-	return darwin_result(darwin.mkdir(cpath(path), u16(transmute(u32) os.Permissions_Default_Directory)))
+	return error_from_result(darwin.mkdir(cpath(path), u16(transmute(u32) os.Permissions_Default_Directory)))
 }
 
 make_file_native :: proc(path: string) -> Error {
-	descriptor := darwin.open(cpath(path), darwin_open_flags({.WRONLY, .CREAT, .EXCL, .CLOEXEC}),
+	descriptor := darwin.open(cpath(path), open_flags({.WRONLY, .CREAT, .EXCL, .CLOEXEC}),
 		i32(transmute(u32) os.Permissions_Default_File))
-	if descriptor < 0 do return darwin_error()
-	return darwin_result(darwin.close(descriptor))
+	if descriptor < 0 do return error_from_errno()
+	return error_from_result(darwin.close(descriptor))
 }
 
 rename_native :: proc(from, to: string) -> Error {
-	return darwin_result(darwin.renamex_np(cpath(from), cpath(to), darwin.RENAME_EXCL))
+	return error_from_result(darwin.renamex_np(cpath(from), cpath(to), darwin.RENAME_EXCL))
 }
 
-remove_native :: proc(path: string) -> Error { return darwin_result(darwin.remove(cpath(path))) }
+remove_native :: proc(path: string) -> Error { return error_from_result(darwin.remove(cpath(path))) }
 
 exists_native :: proc(path: string) -> bool {
 	status: darwin.File_Status

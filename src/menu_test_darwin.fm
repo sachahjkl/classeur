@@ -3,7 +3,9 @@
 
 #import "std:testing"
 #import "trame:platform"
+#import "trame:testkit/unwatched"
 #import "trame:ui"
+#import "fs"
 
 @(private = "file")
 macos_menu_test_item :: proc(items: []platform.Menu_Command, id: string) -> platform.Menu_Command {
@@ -18,7 +20,7 @@ macos_menu_model_uses_the_window_commands :: proc(t: ^testing.T) {
 	_, app := start(t, {dir}, home = dir)
 	items  := app_menu_model(app)
 
-	for entry, index in DARWIN_MENU {
+	for entry, index in NATIVE_MENU {
 		if entry.id == "" {
 			testing.expect(t, items[index].separator)
 			continue
@@ -71,39 +73,95 @@ macos_menu_state_follows_the_active_tab :: proc(t: ^testing.T) {
 	testing.expect(t, !macos_menu_test_item(items, "tab_close").disabled)
 }
 
-@(test)
-macos_menu_late_choice_stays_with_its_window :: proc(t: ^testing.T) {
-	first\  _dir := make_fixture(t, {"first.txt"})
-	second\ _dir := make_fixture(t, {"second.txt"})
-	_, first     := start(t, {first_dir}, home = first_dir)
-	second       := hub_open_window(first.hub, {folders = {second_dir}, headless = true, standalone = true, profile_source = first}, show = false)
-	if !testing.expect(t, second != nil) do return
-	first.native_menu  = {installed = true, target = app_menu_target(first), items = app_menu_model(first)}
-	second.native_menu = first.native_menu
-	// Even equal command IDs cannot route the first window's choice to the second.
-	testing.expect(t, !app_menu_choose(second, "jobs"))
-	testing.expect(t, !second.jobs_view.open)
+#if #config(TRAME_DARWIN_DESKTOP_TEST, false) {
+	@(private = "file")
+	macos_menu_test_publish :: proc(app: ^App) {
+		// An offscreen window has no AppKit menu. Only replace publication; the Host delivers the injected commands.
+		app.native_menu = {installed = true, target = app_menu_target(app), items = app_menu_model(app)}
+	}
 
-	win        := first.main.win
-	win.focused = false
-	testing.expect(t, !app_menu_choose(first, "jobs"))
-	win.focused = true
-	win.closed  = true
-	testing.expect(t, !app_menu_choose(first, "jobs"))
-	win.closed    = false
-	first.closing = true
-	testing.expect(t, !app_menu_choose(first, "jobs"))
-	first.closing = false
-	testing.expect(t, !first.jobs_view.open)
+	@(private = "file")
+	KEY_EVENT_COUNT :: 2 // A native shortcut contributes one press and one release to the poll.
 
-	// A refresh changes the read generation even when both the tab and the location stay the same.
-	act_refresh(first)
-	testing.expect(t, !app_menu_choose(first, "jobs"))
-	first.native_menu.target = app_menu_target(first)
-	testing.expect(t, !app_menu_choose(first, "app_quit"))
-	first.about_open = true
-	testing.expect(t, !app_menu_choose(first, "jobs"))
-	first.about_open = false
-	testing.expect(t, app_menu_choose(first, "jobs"))
-	testing.expect(t, first.jobs_view.open && !second.jobs_view.open)
+	@(private = "file")
+	macos_menu_test_key :: proc(win: ^platform.Window, key: platform.Key, mods: platform.Modifiers = {}) {
+		platform.inject_event(win, {kind = .Key_Press, .key, .mods, super = .Ctrl in mods})
+		platform.inject_event(win, {kind = .Key_Release, .key, .mods, super = .Ctrl in mods})
+	}
+
+	@(test)
+	macos_menu_revalidates_the_panel_after_earlier_input :: proc(t: ^testing.T) {
+		dir    := make_fixture(t, {"example.txt"})
+		s, app := start(t, {dir}, home = dir)
+		first  := current_panel(app)
+		panel_open(app, dir)
+		act_panel_previous(app)
+		wait_read(s)
+		if !testing.expect(t, current_panel(app) == first) do return
+		macos_menu_test_publish(app)
+
+		win := app.main.win
+		macos_menu_test_key(win, .F6)
+		if !testing.expect(t, platform.inject_menu_command(win, "panel_close", KEY_EVENT_COUNT)) do return
+		macos_menu_test_key(win, .F6, {.Ctrl, .Shift})
+		after_both_keys := KEY_EVENT_COUNT + KEY_EVENT_COUNT
+		if !testing.expect(t, platform.inject_menu_command(win, "unknown", after_both_keys)) do return
+		if !testing.expect(t, platform.inject_menu_command(win, "options", after_both_keys)) do return
+		app_frame(app)
+
+		// Both panels stay open even though the first menu still offered Close Panel.
+		testing.expect_value(t, app.panels.count, 2)
+		testing.expect(t, current_panel(app) == first)
+		testing.expect(t, current_settings(app), "refusals leave later commands at the end of the poll")
+	}
+
+	@(test)
+	macos_menu_tab_switch_keeps_the_earlier_copy :: proc(t: ^testing.T) {
+		unwatched.run(t, proc(t: ^testing.T) {
+				dir         := make_fixture(t, {"Destination/", "selected.txt", "other.txt"})
+				destination := fs.join(dir, "Destination", context.temp_allocator)
+				s, app      := start(t, {dir, destination}, home = dir)
+				point_at(t, current_tab(app), "selected.txt")
+				macos_menu_test_publish(app)
+
+				win := app.main.win
+				macos_menu_test_key(win, .C, {.Ctrl})
+				if !testing.expect(t, platform.inject_menu_command(win, "tab_next", KEY_EVENT_COUNT)) do return
+				macos_menu_test_key(win, .V, {.Ctrl})
+				app_frame(app)
+				if !testing.expect_value(t, current_tab(app).path, destination) do return
+				wait_jobs(s)
+
+				if !testing.expect_value(t, app.jobs.list.count, 1) do return
+				job := app.jobs.list.data[0]
+				if !testing.expect_value(t, job.done.count, 1) do return
+				testing.expect_value(t, job.done.data[0][0], fs.join(dir, "selected.txt", context.temp_allocator))
+				testing.expect_value(t, job.done.data[0][1], fs.join(destination, "selected.txt", context.temp_allocator))
+			})
+	}
+
+	@(test)
+	macos_menu_close_retires_only_its_window_queue :: proc(t: ^testing.T) {
+		dir      := make_fixture(t, {"example.txt"})
+		_, first := start(t, {dir}, home = dir)
+		second   := hub_open_window(first.hub, {folders = {dir}, headless = true, standalone = true, profile_source = first}, show = false)
+		if !testing.expect(t, second != nil) do return
+		macos_menu_test_publish(first)
+		macos_menu_test_publish(second)
+
+		// With no input events, the command goes at the start of the poll.
+		if !testing.expect(t, platform.inject_menu_command(first.main.win, "options", 0)) do return
+		if !testing.expect(t, platform.inject_menu_command(second.main.win, "options", 0)) do return
+		app_frame(second)
+		if !testing.expect(t, current_settings(second) && !current_settings(first)) do return
+		macos_menu_test_publish(second)
+
+		if !testing.expect(t, platform.inject_menu_command(second.main.win, "tab_close", 0)) do return
+		if !testing.expect(t, platform.request_close(second.main.win)) do return
+		app_frame(second)
+		if !testing.expect(t, platform.is_closed(second.main.win) && current_settings(second)) do return
+		hub_close_window(first.hub, 1) // The second window follows the first in the hub.
+		app_frame(first)
+		testing.expect(t, current_settings(first), "closing the second window leaves the first choice queued")
+	}
 }

@@ -784,6 +784,7 @@ app_open :: proc(o: Open_Options) -> ^App {
 	h.params     = app_params
 	h.input      = app_input
 	h.open_batch = document_open
+	app_menu_setup(h)
 	instance_window_setup(h)
 
 	app.check_ms = CHECK_ANIM_MS
@@ -1358,7 +1359,6 @@ themes :: proc(app: ^App) -> []ui.Theme_Def { return collections.to_slice(&app.t
 @(private = "file")
 app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 	app := (^App)(h.user)
-	app_menu_input(app)
 	out := collections.array_make(platform.Event, len(events), context.temp_allocator)
 
 	for e in events {

@@ -10,7 +10,7 @@
 #import "std:temporal"
 
 // sys/mount.h, Darwin LP64. Mount names include room for their terminating NUL.
-Darwin_Mount :: struct {
+Mount_Record :: struct {
 	block_size: u32,
 	io\  _size: i32,
 	blocks, free_blocks, available_blocks, files, free_files: u64,
@@ -20,34 +20,34 @@ Darwin_Mount :: struct {
 	mount_point, source: [darwin.PATH_MAX]u8,
 	reserved: [8]u32,
 }
-#assert(size_of(Darwin_Mount) == 2168)
+#assert(size_of(Mount_Record) == 2168)
 
-DARWIN_MOUNT_READ_ONLY :: u32(0x00000001)
-DARWIN_MOUNT_LOCAL :: u32(0x00001000)
+MOUNT_READ_ONLY :: u32(0x00000001)
+MOUNT_LOCAL :: u32(0x00001000)
 // MNT_NOWAIT returns the kernel's cached mount snapshot without probing other servers.
-DARWIN_MOUNT_NOWAIT :: i32(2)
+MOUNT_NOWAIT :: i32(2)
 // The mount table can grow between sizing and reading it.
-DARWIN_MOUNT_SPARE :: 8
+MOUNT_SPARE :: 8
 // Disk Arbitration can take time to close open files but must report a bounded result.
-DARWIN_UNMOUNT_TIMEOUT :: 30 * temporal.Second
+UNMOUNT_TIMEOUT :: 30 * temporal.Second
 
 mount_library :: #foreign "/usr/lib/libSystem.B.dylib"
 #foreign mount_library {
-	@(link_name = "statfs") darwin_stat_filesystem :: proc "c" (path: cstring, mount: ^Darwin_Mount) -> i32 ---
-	@(link_name = "getfsstat") darwin_mount_snapshot :: proc "c" (mounts: [^]Darwin_Mount, bytes, flags: i32) -> i32 ---
+	@(link_name = "statfs") stat_filesystem :: proc "c" (path: cstring, mount: ^Mount_Record) -> i32 ---
+	@(link_name = "getfsstat") mount_snapshot :: proc "c" (mounts: [^]Mount_Record, bytes, flags: i32) -> i32 ---
 }
 
 space :: proc(path: string) -> (result: Space, ok: bool) {
-	mount: Darwin_Mount
-	if darwin_stat_filesystem(cpath(path), &mount) < 0 do return
+	mount: Mount_Record
+	if stat_filesystem(cpath(path), &mount) < 0 do return
 	return {free = i64(mount.available_blocks * u64(mount.block_size)), total = i64(mount.blocks * u64(mount.block_size))}, true
 }
 
 volumes :: proc(allocator: Allocator = context.allocator) -> []Volume {
-	count := darwin_mount_snapshot(nil, 0, DARWIN_MOUNT_NOWAIT)
+	count := mount_snapshot(nil, 0, MOUNT_NOWAIT)
 	if count <= 0 do return nil
-	mounts := memory.make_slice(Darwin_Mount, int(count) + DARWIN_MOUNT_SPARE, context.temp_allocator) or { return nil }
-	count   = darwin_mount_snapshot(raw_data(mounts), i32(len(mounts) * size_of(Darwin_Mount)), DARWIN_MOUNT_NOWAIT)
+	mounts := memory.make_slice(Mount_Record, int(count) + MOUNT_SPARE, context.temp_allocator) or { return nil }
+	count   = mount_snapshot(raw_data(mounts), i32(len(mounts) * size_of(Mount_Record)), MOUNT_NOWAIT)
 	if count <= 0 do return nil
 	result := collections.array_make(Volume, int(count), allocator)
 
@@ -56,13 +56,13 @@ volumes :: proc(allocator: Allocator = context.allocator) -> []Volume {
 		if point != "/" && !strings.has_prefix(point, "/Volumes/") do continue
 		source, _     := bytes.cstring_at(mount.source, 0)
 		filesystem, _ := bytes.cstring_at(mount.filesystem, 0)
-		local         := mount.flags & DARWIN_MOUNT_LOCAL != 0
+		local         := mount.flags & MOUNT_LOCAL != 0
 		label         := point == "/" ?point: base(point)
 		_ = collections.append(&result, Volume {
 				path = strings.clone(point, allocator) or_else "", label = strings.clone(label, allocator) or_else "",
 				device = strings.clone(source, allocator) or_else "", disk_id = strings.clone(source, allocator) or_else "",
 				filesystem = strings.clone(filesystem, allocator) or_else "",
-				size = i64(mount.blocks * u64(mount.block_size)), read_only = mount.flags & DARWIN_MOUNT_READ_ONLY != 0,
+				size = i64(mount.blocks * u64(mount.block_size)), read_only = mount.flags & MOUNT_READ_ONLY != 0,
 				remote = !local, can_unmount = point != "/" && local && strings.has_prefix(source, "/dev/"),
 			})
 	}
@@ -79,7 +79,7 @@ volume_mount :: proc(device, _: string, mount: bool, allocator: Allocator) -> (o
 		return false, strings.clone(os.error_string(error), allocator) or_else ""
 	}
 	defer _ = os.process_close(&child)
-	result, error := os.process_wait(&child, DARWIN_UNMOUNT_TIMEOUT)
+	result, error := os.process_wait(&child, UNMOUNT_TIMEOUT)
 	if error != .None {
 		_ = os.process_kill(&child)
 		return false, strings.clone(os.error_string(error), allocator) or_else ""

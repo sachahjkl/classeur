@@ -117,8 +117,10 @@ Browse and test ZIP archives. Disable ZIP writes until the archive jobs can publ
 AppKit owns About, standard editing, window controls, Hide and Quit.
 The window publishes its file, navigation and view commands from the same table as the palette.
 Read only cached folder state to build the menu. Publish again only when labels, shortcuts or item states change.
-Use the window that received the choice. After the event poll, discard choices for a closed or unfocused window
-or a tab whose location or selection changed. Recheck availability before running the command.
+Trame delivers each choice to its window between complete builds, after earlier input and before later input.
+Check the focused window, panel, tab, and selection against the menu target. Recheck command availability.
+A refused choice leaves the rest of the window's queue intact. A close ends delivery before the hub retires the window.
+Native Edit actions use the same input order. Copy retains the files selected at its gesture even if later input moves focus.
 
 ### Refused alternatives
 

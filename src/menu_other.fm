@@ -1,10 +1,12 @@
 #+build !darwin
 #module classeur
 
+#import "trame:host"
+
 App_Native_Menu :: struct {}
 
-app_menu_update :: proc(_: ^App) {}
+app_menu_setup :: proc(_: ^host.Host) {}
 
-app_menu_input :: proc(_: ^App) {}
+app_menu_update :: proc(_: ^App) {}
 
 app_caption_inset :: proc(_: ^App) -> f32 { return 0 }
