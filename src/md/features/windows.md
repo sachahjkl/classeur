@@ -29,6 +29,7 @@ Selecting a tab gives its panel the keyboard. The strips keep their scroll contr
 On macOS, the tab bar is the unified caption unless the person chooses the system title bar.
 Trame reserves space for the native buttons on the left. Keep the sidebar toggle and tab menu usable
 when the tab strips shrink. Offscreen windows keep their own chrome.
+Use Trame's direct Metal drawing for both the tab strip and the file list. Keep the native buttons outside that drawing.
 
 Use the unshifted layout for drop decisions. Slide neighbouring tabs with Trame's strip offsets.
 The dragged tab leaves one gap. Another window reserves room for one incoming tab, without a second title.
