@@ -51,8 +51,10 @@ through the system handoff. The shadow margin belongs to the capture, not the vi
 
 - `App_Hub` holds the process's `host.Shared`, its loaded icon and monospace font IDs, and the list of open `^App` windows.
 - `App.shared` points to `hub.shared` (or to `App.shared_own` when a test opens one window without a hub).
-- Tearing off a tab (`tab_window`) detaches the `^Tab` from its panel and opens a new `^App` on `hub.shared`, moving the `^Tab` directly into the new window's panel. The new window keeps the tab's loaded listing, selection, scroll, history, filter, sort, and zoom without re-reading the disk.
+- Tearing off a tab (`tab_window`) moves the `^Tab` directly into a new window on `hub.shared`. The new window shows the tab's loaded listing at once and keeps its selection, scroll, history, filter, sort, and zoom. The [folder watch](folder-watch.md) refreshes the listing after the move.
 - `New window` (`Ctrl+N`) opens a new `^App` on `hub.shared` at the home folder.
+- On systems with a built-in installer, keep an explicit Setup request on its window until the next build.
+  Opening the dialog needs that window's active UI state. A launch or a test can run outside any build.
 - `app_run` drives every open window in one loop (`host.hosts_wait` and `app_frame`). When the first window closes while another stays open, `host.host_close` hands the renderer to the remaining window (`trame`'s `first-window.md`).
 - A system drop can run inside the source's drag call or after it returns. While the call runs, the hub
   identifies the source window and the one tab it offers. The target can take that live tab immediately.
@@ -65,6 +67,13 @@ Finder opens folders in tabs and reveals files in their parent folders. Handle t
 Copy borrowed paths before returning to the host. Resolve the file type on a worker and apply each batch in delivery order.
 A Finder request takes precedence over a pending session restore.
 
+The installed window proves that the visible folder has a listing. A first Metal frame can still show a pending
+launch or the previous folder. Report readiness after building the active tab, once its path matches a successful
+read and no launch or document batch can still replace it. The separate Finder test checks the selected row by name.
+
+Trame removes one leading LaunchServices process serial number before Classeur reads any options.
+After `--`, Classeur reads paths without interpreting flags.
+
 Finder can spell an accent differently from the directory listing. Match the name on the volume before looking up a tab or a row.
 Ask the file system on the worker. A fixed Unicode normalization can identify the wrong entry on a mounted volume.
 Keep a symbolic link as the requested entry. Resolving the link target can reveal a different folder.
@@ -75,6 +84,19 @@ This keeps `/var` in an existing tab even when the volume links it to `/private/
 Register the native file drop target with a copy-only mask. AppKit intersects the mask with the source's offer
 on entry, on hover and at release. A move-only offer is refused before the source can act on a provisional move.
 Use the folder under the pointer at release for the copy job. Keep Classeur's tab exchange on its separate path.
+
+Enable the drop target when each window opens, including offscreen windows. Offscreen drops exercise the same target state.
+Use the offer on each event to read its data and release it on drop or leave. One poll can end an offer and start another.
+Send hover effects only to their own offer, including effects computed during a later frame.
+Ignore events without an offer identifier, including synchronous callbacks.
+Use the offered file type for hover. On release, move the external file batch into the copy job without copying its paths.
+Validate the whole batch on the serial job worker before counting files or touching the destination.
+If validation rejects the batch, cancel the job without refreshing the folder or changing its selection.
+Keep the batch with the job. A successful retry request moves it to the new attempt.
+Publish touched-folder membership and successful paths together at completion. The folder reader selects the
+successful outputs it can show, in the order the job produced them. History and in-flight reads keep their
+own references when the job expires. The serial worker disposes of a retired job's input and error storage.
+
 The installer is the disk image. Leave bundle replacement to the person; the application does not replace its executable.
 Use Trame's Apple Silicon build and disk image tools so the compiler, native archive and deployment target agree.
 Keep Finder document registration in the bundle. Keep the executable's version command independent of the bundle so
@@ -82,6 +104,7 @@ packaging can read the version without opening a window. A Linux cross-check cov
 native macOS build links and packages it.
 
 The native Finder test opens a folder at cold start and reveals a file in a different folder in the same process.
+The offscreen tests inject document batches through Trame's macOS queue. Only the test executable enables this API.
 Give the folders different entry counts to distinguish a completed read from a tab that only changed its path.
 Put a decoy before the requested file so selecting the first row cannot pass.
 Use one debug snapshot per check. After revealing the file, require the cursor's row to be in the selection.
@@ -112,13 +135,30 @@ An unavailable token must not prevent opening the folder.
 
 ### Faster cold start
 
-- `app_run` calls `render.preload_device()` as soon as the single-instance check confirms that this process will open a window (or when started with `--window`). The graphics driver loads on a background thread while `user_dirs_move`, `host.program_start`, time-zone loading, and Wayland/Win32 window setup run in parallel.
+- After claiming the profile, the startup worker opens the log and installs the process restrictions.
+  Start loading the driver after those restrictions apply. Overlap it with task pool and first-window preparation.
+- Prepare DevTools once, on that worker. Only the first window can claim it. If no host opens,
+  the shutdown worker releases the unused server. Secondary windows never compete for the same port.
 - Before the first host opens, a startup worker reads the profile and view state into the new window's final
   storage. The view store's writer keeps an address in that storage, so the interface must not move it after
   initialization. Register views and preference observers on the interface thread after the worker finishes.
 - When a hub already has a window, skip the startup join. Initialize views in memory and rebuild the new registry
-  from the source window's user layer, including values that the writer has not saved yet. This preserves
+  from the process user layer, including values that the writer has not saved yet. This preserves
   the last saved view positions for the primary window and keeps each window's command-line overrides separate.
+
+### Worker admission
+
+Only a full submission ring defers a request. Each pool has its own queue so a slow share cannot delay a rename.
+Preserve the order within each queue. Bound the number of transfers to the rings per frame.
+An invalid request or an unavailable pool leaves the request with its caller. Do not mark the interface busy on refusal.
+When a queue already holds work, offer its oldest request before appending. A stopped pool must still refuse new work.
+
+Reserve a reply before accepting work that needs to update the interface. An accepted request owns its inputs and reply.
+Either its worker consumes them or its discard callback releases them. A closed window can also discard a completed reply.
+An empty callback is safe only when the window already holds the data in a separate mailbox or pending map.
+On close, discard queued reads. Finish admitted edits in order, including edits still in the window's queue.
+Close read admission before draining edits. Finish the edit ring before running its overflow queue.
+Cancel serial file jobs first, but join them after the edit drain. A blocked file job cannot prevent an accepted edit.
 
 ### Instant close
 
@@ -126,10 +166,28 @@ The process owns the session, not a window. End it explicitly after the window l
 Formula 0.16 omitted the deferred block on the normal return after an earlier error return.
 A clean exit then left a live session marker. The next launch reported a crash despite exit status zero.
 
-- When a window closes, `app_run` records its placement while the window still exists, then calls `host.host_hide` immediately. On Wayland and Windows the window leaves the screen before any worker stops or any file flushes.
-- When the last window closes, `instance.serve_stop` runs before `updates_stop` and `app_close`, so an immediate relaunch does not forward into a closing process.
-- `fs.network_devices` takes an atomic `cancel: ^bool` and polls its UDP sockets with a short timeout (20 ms) instead of blocking for 1500 ms uninterruptibly. `app_close` sets `app.network_cancel` so closing right after startup never waits for `QUIT_WAIT_MS` (500 ms).
-- `app_close` stops its four task pools with `tasks.stop(..., bound)` (condition-variable wait) instead of spawning four extra stopper threads with 2 ms sleep loops.
+- When the primary window closes, `app_run` records its placement while it still exists. Hide each window before waiting for its workers or files.
+- Retire closed windows independently. A blocked window must not delay the final writes of another window.
+  Windows that remain open continue to handle input. Keep the renderer owner alive while another hidden host retires.
+  Offscreen tests also run the blocking phase on a worker and pump the window until it completes.
+- Close admission before retiring the last window. Drain accepted launches, then hold the profile claim until the final writes finish.
+  A private window has its own files and cannot offer or launch an installation.
+- Detach walks and selection requests before closing their reply queues. Apply partial listings only for visible tabs between builds.
+  A hidden tab keeps one partial listing until it becomes visible or its final answer arrives.
+  A refused submission leaves the job with the caller. An accepted job runs once or releases its reserved reply on the worker.
+- Stop direct producers before discarding closed posts or freeing their dependencies. Save the frozen session and layouts
+  while those dependencies remain alive. Flush the profile only after its last window detaches. Destroy it after the joins.
+- Detach DevTools after the last build while the window still owns its state. Keep the server for the shutdown worker.
+  The worker can join its clients without holding up input in the other windows.
+- Close all read pools with a short, shared first pass. Join any remaining workers again before cleanup.
+  The outer window deadline still bounds both passes. A late read keeps its resources until it returns or the process exits.
+- Close native panels and detach Setup before destroying views. The setup worker holds the address of the dialog.
+  Keep the installation at that address through the final join. Release the profile before launching an installed copy.
+- Keep AppKit processing events while the last window and the instance finish. Run each phase under Trame's independent deadline.
+  If a phase cannot start or expires, terminate the process before any borrowed storage can go out of scope.
+  Do not start a new build on the retiring host.
+- `fs.network_devices` takes an atomic `cancel: ^bool` and polls its UDP sockets with a short timeout (20 ms).
+  Cancelling it avoids waiting for the full multicast query.
 
 ## Subtleties
 

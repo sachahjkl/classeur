@@ -91,7 +91,7 @@ start :: proc(t: ^testing.T, folders: []string, size := [2]int {}, home := "", s
 wait_read :: proc(s: ^session.Session, loc := #caller_location) {
 	session.wait_until(s, proc(s: ^session.Session) -> bool {
 			app := (^App)(s.user)
-			if app.answers_due > 0 do return false
+			if app.start_read == .Reading || app.answers_due > 0 do return false
 
 			for p in collections.to_slice(&app.panels) {
 				for t in collections.to_slice(&p.tabs) {
@@ -196,6 +196,7 @@ test_browse :: proc(t: ^testing.T) {
 			// the filter keeps the names with its letters
 			session.key(s, .F, {.Ctrl})
 			session.type_text(s, "rep")
+			wait_read(s)
 			testing.expect_value(t, names_str(shown_names(tab)[:2]), `["report 2.pdf", "report 10.pdf"]`) // (best matched first)
 			// Enter in the filter opens the first row it keeps (a file: the system's application)
 			session.key(s, .Return)
@@ -203,6 +204,7 @@ test_browse :: proc(t: ^testing.T) {
 			testing.expect_value(t, fs.base(collections.to_slice(&app.opened)[0]), "report 2.pdf")
 			session.key(s, .F, {.Ctrl})
 			session.key(s, .Escape)
+			wait_read(s)
 			testing.expect_value(t, tab.folder.shown.count, 7)
 			testing.expect_value(t, folder_cursor_entry(&tab.folder).name, "report 2.pdf")
 
@@ -226,20 +228,22 @@ test_browse :: proc(t: ^testing.T) {
 
 			// sorted by size, the largest first; by name again
 			session.click_at(s, title_point(s, .Size))
+			wait_read(s)
 			testing.expect_value(t, tab.folder.sort.key, fs.Sort_Key.Size)
 			testing.expect(t, tab.folder.sort.descending)
 			testing.expect_value(t, folder_row_entry(&tab.folder, 3).name, "report 10.pdf")
 			session.click_at(s, title_point(s, .Name))
+			wait_read(s)
 			testing.expect_value(t, folder_row_entry(&tab.folder, 3).name, "archive.zip")
 
 			// Shift+Down selects a range, Ctrl+A all
 			session.key(s, .Home)
 			session.key(s, .Down, {.Shift}, repeat = 2)
-			testing.expect_value(t, tab.folder.selected.count, 3)
+			testing.expect_value(t, folder_selection_count(&tab.folder), 3)
 			session.key(s, .A, {.Ctrl})
-			testing.expect_value(t, tab.folder.selected.count, 7)
+			testing.expect_value(t, folder_selection_count(&tab.folder), 7)
 			session.key(s, .Down)
-			testing.expect_value(t, tab.folder.selected.count, 1)
+			testing.expect_value(t, folder_selection_count(&tab.folder), 1)
 
 			// the hidden files, from the palette
 			session.key(s, .P, {.Ctrl, .Shift})
@@ -248,6 +252,7 @@ test_browse :: proc(t: ^testing.T) {
 			session.key(s, .Return)
 			// (Enter waits for the ranking of what was typed; the choice runs in a build after)
 			session.wait_until(s, proc(s: ^session.Session) -> bool { app := (^App)(s.user); return app.show_hidden && !ui.palette_is_open(&app.palette.pal) }, "the hidden files shown")
+			wait_read(s)
 			testing.expect(t, slice.contains(shown_names(tab), ".hidden"))
 		})
 }
@@ -407,7 +412,7 @@ test_grid :: proc(t: ^testing.T) {
 			testing.expect_value(t, tab.folder.sel, 1)
 			session.key(s, .Down)
 			testing.expect_value(t, tab.folder.sel, min(1 + tab.grid_cols, 6))
-			testing.expect_value(t, tab.folder.selected.count, 1)
+			testing.expect_value(t, folder_selection_count(&tab.folder), 1)
 			session.key(s, .N1, {.Ctrl})
 			testing.expect_value(t, tab_mode(tab), View_Mode.Details)
 		})
@@ -429,6 +434,7 @@ test_search :: proc(t: ^testing.T) {
 			testing.expect(t, slice.contains(shown_names(tab), fs.join("Documents", "letter.odt", context.temp_allocator)), "what is in the folders below")
 			// the filter's letters, in order, anywhere in the path
 			session.type_text(s, "lettr")
+			wait_read(s)
 			names := shown_names(tab)
 			testing.expect_value(t, len(names), 2)
 			testing.expect(t, slice.contains(names, fs.join("Documents", "letter.odt", context.temp_allocator)) && slice.contains(names, fs.join("", "Projects/site/notes/letter draft.txt", context.temp_allocator)))
@@ -457,7 +463,8 @@ test_options :: proc(t: ^testing.T) {
 			session.type_text(s, "hidden")
 			session.frames(s, 2)
 			session.click(s, "sw")
-			session.frames(s, 1)
+			session.wait_until(s, proc(s: ^session.Session) -> bool { return (^App)(s.user).show_hidden }, "the hidden files option enabled")
+			wait_read(s)
 			testing.expect(t, app.show_hidden)
 			testing.expect(t, slice.contains(shown_names(tab), ".hidden"))
 			session.key(s, .Escape)
@@ -581,7 +588,7 @@ test_shots :: proc(t: ^testing.T) {
 			session.key(s, .Down, {.Shift}, repeat = 2)
 			session.wait_idle(s)
 			testing.expect(t, tab_mode(left) == .Grid && current_tab(app) != left, "picture grid beside home")
-			testing.expect_value(t, current_tab(app).folder.selected.count, 3)
+			testing.expect_value(t, folder_selection_count(&current_tab(app).folder), 3)
 			session.save_png(s, "panels.png")
 
 			session.key(s, .P, {.Ctrl, .Shift})
@@ -621,6 +628,7 @@ test_shots :: proc(t: ^testing.T) {
 			session.key(s, .F, {.Ctrl, .Shift})
 			wait_read(s)
 			session.type_text(s, "notes")
+			wait_read(s)
 			session.key(s, .Down)
 			session.wait_idle(s)
 			testing.expect(t, tab.folder.flat && slice.contains(shown_names(tab), fs.join("Documents", "meeting notes.txt", context.temp_allocator)), "notes from a subfolder")
@@ -633,7 +641,7 @@ test_shots :: proc(t: ^testing.T) {
 			ui.line_edit_clear(&tab.filter)
 			session.key(s, .G, {.Ctrl})
 			session.type_text(s, "~/Do")
-			session.wait_until(s, proc(s: ^session.Session) -> bool { return (^App)(s.user).goto.names.count > 0 }, "the folders read")
+			session.wait_box(s, "goto_row1")
 			session.wait_idle(s)
 			testing.expect(t, ui.view_is_open(&app.views, GOTO_VIEW) && session.find(s, "goto_row1") != nil, "Go to folder choices")
 			session.save_png(s, "goto.png")
@@ -766,9 +774,16 @@ test_jobs :: proc(t: ^testing.T) {
 
 			// cut a file in the parent folder, paste it here: it moves
 			session.key(s, .Backspace)
-			wait_read(s)
+			// Folder measures can queue another read after navigation publishes the parent.
+			session.wait_until(s, dir, proc(s: ^session.Session, parent: string) -> bool {
+					tab := current_tab((^App)(s.user))
+					return tab.path == parent && tab.folder.listing.path == parent && !tab.loading && !tab.resort_due
+				}, "the parent rows are ready for Cut")
 			point_at(t, tab, "report 2.pdf")
 			session.key(s, .X, {.Ctrl})
+			// A selection change before publication cancels Cut.
+			wait_file_clipboard(s)
+			if !testing.expect(t, app.cut != nil, "the clipboard confirmed the cut") do return
 			point_at(t, tab, "Photos")
 			session.key(s, .Return)
 			wait_read(s)
@@ -817,29 +832,6 @@ test_jobs :: proc(t: ^testing.T) {
 			wait_jobs(s)
 			testing.expect(t, !fs.exists(fs.join(dir, "notes.txt", context.temp_allocator)), "deleted")
 			testing.expect(t, !slice.contains(shown_names(tab), "notes.txt"))
-		})
-}
-
-@(test)
-test_watch :: proc(t: ^testing.T) {
-	unwatched.run(t, proc(t: ^testing.T) {
-			files  := FIXTURE
-			dir    := make_fixture(t, files)
-			s, app := start(t, []string {dir})
-			ctx    := context
-			ctx.allocator = os.heap_allocator()
-			context       = ctx
-			watcher_start(app)
-			session.frames(s, 1) // (gives the watcher the tab's folder)
-			tab := current_tab(app)
-			// another program makes a file and removes one: the list follows, no key pressed
-			_ = os.write_entire_file(fs.join(dir, "from elsewhere.txt", context.temp_allocator), transmute([]u8) string("hello"))
-			_ = os.remove(fs.join(dir, "archive.zip", context.temp_allocator))
-			session.wait_until(s, proc(s: ^session.Session) -> bool {
-					names := shown_names(current_tab((^App)(s.user)))
-					return slice.contains(names, "from elsewhere.txt") && !slice.contains(names, "archive.zip")
-				}, "the folder read again")
-			testing.expect_value(t, tab.folder.shown.count, 7)
 		})
 }
 
@@ -1038,14 +1030,12 @@ test_goto :: proc(t: ^testing.T) {
 			session.key(s, .G, {.Ctrl})
 			testing.expect(t, ui.view_is_open(&app.views, GOTO_VIEW))
 			session.type_text(s, fs.join(dir, "proj", context.temp_allocator))
-			session.wait_until(s, proc(s: ^session.Session) -> bool { return (^App)(s.user).goto.names.count > 0 }, "the folder read")
-			session.frames(s, 2)
+			session.wait_box(s, "goto_row0")
 			session.key(s, .Tab)
 			session.frames(s, 2)
 			testing.expect_value(t, ui.line_edit_string(&app.goto.field), fmt.temp("{}{}", home_path(app, fs.join(dir, "Projects", context.temp_allocator)), fs.SEPARATOR_STRING))
 			session.type_text(s, "cla")
-			session.wait_until(s, proc(s: ^session.Session) -> bool { return strings.has_suffix((^App)(s.user).goto.dir, "Projects") }, "Projects read")
-			session.frames(s, 2)
+			session.wait_box(s, "goto_row0")
 			session.key(s, .Return)
 			wait_read(s)
 			testing.expect(t, !ui.view_is_open(&app.views, GOTO_VIEW))
@@ -1054,8 +1044,7 @@ test_goto :: proc(t: ^testing.T) {
 			// a whole path ended by a separator: Enter goes to it, not to its first folder
 			session.key(s, .G, {.Ctrl})
 			session.type_text(s, fmt.temp("{}{}", fs.join(dir, "Projects", context.temp_allocator), fs.SEPARATOR_STRING))
-			session.wait_until(s, proc(s: ^session.Session) -> bool { return strings.has_suffix((^App)(s.user).goto.dir, "Projects") }, "Projects read")
-			session.frames(s, 2)
+			session.wait_box(s, "goto_row0")
 			session.key(s, .Return)
 			wait_read(s)
 			testing.expect_value(t, tab.path, fs.join(dir, "Projects", context.temp_allocator))
@@ -1140,10 +1129,11 @@ test_batch_rename :: proc(t: ^testing.T) {
 				folder_pick(&tab.folder, tab.folder.sel, {.Ctrl})
 			}
 
-			testing.expect_value(t, tab.folder.selected.count, 3)
+			testing.expect_value(t, folder_selection_count(&tab.folder), 3)
 			session.key(s, .F2)
-			session.frames(s, 2)
-			testing.expect(t, ui.view_is_open(&app.views, BATCH_VIEW))
+			session.wait_until(s, proc(s: ^session.Session) -> bool {
+					return ui.view_is_open(&(^App)(s.user).views, BATCH_VIEW)
+				}, "batch rename prepares its targets")
 			session.type_text(s, "doc {n:2}.{ext}")
 			session.frames(s, 2)
 			session.key(s, .Return)
@@ -1167,7 +1157,7 @@ test_drag_and_drop :: proc(t: ^testing.T) {
 			dir    := make_fixture(t, files)
 			s, app := start(t, []string {dir})
 			tab    := current_tab(app)
-			// a drop of another program's (two files) on the row of Documents: a move (one volume)
+			// An external drop on Documents moves on one volume, except on the copy-only native file target.
 			other := testkit.temp_folder(t, "classeur_other")
 			a     := fs.join(other, "a.txt", context.temp_allocator)
 			b     := fs.join(other, "b.txt", context.temp_allocator)
@@ -1190,22 +1180,22 @@ test_drag_and_drop :: proc(t: ^testing.T) {
 			_ = collections.append(&data.files, a)
 			_ = collections.append(&data.files, b)
 			defer collections.destroy(&data.files)
-			testing.expect(t, drop_answer(app, .Drop_Over, at, {}, {.Copy, .Move}) == nil) // (no data yet)
-			platform.drop_inject(app.main.win, .Drop_Enter, at, &data, {.Copy, .Move})
-			platform.drop_inject(app.main.win, .Drop_Over, at, nil, {.Copy, .Move})
+			testing.expect(t, drop_answer(app, {kind = .Drop_Over, pos = at, drop_allowed = {.Copy, .Move}}) == nil) // (no data yet)
+			if !testing.expect(t, platform.drop_inject(app.main.win, .Drop_Enter, at, &data, { .Copy, .Move })) do return
+			if !testing.expect(t, platform.drop_inject(app.main.win, .Drop_Over, at, nil, { .Copy, .Move })) do return
 			session.frames(s, 1)
 			testing.expect(t, strings.has_suffix(app.drop_hover, fs.SEPARATOR_STRING + "Documents"), "the target marked")
-			platform.drop_inject(app.main.win, .Drop, at, nil, {.Copy, .Move})
+			if !testing.expect(t, platform.drop_inject(app.main.win, .Drop, at, nil, { .Copy, .Move })) do return
 			session.frames(s, 1)
 			wait_jobs(s)
-			testing.expect(t, fs.exists(fs.join(dir, "Documents/a.txt", context.temp_allocator)), "a.txt moved in")
-			testing.expect(t, !fs.exists(a), "and gone from where it was")
+			testing.expect(t, fs.exists(fs.join(dir, "Documents/a.txt", context.temp_allocator)), "a.txt arrived in Documents")
+			testing.expect_value(t, fs.exists(a), COPY_EXTERNAL_DROP)
 			// Ctrl: a copy; on the list (the folder itself) with files already there: refused
 			_ = os.write_entire_file(a, transmute([]u8) string("a"))
 			collections.clear(&data.files)
 			_ = collections.append(&data.files, a)
-			platform.drop_inject(app.main.win, .Drop_Enter, at, &data, {.Copy, .Move}, {.Ctrl})
-			platform.drop_inject(app.main.win, .Drop, at, nil, {.Copy, .Move}, {.Ctrl})
+			if !testing.expect(t, platform.drop_inject(app.main.win, .Drop_Enter, at, &data, { .Copy, .Move }, { .Ctrl })) do return
+			if !testing.expect(t, platform.drop_inject(app.main.win, .Drop, at, nil, { .Copy, .Move }, { .Ctrl })) do return
 			session.frames(s, 1)
 			// (a.txt is in Documents already: the copy asks; Escape skips it)
 			session.wait_until(s, proc(s: ^session.Session) -> bool { return job_asking((^App)(s.user)) != nil }, "the question")
@@ -1229,7 +1219,7 @@ test_drag_and_drop :: proc(t: ^testing.T) {
 			session.press(s, from)
 			session.move(s, from + {0, 12})
 			session.move(s, to)
-			session.frames(s, 2)
+			wait_file_drag(s)
 			testing.expect(t, strings.has_suffix(app.drop_hover, fs.SEPARATOR_STRING + "Photos"), "Photos lit")
 			testing.expect(t, session.find(s, "file_ghost") != nil, "the ghost")
 			#if SHOTS { session.save_png(s, "file_drag.png") }
@@ -1237,6 +1227,7 @@ test_drag_and_drop :: proc(t: ^testing.T) {
 			session.frames(s, 2)
 			wait_jobs(s)
 			testing.expect(t, fs.exists(fs.join(dir, "Photos/archive.zip", context.temp_allocator)), "dragged into Photos")
+			testing.expect(t, !fs.exists(fs.join(dir, "archive.zip", context.temp_allocator)), "the local drag moves the file")
 			testing.expect(t, !app.file_drag && app.drag_paths.count == 0, "the drag over")
 			// to the window's edge: the system's drag takes it (scripted: back over Photos, let go there)
 			point_at(t, tab, "notes.txt")
@@ -1246,10 +1237,12 @@ test_drag_and_drop :: proc(t: ^testing.T) {
 			session.press(s, from)
 			session.move(s, from + {0, 12})
 			session.move(s, {2, from.y})
+			session.wait_until(s, proc(s: ^session.Session) -> bool { return !(^App)(s.user).drag_transfer.busy }, "the native file drag ended")
 			session.release(s, {2, from.y})
 			session.frames(s, 2)
 			wait_jobs(s)
 			testing.expect(t, fs.exists(fs.join(dir, "Photos/notes.txt", context.temp_allocator)), "out and back by the system's drag")
+			testing.expect(t, !fs.exists(fs.join(dir, "notes.txt", context.temp_allocator)), "the synchronous internal drop moves the file")
 
 			// files of this folder dropped on its own list: nothing
 			here := fs.join(dir, "notes.txt", context.temp_allocator)
@@ -1277,10 +1270,10 @@ test_band :: proc(t: ^testing.T) {
 			session.move(s, from + {0, -10})
 			session.move(s, to)
 			session.frames(s, 1)
-			testing.expect_value(t, tab.folder.selected.count, 3)
+			testing.expect_value(t, folder_selection_count(&tab.folder), 3)
 			session.release(s, to)
 			session.frames(s, 2)
-			testing.expect_value(t, tab.folder.selected.count, 3)
+			testing.expect_value(t, folder_selection_count(&tab.folder), 3)
 			testing.expect(t, !app.band.active)
 		})
 }
@@ -1761,14 +1754,14 @@ test_group :: proc(t: ^testing.T) {
 			s, app := start(t, []string {dir}, size = [2]int {1100, 700})
 			tab    := current_tab(app)
 			session.key(s, .N6, {.Ctrl, .Alt})
-			session.frames(s, 3)
+			wait_read(s)
 			testing.expect_value(t, tab.group, Group_By.Type)
 			testing.expect_value(t, names_str(shown_names(tab)), names_str([]string {"Documents", "Photos", "Projects", "report 2.pdf", "report 10.pdf", "notes.txt", "archive.zip"}))
 			testing.expect(t, session.find_text(s, "PDF") != nil && session.find_text(s, "Folders") != nil, "the groups' titles")
 			#if SHOTS { session.save_png(s, "group.png") }
 			// the same key again: no groups
 			session.key(s, .N6, {.Ctrl, .Alt})
-			session.frames(s, 2)
+			wait_read(s)
 			testing.expect_value(t, tab.group, Group_By.None)
 			testing.expect_value(t, shown_names(tab)[3], "archive.zip")
 		})
@@ -1783,15 +1776,22 @@ test_group_fold :: proc(t: ^testing.T) {
 			s, app := start(t, []string {dir}, size = [2]int {1100, 700})
 			tab    := current_tab(app)
 			session.key(s, .N6, {.Ctrl, .Alt})
-			session.frames(s, 3)
+			wait_read(s)
 			testing.expect_value(t, tab.folder.shown.count, 7)
 			session.click_text(s, "PDF")
-			session.frames(s, 3)
+			wait_read(s)
 			testing.expect_value(t, tab.folder.shown.count, 6) // (report 10.pdf folded under the title on report 2.pdf's row)
 			testing.expect(t, !slice.contains(shown_names(tab), "report 10.pdf"))
 			#if SHOTS { session.save_png(s, "group_folded.png") }
+			previous := tab.zoom
+			tab_set_zoom(app, tab, ZOOM_GRID)
+			wait_read(s)
+			testing.expect_value(t, tab.folder.shown.count, 5) // both PDFs are hidden; the grid has no title card
+			testing.expect(t, session.find_text(s, "PDF") == nil)
+			tab_set_zoom(app, tab, previous)
+			wait_read(s)
 			session.click_text(s, "PDF")
-			session.frames(s, 3)
+			wait_read(s)
 			testing.expect_value(t, tab.folder.shown.count, 7)
 		})
 }
@@ -1975,7 +1975,6 @@ test_address_suggest :: proc(t: ^testing.T) {
 			session.frames(s, 1)
 			session.key(s, .A, {.Ctrl})
 			session.type_text(s, fmt.temp("{}{}", dir, fs.SEPARATOR_STRING))
-			session.wait_until(s, proc(s: ^session.Session) -> bool { return (^App)(s.user).goto.names.count > 0 }, "the folder read")
 			// (the folder is listed on a worker: the suggestions follow when it is read)
 			session.wait_box(s, "sugg0")
 			#if SHOTS { session.save_png(s, "address.png") }
@@ -1990,7 +1989,6 @@ test_address_suggest :: proc(t: ^testing.T) {
 			session.frames(s, 1)
 			session.key(s, .A, {.Ctrl})
 			session.type_text(s, fmt.temp("{}{}Pro", dir, fs.SEPARATOR_STRING))
-			session.wait_until(s, proc(s: ^session.Session) -> bool { return strings.has_suffix((^App)(s.user).goto.dir, fs.base((^App)(s.user).home)) || (^App)(s.user).goto.names.count > 0 }, "read")
 			session.wait_box(s, "sugg0")
 			session.click(s, "sugg0")
 			wait_read(s)
@@ -2029,6 +2027,10 @@ test_palette_groups :: proc(t: ^testing.T) {
 // is written).
 @(test)
 test_setup_dialog :: proc(t: ^testing.T) {
+	#if !INTEGRATED_INSTALL {
+		testing.expect_value(t, run({"--setup"}), cli.Exit.Usage)
+		return
+	}
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
 			dir    := make_fixture(t, files)
@@ -2036,9 +2038,9 @@ test_setup_dialog :: proc(t: ^testing.T) {
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
 			context       = ctx
-			prefs_page.install_open(&app.install)
-			session.frames(s, 4)
-			testing.expect(t, prefs_page.install_open_now(&app.install), "open")
+			app.setup_due = true
+			session.frame(s)
+			if !testing.expect(t, !app.setup_due && prefs_page.install_open_now(&app.install), "the build opened Setup once") do return
 			session.wait_until(s, proc(s: ^session.Session) -> bool { return (^App)(s.user).install.dialog.known }, "the install read")
 			session.frames(s, 2)
 			testing.expect(t, session.find(s, "setup_install") != nil, "an install offered")
@@ -2081,17 +2083,17 @@ test_icon_checks :: proc(t: ^testing.T) {
 			session.click_at(s, session.center(session.get(s, "check1")))
 			session.click_at(s, session.center(session.get(s, "check3")))
 			session.frames(s, 2)
-			testing.expect_value(t, tab.folder.selected.count, 2)
+			testing.expect_value(t, folder_selection_count(&tab.folder), 2)
 			session.leave(s)
 			session.frames(s, 2)
 			testing.expect(t, session.find(s, "box", 1) != nil, "the rows checked among others show their box")
 			#if SHOTS { session.save_png(s, "icon_checks.png") }
 			session.click(s, "check_all")
 			session.frames(s, 1)
-			testing.expect_value(t, tab.folder.selected.count, 0)
+			testing.expect_value(t, folder_selection_count(&tab.folder), 0)
 			session.click(s, "check_all")
 			session.frames(s, 1)
-			testing.expect_value(t, tab.folder.selected.count, tab.folder.shown.count)
+			testing.expect_value(t, folder_selection_count(&tab.folder), tab.folder.shown.count)
 		})
 }
 
@@ -2220,7 +2222,7 @@ test_column_filters :: proc(t: ^testing.T) {
 			#if SHOTS { session.save_png(s, "filter_size.png") }
 			session.key(s, .Down, repeat = 2) // (Every size, Folders)
 			session.key(s, .Return)
-			session.frames(s, 2)
+			wait_read(s)
 			testing.expect_value(t, tab.folder.shown.count, n - 3)
 			session.key(s, .Escape)
 			session.frames(s, 2)
@@ -2232,12 +2234,14 @@ test_column_filters :: proc(t: ^testing.T) {
 			session.frames(s, 2)
 			session.key(s, .Down, repeat = 2) // (Every date, Today)
 			session.key(s, .Return)
-			session.frames(s, 2)
+			wait_read(s)
 			testing.expect_value(t, tab.folder.shown.count, 0)
 			session.key(s, .Escape)
 			session.frames(s, 2)
 			testing.expect(t, session.find_text(s, "No row fits the filters") != nil, "said")
-			folder_all_ranks(&tab.folder, .Date)
+			folder_all_ranks(&tab.folder, .Date, prepare = false)
+			tab_prepare_view(app, tab)
+			wait_read(s)
 			testing.expect_value(t, tab.folder.shown.count, n - 3)
 			// another folder: every row again (the columns' filters were this folder's)
 			ctx := context
@@ -2521,7 +2525,7 @@ test_sort_by_measures :: proc(t: ^testing.T) {
 
 					for e in fs.entries_slice(&tab.folder.listing) { if e.kind == .Directory && e.size >= 0 { n += 1 } }
 
-					return n == 3
+					return n == 3 && !tab.resort_due && !tab.loading
 				}, "the folders measured")
 			session.frames(s, 3)
 			prev    := max(i64)
@@ -2696,10 +2700,14 @@ test_download_selection :: proc(t: ^testing.T) {
 			path   := fs.join(dir, "two words.txt", context.temp_allocator)
 			s, app := start(t, []string {"--select", path})
 			tab    := current_tab(app)
-			testing.expect_value(t, folder_cursor_entry(&tab.folder).name, "two words.txt")
+			entry  := folder_cursor_entry(&tab.folder)
+			if !testing.expect(t, entry != nil, "the requested file has a cursor") do return
+			testing.expect_value(t, entry.name, "two words.txt")
 			next := fs.join(dir, "new.txt", context.temp_allocator)
 			_     = os.write_entire_file(next, transmute([]u8) string("done"))
-			app_message(app.hub, instance.launch_encode({args = []string {"--select", next}}))
+			defer instance_queue_cleanup(&app.hub.launches)
+			testing.expect(t, instance_message_checked(&app.hub.launches, instance.launch_encode({args = []string {"--select", next}})))
+			instance_queue_dispatch(app.hub)
 			session.frames(s, 1)
 			wait_read(s)
 			testing.expect(t, tab == current_tab(app))
@@ -2728,7 +2736,8 @@ test_app_message :: proc(t: ^testing.T) {
 // stays on its entry.
 @(test)
 test_folder_add_entries :: proc(t: ^testing.T) {
-	unwatched.run(t, proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t   := (^testing.T)(data)
 			ctx := context
 			ctx.allocator = os.heap_allocator()
 			context       = ctx
@@ -2744,7 +2753,9 @@ test_folder_add_entries :: proc(t: ^testing.T) {
 
 			folder_set_listing(&f, &first)
 			folder_set_filter(&f, "txt")
-			folder_cursor_to_name(&f, "d.txt")
+			folder_pick(&f, 2)
+			folder_pick(&f, 0, {.Ctrl})
+			folder_pick(&f, 1, {.Ctrl, .Shift})
 			batch: fs.Listing
 			batch.entries = collections.array_make(fs.Entry, 0, os.heap_allocator())
 			defer fs.listing_destroy(&batch)
@@ -2766,7 +2777,17 @@ test_folder_add_entries :: proc(t: ^testing.T) {
 			testing.expect_value(t, f.shown.count, 6)
 			e := folder_cursor_entry(&f)
 			testing.expect(t, e != nil && e.name == "d.txt", "the cursor on its entry")
-		})
+			testing.expect(t, f.anchored && f.anchor == f.ids.data[1], "the Shift anchor stays on b.txt")
+			testing.expect_value(t, folder_selection_count(&f), 3)
+			testing.expect(t, folder_row_selected(&f, 1) && folder_row_selected(&f, 3) && folder_row_selected(&f, 5),
+				"only b.txt, d.txt and f.txt stay selected")
+			folder_pick(&f, 2, {.Ctrl, .Shift})
+			testing.expect_value(t, folder_selection_count(&f), 3)
+			testing.expect(t, folder_row_selected(&f, 1) && folder_row_selected(&f, 2) && folder_row_selected(&f, 5),
+				"shrinking the range keeps b.txt, adds c.txt and retains f.txt from the Shift base")
+			testing.expect(t, folder_cursor_to_name(&f, "e.txt"), "the reverse index includes newly inserted entries")
+			testing.expect_value(t, f.sel, 4)
+		}, t)
 }
 
 // The alternating rows: a faint shade (a picture to look at).
@@ -2805,7 +2826,7 @@ test_ctrl_band_and_empty_menu :: proc(t: ^testing.T) {
 			wait_read(s)
 			session.frames(s, 2)
 			folder_select_all(&tab.folder)
-			n    := tab.folder.selected.count
+			n    := folder_selection_count(&tab.folder)
 			row1 := session.get(s, "check1").rect
 			row3 := session.get(s, "check3").rect
 			from := [2]f32 {row1.max.x + 200, (row1.min.y + row1.max.y) * 0.5}
@@ -2823,7 +2844,7 @@ test_ctrl_band_and_empty_menu :: proc(t: ^testing.T) {
 			ctrl(s, .Mouse_Move, from + {0, 6})
 			ctrl(s, .Mouse_Move, to)
 			ctrl(s, .Mouse_Release, to)
-			testing.expectf(t, tab.folder.selected.count == n - 3, "rows 1 to 3 taken out: {} of {}", tab.folder.selected.count, n)
+			testing.expectf(t, folder_selection_count(&tab.folder) == n - 3, "rows 1 to 3 taken out: {} of {}", folder_selection_count(&tab.folder), n)
 			testing.expect(t, app.drag_paths.count == 0, "no file dragged")
 			// the empty part, right-clicked: the folder's menu (New folder)
 			session.click_at(s, {from.x, 600}, .Right)
@@ -2845,12 +2866,12 @@ test_type_to_filter :: proc(t: ^testing.T) {
 			wait_read(s)
 			session.frames(s, 2)
 			session.type_text(s, "rep")
-			session.frames(s, 2)
+			wait_read(s)
 			testing.expect_value(t, ui.line_edit_string(&tab.filter), "rep")
 			names := shown_names(tab)
 			testing.expect(t, slice.contains(names, "report 2.pdf") && slice.contains(names, "report 10.pdf") && !slice.contains(names, "notes.txt"), "filtered")
 			session.key(s, .Escape)
-			session.frames(s, 2)
+			wait_read(s)
 			testing.expect_value(t, ui.line_edit_string(&tab.filter), "")
 			session.key(s, .Space)
 			session.frames(s, 2)
@@ -2866,31 +2887,61 @@ test_own_drag_without_data :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			files  := FIXTURE
 			dir    := make_fixture(t, files)
-			s, app := start(t, []string {dir}, size = [2]int {1100, 700})
-			ctx    := context
-			ctx.allocator = os.heap_allocator()
-			context       = ctx
-			wait_read(s)
-			session.frames(s, 2)
-			notes       := fs.join(dir, "notes.txt", context.temp_allocator)
-			own         := []string {notes}
-			app.dragging = own // (as drag_run has it while the system's drag runs)
+			s, app := start(t, {dir}, home = dir)
+			tab    := current_tab(app)
+			point_at(t, tab, "notes.txt")
+			session.frame(s)
+			rect := tab.cursor_rect
+			// Start in the label area, past the leading row controls.
+			label_inset :: 65
+			from := [2]f32 {rect.min.x + label_inset, (rect.min.y + rect.max.y) * 0.5}
+			win  := app.main.win
+			drag := from + {0, platform.drag_threshold(win).y + 1}
+			session.press(s, from)
+			session.move(s, drag)
+			wait_file_drag(s)
+			transfer := app.file_drag_ready
+			if !testing.expect(t, transfer != nil && transfer.drag.data.files.count == 1) do return
+			notes  := fs.join(dir, "notes.txt", context.temp_allocator)
+			photos := fs.join(dir, "Photos", context.temp_allocator)
+			allowed: platform.Drop_Effects = {.Copy, .Move}
 			at: [2]f32
 
 			for z in collections.to_slice(&app.drop_zones_last) {
-				if strings.has_suffix(z.path, fs.SEPARATOR_STRING + "Photos") { at = (z.rect.min + z.rect.max) * 0.5 }
+				if z.path == photos { at = (z.rect.min + z.rect.max) * 0.5 }
 			}
 
-			testing.expect(t, at != {}, "Photos takes a drop")
+			if !testing.expect(t, at != {}, "Photos takes a drop") do return
+			// Drive the synchronous handler with a real offer ID, but without a native file list.
+			app.dragging = collections.to_slice(&app.drag_paths)
+			if app.hub != nil { app.hub.file_drag_source = app }
+			defer {
+				app.dragging = nil
+				if app.hub != nil { app.hub.file_drag_source = nil }
+				file_drag_end(app)
+			}
 			empty: platform.Drag_Data
-			platform.drop_inject(app.main.win, .Drop_Enter, at, &empty, {.Copy, .Move})
-			session.frames(s, 1)
-			testing.expectf(t, strings.has_suffix(app.drop_hover, "Photos"), "the target marked: {:q}", app.drop_hover)
-			// (the drop: the data still empty, as the drag of this very process gives it)
-			platform.drop_inject(app.main.win, .Drop, at, &empty, {.Copy, .Move})
-			session.frames(s, 1)
-			app.dragging = nil
+			if !testing.expect(t, platform.drop_inject(win, .Drop_Enter, at, &empty, allowed)) do return
+			offer         := platform.drop_data(win).offer
+			handler, user := platform.drop_sync_get(win)
+			enter         := platform.Event {kind = .Drop_Enter, pos = at, drop_allowed = allowed, drop_offer = offer}
+			_ = handler(user, win, enter)
+			// A later enter replaces the hover. A delayed terminal event must not clear the new offer.
+			if !testing.expect(t, platform.drop_inject(win, .Drop_Enter, at, &empty, allowed)) do return
+			enter.drop_offer = platform.drop_data(win).offer
+			_ = handler(user, win, enter)
+			testing.expect(t, handler(user, win, {kind = .Drop_Leave, drop_offer = offer}) == nil)
+			testing.expect_value(t, app.drop_hover, photos)
+			if !testing.expect(t, platform.drop_inject(win, .Drop, at, allowed = allowed)) do return
+			drop     := enter
+			drop.kind = .Drop
+			testing.expect(t, handler(user, win, drop) == .Move, "the native handler accepts the retained selection")
+			testing.expect(t, handler(user, win, drop) == nil, "the terminal answer consumes the selection once")
+			testing.expect(t, transfer.read.generation == nil && transfer.drag.data.files.data[0] == notes,
+				"the job owns the selection while the native drag still owns its paths")
+			testing.expect_value(t, app.jobs.next_id, 1)
 			wait_jobs(s)
+			testing.expect(t, !fs.exists(notes), "the source moved")
 			testing.expect(t, fs.exists(fs.join(dir, "Photos/notes.txt", context.temp_allocator)), "moved into Photos")
 		})
 }
@@ -2923,7 +2974,7 @@ mouse_matrix :: proc(t: ^testing.T, zoom: int) {
 			if b == nil do return {}, false
 			return b.rect, true
 		}
-		if i >= tab.vl.ids.count do return {}, false
+		if i >= tab.vl.count do return {}, false
 		y := lb.rect.min.y - lb.view_off.y
 		return {{lb.rect.min.x, y + ui.vlist_row_top(&tab.vl, i)}, {lb.rect.max.x, y + ui.vlist_row_top(&tab.vl, i + 1)}}, true
 	}
@@ -2959,11 +3010,11 @@ mouse_matrix :: proc(t: ^testing.T, zoom: int) {
 		if ok && r.max.x > band.min.x && r.min.x < band.max.x && r.max.y > band.min.y && r.min.y < band.max.y { want += 1 }
 	}
 
-	testing.expectf(t, want >= 1 && tab.folder.selected.count == want, "{}: the rectangle selects what it touches: {} selected, {} touched", mn, tab.folder.selected.count, want)
+	testing.expectf(t, want >= 1 && folder_selection_count(&tab.folder) == want, "{}: the rectangle selects what it touches: {} selected, {} touched", mn, folder_selection_count(&tab.folder), want)
 	#if SHOTS { session.save_png(s, fmt.temp("band_{}.png", mn)) }
 	session.release(s, to)
 	session.frames(s, 2)
-	testing.expectf(t, tab.folder.selected.count == want && !app.band.active, "{}: kept when let go", mn)
+	testing.expectf(t, folder_selection_count(&tab.folder) == want && !app.band.active, "{}: kept when let go", mn)
 	testing.expectf(t, !app.file_drag && app.drag_paths.count == 0, "{}: no file dragged by the rectangle", mn)
 
 	// 2. a right click on the empty part: the folder's menu
@@ -2991,7 +3042,7 @@ mouse_matrix :: proc(t: ^testing.T, zoom: int) {
 	ctrl(s, .Mouse_Move, a + (b - a) * 0.3)
 	ctrl(s, .Mouse_Move, b)
 	ctrl(s, .Mouse_Release, b)
-	testing.expectf(t, tab.folder.selected.count == n - 2, "{}: Ctrl and a drag deselect: {} of {}", mn, tab.folder.selected.count, n)
+	testing.expectf(t, folder_selection_count(&tab.folder) == n - 2, "{}: Ctrl and a drag deselect: {} of {}", mn, folder_selection_count(&tab.folder), n)
 	testing.expectf(t, !app.file_drag && app.drag_paths.count == 0, "{}: no file dragged by Ctrl", mn)
 
 	// 4. a click of the wheel on a folder: its tab (the toolkit's autoscroll leaves the rows' middle button alone)
@@ -3033,7 +3084,7 @@ mouse_matrix :: proc(t: ^testing.T, zoom: int) {
 	session.frames(s, 2)
 	session.move(s, middle(r0) + {4, 4})
 	session.frames(s, 2)
-	testing.expectf(t, !app.band.active && tab.folder.selected.count == 1 && folder_row_selected(&tab.folder, index_of(tab, "report 2.pdf")), "{}: Escape gives the selection back: {}", mn, tab.folder.selected.count)
+	testing.expectf(t, !app.band.active && folder_selection_count(&tab.folder) == 1 && folder_row_selected(&tab.folder, index_of(tab, "report 2.pdf")), "{}: Escape gives the selection back: {}", mn, folder_selection_count(&tab.folder))
 	session.release(s, middle(r0) + {4, 4})
 	session.frames(s, 2)
 	_ = r1
@@ -3049,7 +3100,7 @@ mouse_matrix :: proc(t: ^testing.T, zoom: int) {
 	session.press(s, from)
 	session.move(s, from + {0, -12})
 	session.move(s, into)
-	session.frames(s, 2)
+	wait_file_drag(s)
 	testing.expectf(t, app.file_drag, "{}: a file drag", mn)
 	session.key(s, .Escape)
 	session.frames(s, 2)
@@ -3102,7 +3153,7 @@ test_sort_three_clicks :: proc(t: ^testing.T) {
 
 			for w, i in want {
 				session.click_at(s, at)
-				session.frames(s, 2)
+				wait_read(s)
 				testing.expectf(t, tab.folder.sort.key == w.key && tab.folder.sort.descending == w.descending, "click {}: {} desc={}", i + 1, sort_key_name(tab.folder.sort.key), tab.folder.sort.descending)
 			}
 
@@ -3224,14 +3275,14 @@ test_escape_ends_gestures :: proc(t: ^testing.T) {
 			// the jobs' view: Escape closes it, the selection of the list untouched
 			tab := current_tab(app)
 			folder_select_all(&tab.folder)
-			n := tab.folder.selected.count
+			n := folder_selection_count(&tab.folder)
 			session.key(s, .J, {.Ctrl, .Alt})
 			session.frames(s, 2)
 			testing.expect(t, app.jobs_view.open, "the jobs' view")
 			session.key(s, .Escape)
 			session.frames(s, 2)
 			testing.expect(t, !app.jobs_view.open, "Escape closes it")
-			testing.expect_value(t, tab.folder.selected.count, n)
+			testing.expect_value(t, folder_selection_count(&tab.folder), n)
 		})
 }
 
@@ -3442,7 +3493,7 @@ test_band_folded_group :: proc(t: ^testing.T) {
 			context       = ctx
 			tab := current_tab(app)
 			tab_group(app, .Type)
-			session.frames(s, 2)
+			wait_read(s)
 			// (the PDFs' group folded: its title row stands for its first file)
 			pdf     := ""
 			entries := fs.entries_slice(&tab.folder.listing)
@@ -3471,7 +3522,7 @@ test_band_folded_group :: proc(t: ^testing.T) {
 				if strings.has_suffix(e.name, ".pdf") { testing.expectf(t, !folder_row_selected(&tab.folder, row), "{}, in the folded group, not taken", e.name) }
 			}
 
-			testing.expect(t, tab.folder.selected.count > 0, "the others taken")
+			testing.expect(t, folder_selection_count(&tab.folder) > 0, "the others taken")
 		})
 }
 

@@ -1,0 +1,287 @@
+#module classeur
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+fs :: #import "fs"
+session :: #import "trame:testkit/session"
+tasks :: #import "trame:tasks"
+testkit :: #import "trame:testkit"
+ui :: #import "trame:ui"
+unwatched :: #import "trame:testkit/unwatched"
+
+@(private = "file")
+Watch_Fixture_Change :: struct {
+	test: ^testing.T,
+	folder, add, remove: string,
+	ok: bool,
+}
+
+@(private = "file")
+watch_fixture_change :: proc(t: ^testing.T, folder, add: string, remove := "") -> bool {
+	change := Watch_Fixture_Change {test = t, .folder, .add, .remove}
+	ran := testkit.run_worker(t, proc(data: rawptr) {
+			change := (^Watch_Fixture_Change)(data)
+			path   := fs.join(change.folder, change.add, context.temp_allocator)
+			error  := os.write_entire_file(path, transmute([]u8) string("external change"))
+			if !testing.expectf(change.test, error == .None, "write {:q}: {}", path, error) do return
+			if change.remove != "" {
+				path = fs.join(change.folder, change.remove, context.temp_allocator)
+				_    = os.remove(path)
+				if !testing.expectf(change.test, !fs.exists(path), "remove {:q}", path) do return
+			}
+			change.ok = true
+		}, &change)
+	return ran && change.ok
+}
+
+@(test)
+test_watch :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			files  := FIXTURE
+			dir    := make_fixture(t, files)
+			s, app := start(t, {dir})
+			tab    := current_tab(app)
+			point_at(t, tab, "notes.txt")
+			watcher_start(app)
+
+			// The initial listing is already visible. Change the directory before requesting native activation.
+			if !watch_fixture_change(t, dir, "early.txt") do return
+			testing.expect(t, !slice.contains(shown_names(tab), "early.txt"))
+			watcher_update(app)
+			session.wait_until(s, proc(s: ^session.Session) -> bool {
+					tab := current_tab((^App)(s.user))
+					return !tab.loading && slice.contains(shown_names(tab), "early.txt")
+				}, "the activation report catches the change before activation")
+
+			// The activation read has finished. Only a later native event can expose this second change.
+			if !watch_fixture_change(t, dir, "from elsewhere.txt", "archive.zip") do return
+			session.wait_until(s, proc(s: ^session.Session) -> bool {
+					tab   := current_tab((^App)(s.user))
+					names := shown_names(tab)
+					return !tab.loading && slice.contains(names, "from elsewhere.txt") && !slice.contains(names, "archive.zip")
+				}, "the active watch reports an added and a removed file")
+			EXPECTED_VISIBLE :: 8 // Seven original visible entries, plus two new files, minus the removed archive.
+			testing.expect_value(t, tab.folder.shown.count, EXPECTED_VISIBLE)
+			testing.expect_value(t, folder_selection_count(&tab.folder), 1)
+			testing.expect(t, folder_row_selected(&tab.folder, tab.folder.sel))
+			testing.expect_value(t, shown_names(tab)[tab.folder.sel], "notes.txt")
+		})
+}
+
+@(test)
+test_watch_pending_read_keeps_reveal :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"existing.txt"})
+			s, app := start(t, {dir})
+			tab    := current_tab(app)
+			watcher_start(app)
+			// Finish the stale read on a worker, without giving its result to the UI.
+			_ = collections.append(&tab.select_names, strings.clone("late.txt", os.heap_allocator()) or_else "")
+			tab_load(app, tab)
+			serial := tab.serial
+			if !testing.expect(t, tasks.wait_rest(&app.pool, testkit.AWAIT_LIMIT)) do return
+			if !watch_fixture_change(t, dir, "late.txt") do return
+
+			// Deliver the report before the queued read reply. Neither ordering depends on real thread timing.
+			paths := collections.map_make(string, bool, 0, context.temp_allocator)
+			_      = collections.set(&paths, dir, true)
+			watcher_changed(app, paths)
+			// This fixture isolates the pending read path from the activation report tested above.
+			watcher_stop(app)
+			testing.expect(t, tab.loading && tab.reload_due)
+			testing.expect_value(t, tab.serial, serial)
+			wait_read(s)
+			testing.expect_value(t, tab.serial, serial + 1)
+			testing.expect(t, !tab.loading && !tab.reload_due && tab.selection_names == nil)
+			testing.expect_value(t, folder_selection_count(&tab.folder), 1)
+			testing.expect(t, folder_row_selected(&tab.folder, tab.folder.sel))
+			testing.expect_value(t, shown_names(tab)[tab.folder.sel], "late.txt")
+		})
+}
+
+@(test)
+test_watch_split_and_retired_tab :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir   := make_fixture(t, {"other/", "root.txt"})
+			other := fs.join(dir, "other", os.heap_allocator())
+			defer memory.free(other, os.heap_allocator())
+			s, app   := start(t, {dir})
+			root_tab := current_tab(app)
+			watcher_start(app)
+			panel_open(app, other, below = true)
+			other_tab := current_tab(app)
+			watcher_update(app)
+			testing.expect_value(t, app.watch.given.count, 2)
+
+			if !watch_fixture_change(t, dir, "left.txt") || !watch_fixture_change(t, other, "right.txt") do return
+			session.wait_until(s, proc(s: ^session.Session) -> bool {
+					app   := (^App)(s.user)
+					left  := panel_tab(app.panels.data[0])
+					right := panel_tab(app.panels.data[1])
+					return !left.loading && !right.loading &&
+					slice.contains(shown_names(left), "left.txt") && slice.contains(shown_names(right), "right.txt")
+				}, "both panels show external changes")
+			tab_go(app, other_tab, side_page(.Bookmarks))
+			stale  := collections.map_make(string, bool, 0, context.temp_allocator)
+			_       = collections.set(&stale, other, true)
+			epoch  := app.icon_refresh
+			serial := other_tab.serial
+			watcher_changed(app, stale)
+			testing.expect_value(t, other_tab.serial, serial)
+			testing.expect_value(t, app.icon_refresh, epoch)
+
+			tab_back(app, other_tab)
+			panel_close(app, current_panel(app))
+			serial = root_tab.serial
+			watcher_changed(app, stale)
+			testing.expect_value(t, root_tab.serial, serial)
+			testing.expect_value(t, app.icon_refresh, epoch)
+			watcher_update(app)
+			testing.expect_value(t, app.watch.given.count, 1)
+			testing.expect(t, slice.contains(collections.to_slice(&app.watch.given), dir))
+		})
+}
+
+@(test)
+test_watch_refused_start_and_load :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"existing.txt"})
+			_, app := start(t, {dir})
+			tab    := current_tab(app)
+			point_at(t, tab, "existing.txt")
+			// Refuse watch startup and read admission independently.
+			ui.post_close(&app.main.state)
+			watcher_start(app)
+			watcher_update(app)
+			testing.expect(t, app.watch.handle == nil && !app.watch.dirty && app.watch.given.count == 0)
+			if !testing.expect(t, tasks.stop(&app.pool, bound = testkit.AWAIT_LIMIT)) do return
+			watcher_refresh(app, tab)
+			testing.expect(t, !tab.loading && tab.reload_due && tab.selection_load == nil)
+			testing.expect_value(t, folder_selection_count(&tab.folder), 1)
+			testing.expect_value(t, shown_names(tab)[tab.folder.sel], "existing.txt")
+		})
+}
+
+@(test)
+test_watch_native_failure_retry_is_bounded :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"other/"})
+			s, app := start(t, {dir})
+			watcher_start(app)
+			watcher_update(app)
+			if !testing.expect(t, app.watch.handle != nil) do return
+			watcher_changed(app, {})
+			testing.expect(t, app.watch.handle == nil && app.watch.dirty)
+			watcher_update(app)
+			if !testing.expect(t, app.watch.handle != nil) do return
+
+			// Even a successful activation does not give a failing replacement another retry.
+			paths := collections.map_make(string, bool, 0, context.temp_allocator)
+			_      = collections.set(&paths, dir, true)
+			watcher_changed(app, paths)
+			watcher_changed(app, {})
+			session.frame(s)
+			testing.expect(t, app.watch.handle == nil && !app.watch.dirty && app.watch.given.count == 0)
+
+			other := fs.join(dir, "other", context.temp_allocator)
+			tab_go(app, current_tab(app), other)
+			watcher_update(app)
+			testing.expect(t, app.watch.handle != nil && !app.watch.retried)
+			testing.expect(t, slice.contains(collections.to_slice(&app.watch.given), other))
+		})
+}
+
+@(test)
+test_watch_moved_to_another_window :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir   := make_fixture(t, {"other/", "other/existing.txt"})
+			other := fs.join(dir, "other", os.heap_allocator())
+			defer memory.free(other, os.heap_allocator())
+			s, app := start(t, {dir, other})
+			watcher_start(app)
+			watcher_update(app)
+			tab := app.panels.data[0].tabs.data[1]
+			tab_window(app, tab)
+			if !testing.expect_value(t, app.hub.windows.count, 2) do return
+			destination := app.hub.windows.data[1]
+			testing.expect(t, current_tab(destination) == tab)
+			watcher_start(destination)
+			watcher_update(app)
+			watcher_update(destination)
+			testing.expect_value(t, app.watch.given.count, 1)
+			testing.expect(t, slice.contains(collections.to_slice(&app.watch.given), dir))
+			testing.expect(t, slice.contains(collections.to_slice(&destination.watch.given), other))
+
+			if !watch_fixture_change(t, other, "moved.txt") do return
+			session.wait_until(s, destination, proc(_: ^session.Session, app: ^App) -> bool {
+					app_frame(app)
+					tab := current_tab(app)
+					return !tab.loading && slice.contains(shown_names(tab), "moved.txt")
+				}, "the destination window follows the moved tab")
+
+			// If another tab already watches the path, adopting the old listing does not activate a new watch.
+			panel := current_panel(app)
+			tab_open(app, panel, other)
+			wait_read(s)
+			detached := tab_detach(destination, current_panel(destination), 0)
+			if !testing.expect(t, detached == tab) do return
+			watcher_update(destination)
+			if !watch_fixture_change(t, other, "while detached.txt") do return
+			session.wait_until(s, proc(s: ^session.Session) -> bool {
+					tab := current_tab((^App)(s.user))
+					return !tab.loading && slice.contains(shown_names(tab), "while detached.txt")
+				}, "the existing tab receives the change before adoption")
+			testing.expect(t, !slice.contains(shown_names(detached), "while detached.txt"))
+			tab_adopt(app, panel, detached)
+			wait_read(s)
+			testing.expect(t, slice.contains(shown_names(current_tab(app)), "while detached.txt"))
+			hub_close_window(app.hub, 1)
+			testing.expect_value(t, app.hub.windows.count, 1)
+		})
+}
+
+@(test)
+test_watch_dropped_reload_settles_reply :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"existing.txt"})
+			_, app := start(t, {dir})
+			tab    := current_tab(app)
+			point_at(t, tab, "existing.txt")
+			if !testing.expect(t, tasks.stop(&app.pool, bound = testkit.AWAIT_LIMIT)) do return
+			app.pool = {}
+			// Hold the only worker until stop has dropped the queued reload.
+			QUEUE_SLOTS :: 2 // The reload and the gate-release marker.
+			Gate :: struct { entered, release: sync.Sema }
+			gate: Gate
+			tasks.start(&app.pool, {threads = 1, submission_capacity = QUEUE_SLOTS})
+			stopped := false
+			defer if !stopped {
+				sync.sema_post(&gate.release)
+				_ = tasks.stop(&app.pool, bound = testkit.AWAIT_LIMIT)
+			}
+			hold :: proc(data: rawptr) {
+				gate := (^Gate)(data)
+				sync.sema_post(&gate.entered)
+				_ = sync.sema_wait_with_timeout(&gate.release, testkit.AWAIT_LIMIT)
+			}
+			if !testing.expect(t, tasks.add(&app.pool, hold, &gate)) do return
+			if !testing.expect(t, sync.sema_wait_with_timeout(&gate.entered, testkit.AWAIT_LIMIT)) do return
+			watcher_refresh(app, tab)
+			if !testing.expect(t, tab.loading && tab.selection_load != nil) do return
+			noop :: proc(_: rawptr) {}
+
+			release :: proc(data: rawptr) { sync.sema_post((^sync.Sema)(data)) }
+			marker := tasks.try_submit(&app.pool, noop, &gate.release, {on_drop = release})
+			if !testing.expect_value(t, marker, tasks.Submit_Result.Accepted) do return
+			stopped = tasks.stop(&app.pool, noop, testkit.AWAIT_LIMIT)
+			if !testing.expect(t, stopped) do return
+			_ = ui.drain_posts(&app.main.state)
+			testing.expect(t, !tab.loading && tab.reload_due && tab.selection_load == nil)
+			testing.expect_value(t, folder_selection_count(&tab.folder), 1)
+		})
+}

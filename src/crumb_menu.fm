@@ -23,6 +23,7 @@ Crumb_Menu :: struct {
 @(private = "file")
 Crumb_Read :: struct {
 	app:         ^App,
+	reply:       ^ui.Task_Reply,
 	serial:      u64,
 	arena:       memory.Growing_Arena,
 	path:        string,
@@ -42,13 +43,21 @@ crumb_open :: proc(app: ^App, t: ^Tab, path: string, anchor: ui.Key) {
 	heap := os.heap_allocator()
 	read := (memory.new(Crumb_Read, heap) or_else nil)
 	if read == nil do return
+	read.reply = app_reply_reserve(app)
+	if read.reply == nil {
+		crumb_read_free(read)
+		return
+	}
 	read.arena = memory.growing_arena_make(heap)
 	read.path  = strings.clone(path, memory.growing_arena_allocator(&read.arena)) or_else ""
 	m.serial  += 1
 	read.app, read.show_hidden, read.serial = app, app.show_hidden, m.serial
 	if m.pending.allocator.procedure == nil { m.pending = collections.map_make(u64, ^Crumb_Read, 0, heap) }
-	_ = collections.set(&m.pending, read.serial, read)
-	if !app_task_submit(app, &app.pool, crumb_read, read) {
+	if collections.set(&m.pending, read.serial, read) != nil {
+		crumb_read_free(read)
+		return
+	}
+	if !app_task_submit(app, &app.pool, crumb_read, read, drop = crumb_read_release_reply) {
 		_, _, _ = collections.remove_kv(&m.pending, read.serial)
 		crumb_read_free(read)
 		return
@@ -77,8 +86,18 @@ crumb_read :: proc(data: rawptr) {
 		read.names = collections.to_slice(&names)
 		slice.sort_by(read.names, proc(a, b: string) -> bool { return fs.name_compare(a, b) < 0 })
 	}
-	// The pending map still owns the job when the window closes before delivery.
-	_ = ui.post(&read.app.main.state, crumb_read_done, read)
+	// The pending map owns the job through reply discard and outlives the read pool.
+	reply     := read.reply
+	read.reply = nil
+	_ = ui.task_reply_post(reply, crumb_read_done, read)
+}
+
+@(private = "file")
+crumb_read_release_reply :: proc(data: rawptr) {
+	read := (^Crumb_Read)(data)
+	if read.reply == nil do return
+	ui.task_reply_release(read.reply)
+	read.reply = nil
 }
 
 @(private = "file")
@@ -98,6 +117,7 @@ crumb_read_done :: proc(data: rawptr, _: u64) {
 @(private = "file")
 crumb_read_free :: proc(read: ^Crumb_Read) {
 	if read == nil do return
+	crumb_read_release_reply(read)
 	memory.destroy(&read.arena)
 	memory.free(read, os.heap_allocator())
 }

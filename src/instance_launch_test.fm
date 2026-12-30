@@ -1,0 +1,203 @@
+#module classeur
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+instance :: #import "trame:instance"
+platform :: #import "trame:platform"
+testkit :: #import "trame:testkit"
+unwatched :: #import "trame:testkit/unwatched"
+fs :: #import "fs"
+
+@(test)
+test_instance_admission_rejects_bad_requests_and_overload :: proc(t: ^testing.T) {
+	queue: Instance_Queue
+	defer instance_queue_cleanup(&queue)
+	message := instance.launch_encode({args = {INSTANCE_TEST_ROOT}})
+	wrong   := instance.launch_encode({args = {"--select", "relative"}})
+	quit    := transmute([]byte) string(instance.MESSAGE_QUIT)
+	testing.expect(t, !instance_message_checked(&queue, transmute([]byte) string("wrong protocol")))
+	testing.expect(t, !instance_message_checked(&queue, message[:len(message) - 1]))
+	testing.expect(t, !instance_message_checked(&queue, wrong))
+	testing.expect(t, !instance_message_checked(&queue, instance.launch_encode({args = {"--select"}})))
+	empty := memory.arena_make(nil)
+	testing.expect(t, instance_request_plan({args = {INSTANCE_TEST_ROOT}}, memory.fixed_arena_allocator(&empty)) == nil,
+		"failed allocation cannot produce a plan")
+	testing.expect(t, !instance_queue_pending(&queue))
+
+	for _ in 0..<INSTANCE_QUEUE_CAPACITY {
+		testing.expect(t, instance_message_checked(&queue, message))
+	}
+
+	testing.expect(t, !instance_message_checked(&queue, message), "overload does not spill")
+	testing.expect(t, !instance_message_checked(&queue, quit), "Quit must enter the ordered queue")
+	testing.expect_value(t, queue.written.load(), u64(INSTANCE_QUEUE_CAPACITY))
+}
+
+@(test)
+test_instance_quit_and_native_close_refuse_launches :: proc(t: ^testing.T) {
+	queue: Instance_Queue
+	defer instance_queue_cleanup(&queue)
+	message := instance.launch_encode({})
+	quit    := transmute([]byte) string(instance.MESSAGE_QUIT)
+	ping    := transmute([]byte) string(instance.MESSAGE_PING)
+	testing.expect(t, instance_message_checked(&queue, message))
+	testing.expect(t, instance_message_checked(&queue, quit))
+	testing.expect(t, !instance_message_checked(&queue, message))
+	testing.expect(t, !instance_message_checked(&queue, quit))
+	testing.expect(t, !instance_message_checked(&queue, ping))
+	testing.expect_value(t, queue.written.load(), u64(2))
+
+	closing: Instance_Queue
+	defer instance_queue_cleanup(&closing)
+	testing.expect(t, instance_message_checked(&closing, message))
+	instance_closing_begin(&closing, nil)
+	testing.expect(t, !instance_message_checked(&closing, quit))
+	testing.expect(t, !instance_message_checked(&closing, message))
+	testing.expect(t, !instance_message_checked(&closing, ping))
+	testing.expect(t, instance_queue_pending(&closing), "closing preserves the accepted launch")
+}
+
+@(test)
+test_instance_folder_then_ordered_selection :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			folder    := make_fixture(t, {"Documents/", "Documents/alfa", "Documents/zulu"})
+			heap      := os.heap_allocator()
+			documents := fs.join(folder, "Documents", heap)
+			first     := fs.join(documents, "zulu", heap)
+			second    := fs.join(documents, "alfa", heap)
+			defer {
+				memory.free(documents, heap)
+				memory.free(first, heap)
+				memory.free(second, heap)
+			}
+			s, app := start(t, {folder}, home = folder)
+			hub    := app.hub
+			defer instance_queue_cleanup(&hub.launches)
+			testing.expect(t, instance_message_checked(&hub.launches, instance.launch_encode({args = {documents}})))
+			testing.expect(t, instance_message_checked(&hub.launches, instance.launch_encode({args = {"--select", first, second}})))
+			instance_queue_dispatch(hub)
+			testing.expect_value(t, current_tab(app).path, documents)
+			testing.expect(t, instance_queue_pending(&hub.launches))
+			instance_queue_dispatch(hub)
+			wait_read(s)
+			tab    := current_tab(app)
+			cursor := folder_cursor_entry(&tab.folder)
+			if !testing.expect(t, cursor != nil, "the reveal has a cursor") do return
+			testing.expect_value(t, cursor.name, "zulu")
+			testing.expect_value(t, folder_selection_count(&tab.folder), 2)
+			testing.expect_value(t, current_panel(app).tabs.count, 2)
+			testing.expect(t, !instance_queue_pending(&hub.launches))
+		})
+}
+
+@(test)
+test_instance_delivers_after_primary_window_closes :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			directory   := make_fixture(t, {"Other/"})
+			destination := fs.join(directory, "Other", os.heap_allocator())
+			defer memory.free(destination, os.heap_allocator())
+			ctx := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			hub: App_Hub
+			defer hub_destroy(&hub)
+			defer instance_queue_cleanup(&hub.launches)
+			primary := hub_open_window(&hub, {folders = {directory}, home = directory, headless = true}, show = false)
+			if !testing.expect(t, primary != nil) do return
+			tab_open(primary, current_panel(primary), directory)
+			act_tab_window(primary)
+			app_frame(primary)
+			if !testing.expect_value(t, hub.windows.count, 2) do return
+			survivor := hub.windows.data[1]
+			hub_instance_wake_on(&hub, primary)
+			testing.expect(t, instance_message_checked(&hub.launches, instance.launch_encode({args = {destination}})))
+			hub_close_window(&hub, 0)
+			testing.expect_value(t, hub.wake_window, survivor.window_id)
+			instance_queue_dispatch(&hub)
+			testing.expect_value(t, current_tab(survivor).path, destination)
+			testing.expect(t, !instance_queue_pending(&hub.launches))
+		})
+}
+
+@(test)
+test_instance_last_window_drains_and_saves :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			directory    := make_fixture(t, {"Other/"})
+			heap         := os.heap_allocator()
+			session_path := fs.join(directory, "session", heap)
+			destination  := fs.join(directory, "Other", heap)
+			defer {
+				memory.free(session_path, heap)
+				memory.free(destination, heap)
+			}
+			ctx := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			hub: App_Hub
+			defer hub_destroy(&hub)
+			defer instance_queue_cleanup(&hub.launches)
+			app := hub_open_window(&hub, {folders = {directory}, home = directory, session = session_path, headless = true}, show = false)
+			if !testing.expect(t, app != nil) do return
+			if !testing.expect(t, wait_start_read(app), "initial session read") do return
+			launch := instance.launch_encode({args = {destination}})
+			testing.expect(t, instance_message_checked(&hub.launches, launch))
+			platform.request_close(app.main.win)
+			_ = platform.poll_events(app.main.win, wait = false)
+			if !testing.expect(t, platform.is_closed(app.main.win), "native close before dispatch") do return
+			instance_closing_drain(&hub, nil)
+			testing.expect(t, !instance_message_checked(&hub.launches, launch))
+			testing.expect(t, !instance_queue_pending(&hub.launches))
+			close := Window_Close {app = hub_remove_window(&hub, 0)}
+			window_close_start(&close)
+
+			for !window_close_ready(&close) {
+				_ = platform.poll_events(close.app.main.win, wait = true, timeout_ms = INSTANCE_CLOSE_POLL_MS)
+			}
+
+			window_close_finish(&close)
+			bytes := testkit.read_fixture(t, session_path)
+			defer memory.free(bytes, os.heap_allocator())
+			testing.expect(t, strings.contains(string(bytes), destination), "the final session includes the acknowledged folder")
+		})
+}
+
+@(test)
+test_instance_large_selection_prepares_one_ordered_target :: proc(t: ^testing.T) {
+	// Match the existing large-folder regression; stage this many names without growing UI work.
+	LARGE_SELECTION_COUNT :: 20_000
+	heap  := os.heap_allocator()
+	words := collections.array_make(string, LARGE_SELECTION_COUNT + 1, heap)
+	defer collections.destroy(&words)
+	_         = collections.append(&words, "--select")
+	root     := INSTANCE_TEST_ROOT
+	first    := fs.join(root, "first", context.temp_allocator)
+	last     := fs.join(root, "last", context.temp_allocator)
+	repeated := fs.join(root, "another", context.temp_allocator)
+
+	for index in 0..<LARGE_SELECTION_COUNT {
+		name := repeated
+		if index == 0 { name = first }
+		if index == LARGE_SELECTION_COUNT - 1 { name = last }
+		_ = collections.append(&words, name)
+	}
+
+	queue: Instance_Queue
+	defer instance_queue_cleanup(&queue)
+	if !testing.expect(t, instance_message_checked(&queue, instance.launch_encode({ args = collections.to_slice(&words) }))) do return
+	request := queue.slots[0]
+	if !testing.expect_value(t, request.targets.count, 1) do return
+	names := collections.to_slice(&request.targets.data[0].names)
+	if !testing.expect_value(t, len(names), LARGE_SELECTION_COUNT) do return
+	testing.expect_value(t, names[0], "first")
+	testing.expect_value(t, names[len(names) - 1], "last")
+}
+
+// Protocol inputs only. No test reads a drive or volume root.
+#if fs.SEPARATOR == '\\' {
+	INSTANCE_TEST_ROOT :: "C:\\"
+} else {
+	INSTANCE_TEST_ROOT :: "/"
+}

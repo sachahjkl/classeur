@@ -1,0 +1,196 @@
+#module classeur
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:slice"
+#import "std:testing"
+fs :: #import "fs"
+session :: #import "trame:testkit/session"
+unwatched :: #import "trame:testkit/unwatched"
+ui :: #import "trame:ui"
+
+@(test)
+test_prepared_rows_keep_selection_and_anchor :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"a.md", "b.md", "c.md", "d.txt", "e.txt"})
+			s, app := start(t, {dir})
+			tab    := current_tab(app)
+			folder := &tab.folder
+			point_at(t, tab, "a.md")
+			anchor := folder_find_name(folder, "d.txt")
+			folder_pick(folder, int(folder.row_of.data[anchor]), {.Ctrl})
+			expected_anchor := folder.anchor
+			tab_group(app, .Type)
+			wait_read(s)
+			if !testing.expect(t, folder.groups.count == 5) do return
+			_, header := ui.vlist_row_extent(&tab.vl, 0)
+			_, item   := ui.vlist_row_extent(&tab.vl, 1)
+			testing.expect(t, header > item && item > 0, "title space exists only on the first row of the group")
+			zoom := tab.zoom
+			tab_set_zoom(app, tab, ZOOM_GRID)
+			session.frames(s, 2)
+			_, grid_height := ui.vlist_row_extent(&tab.vl, 0)
+			testing.expect(t, grid_height > 0 && tab.vl.header_height == 0, "cards ignore group headers")
+			testing.expect_value(t, folder_selection_count(folder), 2)
+			tab_set_zoom(app, tab, zoom)
+			tab_sort_set(app, tab, {key = .Name, descending = true})
+			tab_load(app, tab)
+			wait_read(s)
+			if !testing.expect(t, folder.anchored && folder.anchor == expected_anchor, "sort and refresh preserve the anchor ID") do return
+			testing.expect(t, folder_entry_selected(folder, folder_find_name(folder, "a.md")))
+			testing.expect(t, folder_entry_selected(folder, folder_find_name(folder, "d.txt")))
+			word := folder_cursor_entry(folder)
+			if testing.expect(t, word != nil) { testing.expect_value(t, word.name, "d.txt") }
+			testing.expect_value(t, folder_selection_count(folder), 2)
+			// Shift replaces the visible set but keeps the Ctrl+Shift base from the anchor gesture.
+			end := folder_find_name(folder, "e.txt")
+			folder_pick(folder, int(folder.row_of.data[end]), {.Shift})
+			testing.expect(t, !folder_entry_selected(folder, folder_find_name(folder, "a.md")))
+			tab_sort_set(app, tab, {key = .Name})
+			wait_read(s)
+			anchor = folder_find_name(folder, "d.txt")
+			folder_pick(folder, int(folder.row_of.data[anchor]), {.Ctrl, .Shift})
+			testing.expect_value(t, folder_selection_count(folder), 2)
+			testing.expect(t, folder_entry_selected(folder, folder_find_name(folder, "a.md")))
+			testing.expect(t, folder_entry_selected(folder, anchor))
+			testing.expect(t, !folder_entry_selected(folder, folder_find_name(folder, "e.txt")))
+			session.key(s, .A, {.Ctrl})
+			testing.expect_value(t, folder_selection_count(folder), 5)
+		})
+}
+
+@(test)
+test_prepared_rows_filter_restarts_pending_walk :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir     := make_fixture(t, {"Deep/", "Deep/hidden.txt", "Deep/result.txt", "result.log"})
+			s, app  := start(t, {dir})
+			tab     := current_tab(app)
+			tab.flat = true
+			tab_load(app, tab)
+			serial := tab.serial
+			ui.line_edit_set(&tab.filter, "hidden")
+			tab_filter_request(app, tab, "hidden")
+			testing.expect(t, tab.serial > serial && tab.walk != nil, "the first filter replaces the pending walk")
+			serial = tab.serial
+			ui.line_edit_set(&tab.filter, "result")
+			tab_filter_request(app, tab, "result")
+			testing.expect(t, tab.serial > serial && tab.walk != nil, "the newest filter replaces the previous walk")
+			wait_read(s)
+			names := shown_names(tab)
+			testing.expect_value(t, tab.folder.filter, "result")
+			testing.expect_value(t, len(names), 2)
+			testing.expect(t, slice.contains(names, fs.join("Deep", "result.txt", context.temp_allocator)))
+			testing.expect(t, slice.contains(names, "result.log"))
+		})
+}
+
+@(test)
+test_prepared_rows_job_owns_large_snapshot :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			// Exceed the inline target limit so the move must materialize paths on the job worker.
+			count :: SELECTION_INLINE_ROWS + 1
+			names := collections.array_make(string, count + 2, context.temp_allocator)
+			_      = collections.append(&names, "Source/")
+			_      = collections.append(&names, "Target/")
+
+			for i in 0..<count { _ = collections.append(&names, fmt.temp("Source/file {}.txt", i)) }
+
+			root   := make_fixture(t, collections.to_slice(&names))
+			source := fs.join(root, "Source", context.temp_allocator)
+			target := fs.join(root, "Target", context.temp_allocator)
+			s, app := start(t, {source}, home = root)
+			tab    := current_tab(app)
+			panel_open(app, target)
+			wait_read(s)
+			destination := current_tab(app)
+			if !testing.expect(t, destination != tab && destination.path == target) do return
+			app.focus = 0
+			folder_select_all(&tab.folder)
+			act_move_to_other(app)
+			if !testing.expect(t, app.jobs.list.count > 0) do return
+			job := app.jobs.list.data[app.jobs.list.count - 1]
+			testing.expect_value(t, job.selection_read.snapshot.count, count)
+			folder_select_none(&tab.folder)
+			tab_load(app, tab)
+			wait_jobs(s)
+			testing.expect_value(t, job.state, Job_State.Done)
+			testing.expect_value(t, job.done.count, count)
+			testing.expect_value(t, tab.folder.files_shown, 0)
+			testing.expect_value(t, folder_selection_count(&destination.folder), count)
+		})
+}
+
+@(test)
+test_prepared_rows_delete_keeps_confirmed_snapshot :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			// Force the confirmation and the job to share a retained snapshot.
+			count :: SELECTION_INLINE_ROWS + 1
+			names := collections.array_make(string, count, context.temp_allocator)
+
+			for i in 0..<count { _ = collections.append(&names, fmt.temp("fixture {}.txt", i)) }
+
+			dir    := make_fixture(t, collections.to_slice(&names))
+			s, app := start(t, {dir}, home = dir)
+			folder := &current_tab(app).folder
+			folder_select_all(folder)
+			session.key(s, .Delete, {.Shift})
+			if !testing.expect_value(t, app.confirm.selection.snapshot.count, count) do return
+			folder_select_none(folder)
+			session.click(s, "confirm_act")
+			session.wait_until(s, proc(s: ^session.Session) -> bool {
+					return (^App)(s.user).jobs.list.count > 0
+				}, "the confirmation submits its captured selection")
+			wait_jobs(s)
+			job := app.jobs.list.data[0]
+			testing.expect_value(t, job.state, Job_State.Done)
+			testing.expect_value(t, len(job.sources), count)
+			testing.expect_value(t, folder.files_shown, 0)
+		})
+}
+
+@(test)
+test_prepared_rows_grid_recovers_all_folded_groups :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"one.pdf", "two.pdf"})
+			s, app := start(t, {dir})
+			tab    := current_tab(app)
+			tab_group(app, .Type)
+			wait_read(s)
+			session.click_text(s, "PDF")
+			wait_read(s)
+			tab_set_zoom(app, tab, ZOOM_GRID)
+			wait_read(s)
+			testing.expect_value(t, tab.folder.shown.count, 0)
+			testing.expect(t, session.find_text(s, "All groups are folded") != nil)
+			session.click(s, "empty_action0")
+			wait_read(s)
+			testing.expect_value(t, tab_mode(tab), View_Mode.Details)
+			session.click_text(s, "PDF")
+			wait_read(s)
+			testing.expect_value(t, tab.folder.files_shown, 2)
+		})
+}
+
+@(test)
+test_prepared_rows_detach_restarts_refresh :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"first.txt", "second.txt"})
+			s, app := start(t, {dir})
+			panel  := current_panel(app)
+			tab    := current_tab(app)
+			tab_open(app, panel, dir)
+			wait_read(s)
+			point_at(t, tab, "second.txt")
+			tab_load(app, tab)
+			old_id := tab.id
+			if !testing.expect(t, tab.selection_load != nil) do return
+			moved := tab_detach(app, panel, 0)
+			if !testing.expect(t, moved == tab && tab.selection_load == nil) do return
+			tab_adopt(app, panel, moved)
+			wait_read(s)
+			testing.expect(t, tab.id != old_id && current_tab(app) == tab)
+			testing.expect_value(t, folder_selection_count(&tab.folder), 1)
+			cursor := folder_cursor_entry(&tab.folder)
+			if testing.expect(t, cursor != nil) { testing.expect_value(t, cursor.name, "second.txt") }
+		})
+}

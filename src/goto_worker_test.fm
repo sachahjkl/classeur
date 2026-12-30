@@ -1,0 +1,171 @@
+#module classeur
+
+#import "std:testing"
+tasks :: #import "trame:tasks"
+testkit :: #import "trame:testkit"
+session :: #import "trame:testkit/session"
+unwatched :: #import "trame:testkit/unwatched"
+ui :: #import "trame:ui"
+fs :: #import "fs"
+
+@(private = "file")
+goto_wait_absolute :: proc(s: ^session.Session, text: string) -> Goto_Rows {
+	session.wait_until(s, text, proc(s: ^session.Session, text: string) -> bool {
+			app := (^App)(s.user)
+			return !goto_rows(app, "", text).reading
+		}, "the current absolute path was ranked")
+	return goto_rows((^App)(s.user), "", text)
+}
+
+@(test)
+test_goto_worker_suppresses_stale_results :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"Alpha/", "Beta/", "Other/Gamma/"})
+			s, app := start(t, {dir}, home = dir)
+
+			initial := goto_wait_absolute(s, "~/Al")
+			if !testing.expect(t, len(initial.rows) == 1) do return
+			testing.expect_value(t, initial.rows[0].label, "Alpha")
+
+			// No replies can be applied between these calls. The newest query changes both the folder and the suffix.
+			older := goto_rows(app, "", "~/Be")
+			testing.expect(t, older.reading && len(older.rows) == 0 && !older.exact)
+			newer := goto_rows(app, "", "~/Other/Ga")
+			testing.expect(t, newer.reading && len(newer.rows) == 0 && !newer.exact)
+			settled := goto_wait_absolute(s, "~/Other/Ga")
+			if !testing.expect(t, len(settled.rows) == 1) do return
+			testing.expect_value(t, settled.rows[0].label, "Gamma")
+
+			// Reopening invalidates the cached rows even when the path is unchanged.
+			goto_fresh(app)
+			reopened := goto_rows(app, "", "~/Other/Ga")
+			testing.expect(t, reopened.reading && len(reopened.rows) == 0)
+		})
+}
+
+@(test)
+test_goto_worker_orders_absolute_completions :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"Folder 10/", "Folder 2/", "Folder 1", ".Folder/", "Unrelated/"})
+			s, app := start(t, {dir}, home = dir)
+			app.show_hidden = false
+			shown := goto_wait_absolute(s, "~/Fold")
+			// Folder scores tie. Natural order puts 2 before 10, and the folder bonus puts both before the file.
+			expected := []string {"Folder 2", "Folder 10", "Folder 1"}
+			if !testing.expect_value(t, len(shown.rows), len(expected)) do return
+
+			for label, index in expected {
+				testing.expect_value(t, shown.rows[index].label, label)
+				testing.expect(t, len(shown.rows[index].ranges) > 0, "matches carry highlights")
+			}
+
+			exact := goto_wait_absolute(s, "~/Folder 1")
+			testing.expect(t, exact.exact, "exact file paths do not depend on row order")
+
+			app.show_hidden = true
+			pending        := goto_rows(app, "", "~/Fold")
+			testing.expect(t, pending.reading && len(pending.rows) == 0)
+			visible := goto_wait_absolute(s, "~/Fold")
+			testing.expect_value(t, len(visible.rows), len(expected) + 1)
+
+			// Select the second row, then replace the query. Enter must follow the new first row.
+			session.key(s, .G, {.Ctrl})
+			session.type_text(s, "~/Fold")
+			session.wait_box(s, "goto_row1")
+			session.key(s, .Down)
+			session.key(s, .A, {.Ctrl})
+			session.type_text(s, "~/Unrel")
+			session.wait_box(s, "goto_row0")
+			session.key(s, .Return)
+			wait_read(s)
+			testing.expect_value(t, current_tab(app).path, fs.join(dir, "Unrelated", context.temp_allocator))
+
+			// Text and Return can arrive in one poll, before the new path has any rows.
+			session.key(s, .G, {.Ctrl})
+			session.type_text(s, "~/Fold")
+			session.wait_box(s, "goto_row1")
+			session.key(s, .Down)
+			session.key(s, .A, {.Ctrl})
+
+			for character in "~/Folder 10" {
+				session.event(s, {kind = .Text, text = character})
+			}
+
+			session.event(s, {kind = .Key_Press, key = .Return})
+			session.event(s, {kind = .Key_Release, key = .Return})
+			session.wait_until(s, proc(s: ^session.Session) -> bool {
+					return fs.base(current_tab((^App)(s.user)).path) == "Folder 10"
+				}, "Enter opened the new path")
+		})
+}
+
+@(test)
+test_address_edit_and_return_in_one_poll :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"Alpha/", "Beta/"})
+			s, app := start(t, {dir}, home = dir)
+			session.key(s, .L, {.Ctrl})
+			session.key(s, .A, {.Ctrl})
+			session.type_text(s, "~/Al")
+			session.wait_box(s, "sugg0")
+			session.key(s, .Down)
+			session.key(s, .A, {.Ctrl})
+
+			// The suggestion belongs to Alpha until the line editor consumes the replacement.
+			for character in "~/Beta" {
+				session.event(s, {kind = .Text, text = character})
+			}
+
+			session.event(s, {kind = .Key_Press, key = .Return})
+			session.event(s, {kind = .Key_Release, key = .Return})
+			session.frame(s)
+			wait_read(s)
+			testing.expect_value(t, current_tab(app).path, fs.join(dir, "Beta", context.temp_allocator))
+		})
+}
+
+@(test)
+test_goto_worker_refusal_does_not_set_pending :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"Alpha/"})
+			_, app := start(t, {dir}, home = dir)
+			if !testing.expect(t, tasks.stop(&app.pool, bound = testkit.AWAIT_LIMIT)) do return
+
+			refused := goto_rows(app, "", "~/Al")
+			testing.expect(t, !refused.reading && len(refused.rows) == 0)
+			testing.expect_value(t, app.goto.asked, "")
+
+			// A closing window also refuses to show a cached answer or start new work.
+			app.closing = true
+			closed     := goto_rows(app, "", "~/Alpha")
+			app.closing = false
+			testing.expect(t, !closed.reading && len(closed.rows) == 0 && !closed.exact)
+			testing.expect_value(t, app.goto.asked, "")
+		})
+}
+
+@(test)
+test_goto_worker_closed_reply_does_not_replace_rows :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"Alpha/", "Beta/"})
+			s, app := start(t, {dir}, home = dir)
+			if !testing.expect(t, len(goto_wait_absolute(s, "~/Al").rows) == 1) do return
+			if !testing.expect(t, goto_rows(app, "", "~/Be").reading) do return
+			ui.post_close(&app.main.state)
+
+			Close :: struct { app: ^App, stopped, discarded, kept_earlier: bool }
+			close := Close {.app}
+			if !testkit.run_worker(t, proc(data: rawptr) {
+					close := (^Close)(data)
+					app   := close.app
+					close.stopped = tasks.stop(&app.pool, bound = testkit.AWAIT_LIMIT)
+					if !close.stopped do return
+					close.discarded = ui.post_discard_closed(&app.main.state)
+					if !close.discarded do return
+					close.kept_earlier = app.goto.answer != nil && app.goto.answer.suffix == "Al"
+					goto_close_work(app)
+				}, &close) do return
+			testing.expect(t, close.stopped && close.discarded && close.kept_earlier)
+			testing.expect(t, app.goto.answer == nil && app.goto.directory == nil)
+		})
+}

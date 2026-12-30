@@ -46,42 +46,107 @@ jobs:
         with:
           program: classeur
           debug: "true"
-      - name: Check document handling
-        timeout-minutes: 10
+      - name: Run focused headless tests
+        timeout-minutes: 15
+        shell: bash
         env:
-          FORMULA_TEST_FILTER: finder_
+          EXPECTED_VERSION: ${{ steps.app.outputs.version }}
         run: |
           set -euo pipefail
-          ./build/classeurtool test src 2>&1 | tee "$RUNNER_TEMP/finder.log"
-          grep -Fx 'PASS 4 FAIL 0 TOTAL 4' "$RUNNER_TEMP/finder.log"
-      - name: Run ZIP tests
-        timeout-minutes: 10
-        env:
-          FORMULA_TEST_FILTER: zip_
+
+          run_tests() (
+            filter=$1
+            expected=$2
+            shift 2
+            if [[ $# -eq 0 ]]; then
+              set -- ./build/test_src
+            fi
+            test -n "$filter"
+            test "$expected" -gt 0
+
+            # ZIP refuses symlink ancestors. Short paths also leave room for socket names.
+            root="$(mktemp -d /tmp/classeur.XXXXXXXX)"
+            trap 'rm -rf -- "$root"' EXIT
+            root="$(cd "$root" && pwd -P)"
+
+            # The first selection builds the test binary through the project tool.
+            export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+            export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+            export HOME="$root/home" CFFIXED_USER_HOME="$root/home"
+            export TMPDIR="$root/tmp" TEMP="$root/tmp"
+            export XDG_CONFIG_HOME="$root/config" XDG_DATA_HOME="$root/data"
+            export XDG_CACHE_HOME="$root/cache" XDG_STATE_HOME="$root/state"
+            export XDG_RUNTIME_DIR="$root/run"
+            mkdir -m 700 "$HOME" "$TMPDIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" \
+              "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR"
+
+            unset FORMULA_TEST_TRAP TRAME_DEVTOOLS TRAME_WINDOW_TEST TRAME_WINDOW_PNG TRAME_WINDOW_READY
+            unset TRAME_FINDER_DIRECTORY TRAME_FINDER_SCREENSHOT
+            export FORMULA_TEST_FILTER="$filter"
+
+            echo "::group::$filter ($expected tests)"
+            log="$RUNNER_TEMP/$filter.log"
+            "$@" | tee "$log"
+            # Only the outer test runner writes the final count. A child summary cannot satisfy this check.
+            printf 'PASS %s FAIL 0 TOTAL %s\n' "$expected" "$expected" | diff -u - <(tail -n 1 "$log")
+            echo "::endgroup::"
+          )
+
+          check_finder() {
+            # LaunchServices can prepend a process serial number. The trailing --setup is a path.
+            version="$(./build/classeur -psn_0_1 --select --version -- --setup)" || return 1
+            test "$version" = "classeur $EXPECTED_VERSION" || return 1
+            ./build/test_src
+          }
+
+          run_tests drop_offer_ 4 ./build/classeurtool test src
+          run_tests finder_ 7 check_finder
+          run_tests zip_ 44
+          run_tests zip_darwin_ 12
+          run_tests macos_menu_ 4
+          run_tests test_controls_follow_the_rounding 1
+          run_tests test_instance_ 8
+          run_tests test_launch_admission_ 1
+          run_tests test_shutdown_admission_ 2
+          run_tests test_task_admission_ 4
+          run_tests test_session 6
+          run_tests test_setup_ 2
+          run_tests test_tab_window_ 2
+          run_tests test_secondary_window_ 1
+          run_tests test_window_commands 3
+          run_tests test_goto 7
+          run_tests test_address_ 3
+          run_tests test_back_keeps_the_place 1
+          run_tests test_crumb_separator_navigates 1
+          run_tests test_location_admission_ 4
+          run_tests test_folder_selection_ 1
+          run_tests test_selection_ 7
+          run_tests test_prepared_rows_ 6
+          run_tests test_watch 7
+          run_tests test_prepared_file_transfers_release_busy_window 1
+          run_tests test_prepared_file_drag_ 2
+          run_tests test_prepared_clipboard_ 11
+          run_tests test_paste_ 5
+      - name: Prepare disk image resources
+        id: package
+        shell: bash
         run: |
           set -euo pipefail
-          # ZIP path guards reject symlink components, including in the fixture root.
-          fixtures="$(mktemp -d "$RUNNER_TEMP/zip-fixtures.XXXXXXXX")"
-          TEMP="$(cd "$fixtures" && pwd -P)"
-          export TEMP
-          ./build/classeurtool test src 2>&1 | tee "$RUNNER_TEMP/zip.log"
-          grep -Fx 'PASS 41 FAIL 0 TOTAL 41' "$RUNNER_TEMP/zip.log"
-          FORMULA_TEST_FILTER=zip_darwin_ ./build/test_src 2>&1 | tee "$RUNNER_TEMP/zip-darwin.log"
-          grep -Fx 'PASS 12 FAIL 0 TOTAL 12' "$RUNNER_TEMP/zip-darwin.log"
-      - name: Check window menu commands
-        timeout-minutes: 10
-        env:
-          FORMULA_TEST_FILTER: macos_menu_
-        run: |
-          set -euo pipefail
-          fixtures="$(mktemp -d "$RUNNER_TEMP/menu-fixtures.XXXXXXXX")"
-          HOME="$(cd "$fixtures" && pwd -P)"
-          export HOME
-          export TEMP="$HOME"
-          ./build/test_src 2>&1 | tee "$RUNNER_TEMP/menu.log"
-          grep -Fx 'PASS 4 FAIL 0 TOTAL 4' "$RUNNER_TEMP/menu.log"
+          # Keep native launch fixtures on a short local path without changing the build's home.
+          root="$(mktemp -d /tmp/classeur-package.XXXXXXXX)"
+          root="$(cd "$root" && pwd -P)"
+          resources="$root/resources"
+          temporary="$root/tmp"
+          mkdir -m 700 "$resources" "$temporary"
+          test -s THIRD-PARTY-NOTICES
+          cp THIRD-PARTY-NOTICES "$resources/"
+          printf 'resources=%s\ntemporary=%s\n' "$resources" "$temporary" >> "$GITHUB_OUTPUT"
       - uses: ./ext/trame/.github/actions/package-darwin
         timeout-minutes: 20
+        env:
+          TMPDIR: ${{ steps.package.outputs.temporary }}
+          TEMP: ${{ steps.package.outputs.temporary }}
+          TRAME_DEVTOOLS: ""
         with:
           executable: build/classeur
           name: Classeur
@@ -89,10 +154,34 @@ jobs:
           version: ${{ steps.app.outputs.version }}
           icon: assets/logo.png
           documents: assets/documents.plist
+          resources: ${{ steps.package.outputs.resources }}
           finder-test: build/classeurtool
+          finder-screenshot: "true"
           launch-test: --version
+          window-test: "true"
+          window-test-argument: "-psn_0_1"
+          window-screenshot: "true"
+      - name: Verify the disk image and screenshots
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmp THIRD-PARTY-NOTICES "build/macos/Classeur.app/Contents/Resources/THIRD-PARTY-NOTICES"
+          test -s build/macos/Classeur.dmg
+          test -s build/macos/finder.png
+          test -s build/macos/window.png
+          if cmp -s build/macos/finder.png build/macos/window.png; then
+            echo 'The Finder and installed window screenshots must differ.' >&2
+            exit 1
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: classeur-darwin-arm64
           path: build/macos/Classeur.dmg
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: classeur-darwin-screenshots
+          path: |
+            build/macos/finder.png
+            build/macos/window.png
           if-no-files-found: error

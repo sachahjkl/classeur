@@ -1,0 +1,339 @@
+#module classeur
+
+#import "base:intrinsics"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
+#import "std:testing"
+tasks :: #import "trame:tasks"
+testkit :: #import "trame:testkit"
+unwatched :: #import "trame:testkit/unwatched"
+ui :: #import "trame:ui"
+fs :: #import "fs"
+
+@(private = "file")
+Task_Gate :: struct { started, release: sync.Sema }
+
+@(private = "file")
+task_gate_hold :: proc(data: rawptr) {
+	gate := (^Task_Gate)(data)
+	sync.sema_post(&gate.started)
+	_ = sync.sema_wait_with_timeout(&gate.release, testkit.AWAIT_LIMIT)
+}
+
+@(private = "file")
+Task_Outcome :: struct {
+	ran, discarded, order: int,
+	sequence: ^int,
+	unblock:  ^Task_Gate,
+}
+
+@(private = "file")
+task_note_run :: proc(data: rawptr) {
+	outcome     := (^Task_Outcome)(data)
+	outcome.ran += 1
+	if outcome.sequence != nil {
+		outcome.sequence^ += 1
+		outcome.order      = outcome.sequence^
+	}
+}
+
+@(private = "file")
+task_note_discard :: proc(data: rawptr) {
+	outcome := (^Task_Outcome)(data)
+	outcome.discarded += 1
+	if outcome.unblock != nil { sync.sema_post(&outcome.unblock.release) }
+}
+
+@(test)
+test_task_admission_permanent_refusal_keeps_the_request :: proc(t: ^testing.T) {
+	app := memory.new(App, os.heap_allocator()) or { testing.expect(t, false); return }
+	defer memory.free(app, os.heap_allocator())
+	outcome: Task_Outcome
+	// No ring, an invalid delay, a stopped pool and a closing window all refuse immediately.
+	invalid_delay :: 1
+	testing.expect(t, !app_task_submit(app, &app.pool, task_note_run, &outcome, drop = task_note_discard))
+	testing.expect(t, !app_task_submit(app, &app.pool, task_note_run, &outcome, {after_ms = invalid_delay}, drop = task_note_discard))
+	testing.expect(t, tasks.stop(&app.pool))
+	testing.expect(t, !app_task_submit(app, &app.pool, task_note_run, &outcome, drop = task_note_discard))
+	app.closing = true
+	testing.expect(t, !app_task_submit(app, &app.edit_pool, task_note_run, &outcome, drop = task_note_discard))
+
+	for backlog in app.task_pending { testing.expect(t, backlog.first == nil && backlog.last == nil) }
+
+	testing.expect_value(t, outcome.ran + outcome.discarded, 0)
+}
+
+@(test)
+test_task_admission_closed_pool_with_a_deferred_read :: proc(t: ^testing.T) {
+	ctx := context
+	ctx.allocator = os.heap_allocator()
+	context       = ctx
+	app := memory.new(App) or { testing.expect(t, false); return }
+	defer memory.free(app, context.allocator)
+	gate: Task_Gate
+	queued, deferred, refused: Task_Outcome
+	queued.unblock = &gate
+	// One slot behind the blocked worker forces the next read into the window queue.
+	tasks.start(&app.pool, {threads = 1, submission_capacity = 1})
+	stopped := false
+	defer if !stopped {
+		sync.sema_post(&gate.release)
+		_ = tasks.stop(&app.pool, task_note_discard)
+	}
+	if !testing.expect(t, tasks.add(&app.pool, task_gate_hold, &gate)) do return
+	if !testing.expect(t, sync.sema_wait_with_timeout(&gate.started, testkit.AWAIT_LIMIT)) do return
+	testing.expect(t, app_task_submit(app, &app.pool, task_note_run, &queued, drop = task_note_discard))
+	testing.expect(t, app_task_submit(app, &app.pool, task_note_run, &deferred, drop = task_note_discard))
+	testing.expect(t, app.task_pending[0].first != nil)
+	stopped = tasks.stop(&app.pool, task_note_discard, testkit.AWAIT_LIMIT)
+	if !testing.expect(t, stopped) do return
+	testing.expect(t, !app_task_submit(app, &app.pool, task_note_run, &refused, drop = task_note_discard))
+	app.closing = true
+	testing.expect(t, app_tasks_stop(app, time.monotonic_advance(time.monotonic_now(), testkit.AWAIT_LIMIT)) == {true, true, true})
+	testing.expect_value(t, queued.discarded, 1)
+	testing.expect_value(t, deferred.discarded, 1)
+	testing.expect_value(t, queued.ran + deferred.ran + refused.ran + refused.discarded, 0)
+}
+
+@(test)
+test_task_admission_blocked_read_does_not_cancel_edits :: proc(t: ^testing.T) {
+	ctx := context
+	ctx.allocator = os.heap_allocator()
+	context       = ctx
+	app := memory.new(App) or { testing.expect(t, false); return }
+	defer memory.free(app, context.allocator)
+	// The running read stays blocked past an already expired cancellation deadline.
+	gate: Task_Gate
+	tasks.start(&app.pool, {threads = 1, submission_capacity = 1})
+	defer {
+		sync.sema_post(&gate.release)
+		testing.expect(t, tasks.stop(&app.pool, bound = testkit.AWAIT_LIMIT))
+	}
+	if !testing.expect(t, tasks.add(&app.pool, task_gate_hold, &gate)) do return
+	if !testing.expect(t, sync.sema_wait_with_timeout(&gate.started, testkit.AWAIT_LIMIT)) do return
+	edit: Task_Outcome
+	tasks.start(&app.edit_pool, {threads = 1, submission_capacity = 1})
+	testing.expect(t, app_task_submit(app, &app.edit_pool, task_note_run, &edit, drop = task_note_discard))
+	app.closing = true
+	joined     := app_tasks_stop(app, time.monotonic_now())
+	testing.expect(t, !joined.reads)
+	testing.expect_value(t, edit.ran, 1)
+	testing.expect_value(t, edit.discarded, 0)
+}
+
+@(test)
+test_task_admission_full_rings_discard_reads_and_drain_edits :: proc(t: ^testing.T) {
+	ctx := context
+	ctx.allocator = os.heap_allocator()
+	context       = ctx
+	app := memory.new(App) or { testing.expect(t, false); return }
+	defer memory.free(app, context.allocator)
+	// One running worker and one ring slot force the next two requests into each window queue.
+	one_slot := tasks.Pool_Options {threads = 1, submission_capacity = 1}
+	tasks.start(&app.pool, one_slot)
+	tasks.start(&app.edit_pool, one_slot)
+	read_gate, edit_gate: Task_Gate
+	stopped := false
+	defer if !stopped {
+		sync.sema_post(&read_gate.release)
+		sync.sema_post(&edit_gate.release)
+		_ = tasks.stop(&app.pool, task_note_discard)
+		_ = tasks.stop(&app.edit_pool)
+	}
+	if !testing.expect(t, tasks.add(&app.pool, task_gate_hold, &read_gate)) do return
+	if !testing.expect(t, tasks.add(&app.edit_pool, task_gate_hold, &edit_gate)) do return
+	if !testing.expect(t, sync.sema_wait_with_timeout(&read_gate.started, testkit.AWAIT_LIMIT)) do return
+	if !testing.expect(t, sync.sema_wait_with_timeout(&edit_gate.started, testkit.AWAIT_LIMIT)) do return
+	REQUESTS :: 3 // One in each ring, two more in each queue.
+	reads, edits: [REQUESTS]Task_Outcome
+	reads[0].unblock = &read_gate
+	sequence        := 0
+
+	for index in 0..<REQUESTS {
+		edits[index].sequence = &sequence
+		testing.expect(t, app_task_submit(app, &app.pool, task_note_run, &reads[index], drop = task_note_discard))
+		testing.expect(t, app_task_submit(app, &app.edit_pool, task_note_run, &edits[index], drop = task_note_discard))
+	}
+
+	testing.expect(t, app.task_pending[0].first != nil && app.task_pending[1].first != nil)
+	app.closing = true
+	sync.sema_post(&edit_gate.release)
+	// Discarding the read in the ring releases its running worker. No timer drives the normal path.
+	stopped = app_tasks_stop(app, time.monotonic_advance(time.monotonic_now(), testkit.AWAIT_LIMIT)) == {true, true, true}
+	if !testing.expect(t, stopped) do return
+
+	for index in 0..<REQUESTS {
+		testing.expect_value(t, reads[index].ran, 0)
+		testing.expect_value(t, reads[index].discarded, 1)
+		testing.expect_value(t, edits[index].ran, 1)
+		testing.expect_value(t, edits[index].discarded, 0)
+		testing.expect_value(t, edits[index].order, index + 1)
+	}
+
+	for backlog in app.task_pending { testing.expect(t, backlog.first == nil && backlog.last == nil) }
+}
+
+// Bound each failing gate below the process shutdown limit, including on the pre-fix path.
+SHUTDOWN_GATE_BOUND :: INSTANCE_CLOSE_LIMIT / 2
+
+// The worker and its only ingress slot must both be occupied to force an edit into the window queue.
+@(private = "file")
+shutdown_fill_edit_ring :: proc(t: ^testing.T, app: ^App, gate: ^Task_Gate) -> bool {
+	if !testing.expect(t, tasks.stop(&app.edit_pool, bound = SHUTDOWN_GATE_BOUND)) do return false
+	app.edit_pool = {}
+	tasks.start(&app.edit_pool, {threads = 1, submission_capacity = 1})
+	if !testing.expect(t, tasks.add(&app.edit_pool, task_gate_hold, gate)) do return false
+	if !testing.expect(t, sync.sema_wait_with_timeout(&gate.started, SHUTDOWN_GATE_BOUND)) do return false
+	return testing.expect(t, app_task_submit(app, &app.edit_pool, proc(_: rawptr) {}, nil))
+}
+
+@(test)
+test_shutdown_admission_saves_after_late_thumbnail :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			directory    := make_fixture(t, {"Late/"})
+			heap         := os.heap_allocator()
+			session_path := fs.join(directory, "session", heap)
+			late_tab     := fs.join(directory, "Late", heap)
+			image_path   := fs.join(directory, "thumbnail.png", heap)
+			defer {
+				memory.free(session_path, heap)
+				memory.free(late_tab, heap)
+				memory.free(image_path, heap)
+			}
+			write_thumbnail :: proc(data: rawptr) {
+				_ = os.write_entire_file((^string)(data)^, #load("../assets/logo_16.png"))
+			}
+			if !testkit.run_worker(t, write_thumbnail, &image_path) do return
+			app := app_open({headless = true, home = directory, folders = {directory}, session = session_path})
+			if !testing.expect(t, app != nil) do return
+			close := Window_Close {.app}
+			Thumbnail_Read :: struct { gate: Task_Gate, path: string, decoded: bool }
+			thumbnail := Thumbnail_Read {path = image_path}
+			edit: Task_Gate
+			started := false
+			defer {
+				sync.sema_post(&thumbnail.gate.release)
+				sync.sema_post(&edit.release)
+				if !started { app_close(app) }
+			}
+			ui.use(&app.main.state)
+			if !testing.expect(t, testkit.await(app, proc(app: ^App) -> bool {
+						_ = ui.drain_posts(&app.main.state)
+						return app.start_read == .Applied || app.start_read == .Dropped
+					}, SHUTDOWN_GATE_BOUND)) do return
+			read_thumbnail :: proc(data: rawptr) {
+				read := (^Thumbnail_Read)(data)
+				task_gate_hold(&read.gate)
+				thumbnail, ok := ui.file_thumbnail_make(read.path, THUMB_PX, false, os.heap_allocator())
+				read.decoded   = ok
+				memory.free(thumbnail.rgba, os.heap_allocator())
+			}
+			if !testing.expect(t, tasks.add(&app.thumb_pool, read_thumbnail, &thumbnail)) do return
+			if !testing.expect(t, sync.sema_wait_with_timeout(&thumbnail.gate.started, SHUTDOWN_GATE_BOUND)) do return
+			if !shutdown_fill_edit_ring(t, app, &edit) do return
+			drained: sync.Sema
+			mark_drain :: proc(data: rawptr) { sync.sema_post((^sync.Sema)(data)) }
+			if !testing.expect(t, app_task_submit(app, &app.edit_pool, mark_drain, &drained)) do return
+			if !testing.expect(t, app.task_pending[0].first != nil) do return
+
+			tab_open(app, current_panel(app), late_tab)
+			pref_set_bool(app, "files.show_hidden", true)
+			window_close_start(&close)
+			started = true
+			sync.sema_post(&edit.release)
+			// The overflow runs after the first pool wait. The thumbnail remains in flight until then.
+			testing.expect(t, sync.sema_wait_with_timeout(&drained, SHUTDOWN_GATE_BOUND))
+			sync.sema_post(&thumbnail.gate.release)
+			if !testing.expect(t, testkit.await(&close, window_close_ready)) do return
+			testing.expect(t, close.workers_ended, "the late read is joined before cleanup")
+			if close.workers_ended { testing.expect(t, thumbnail.decoded) }
+			else { _ = tasks.stop(&app.thumb_pool, bound = SHUTDOWN_GATE_BOUND) }
+			window_close_finish(&close)
+			bytes, saved := testkit.try_read_fixture(t, session_path, heap)
+			defer memory.free(bytes, heap)
+			testing.expect(t, saved && strings.contains(string(bytes), late_tab), "the final session includes the new tab")
+			prefs_path         := strings.concatenate({session_path, ".prefs"}, context.temp_allocator) or_else ""
+			prefs, saved_prefs := testkit.try_read_fixture(t, prefs_path, heap)
+			defer memory.free(prefs, heap)
+			testing.expect(t, saved_prefs && strings.contains(string(prefs), "files.show_hidden\ttrue"), "the final preferences include the edit")
+		})
+}
+
+job_move_test_wait :: proc(gate: ^Job_Move_Test_Gate) {
+	sync.sema_post(&gate.started)
+	_ = sync.sema_wait_with_timeout(&gate.release, testkit.AWAIT_LIMIT)
+}
+
+@(test)
+test_shutdown_admission_runs_deferred_rename_before_job_joins :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			directory    := make_fixture(t, {"before.txt", "move.txt", "Moved/"})
+			heap         := os.heap_allocator()
+			session_path := fs.join(directory, "session", heap)
+			defer memory.free(session_path, heap)
+			hub: App_Hub
+			defer hub_destroy(&hub)
+			primary := hub_open_window(&hub, {headless = true, home = directory, folders = {directory}, session = session_path}, show = false)
+			if !testing.expect(t, primary != nil) do return
+			app := hub_open_window(&hub, {headless = true, folders = {directory}, profile_source = primary}, show = false)
+			if !testing.expect(t, app != nil && app.profile == primary.profile) do return
+			close := Window_Close {.app}
+			primary_close: Window_Close
+			move: Job_Move_Test_Gate
+			edit: Task_Gate
+			defer {
+				sync.sema_post(&move.release)
+				sync.sema_post(&edit.release)
+			}
+			source      := fs.join(directory, "move.txt", context.temp_allocator)
+			destination := fs.join(directory, "Moved", context.temp_allocator)
+			job         := job_add(app, .Move, {source}, destination)
+			if !testing.expect(t, job != nil) do return
+			job.move_gate = &move
+			jobs_submit(app)
+			if !testing.expect(t, sync.sema_wait_with_timeout(&move.started, SHUTDOWN_GATE_BOUND)) do return
+			if !shutdown_fill_edit_ring(t, app, &edit) do return
+			rename_begin(app, current_tab(app), "before.txt")
+			ui.line_edit_set(&app.rename.field, "after.txt")
+			rename_commit(app)
+			if !testing.expect(t, app.rename.waiting != 0 && app.task_pending[0].first != nil, "the rename is admitted in overflow") do return
+
+			Edit_Result :: struct { done: sync.Sema, before, after: string, renamed: bool }
+			edit_result := Edit_Result {
+				before = fs.join(directory, "before.txt", context.temp_allocator),
+				after  = fs.join(directory, "after.txt", context.temp_allocator),
+			}
+			verify_rename :: proc(data: rawptr) {
+				result        := (^Edit_Result)(data)
+				result.renamed = !fs.exists(result.before) && fs.exists(result.after)
+				sync.sema_post(&result.done)
+			}
+			if !testing.expect(t, app_task_submit(app, &app.edit_pool, verify_rename, &edit_result)) do return
+			_ = hub_remove_window(&hub, 1)
+			window_close_start(&close)
+			sync.sema_post(&edit.release)
+			finished_while_blocked := sync.sema_wait_with_timeout(&edit_result.done, SHUTDOWN_GATE_BOUND)
+			if testing.expect(t, finished_while_blocked, "the rename must finish before the move returns") {
+				testing.expect(t, edit_result.renamed && intrinsics.atomic_load(&job.cancel))
+				testing.expect(t, close.profile == nil && primary.profile != nil, "the open window still owns the profile")
+				pref_set_bool(primary, "files.show_hidden", true)
+				primary_close.app = hub_remove_window(&hub, 0)
+				window_close_start(&primary_close)
+				if testing.expect(t, testkit.await(&primary_close, window_close_ready)) {
+					testing.expect(t, primary_close.workers_ended && !close.done.load(.Acquire))
+					prefs_path   := strings.concatenate({session_path, ".prefs"}, context.temp_allocator) or_else ""
+					prefs, saved := testkit.try_read_fixture(t, prefs_path, heap)
+					defer memory.free(prefs, heap)
+					testing.expect(t, saved && strings.contains(string(prefs), "files.show_hidden\ttrue"), "the blocked window does not hold up the profile")
+				}
+			}
+			sync.sema_post(&move.release)
+			if !testing.expect(t, testkit.await(&close, window_close_ready)) do return
+			testing.expect(t, close.workers_ended)
+			window_close_finish(&close)
+			if primary_close.app != nil { window_close_finish(&primary_close) }
+		})
+}

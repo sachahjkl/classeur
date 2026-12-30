@@ -5,6 +5,7 @@
 // and shared LMDB frecency. Every open, search, frecency update, and close runs on a worker; the interface thread
 // reads only the last answer.
 
+#import "base:intrinsics"
 #import "std:collections"
 #import "std:memory"
 #import "std:os"
@@ -37,7 +38,7 @@ Deep_Search :: struct {
 	root_due:  Maybe(string), // owned root replacement, applied between frames
 	reading:   bool, // initial scan still running
 	read:      int, // entries scanned so far
-	serial:    u64, // monotonic serial of search requests (stale answers are dropped)
+	serial:    u64, // advances when the root or window is retired
 	in_flight: bool,
 	last_match_ms: f64, // ui.now_ms() of the last search while scanning
 	asked:         string, // owned (heap): last query sent
@@ -67,7 +68,7 @@ deep_reset :: proc(app: ^App) {
 
 @(private = "file")
 deep_clear_matches :: proc(d: ^Deep_Search) {
-	d.serial += 1
+	_ = intrinsics.atomic_add(&d.serial, 1)
 	d.in_flight, d.reading, d.read = false, false, 0
 	deep_rows_free(&d.rows)
 	heap := os.heap_allocator()
@@ -98,9 +99,17 @@ deep_flush :: proc(app: ^App) {
 	if !pending do return
 	app.deep.root_due = nil
 	defer memory.free(root, os.heap_allocator())
-	files := &app.palette.files
+	files    := &app.palette.files
+	frecency := ""
+	if !app.headless && root != "" {
+		if app.hub != nil && app.hub.private_root != "" {
+			frecency = fs.join(app.hub.private_root, "frecency", context.temp_allocator)
+		} else {
+			frecency = ui.palette_files_frecency_dir()
+		}
+	}
 	ui.palette_files_root(files, &app.main.state, root, {
-			frecency_dir = app.headless || root == "" ?"": ui.palette_files_frecency_dir(),
+			frecency_dir = frecency,
 			watch        = !app.headless,
 			allow_home   = true,
 			wait_ms      = app.headless ?DEEP_HEADLESS_WAIT_MS: DEEP_OPEN_WAIT_MS,
@@ -131,7 +140,7 @@ deep_rows :: proc(app: ^App, root, query: string) -> (rows: []Deep_Row, reading:
 	}
 	if d.reading { ui.wake_within(&app.main.state, DEEP_POLL_MS) }
 	// Never let Enter open a match from a different query or visibility setting.
-	if stale || d.rows_for != query do return nil, true, d.read
+	if stale || d.rows_for != query do return nil, d.in_flight, d.read
 	return collections.to_slice(&d.rows), d.reading, d.read
 }
 
@@ -141,6 +150,7 @@ deep_rows :: proc(app: ^App, root, query: string) -> (rows: []Deep_Row, reading:
 @(private = "file")
 Deep_Match :: struct {
 	app:      ^App,
+	reply:    ^ui.Task_Reply,
 	idx:      filesearch.Index,
 	root:     string,
 	query:    string,
@@ -152,8 +162,10 @@ Deep_Match :: struct {
 }
 
 @(private = "file")
-deep_match_free :: proc(m: ^Deep_Match) {
+deep_match_free :: proc(data: rawptr) {
+	m    := (^Deep_Match)(data)
 	heap := os.heap_allocator()
+	if m.reply != nil { ui.task_reply_release(m.reply) }
 	deep_rows_free(&m.rows)
 	collections.destroy(&m.rows)
 	memory.free(m.root, heap)
@@ -163,8 +175,24 @@ deep_match_free :: proc(m: ^Deep_Match) {
 
 @(private = "file")
 deep_match_ask :: proc(app: ^App, query: string, now: f64) {
-	d    := &app.deep
-	heap := os.heap_allocator()
+	d      := &app.deep
+	heap   := os.heap_allocator()
+	m      := memory.new(Deep_Match, heap) or { return }
+	serial := intrinsics.atomic_load(&d.serial)
+	m^ = {
+		.app,
+		reply  = app_reply_reserve(app),
+		idx    = app.palette.files.index,
+		root   = (strings.clone(app.palette.files.root, heap) or_else ""),
+		query  = (strings.clone(query, heap) or_else ""),
+		hidden = app.show_hidden,
+		.serial,
+		rows = collections.array_make(Deep_Row, 0, heap),
+	}
+	if m.reply == nil || !app_task_submit(app, &app.pool, deep_match_run, m, drop = deep_match_free) {
+		deep_match_free(m)
+		return
+	}
 	if d.asked_hidden != app.show_hidden {
 		memory.free(d.rows_for, heap)
 		d.rows_for = ""
@@ -173,22 +201,7 @@ deep_match_ask :: proc(app: ^App, query: string, now: f64) {
 	d.asked         = (strings.clone(query, heap) or_else "")
 	d.asked_hidden  = app.show_hidden
 	d.last_match_ms = now
-	d.serial       += 1
 	d.in_flight     = true
-	m := (memory.new(Deep_Match, heap) or_else nil)
-	m^ = {
-		.app,
-		idx    = app.palette.files.index,
-		root   = (strings.clone(app.palette.files.root, heap) or_else ""),
-		query  = (strings.clone(query, heap) or_else ""),
-		hidden = app.show_hidden,
-		serial = d.serial,
-		rows   = collections.array_make(Deep_Row, 0, heap),
-	}
-	if !app_task_submit(app, &app.pool, deep_match_run, m) {
-		d.in_flight = false
-		deep_match_free(m)
-	}
 }
 
 // Whether `rel` is hidden itself or sits inside a hidden folder (starts with '.').
@@ -225,7 +238,12 @@ deep_ranges :: proc(query, rel: string, hit_ranges: []filesearch.Match_Range, by
 
 @(private = "file")
 deep_match_run :: proc(data: rawptr) {
-	m       := (^Deep_Match)(data)
+	m := (^Deep_Match)(data)
+	// A backlog can outlast its root. The native index also guards a lookup that overlaps close.
+	if m.serial != intrinsics.atomic_load(&m.app.deep.serial) {
+		deep_match_free(m)
+		return
+	}
 	heap    := os.heap_allocator()
 	query   := strings.trim_space(m.query)
 	by_path := false
@@ -249,7 +267,7 @@ deep_match_run :: proc(data: rawptr) {
 		}
 	}
 
-	if query != "" {
+	if query != "" && m.serial == intrinsics.atomic_load(&m.app.deep.serial) {
 		page, err := filesearch.search(m.idx, query, {limit = DEEP_ROWS * DEEP_SEARCH_OVERFETCH, dirs = true}, context.temp_allocator)
 		if err == .None {
 			defer filesearch.page_destroy(&page, context.temp_allocator)
@@ -269,7 +287,9 @@ deep_match_run :: proc(data: rawptr) {
 			}
 		}
 	}
-	if !ui.post(&m.app.main.state, deep_match_done, m) { deep_match_free(m) }
+	reply  := m.reply
+	m.reply = nil
+	_       = ui.task_reply_post(reply, deep_match_done, m, deep_match_free)
 }
 
 @(private = "file")
@@ -278,7 +298,7 @@ deep_match_done :: proc(data: rawptr, _: u64) {
 	app := m.app
 	d   := &app.deep
 	defer deep_match_free(m)
-	if m.serial != d.serial do return
+	if m.serial != intrinsics.atomic_load(&d.serial) do return
 	heap       := os.heap_allocator()
 	d.in_flight = false
 	d.reading   = m.scanning

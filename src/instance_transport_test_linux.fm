@@ -1,0 +1,58 @@
+#+build linux
+#module classeur
+
+#import "std:os"
+#import "std:testing"
+instance :: #import "trame:instance"
+unwatched :: #import "trame:testkit/unwatched"
+fs :: #import "fs"
+
+@(test)
+test_instance_transport_delivers_two_launches_and_refuses_a_third :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			// A long TMPDIR can fit the lock file and still exceed sockaddr_un.sun_path.
+			socket_root :: "/tmp"
+			root, error := os.make_directory_temp(socket_root, "classeur-ipc-*", context.temp_allocator)
+			if !testing.expect_value(t, error, os.Error.None) do return
+			defer _ = os.remove_all(root)
+			before, set := os.lookup_env("XDG_RUNTIME_DIR", context.temp_allocator)
+			defer {
+				if set { _ = os.set_env("XDG_RUNTIME_DIR", before) } else { _ = os.unset_env("XDG_RUNTIME_DIR") }
+			}
+			if !testing.expect_value(t, os.set_env("XDG_RUNTIME_DIR", root), os.Error.None) do return
+			directory := make_fixture(t, {"First/", "Second/"})
+			first     := fs.join(directory, "First", context.temp_allocator)
+			second    := fs.join(directory, "Second", context.temp_allocator)
+			opts      := instance.Instance_Options {name = "it"}
+			outcome, owner := instance.acquire(opts, nil)
+			if !testing.expect_value(t, outcome, instance.Outcome.First) do return
+			hub: App_Hub
+			defer hub_destroy(&hub)
+			server := instance.serve_start_checked(owner, instance_message_checked, &hub.launches, os.heap_allocator(), instance_queue_cleanup)
+			if !testing.expect(t, server != nil, "checked transport starts") do return
+			defer instance.serve_stop(server)
+			launch   := instance.launch_encode({args = {first}})
+			again, _ := instance.acquire(opts, launch)
+			testing.expect_value(t, again, instance.Outcome.Forwarded)
+			testing.expect_value(t, instance.send(opts, transmute([]byte) string("invalid")), instance.Outcome.Unresponsive)
+			launch   = instance.launch_encode({args = {second}})
+			again, _ = instance.acquire(opts, launch)
+			testing.expect_value(t, again, instance.Outcome.Forwarded)
+			// Reject on the application's listener before stopping the socket or releasing the owner.
+			hub.launches.closing.store(true, .Release)
+			testing.expect_value(t, instance.send(opts, launch), instance.Outcome.Unresponsive)
+			testing.expect_value(t, hub.launches.written.load(), u64(2))
+
+			ctx := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			app := hub_open_window(&hub, {folders = {directory}, home = directory, headless = true}, show = false)
+			if !testing.expect(t, app != nil) do return
+			instance_queue_dispatch(&hub)
+			testing.expect_value(t, current_tab(app).path, first)
+			instance_queue_dispatch(&hub)
+			testing.expect_value(t, current_tab(app).path, second)
+			testing.expect_value(t, current_panel(app).tabs.count, 3)
+			testing.expect(t, !instance_queue_pending(&hub.launches))
+		})
+}

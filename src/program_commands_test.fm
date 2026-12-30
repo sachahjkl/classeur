@@ -197,7 +197,7 @@ test_quit :: proc(t: ^testing.T) {
 		})
 }
 
-// An installer's --quit (instance.MESSAGE_QUIT) ends classeur as Quit does, once the interface's thread runs the post;
+// An installer's --quit ends Classeur once the interface drains it;
 // --status's MESSAGE_PING changes nothing.
 @(test)
 test_quit_message :: proc(t: ^testing.T) {
@@ -209,11 +209,13 @@ test_quit_message :: proc(t: ^testing.T) {
 			ctx.allocator = os.heap_allocator()
 			context       = ctx
 			tabs         := current_panel(app).tabs.count
-			app_message(app.hub, transmute([]u8) string(instance.MESSAGE_PING))
+			defer instance_queue_cleanup(&app.hub.launches)
+			testing.expect(t, instance_message_checked(&app.hub.launches, transmute([]u8) string(instance.MESSAGE_PING)))
 			session.frames(s, 2)
 			testing.expect(t, !platform.is_closed(app.main.win), "ping: still open")
 			testing.expect_value(t, current_panel(app).tabs.count, tabs)
-			app_message(app.hub, transmute([]u8) string(instance.MESSAGE_QUIT))
+			testing.expect(t, instance_message_checked(&app.hub.launches, transmute([]u8) string(instance.MESSAGE_QUIT)))
+			instance_queue_dispatch(app.hub)
 			session.wait_until(s, proc(s: ^session.Session) -> bool { return platform.is_closed((^App)(s.user).main.win) }, "closed by --quit")
 			testing.expect_value(t, current_panel(app).tabs.count, tabs)
 			testing.expect(t, !app.restart, "no restart")

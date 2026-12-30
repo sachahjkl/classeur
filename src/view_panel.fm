@@ -121,7 +121,7 @@ columns_menu_build :: proc(app: ^App, em: f32) {
 		header_sort_show(l, &t.folder)
 		changed, sort_changed := ui.table_menu_items(l)
 		if changed { columns_save(app) }
-		if sort_changed { header_sort_apply(app, l, &t.folder) }
+		if sort_changed { header_sort_apply(app, l, t) }
 	}
 }
 
@@ -135,12 +135,12 @@ header_sort_show :: proc(l: ^ui.Table_Layout, f: ^Folder) {
 
 // The header's sort given to the tab (no sort: the names' order, as the sort commands give it).
 @(private = "file")
-header_sort_apply :: proc(app: ^App, l: ^ui.Table_Layout, f: ^Folder) {
-	s := f.sort
+header_sort_apply :: proc(app: ^App, l: ^ui.Table_Layout, t: ^Tab) {
+	s := t.folder.sort
 	s.key, s.descending = .Name, false
 	if l.sort != ui.TABLE_UNSORTED { s.key, s.descending = DETAIL_SORT[Detail(l.sort)], l.descending }
-	folder_set_sort(f, s)
-	app.default_sort = f.sort
+	tab_sort_set(app, t, s)
+	app.default_sort = s
 }
 
 // The filter's width in the footer, in ems.
@@ -305,12 +305,11 @@ address_field :: proc(app: ^App, t: ^Tab, em: f32) {
 	// the path's suggestions, GoTo's (goto_rows): the entries of the folder typed so far, or the places and every entry
 	// below this folder that the letters find (read on workers); Up and Down choose one, Tab completes the path to it,
 	// Enter goes there, a click too. Until the text is changed, the path shown is the tab's: no suggestion.
-	text  := (strings.clone(ui.line_edit_string(&t.address), context.temp_allocator) or_else "")
+	text: string
 	shown := tab_display_path(t)
 	found: Goto_Rows
-	if text != shown { found = goto_rows(app, t.path, text) }
-	rows := found.rows
-	n    := min(len(rows), ADDRESS_ROWS)
+	rows: []Goto_Row
+	n: int
 	key: ui.Key
 	frame: ui.Rect
 	popover_id       := fmt.temp("###addr_suggest{}", t.id)
@@ -324,6 +323,15 @@ address_field :: proc(app: ^App, t: ^Tab, em: f32) {
 		frame = ui.parent_box().rect
 		if ui.tags("weak") { glyph(app, lucide.FOLDER_SEARCH, em * 1.7) }
 		key = ui.key_from_string(ui.parent_box().key, "###addr")
+		ui.next({width = ui.fill(), height = ui.pct(1)})
+		res: ui.Edit_Result
+		if ui.tags("bare") { res = ui.line_edit("###addr", &t.address, { placeholder = "A folder's path (Tab completes it)" }) }
+		if res.changed { t.address_sel, t.address_moved = 0, false }
+		// Text and a selection key can arrive in the same poll.
+		text = ui.line_edit_string(&t.address)
+		if text != shown { found = goto_rows(app, t.path, text) }
+		rows = found.rows
+		n    = min(len(rows), ADDRESS_ROWS)
 		if ui.focus_key() == key && n > 0 {
 			// (none chosen until Up or Down: Enter goes to the path typed)
 			if ui.key_press(.Down) { t.address_sel = t.address_moved ? (t.address_sel + 1) % n: 0; t.address_moved = true }
@@ -331,13 +339,14 @@ address_field :: proc(app: ^App, t: ^Tab, em: f32) {
 			if ui.key_press(.Tab) {
 				ui.line_edit_set(&t.address, goto_completion(app, rows[clamp(t.address_sel, 0, n - 1)]))
 				t.address_sel, t.address_moved = 0, false
+				text  = ui.line_edit_string(&t.address)
+				found = {}
+				if text != shown { found = goto_rows(app, t.path, text) }
+				rows = found.rows
+				n    = min(len(rows), ADDRESS_ROWS)
 			}
 		}
 		t.address_sel = clamp(t.address_sel, 0, max(n - 1, 0))
-		ui.next({width = ui.fill(), height = ui.pct(1)})
-		res: ui.Edit_Result
-		if ui.tags("bare") { res = ui.line_edit("###addr", &t.address, { placeholder = "A folder's path (Tab completes it)" }) }
-		if res.changed { t.address_sel, t.address_moved = 0, false }
 		note_text_field(app, key)
 		if t.focus_due == .Address {
 			ui.set_focus(key)
@@ -474,9 +483,10 @@ header :: proc(app: ^App, t: ^Tab, _: f32) -> ui.Key {
 				f := &h.t.folder
 				ui.space(ROW_INSET_EM + ROW_LEAD_EM)
 				if f.tree && f.filter == "" { ui.spacer(ui.px(math.round(em * ui.TREE_CHEVRON_EM))) }
-				all := f.shown.count > 0 && f.selected.count == f.shown.count
-				if check_box(h.app, "check_all", all, f.selected.count > 0 && !all, em * ICON_CELL_EM) {
-					if f.selected.count > 0 { folder_select_none(f) } else { folder_select_all(f) }
+				selectable := f.folders_shown + f.files_shown
+				all        := selectable > 0 && folder_selection_count(f) == selectable
+				if check_box(h.app, "check_all", all, folder_selection_count(f) > 0 && !all, em * ICON_CELL_EM) {
+					if folder_selection_count(f) > 0 { folder_select_none(f) } else { folder_select_all(f) }
 				}
 			},
 			// a column's filter: its funnel, while the pointer is on its title or while it filters
@@ -487,7 +497,7 @@ header :: proc(app: ^App, t: ^Tab, _: f32) -> ui.Key {
 				column_funnel(h.app, h.t, DETAIL_SORT[d], i18n.tr(DETAIL_COLUMNS[d].title), hot, em)
 			},
 		})
-	if ev.sorted { header_sort_apply(app, l, f) } // (the third click leaves no sort: the names' order)
+	if ev.sorted { header_sort_apply(app, l, t) } // (the third click leaves no sort: the names' order)
 	if ev.resized || ev.moved { columns_save(app) }
 	if ev.menu {
 		app.columns_menu_tab = t.id
@@ -633,7 +643,7 @@ icon_check :: proc(app: ^App, t: ^Tab, e: fs.Entry, row: int, selected, focused:
 	cell := ui.build_box({}, fmt.temp("###check{}", row))
 	over  = ui.pointer_on(cell) // (the last layout's)
 	// (its box shows checked while the row is selected among others; unchecked, the icon comes back at once)
-	checked := selected && t.folder.selected.count > 1
+	checked := selected && folder_selection_count(&t.folder) > 1
 	p       := check_progress(app, t, row, checked)
 	if ui.parent(cell) {
 		if over || checked {
@@ -656,7 +666,7 @@ empty_state :: proc(app: ^App, t: ^Tab, em: f32) -> bool {
 	f := &t.folder
 	if f.loaded && f.listing.error == .None && f.shown.count > 0 do return false
 	// what it is, and what can be done about it: each button runs a command's procedure (the toolkit's empty state)
-	Case :: enum { Reading, Error, Empty, Filter, Funnels, Hidden }
+	Case :: enum { Reading, Error, Empty, Filter, Funnels, Folded, Hidden }
 	c: Case
 	switch {
 	case !f.loaded: c = .Reading
@@ -664,6 +674,7 @@ empty_state :: proc(app: ^App, t: ^Tab, em: f32) -> bool {
 	case f.listing.entries.count == 0: c = .Empty
 	case f.filter != "": c = .Filter
 	case folder_types_filtered(f): c = .Funnels
+	case f.omit_group_headers && f.folded.count > 0 && f.folders + f.files > 0: c = .Folded
 	case: c = .Hidden
 	}
 	e: ui.Empty_State
@@ -673,6 +684,7 @@ empty_state :: proc(app: ^App, t: ^Tab, em: f32) -> bool {
 	case .Empty: e = {icon = lucide.FOLDER_OPEN, title = i18n.tr("This folder is empty"), actions = {{text = i18n.tr("New folder"), icon = lucide.FOLDER_PLUS, intent = .Primary}, {text = i18n.tr("Paste"), icon = lucide.CLIPBOARD_PASTE}}}
 	case .Filter: e = {icon = lucide.FOLDER_SEARCH, title = i18n.tr("No name matches"), note = fmt.temp(i18n.tr("Nothing here has the letters {:q}."), f.filter), actions = {{text = i18n.tr("Clear the filter"), icon = lucide.X, intent = .Primary}}}
 	case .Funnels: e = {icon = lucide.FILTER, title = i18n.tr("No row fits the filters"), note = i18n.tr("The types or the columns' funnels leave every row out."), actions = {{text = i18n.tr("Show every row"), icon = lucide.FILTER, intent = .Primary}}}
+	case .Folded: e = {icon = lucide.LAYOUT_LIST, title = i18n.tr("All groups are folded"), actions = {{text = i18n.tr("Details view"), icon = lucide.LAYOUT_LIST, intent = .Primary}}}
 	case .Hidden: e = {icon = lucide.EYE_OFF, title = i18n.tr("Only hidden files are here"), actions = {{text = i18n.tr("Show hidden files"), icon = lucide.EYE, intent = .Primary}}}
 	}
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
@@ -691,13 +703,13 @@ empty_state :: proc(app: ^App, t: ^Tab, em: f32) -> bool {
 			case c == .Empty: if a == 0 { act_new_folder(app) } else { act_paste(app) }
 			case c == .Filter:
 				ui.line_edit_clear(&t.filter)
-				folder_set_filter(f, "")
 				if t.flat { t.flat = false; tab_load(app, t) }
+				tab_filter_request(app, t, "")
 				t.focus_due = .List
 			case c == .Funnels:
+				f.dates_off, f.sizes_off = {}, {}
 				act_every_type(app)
-				folder_all_ranks(f, .Date)
-				folder_all_ranks(f, .Size)
+			case c == .Folded: act_view_details(app)
 			case c == .Hidden: act_toggle_hidden(app)
 			}
 		}
@@ -712,6 +724,7 @@ empty_state :: proc(app: ^App, t: ^Tab, em: f32) -> bool {
 folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32, head: ui.Key = 0) {
 	f := &t.folder
 	if empty_state(app, t, em) do return
+	if !tab_fixed_rows(app, t) do return
 	// the cursor and the list's active row are the same row
 	t.vl.sel = f.sel
 	// (the details: each row as wide as their columns at least)
@@ -723,7 +736,10 @@ folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32
 	// (a folded group's title row is not selectable: the list's own keys skip it as the folder's rules do)
 	tree_active := f.tree && f.filter == ""
 	if tree_active { ui.a11y({ role = .Tree, multiselectable = true }) }
-	rows, ok := ui.vlist("###list", &t.vl, collections.to_slice(&f.ids), selectable = collections.to_slice(&f.selectable), ids_version = f.ids_version)
+	grouped      := f.groups.count > 0
+	row\ _height := ui.dense(em * ROW_EM)
+	group_height := grouped ?ui.dense(em * GROUP_HEAD_EM): 0
+	rows, ok     := ui.vlist_grouped("###list", &t.vl, row_height, group_height)
 	if !ok do return
 	// (the layout is the panels' together; each tab keeps its own sideways scroll)
 	defer if !names_only {
@@ -743,19 +759,15 @@ folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32
 
 	for row in rows.first..<rows.last {
 		e        := &f.listing.entries.data[f.shown.data[row]]
-		selected := collections.has(&f.selected, f.ids.data[row])
+		selected := folder_row_selected(f, row)
 		// a group's first row: its title above it (File Pilot's Group By)
 		title := ""
-		if f.group != .None && f.filter == "" {
-			_, key := group_of(f, e^)
-			prev   := ""
-			if row > 0 { _, prev = group_of(f, f.listing.entries.data[f.shown.data[row - 1]]) }
-			if row == 0 || key != prev { title = key }
-		}
-		head_h := title != "" ?ui.dense(em * GROUP_HEAD_EM): 0
-		folded := title != "" && collections.has(&f.folded, title)
+		if row < f.groups.count && f.groups.data[row] != .Item { _, title = group_of(f, e^) }
+		head_h := title != "" ?group_height: 0
+		folded := !ui.item_rows_selectable(folder_rows(f), row)
+		height := head_h + (folded ?0: row_height)
 		// (the list's own fill of the cursor's row is clear: the row draws its pill itself; a folded group: its title alone)
-		ui.next({width = least > 0 ?ui.fill_least(least): ui.fill(), height = ui.px(folded ?head_h: ui.dense(em * ROW_EM) + head_h), radius = 0, bg = ui.Color {}})
+		ui.next({width = least > 0 ?ui.fill_least(least): ui.fill(), height = ui.px(height), radius = 0, bg = ui.Color {}})
 		if selected && focused { ui.push_tags("selected") }
 		sig := ui.list_row(&t.vl, row, e.name, selectable = !folded)
 		// (the wheel's click on a folder's row is the row's: it opens in a tab; on a file, on the empty part it scrolls, the
@@ -763,9 +775,9 @@ folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32
 		if sig.box != nil && e.kind == .Directory { sig.box.flags += { .Middle_Click } }
 		if selected && focused { ui.pop_tags() }
 		// (its neighbours selected too: one pill over them)
-		sel_up   := row > 0 && collections.has(&f.selected, f.ids.data[row - 1])
-		sel_down := row + 1 < f.shown.count && collections.has(&f.selected, f.ids.data[row + 1])
-		if !folded { row_paint(sig.box, look, selected, row == f.sel && (!selected || f.selected.count > 1), row & 1 == 1, head_h, sel_up, sel_down) }
+		sel_up   := row > 0 && folder_row_selected(f, row - 1)
+		sel_down := row + 1 < f.shown.count && (row + 1 >= f.groups.count || f.groups.data[row + 1] == .Item) && folder_row_selected(f, row + 1)
+		if !folded { row_paint(sig.box, look, selected, row == f.sel && (!selected || folder_selection_count(f) > 1), row & 1 == 1, head_h, sel_up, sel_down) }
 		if tree_active && !folded && row < f.tree_depths.count {
 			expanded: Maybe(bool)
 			if e.kind == .Directory { expanded = tab_tree_is_open(t, e.name) }
@@ -814,6 +826,7 @@ folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32
 				check = entry_cells(app, t, e, row, selected, focused, active_branch, names_only, em)
 			}
 		}
+		if folded do continue
 		if row == t.vl.sel { t.cursor_rect = sig.box.rect }
 		if !app.drag_started && !app.band.active { entry_tip(app, t, e, sig) }
 		// (the icon is the row's box: a click on it checks the row, the others kept; a press there selects nothing yet)
@@ -822,7 +835,7 @@ folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32
 			folder_pick(f, row, {.Ctrl})
 		} else if check && sig.pressed {
 			clicked = true
-			f.sel   = row
+			ui.item_selection_move(&f.selection, folder_rows(f), row, {.Ctrl})
 		} else if app.settings.single_click && sig.clicked && sig.mods == {} {
 			folder_pick(f, row)
 			act_open(app)
@@ -831,10 +844,10 @@ folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32
 			// (after the name, between the cells: a drag from there is a rectangle, a click picks the row, both band_update's)
 			clicked   = true
 			row_press = empty
-		} else if sig.pressed && selected && sig.mods == {} && f.selected.count > 1 {
+		} else if sig.pressed && selected && sig.mods == {} && folder_selection_count(f) > 1 {
 			// (a press on the selection may drag it: the row alone is picked at the click)
 			clicked = true
-			f.sel   = row
+			ui.item_selection_move(&f.selection, folder_rows(f), row, {.Ctrl})
 		} else if sig.pressed {
 			clicked = true
 			if .Ctrl in sig.mods && .Shift not_in sig.mods {
@@ -845,7 +858,7 @@ folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32
 				folder_pick(f, row, sig.mods)
 			}
 		}
-		if sig.clicked && !check && selected && sig.mods == {} && f.selected.count > 1 && !app.drag_started { folder_pick(f, row) }
+		if sig.clicked && !check && selected && sig.mods == {} && folder_selection_count(f) > 1 && !app.drag_started { folder_pick(f, row) }
 		// (a press and its first move may come in one build: the rectangle waits only from band_update on)
 		if empty.active { app.drag_started = false } else { drag_maybe(app, t, e, sig) }
 		if e.kind == .Directory {
@@ -868,8 +881,11 @@ folder_list :: proc(app: ^App, t: ^Tab, focused: bool, names_only: bool, em: f32
 		}
 	}
 
-	if fold != "" { folder_fold(f, fold) }
 	band_update(app, t, clicked, row_press = row_press)
+	if fold != "" {
+		folder_fold_toggle(f, fold)
+		tab_prepare_view(app, t)
+	}
 	// a move of the list's own keys (Up, Down, Page Up, Home, type-ahead): the cursor's row alone is selected
 	if t.vl.changed && !clicked && !app.band.active && t.vl.sel >= 0 { folder_pick(f, t.vl.sel) }
 	if t.vl.activated && !clicked { act_open(app) }
@@ -1144,7 +1160,7 @@ selection_actions :: proc(app: ^App, t: ^Tab, em: f32) {
 	if inside {
 		items = {{"zip_extract_all", 4}, {"zip_extract_selected", 3}, {"zip_test", 2}, {"copy", 1}}
 		// Keep both buttons in place when the selection changes. Only the overflow priority changes.
-		if t.folder.selected.count > 0 { items[1].priority = 5 }
+		if folder_selection_count(&t.folder) > 0 { items[1].priority = 5 }
 	}
 	target := Selection_Target {t.id, t.serial, t.folder.version}
 	p      := &app.palette
@@ -1154,7 +1170,7 @@ selection_actions :: proc(app: ^App, t: ^Tab, em: f32) {
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * FOOTER_EM))})
 	// commands_keys owns the shortcuts, including the filter's text-editing exceptions.
 	ev := ui.command_bar(&p.actions, "selection_actions", items, active = false)
-	if ev.id != "" && current_tab(app) == t && (inside || t.folder.selected.count > 1) && target == p.selection_target {
+	if ev.id != "" && current_tab(app) == t && (inside || folder_selection_count(&t.folder) > 1) && target == p.selection_target {
 		_ = ui.command_run(&p.actions, ev.id)
 	}
 	if !menu && ui.active_key() == 0 { p.selection_target = target }
@@ -1192,8 +1208,10 @@ footer :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 			}
 			return
 		}
-		inside_zip   := zip_inside(t)
-		actions      := focused && (inside_zip || f.selected.count > 1)
+		inside_zip      := zip_inside(t)
+		selection_count := folder_selection_count(f)
+		folder_summary_request(app, t)
+		actions      := focused && (inside_zip || selection_count > 1)
 		room         := ui.parent_box().size.x
 		feedback     := focused && app.jobs_view.feedback.active && !app.jobs_view.open
 		compact      := actions && room < em * 48 || feedback && room < em * 58
@@ -1221,9 +1239,9 @@ footer :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 				// (counted when the rows change: folder_refilter)
 				folders, files, folders_shown, files_shown := f.folders, f.files, f.folders_shown, f.files_shown
 				if t.walk != nil { stat(app, "walk", lucide.LOADER, fmt.temp("{}…", count_text(i64(tab_walked(t)))), i18n.tr("Entries read so far"), em) }
-				if f.selected.count > 0 && !(compact && (inside_zip || feedback)) {
-					bytes, _ := folder_selection_size(f)
-					sel_text := bytes > 0 ?fmt.temp("{} · {}", f.selected.count, timefmt.size(bytes)): fmt.temp("{}", f.selected.count)
+				if selection_count > 0 && !(compact && (inside_zip || feedback)) {
+					bytes    := f.bytes_known && f.bytes_of == f.version ?f.sel_bytes: 0
+					sel_text := bytes > 0 ?fmt.temp("{} · {}", selection_count, timefmt.size(bytes)): fmt.temp("{}", selection_count)
 					stat(app, "sel", lucide.LAYERS_2, sel_text, i18n.tr("Selected, and the size of their files"), em)
 				}
 				if !compact {
@@ -1398,7 +1416,7 @@ shown_count_text :: proc(shown, all: int) -> string {
 // selected: the selection's count at the right says how many and their size.
 footer_info :: proc(app: ^App, t: ^Tab) -> string {
 	f := &t.folder
-	if f.selected.count > 1 do return ""
+	if folder_selection_count(f) > 1 do return ""
 	e := folder_cursor_entry(f)
 	if e == nil do return ""
 	name := ui.text_shown(fs.base(shown_name(app, e^)))
@@ -1457,7 +1475,6 @@ filter_field :: proc(app: ^App, t: ^Tab, focused: bool, em, width: f32, search_i
 			ui.set_focus(key)
 			t.focus_due = .None
 		}
-		folder_set_filter(&t.folder, ui.line_edit_string(&t.filter))
 		if res.focused {
 			// the list's moves from the filter: the keyboard stays in it
 			if ui.key_press(.Down) { list_move(t, tab_row_items(t)) }
@@ -1465,9 +1482,16 @@ filter_field :: proc(app: ^App, t: ^Tab, focused: bool, em, width: f32, search_i
 		}
 		if res.cancelled {
 			if t.filter.buf.count > 0 { ui.line_edit_clear(&t.filter) }
-			t.focus_due = .List
+			t.open_filter = false
+			t.focus_due   = .List
 		}
-		if res.committed { act_open(app) }
+		if !focused { t.open_filter = false }
+		if res.committed { t.open_filter = true }
+		tab_filter_request(app, t, ui.line_edit_string(&t.filter))
+		if t.open_filter && !t.loading && app.no_dialog {
+			t.open_filter = false
+			act_open(app)
+		}
 		if ui.tags("weak") {
 			if icon_action(app, "types", lucide.FILTER, i18n.tr("The types shown: files, folders, extensions"), em, on = folder_types_filtered(&t.folder), command = "types", focused = focused) {
 				types_menu_open(app, t)

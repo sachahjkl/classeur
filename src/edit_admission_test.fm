@@ -1,0 +1,212 @@
+#module classeur
+
+#import "base:intrinsics"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:sync"
+time :: #import "std:temporal"
+#import "std:testing"
+tasks :: #import "trame:tasks"
+testkit :: #import "trame:testkit"
+ui :: #import "trame:ui"
+fs :: #import "fs"
+
+@(test)
+test_edit_admission_refusal :: proc(t: ^testing.T) {
+	heap    := os.heap_allocator()
+	tab     := Tab {path = testkit.temp_folder(t, "edit_refused")}
+	panel   := Panel {tabs = collections.array_make(^Tab, 0, heap)}
+	app     := App {headless = true, panels = collections.array_make(^Panel, 0, heap)}
+	app.undo = collections.array_make(Undo_Step, 0, heap)
+	app.redo = collections.array_make(Undo_Step, 0, heap)
+	_        = collections.append(&panel.tabs, &tab)
+	_        = collections.append(&app.panels, &panel)
+	defer {
+		rename_free(&app.rename)
+		undo_free(&app)
+		memory.free(app.status, heap)
+		collections.destroy(&panel.tabs)
+		collections.destroy(&app.panels)
+	}
+	state := &app.main.state
+	ui.post_configure(state)
+	defer ui.destroy(state)
+	link := ui.task_link(state)
+	defer ui.task_link_release(link)
+	idle_references := intrinsics.atomic_load(&link.refs)
+
+	// A valid reply destination and unstarted pools exercise pool refusal after reservation.
+	rename_begin(&app, &tab, "before.txt")
+	ui.line_edit_set(&app.rename.field, "after.txt")
+	rename_commit(&app)
+	testing.expect(t, app.rename.active && app.rename.waiting == 0 && app.rename.asked == 0)
+	testing.expect_value(t, ui.line_edit_string(&app.rename.field), "after.txt")
+	testing.expect_value(t, app.status, "The file change could not be queued.")
+
+	// Make can be requested while an earlier rename already waits for its answer.
+	EARLIER_RENAME :: 1
+	app.rename.asked, app.rename.waiting = EARLIER_RENAME, EARLIER_RENAME
+	act_new_file(&app)
+	act_new_folder(&app)
+	testing.expect_value(t, app.rename.waiting, u64(EARLIER_RENAME))
+	testing.expect_value(t, ui.line_edit_string(&app.rename.field), "after.txt")
+
+	result := job_result_copy({{"before.txt", "after.txt"}}, heap)
+	if !testing.expect(t, result != nil) do return
+	defer job_result_release(result)
+	undo_push(&app, .Rename, result)
+	_ = collections.append(&app.redo, undo_step(.Rename, result))
+	history_references := intrinsics.atomic_load(&result.references)
+	act_undo(&app)
+	act_redo(&app)
+	testing.expect_value(t, app.undo.count, 1)
+	testing.expect_value(t, app.redo.count, 1)
+	if app.undo.count == 1 && app.redo.count == 1 {
+		testing.expect(t, app.undo.data[0].result == result && app.redo.data[0].result == result)
+	}
+	testing.expect_value(t, intrinsics.atomic_load(&result.references), history_references)
+
+	copy_result := job_result_copy({{"before.txt", "copy.txt"}}, heap, prepare_replay = true)
+	if !testing.expect(t, copy_result != nil) do return
+	defer job_result_release(copy_result)
+	undo_push(&app, .Copy, copy_result, redoing = true)
+	_ = collections.append(&app.redo, undo_step(.Copy, copy_result))
+	app.jobs.quit = true
+	act_undo(&app)
+	act_redo(&app)
+	EDIT_AND_JOB :: 2 // The refused rename step and the refused copy step.
+	testing.expect_value(t, app.undo.count, EDIT_AND_JOB)
+	testing.expect_value(t, app.redo.count, EDIT_AND_JOB)
+	if app.undo.count == EDIT_AND_JOB && app.redo.count == EDIT_AND_JOB {
+		testing.expect(t, app.undo.data[EDIT_AND_JOB - 1].result == copy_result && app.redo.data[EDIT_AND_JOB - 1].result == copy_result)
+	}
+
+	launch(&app, .Open, "before.txt")
+	open_system(&app, "missing.zip/member.txt", true)
+	testing.expect_value(t, app.opened.count, 0)
+	testing.expect_value(t, app.answers_due, 0)
+	testing.expect_value(t, app.steps_due, 0)
+	testing.expect(t, !ui.posts_pending(state))
+	testing.expect_value(t, intrinsics.atomic_load(&link.refs), idle_references)
+}
+
+@(test)
+test_edit_admission_discards_published_replies :: proc(t: ^testing.T) {
+	heap      := os.heap_allocator()
+	directory := testkit.temp_folder(t, "edit_discarded")
+	before    := fs.join(directory, "before.txt", heap)
+	after     := fs.join(directory, "after.txt", heap)
+	final     := fs.join(directory, "final.txt", heap)
+	defer {
+		memory.free(before, heap)
+		memory.free(after, heap)
+		memory.free(final, heap)
+	}
+	if !testing.expect(t, fs.make_file(after) == .None) do return
+	tab     := Tab {path = directory}
+	panel   := Panel {tabs = collections.array_make(^Tab, 0, heap)}
+	app     := App {headless = true, panels = collections.array_make(^Panel, 0, heap), opened = collections.array_make(string, 0, heap)}
+	app.undo = collections.array_make(Undo_Step, 0, heap)
+	_        = collections.append(&panel.tabs, &tab)
+	_        = collections.append(&app.panels, &panel)
+	defer {
+		for path in collections.to_slice(&app.opened) { memory.free(path, heap) }
+
+		collections.destroy(&app.opened)
+		rename_free(&app.rename)
+		undo_free(&app)
+		memory.free(app.status, heap)
+		collections.destroy(&panel.tabs)
+		collections.destroy(&app.panels)
+	}
+	state := &app.main.state
+	ui.post_configure(state)
+	defer ui.destroy(state)
+	link := ui.task_link(state)
+	defer ui.task_link_release(link)
+	idle_references := intrinsics.atomic_load(&link.refs)
+
+	WORKER_BOUND :: 5 * time.Second // These workers use only local test fixtures.
+	SUBMISSIONS :: 4 // Enough slots for every request without draining an application frame.
+	result := job_result_copy({{before, after}}, heap)
+	if !testing.expect(t, result != nil) do return
+	defer job_result_release(result)
+	undo_push(&app, .Rename, result)
+	tasks.start(&app.edit_pool, {threads = 1, submission_capacity = SUBMISSIONS})
+	tasks.start(&app.pool, {threads = 1, submission_capacity = SUBMISSIONS})
+	act_undo(&app)
+	act_new_folder(&app)
+	rename_begin(&app, &tab, "before.txt")
+	ui.line_edit_set(&app.rename.field, "final.txt")
+	rename_commit(&app)
+	launch(&app, .Open, final)
+	open_system(&app, fs.join(directory, "missing.zip/member.txt", context.temp_allocator), true)
+
+	edits_drained := tasks.stop(&app.edit_pool, bound = WORKER_BOUND)
+	reads_drained := tasks.stop(&app.pool, bound = WORKER_BOUND)
+	if !testing.expect(t, edits_drained && reads_drained) do return
+	EDIT_REPLIES :: 3 // Undo, New Folder and Rename.
+	TAKE_OUT_REPLY :: 1 // The missing ZIP has a failure reply; the headless launch has no reply.
+	EXPECTED_REPLIES :: EDIT_REPLIES + TAKE_OUT_REPLY
+	testing.expect_value(t, app.answers_due, EDIT_REPLIES)
+	testing.expect_value(t, app.steps_due, EDIT_REPLIES)
+	testing.expect(t, fs.exists(final) && !fs.exists(after), "Undo must run before Rename")
+	testing.expect_value(t, app.opened.count, 1)
+	testing.expect_value(t, ui.post_stats(state).posted, u64(EXPECTED_REPLIES))
+	testing.expect_value(t, intrinsics.atomic_load(&link.refs), idle_references + EXPECTED_REPLIES)
+
+	ui.post_close(state)
+	testing.expect(t, ui.post_discard_closed(state))
+	testing.expect_value(t, ui.post_stats(state).dropped, u64(EXPECTED_REPLIES))
+	testing.expect_value(t, ui.post_stats(state).run, u64(0))
+	testing.expect_value(t, intrinsics.atomic_load(&link.refs), idle_references)
+	testing.expect_value(t, intrinsics.atomic_load(&result.references), 1)
+}
+
+@(test)
+test_launch_admission_drops_queued_reads :: proc(t: ^testing.T) {
+	WORKER_BOUND :: 5 * time.Second // Bound each wait if the worker or shutdown fails.
+	SUBMISSIONS :: 4 // Hold both launch requests and the shutdown marker without a frame.
+	Worker_Gate :: struct { entered, release: sync.Sema }
+	gate: Worker_Gate
+	heap := os.heap_allocator()
+	app  := App {headless = true, opened = collections.array_make(string, 0, heap)}
+	defer {
+		for path in collections.to_slice(&app.opened) { memory.free(path, heap) }
+
+		collections.destroy(&app.opened)
+	}
+	state := &app.main.state
+	ui.post_configure(state)
+	defer ui.destroy(state)
+	link := ui.task_link(state)
+	defer ui.task_link_release(link)
+	idle_references := intrinsics.atomic_load(&link.refs)
+
+	tasks.start(&app.pool, {threads = 1, submission_capacity = SUBMISSIONS})
+	dropped :: proc(_: rawptr) {}
+	gate_result := tasks.try_submit(&app.pool, proc(data: rawptr) {
+			worker_gate := (^Worker_Gate)(data)
+			sync.sema_post(&worker_gate.entered)
+			_ = sync.sema_wait_with_timeout(&worker_gate.release, WORKER_BOUND)
+		}, &gate)
+	if !testing.expect(t, gate_result == .Accepted && sync.sema_wait_with_timeout(&gate.entered, WORKER_BOUND)) {
+		sync.sema_post(&gate.release)
+		_ = tasks.stop(&app.pool, dropped, WORKER_BOUND)
+		return
+	}
+
+	launch(&app, .Terminal, "headless")
+	open_system(&app, "missing.zip/member.txt", true)
+	// Release the worker only after shutdown has dropped both jobs under the pool lock.
+	marker := tasks.try_submit(&app.pool, dropped, &gate.release, { on_drop = proc(data: rawptr) {
+				sync.sema_post((^sync.Sema)(data))
+			}})
+	if !testing.expect(t, marker == .Accepted) { sync.sema_post(&gate.release) }
+	testing.expect(t, tasks.stop(&app.pool, dropped, WORKER_BOUND))
+	testing.expect_value(t, app.opened.count, 1)
+	testing.expect_value(t, intrinsics.atomic_load(&app.launched_on), 0)
+	testing.expect(t, !ui.posts_pending(state))
+	testing.expect_value(t, intrinsics.atomic_load(&link.refs), idle_references)
+}

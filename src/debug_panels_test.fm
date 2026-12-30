@@ -68,10 +68,10 @@ test_debug_panels_acts :: proc(t: ^testing.T) {
 
 			testing.expect_value(t, debug.press(st, "Selection/Select all"), "")
 			session.frames(s, 1)
-			testing.expect_value(t, f.selected.count, f.shown.count)
+			testing.expect_value(t, folder_selection_count(f), f.shown.count)
 			testing.expect_value(t, debug.press(st, "Selection/Select none"), "")
 			session.frames(s, 1)
-			testing.expect_value(t, f.selected.count, 0)
+			testing.expect_value(t, folder_selection_count(f), 0)
 
 			testing.expect_value(t, debug.press(st, "File search/Index the folder shown"), "")
 			session.wait_until(s, proc(s: ^session.Session) -> bool {

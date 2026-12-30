@@ -71,7 +71,8 @@ This file keeps, per layer, the decisions that the code does not explain. The pl
 ## Layers 3 to 6
 
 - **Undo and redo** (`src/undo.fm`): a stack of steps, each a list of (before, after) paths. The jobs record what they
-  did (`Job.done`). Renames go through free names in two steps, all or nothing. What
+  did. History and its queued replay retain the same immutable job result. The worker prepares the source and
+  destination lists from those paths before it starts a replay. Renames go through free names in two steps. What
   an undo removes goes to the trash, never deleted for good.
 - **GoTo** (`src/goto.fm`): the folder a path names is read on a worker; its folders are found by the letters after the
   last separator.

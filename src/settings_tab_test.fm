@@ -42,7 +42,7 @@ test_settings_tab :: proc(t: ^testing.T) {
 			session.key(s, .Left, {.Alt})
 			testing.expect_value(t, current_tab(app), folder)
 			testing.expect_value(t, folder.folder.sel, selection)
-			testing.expect_value(t, folder.folder.selected.count, 1)
+			testing.expect_value(t, folder_selection_count(&folder.folder), 1)
 			testing.expect_value(t, app.closed_tabs.count, 0)
 
 			options_show(app, "files")
@@ -86,7 +86,7 @@ test_settings_tab_close_after_reorder :: proc(t: ^testing.T) {
 			session.key(s, .W, {.Ctrl})
 			testing.expect_value(t, current_tab(app), last_folder)
 			testing.expect_value(t, last_folder.folder.sel, selection)
-			testing.expect_value(t, last_folder.folder.selected.count, 1)
+			testing.expect_value(t, folder_selection_count(&last_folder.folder), 1)
 		})
 }
 

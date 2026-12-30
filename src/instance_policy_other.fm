@@ -1,0 +1,31 @@
+#+build !darwin
+#module classeur
+
+#import "std:os"
+#import "std:sync"
+thread :: #import "std:threads"
+host :: #import "trame:host"
+
+INSTANCE_CHECKED :: false
+
+instance_window_setup :: proc(_: ^host.Host) {}
+
+window_close_final :: proc(close: ^Window_Close) {
+	window_close_async(close)
+}
+
+// All hosts have closed. The worker must release the profile before the process can return.
+instance_finish :: proc(finish: ^Instance_End) {
+	Completion :: struct { finish: ^Instance_End, done: sync.Sema }
+	run :: proc(data: rawptr) {
+		completion := (^Completion)(data)
+		instance_end_work(completion.finish)
+		sync.sema_post(&completion.done)
+	}
+	completion     := Completion {.finish}
+	worker_context := Context {allocator = os.heap_allocator()}
+	worker         := thread.create_and_start_with_data(&completion, run, worker_context)
+	if worker == nil || !sync.sema_wait_with_timeout(&completion.done, INSTANCE_CLOSE_LIMIT) { os.exit(1) }
+	thread.join(worker)
+	thread.destroy(worker)
+}

@@ -2,8 +2,14 @@
 
 A ZIP is a folder for navigation and a file for the job queue. Its virtual children are never local sources.
 Capture the archive path and member names before opening a picker. The job owns the snapshot, including on retry.
+For a batch, each attempt retains the shared archive paths. A retry retains them while its previous attempt is live.
+The serial worker can release a sibling at the same time. Only the last atomic release frees the batch.
+The alias index remains private to the serial worker.
 Opening a folder in the ZIP sets the base for extracting selected children. Keep descendants and empty folders.
 Extract all always refers to the whole archive. Test the original archive, not a temporary copy of a member.
+
+An explicit selection takes precedence over the cursor. A singleton in a short list needs no worker summary.
+In a longer list, resolve an off-cursor singleton from the summary for the current selection and row generation.
 
 Use the same queue, conflict policy, cancellation and staging guards for quick actions and the integrated editor.
 Compression options belong to the job. Never launch another archive manager to ask for them.

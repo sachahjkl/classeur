@@ -1,0 +1,187 @@
+#module classeur
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+time :: #import "std:temporal"
+cli :: #import "trame:cli"
+devtools :: #import "trame:devtools"
+host :: #import "trame:host"
+instance :: #import "trame:instance"
+platform :: #import "trame:platform"
+setup :: #import "trame:setup"
+ui :: #import "trame:ui"
+fs :: #import "fs"
+
+Instance_Start :: struct {
+	queue:        ^Instance_Queue,
+	given:        []string,
+	folders:      []string,
+	first:        [1]string,
+	literal_from: int,
+	standalone:   bool,
+	server:       ^instance.Server,
+	moved_why:    string,
+	private_root, archive_root: string,
+	run:    bool,
+	result: cli.Exit,
+}
+
+// Before AppKit opens a host. This worker can resolve paths, wait for the other process, or claim and serve the name.
+instance_start_work :: proc(data: rawptr) {
+	start       := (^Instance_Start)(data)
+	heap        := os.heap_allocator()
+	start.result = .Failed
+	failure     := "Classeur: cannot prepare the launch.\n"
+	defer if !start.run && start.result == .Failed { _ = os.write_standard_error(failure) }
+	start.folders = memory.make_slice(string, len(start.given), heap) or { return }
+
+	for argument, index in start.given {
+		if index == 0 && index < start.literal_from && (argument == "--select" || argument == "--properties") {
+			start.folders[index] = strings.clone(argument, heap) or { return }
+			continue
+		}
+		if index < start.literal_from && (is_group_page(argument) || is_uri(argument)) {
+			start.folders[index] = strings.clone(argument, heap) or { return }
+			continue
+		}
+		absolute, error := os.absolute_path(argument, heap)
+		if error != .None {
+			#if INSTANCE_CHECKED { return }
+			absolute = strings.clone(argument, heap) or { return }
+		}
+		start.folders[index] = absolute
+	}
+
+	launch := instance.Launch {token = platform.activation_token_from_env(context.temp_allocator), args = start.folders}
+	if !start.standalone {
+		message := instance.launch_encode(launch)
+		if message == nil do return
+		outcome, owner := instance.acquire({name = app_instance_name()}, message)
+		switch outcome {
+		case .Forwarded: start.result = .Done; return
+		case .First:
+			#if INSTANCE_CHECKED {
+				if !instance_start_plan(start, launch) {
+					instance.owner_stop(&owner)
+					return
+				}
+				start.server = instance.serve_start_checked(owner, instance_message_checked, start.queue, heap, instance_queue_cleanup)
+				if start.server == nil do return
+			} else {
+				start.server = instance.serve_start(owner, instance_message_legacy, start.queue, heap, instance_queue_cleanup)
+			}
+		case:
+			#if INSTANCE_CHECKED {
+				failure = "Classeur: the profile owner did not accept the launch.\n"
+				return
+			}
+		}
+	} else {
+		#if INSTANCE_CHECKED {
+			if !instance_start_plan(start, launch) do return
+		}
+		root, error := os.make_directory_temp("", "classeur-window-*", heap)
+		if error != .None do return
+		archives := fs.join(root, "archives", heap)
+		if archives == "" {
+			_ = os.remove_all(root)
+			memory.free(root, heap)
+			return
+		}
+		start.private_root, start.archive_root = root, archives
+	}
+	if !start.standalone {
+		_, why         := platform.user_dirs_move(APP_NAME, APP_FOLDER)
+		start.moved_why = strings.clone(why, heap) or_else ""
+	}
+	start.run = true
+}
+
+@(private = "file")
+instance_start_plan :: proc(start: ^Instance_Start, launch: instance.Launch) -> bool {
+	if len(launch.args) == 0 do return true
+	plan := instance_request_plan(launch)
+	if plan == nil do return false
+	plan.initial = true
+	if instance_queue_publish(start.queue, plan) {
+		start.first[0] = plan.targets.data[0].path
+		return true
+	}
+	instance_request_free(plan)
+	return false
+}
+
+// Once hidden, keep these callers alive until the profile writes and listener finalization finish.
+// If the deadline expires, process exit releases the name without freeing another thread's memory early.
+INSTANCE_CLOSE_LIMIT :: 5 * time.Second
+// Trame's stop flag cannot wake AppKit. A short event wait checks it without busy polling.
+INSTANCE_CLOSE_POLL_MS :: 16
+
+instance_closing_begin :: proc(queue: ^Instance_Queue, server: ^instance.Server) {
+	queue.closing.store(true, .Release)
+	instance.serve_closing_begin(server)
+}
+
+instance_closing_drain :: proc(hub: ^App_Hub, server: ^instance.Server) {
+	if hub.launches.closing.load(.Acquire) do return
+	instance_closing_begin(&hub.launches, server)
+	app    := hub.windows.data[0]
+	window := app.main.win
+	had_launches := instance_queue_pending(&hub.launches)
+	deadline     := time.monotonic_advance(time.monotonic_now(), INSTANCE_CLOSE_LIMIT)
+
+	for closing in collections.to_slice(&hub.windows) { closing.main.win.on_frame = nil }
+
+	for !instance.serve_closing_done(server) || instance_queue_pending(&hub.launches) {
+		if instance_queue_pending(&hub.launches) {
+			had_launches = true
+			instance_queue_dispatch(hub)
+			_ = platform.poll_events(window, wait = false)
+		} else {
+			if time.monotonic_diff(time.monotonic_now(), deadline) <= 0 { os.exit(1) }
+			_ = platform.poll_events(window, wait = true, timeout_ms = INSTANCE_CLOSE_POLL_MS)
+		}
+	}
+
+	// A posted start read can finish after the final close event. Allow a final save without
+	// replacing the old session if its read is still blocked.
+	if !had_launches || app.start_read != .Reading do return
+	until := time.monotonic_advance(time.monotonic_now(), INSTANCE_RESTORE_GRACE)
+	ui.use(&app.main.state)
+
+	for app.start_read == .Reading && time.monotonic_diff(time.monotonic_now(), until) > 0 {
+		if ui.drain_posts(&app.main.state) == 0 {
+			_ = platform.poll_events(window, wait = true, timeout_ms = INSTANCE_CLOSE_POLL_MS)
+		}
+	}
+}
+
+Instance_End :: struct {
+	program:    ^host.Program_Start,
+	unattached: ^devtools.Server,
+	queue:      ^Instance_Queue,
+	server:     ^instance.Server,
+	install_launch:      string,
+	private_root:        string,
+	standalone, restart: bool,
+	workers_abandoned:   bool,
+}
+
+instance_end_work :: proc(data: rawptr) {
+	finish := (^Instance_End)(data)
+	devtools.stop_finish(finish.unattached)
+	// A stalled worker can still own the log or a file in the private profile.
+	if finish.workers_abandoned || !ui.chores_stop() { os.exit(1) }
+	if !finish.standalone { fs.archive_take_out_clear() }
+	executable := finish.restart ?strings.clone(finish.program.executable, context.temp_allocator) or_else "": ""
+	host.program_end(finish.program)
+	if finish.private_root != "" { _ = os.remove_all(finish.private_root) }
+	if finish.server != nil { instance.serve_stop(finish.server) } else { instance_queue_cleanup(finish.queue) }
+	if finish.install_launch != "" { _ = setup.launch(finish.install_launch) }
+	if executable != "" && !setup.launch(executable) {
+		_ = os.write_standard_error(fmt.temp("Classeur: cannot restart {}.\n", executable))
+	}
+}

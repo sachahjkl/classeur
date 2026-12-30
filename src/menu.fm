@@ -154,7 +154,7 @@ entry_menu_items :: proc(app: ^App, m: ^Entry_Menu) {
 		}
 		menu_command(app, "delete")
 		// (several: the batch rename, as F2 opens it)
-		n := t.folder.selected.count
+		n := folder_selection_count(&t.folder)
 		menu_command(app, "rename", title = n > 1 ?fmt.temp(i18n.tr(n, "Rename {} item…", "Rename {} items…"), n): "")
 		ui.menu_separator()
 		menu_command(app, "bookmark_folder", enabled = folder, title = folder && bookmarked(app, full) ?i18n.tr("Remove the bookmark"): i18n.tr("Bookmark this folder"))
@@ -165,7 +165,7 @@ entry_menu_items :: proc(app: ^App, m: ^Entry_Menu) {
 		menu_command(app, "undo", enabled = app.undo.count > 0)
 		menu_command(app, "redo", enabled = app.redo.count > 0)
 		if trash {
-			menu_command(app, "put_back", enabled = t.folder.selected.count > 0, title = i18n.tr("Put back"))
+			menu_command(app, "put_back", enabled = folder_selection_count(&t.folder) > 0, title = i18n.tr("Put back"))
 			menu_command(app, "empty_trash", enabled = t.folder.listing.entries.count > 0)
 		}
 		ui.menu_separator()
@@ -220,20 +220,19 @@ zip_menu :: proc(app: ^App, t: ^Tab) {
 // The panel's menus: the history (the chevron of the toolbar) and the panel's own (its "...")
 
 Panel_Menus :: struct {
-	history_tab:     u64,
-	types\ _tab:     u64,
-	ranks\ _tab:     u64,
-	ranks_by:        Group_By,
-	rank_counts:     [8]int, // the menu's counts, and what they were counted for
-	rank_counts_key: Rank_Counts_Key,
+	history_tab: u64,
+	types\ _tab: u64,
+	ranks\ _tab: u64,
+	ranks_by:    Group_By,
+	types_page:  int,
 }
 
 // The types' popup (the filter's funnel): files and folders, or one of them; each extension of the folder with its
 // count, ticked when shown. It stays open while types are ticked.
 types_menu_open :: proc(app: ^App, t: ^Tab) {
 	m := &app.panel_menus
-	m.types_tab        = t.id
-	t.folder.types_due = true // (counted once as it opens, then kept while the rows stay the same)
+	m.types_tab  = t.id
+	m.types_page = 0
 	ui.menu_open(TYPES_MENU, ui.mouse_pos())
 }
 
@@ -246,22 +245,38 @@ types_menu_build :: proc(app: ^App, em: f32) {
 		f := &t.folder
 		// (the columns' filters light this funnel too: they are cleared here as well)
 		if f.dates_off != {} || f.sizes_off != {} {
-			if ui.menu_item(fmt.temp("{}###kclear", i18n.tr("Every date and size")), keep_open = true).clicked { folder_all_ranks(f, .Date); folder_all_ranks(f, .Size) }
+			if ui.menu_item(fmt.temp("{}###kclear", i18n.tr("Every date and size")), keep_open = true).clicked {
+				f.dates_off, f.sizes_off = {}, {}
+				tab_prepare_view(app, t)
+			}
 			ui.menu_separator()
 		}
-		if ui.menu_item(fmt.temp("{}###k0", i18n.tr("Files and folders")), checked = f.kinds == .All, keep_open = true).clicked { folder_set_kinds(f, .All) }
-		if ui.menu_item(fmt.temp("{}###k1", i18n.tr("Files only")), checked = f.kinds == .Files, keep_open = true).clicked { folder_set_kinds(f, .Files) }
-		if ui.menu_item(fmt.temp("{}###k2", i18n.tr("Folders only")), checked = f.kinds == .Folders, keep_open = true).clicked { folder_set_kinds(f, .Folders) }
+		before := f.kinds
+		if ui.menu_item(fmt.temp("{}###k0", i18n.tr("Files and folders")), checked = f.kinds == .All, keep_open = true).clicked { f.kinds = .All }
+		if ui.menu_item(fmt.temp("{}###k1", i18n.tr("Files only")), checked = f.kinds == .Files, keep_open = true).clicked { f.kinds = .Files }
+		if ui.menu_item(fmt.temp("{}###k2", i18n.tr("Folders only")), checked = f.kinds == .Folders, keep_open = true).clicked { f.kinds = .Folders }
+		if f.kinds != before { tab_prepare_view(app, t) }
 		ui.menu_separator()
 		types := folder_types_kept(f)
-		all   := f.types_off.count == 0
-		if ui.menu_item(fmt.temp("{}###tall", i18n.tr("Every type")), checked = all, keep_open = true).clicked { folder_all_types(f, !all) }
+		all   := !f.all_types_off && f.types_off.count == 0
+		if ui.menu_item(fmt.temp("{}###tall", i18n.tr("Every type")), checked = all, keep_open = true).clicked {
+			folder_all_types(f, !all, prepare = false)
+			tab_prepare_view(app, t)
+		}
+		// Cap the number of menu boxes a folder with many distinct extensions can build.
+		TYPES_PER_PAGE :: 16
+		m.types_page = min(m.types_page, max(0, len(types) - 1) / TYPES_PER_PAGE)
+		first       := m.types_page * TYPES_PER_PAGE
+		end         := min(first + TYPES_PER_PAGE, len(types))
+		if first > 0 && ui.menu_item(fmt.temp("{}###types_previous", i18n.tr("Previous")), keep_open = true).clicked { m.types_page -= 1 }
+		if end < len(types) && ui.menu_item(fmt.temp("{}###types_next", i18n.tr("Next")), keep_open = true).clicked { m.types_page += 1 }
 
-		for ty, i in types {
+		for ty, i in types[first:end] {
 			label := ty.ext == "" ?i18n.tr("No extension"): (strings.to_upper(ty.ext, context.temp_allocator) or_else ty.ext)
-			on    := !collections.has(&f.types_off, ty.ext)
-			if ui.menu_item(fmt.temp("{}###ty{}", label, i), fmt.temp("{}", ty.count), checked = on, keep_open = true).clicked {
-				folder_toggle_type(f, ty.ext)
+			on    := folder_type_enabled(f, ty.ext)
+			if ui.menu_item(fmt.temp("{}###ty{}", label, first + i), fmt.temp("{}", ty.count), checked = on, keep_open = true).clicked {
+				folder_toggle_type(f, ty.ext, prepare = false)
+				tab_prepare_view(app, t)
 			}
 		}
 	}
@@ -269,12 +284,14 @@ types_menu_build :: proc(app: ^App, em: f32) {
 
 // The Modified column's filter (its dates: today, this week... as the date groups) or the Size column's (folders, tiny,
 // small... as the size groups): each group with its count, ticked when shown. It stays open while groups are ticked.
-Rank_Counts_Key :: struct { tab: u64, by: Group_By, entries: rawptr, n: int, hidden: bool, now: i64 }
 
 rank_menu_open :: proc(app: ^App, t: ^Tab, by: Group_By, at: ui.Vec2) {
 	m := &app.panel_menus
 	// (its "now": the filter's day, the menu's counts and the rows agree; a new day when it opens again)
-	t.folder.filter_now, t.folder.group_tz = app.wall_now, app.tz
+	if app.wall_now != t.folder.filter_now {
+		t.folder.filter_now, t.folder.group_tz = app.wall_now, app.tz
+		tab_prepare_view(app, t)
+	}
 	m.ranks_tab, m.ranks_by = t.id, by
 	ui.menu_open(RANKS_MENU, at)
 }
@@ -298,29 +315,20 @@ rank_menu_build :: proc(app: ^App, _: f32) {
 		by  := m.ranks_by
 		off := by == .Date ?f.dates_off: f.sizes_off
 		// (the filter's "now", so that the counts and the rows agree; set when the menu opened)
-		now := f.filter_now
-		// the count of each group among the entries shown (not hidden), counted once per listing and "now": not at
-		// each frame the menu is open (a folder of 100 000 entries)
-		key := Rank_Counts_Key {t.id, by, rawptr(f.listing.entries.data), f.listing.entries.count, f.show_hidden, now}
-		if m.rank_counts_key != key {
-			m.rank_counts_key = key
-			m.rank_counts     = {}
-
-			for e in fs.entries_slice(&f.listing) {
-				if !f.show_hidden && (.Hidden in e.flags || .System in e.flags) do continue
-				r, _ := group_rank(f, e, by, now)
-				m.rank_counts[r] += 1
-			}
-		}
-		counts := m.rank_counts
+		now    := f.filter_now
+		counts := by == .Date ?f.date_counts: f.size_counts
 		every  := fmt.temp("{}###rall", by == .Date ?i18n.tr("Every date"): i18n.tr("Every size"))
-		if ui.menu_item(every, checked = off == {}, keep_open = true).clicked { folder_all_ranks(f, by) }
+		if ui.menu_item(every, checked = off == {}, keep_open = true).clicked {
+			folder_all_ranks(f, by, prepare = false)
+			tab_prepare_view(app, t)
+		}
 		ui.menu_separator()
 
 		for title, r in RANK_TITLES[by] {
 			if title == "" || counts[r] == 0 && !(r in off) do continue
 			if ui.menu_item(fmt.temp("{}###r{}", i18n.tr(title), r), fmt.temp("{}", counts[r]), checked = !(r in off), keep_open = true).clicked {
-				folder_toggle_rank(f, by, r, now, app.tz)
+				folder_toggle_rank(f, by, r, now, app.tz, prepare = false)
+				tab_prepare_view(app, t)
 			}
 		}
 	}

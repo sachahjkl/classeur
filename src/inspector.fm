@@ -151,7 +151,7 @@ act_properties :: proc(app: ^App) {
 // The pane submits the cursor's preview after the frame. The build can display a pending read without releasing a document.
 inspector_follow :: proc(app: ^App) {
 	insp := &app.inspector
-	if t := current_tab(app); inspector_shown(app) && t != nil && t.folder.selected.count <= 1 {
+	if t := current_tab(app); inspector_shown(app) && t != nil && folder_selection_count(&t.folder) <= 1 {
 		if e := folder_cursor_entry(&t.folder); e != nil {
 			inspector_ask(app, fs.join(t.path, e.name, context.temp_allocator), e^)
 			return
@@ -361,7 +361,7 @@ inspect_done :: proc(user, data: rawptr) {
 inspector_build :: proc(app: ^App, t: ^Tab, em: f32) {
 	insp    := &app.inspector
 	e       := folder_cursor_entry(&t.folder)
-	several := t.folder.selected.count > 1
+	several := folder_selection_count(&t.folder) > 1
 	ready   := e != nil && !several && insp.ready && insp.path == fs.join(t.path, e.name, context.temp_allocator)
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 	// (no line of its own: the views' handle is the line between it and the panels)
@@ -627,38 +627,22 @@ inspector_summary :: proc(app: ^App, t: ^Tab, em: f32) {
 	}
 }
 
-// The summary of the selection of `t`, worked out again only when the selection, the rows or a measure changed since:
-// a frame with nothing changed goes through none of the selected rows.
+// The footer and inspector request the same summary. No frame walks the selected rows.
 summary_update :: proc(app: ^App, t: ^Tab) -> ^Summary {
-	s   := &app.inspector.summary
-	f   := &t.folder
+	s := &app.inspector.summary
+	f := &t.folder
+	folder_summary_request(app, t)
 	key := Summary_Key {t.id, f.version, f.ids_version, app.measures_serial, f.listing.entries.count}
 	if s.made > 0 && s.key == key do return s
-	s.key   = key
-	s.made += 1
-	s.count, s.folders, s.files, s.bytes = 0, 0, 0, 0
+	s.key = key
+	s.count, s.folders, s.files, s.bytes = folder_selection_count(f), 0, 0, 0
 	collections.clear(&s.rows)
-	add :: proc(app: ^App, t: ^Tab, s: ^Summary, i: u32) {
-		x := t.folder.listing.entries.data[i]
-		if x.kind == .Directory {
-			s.folders += 1
-			if m, ok := measure_of(app, t, x); ok { s.bytes += m.bytes }
-		} else {
-			s.files += 1
-			if x.size > 0 { s.bytes += x.size }
-		}
-		if s.rows.count < INSPECTOR_SUMMARY_ROWS { _ = collections.append(&s.rows, i) }
-		s.count += 1
+	if result := f.result_selection; result != nil && f.result_selection_version == f.version && f.result_rows_version == f.ids_version {
+		prepared := &result.summary
+		s.count, s.folders, s.files, s.bytes = prepared.count, prepared.folders, prepared.files, prepared.bytes
+		_       = collections.append_slice(&s.rows, collections.to_slice(&prepared.rows))
+		s.made += 1
 	}
-	// (the selected rows, as folder_targets has them: shown only for several, never the cursor's entry alone)
-	if f.selected.count == 0 do return s
-
-	for i, row in collections.to_slice(&f.shown) {
-		if !collections.has(&f.selected, f.ids.data[row]) do continue
-		add(app, t, s, i)
-		if s.count == f.selected.count do break
-	}
-
 	return s
 }
 

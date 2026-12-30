@@ -1,0 +1,35 @@
+#module classeur
+
+platform :: #import "trame:platform"
+
+clipboard_watch_start :: proc(window: ^platform.Window) {
+	// If AppKit refuses the timer, a gesture has no reliable change count and cannot write.
+	if !window.offscreen { _ = platform.clipboard_watch(window, true) }
+}
+
+@(nonblocking)
+clipboard_capture_sequence :: proc(transfer: ^File_Transfer) -> bool {
+	if transfer.window.offscreen do return true
+	sequence, ok := platform.darwin_clipboard_snapshot(transfer.window)
+	transfer.clipboard_sequence = sequence
+	return ok
+}
+
+clipboard_publish_files :: proc(transfer: ^File_Transfer) -> bool {
+	if transfer.window.offscreen do return platform.clipboard_set_prepared(transfer.window, &transfer.clipboard)
+	return platform.darwin_clipboard_set_if_current(transfer.window, &transfer.clipboard, transfer.clipboard_sequence)
+}
+
+clipboard_clear_cut_later :: proc(window: ^platform.Window, token: platform.Clipboard_Cut_Token) -> bool {
+	return platform.darwin_clipboard_clear_cut_later(window, token)
+}
+
+clipboard_publication_status :: proc(window: ^platform.Window) -> Clipboard_Publication {
+	if window.offscreen do return .Published
+	switch platform.darwin_clipboard_write_status(window) {
+	case .Pending: return .Pending
+	case .Published: return .Published
+	case .Idle, .Changed, .Failed:
+	}
+	return .Failed
+}

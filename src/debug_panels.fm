@@ -9,8 +9,6 @@
 #import "base:intrinsics"
 #import "std:collections"
 fmt :: #import "std:format"
-#import "std:memory"
-#import "std:os"
 debug :: #import "trame:debug"
 update :: #import "trame:update"
 ui :: #import "trame:ui"
@@ -79,7 +77,7 @@ debug_selection :: proc(app: ^App) {
 	t := current_tab(app)
 	if t == nil { debug.note("no tab"); return }
 	f := &t.folder
-	watch_val("selected", f.selected.count)
+	watch_val("selected", folder_selection_count(f))
 	watch_val("cursor", f.sel)
 	selected_cursor_name := ""
 	if folder_row_selected(f, f.sel) { selected_cursor_name = folder_cursor_entry(f).name }
@@ -94,7 +92,7 @@ debug_selection :: proc(app: ^App) {
 	}
 	if debug.act("Select all") { folder_select_all(f) }
 	if debug.act("Select none") { folder_select_none(f) }
-	if debug.act("Invert") { folder_invert_selection(f) }
+	if debug.act("Invert") { folder_invert_selection(app, t) }
 }
 
 // The grid's thumbnails: what the cache holds and asks; the system's thumbnails on or off, live.
@@ -117,24 +115,18 @@ debug_thumbnails :: proc(app: ^App) {
 @(private = "file")
 debug_watcher :: proc(app: ^App) {
 	w := &app.watch
-	watch_val("on", w.on)
+	watch_val("on", w.handle != nil)
 	watch_val("folders", w.given.count)
 
 	for p, i in collections.to_slice(&w.given) { watch_val(fmt.temp("{}", i), p) }
 
-	// (the list compared empty: the next frame gives the watcher every folder again, as at the start)
 	if debug.act("Give the folders again") {
-		heap := os.heap_allocator()
-
-		for p in collections.to_slice(&w.given) { memory.free(p, heap) }
-
-		collections.clear(&w.given)
+		watcher_stop(app)
+		watcher_start(app)
 	}
 	// (what a change the watcher saw does: the tab reads its folder, or again once its read comes)
 	if debug.act("Simulate a change here") {
-		if t := current_tab(app); t != nil {
-			if t.loading { t.reload_due = true } else { tab_load(app, t) }
-		}
+		if t := current_tab(app); t != nil && watcher_folder(t) { watcher_refresh(app, t) }
 	}
 }
 

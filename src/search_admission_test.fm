@@ -1,0 +1,98 @@
+#module classeur
+
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+time :: #import "std:temporal"
+#import "std:testing"
+store :: #import "trame:store"
+tasks :: #import "trame:tasks"
+testkit :: #import "trame:testkit"
+session :: #import "trame:testkit/session"
+unwatched :: #import "trame:testkit/unwatched"
+ui :: #import "trame:ui"
+filesearch :: #import "trame:filesearch"
+fs :: #import "fs"
+
+// Stop only the window's read pool. The open window can still reserve and deliver a reply.
+@(private = "file")
+search_admission_stop_reads :: proc(t: ^testing.T, app: ^App) -> bool {
+	wait_bound :: 2 * time.Second
+	return testing.expect(t, tasks.stop(&app.pool, bound = wait_bound), "the read pool stopped")
+}
+
+@(test)
+test_session_read_refusal_preserves_files :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			ctx := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			dir := strings.clone(make_fixture(t, {"Alpha/"}), context.allocator) or_else ""
+			defer memory.free(dir, context.allocator)
+			path := fs.join(dir, ".session", context.allocator)
+			defer memory.free(path, context.allocator)
+			layout_path := strings.concatenate({path, ".layouts"}, context.allocator) or_else ""
+			defer memory.free(layout_path, context.allocator)
+			saved_session :: "bookmark previous\n"
+			saved_layout :: "layout Previous\nfocus 0\n"
+			if !testing.expect(t, os.write_entire_file(path, transmute([]u8) string(saved_session)) == .None) do return
+			if !testing.expect(t, os.write_entire_file(layout_path, transmute([]u8) string(saved_layout)) == .None) do return
+
+			// Give the real writers their paths without admitting an earlier restore or autosave.
+			app := app_open({folders = {dir}, headless = true})
+			if !testing.expect(t, app != nil, "the window opened") do return
+			if search_admission_stop_reads(t, app) {
+				app.session_path = strings.clone(path, context.allocator) or_else ""
+				store.writer_open(&app.session_writer, path)
+				store.writer_open(&app.layouts_writer, layout_path)
+				answers := app.answers_due
+				start_read_ask(app, {dir})
+				// A refused read must not leave the window waiting or enable the writers.
+				testing.expect_value(t, app.start_read, Start_Read.Unavailable)
+				testing.expect_value(t, app.answers_due, answers)
+				testing.expect_value(t, app.start_panels, "")
+				testing.expect_value(t, app.start_folders.count, 0)
+				app.layouts.write_due = true
+			}
+			app_close(app)
+			data, ok := testkit.try_read_fixture(t, path, context.temp_allocator)
+			testing.expect(t, ok && string(data) == saved_session, "session unchanged after close")
+			layout, layout_ok := testkit.try_read_fixture(t, layout_path, context.temp_allocator)
+			testing.expect(t, layout_ok && string(layout) == saved_layout, "layouts unchanged after close")
+		})
+}
+
+@(test)
+test_search_read_refusal_clears_busy_state :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"Alpha/"})
+			s, app := start(t, {dir}, home = dir)
+			tab    := current_tab(app)
+			if filesearch.available() {
+				deep_ensure_index(app, tab.path)
+				session.wait_until(s, proc(s: ^session.Session) -> bool {
+						return (^App)(s.user).palette.files.index != 0
+					}, "the search index opened")
+			}
+			if !search_admission_stop_reads(t, app) do return
+
+			if filesearch.available() {
+				rows, reading, _ := deep_rows(app, tab.path, "Alpha")
+				testing.expect(t, !reading && len(rows) == 0 && !app.deep.in_flight)
+				testing.expect_value(t, app.deep.asked, "")
+			}
+			path := "~/Al"
+			testing.expect(t, len(goto_rows(app, tab.path, path).rows) == 0)
+			testing.expect_value(t, app.goto.asked, "")
+			answers := app.answers_due
+			anchor  := ui.key_from_string(0, "test_crumb")
+			crumb_open(app, tab, tab.path, anchor)
+			testing.expect_value(t, app.crumb_menu.pending.count, 0)
+			testing.expect(t, app.crumb_menu.anchor == 0 && app.answers_due == answers)
+
+			session.key(s, .P, {.Ctrl, .Shift})
+			session.type_text(s, "/~/Alpha")
+			palette_ranked(s)
+			testing.expect(t, app.palette.folders_cache.path == "", "the refused folders source never ran")
+		})
+}

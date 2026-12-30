@@ -1,0 +1,20 @@
+#+build !darwin
+#module classeur
+
+platform :: #import "trame:platform"
+
+clipboard_watch_start :: proc(_: ^platform.Window) {}
+
+@(nonblocking)
+clipboard_capture_sequence :: proc(_: ^File_Transfer) -> bool { return true }
+
+clipboard_publish_files :: proc(transfer: ^File_Transfer) -> bool {
+	return platform.clipboard_set_prepared(transfer.window, &transfer.clipboard)
+}
+
+clipboard_clear_cut_later :: proc(window: ^platform.Window, _: platform.Clipboard_Cut_Token) -> bool {
+	return platform.clipboard_set_later(window, {})
+}
+
+// The Linux pump and the Windows clipboard worker serialize reads after an admitted write.
+clipboard_publication_status :: proc(_: ^platform.Window) -> Clipboard_Publication { return .Published }

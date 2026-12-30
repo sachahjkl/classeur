@@ -1,5 +1,7 @@
 #module classeur
 
+#import "base:intrinsics"
+
 // A folder as a panel shows it: the listing read by the loader, its order (the sort), the rows shown (the filter, the
 // hidden files) and the selection. No interface here: the view reads `shown` and changes the selection through these
 // procedures (tests: folder test module).
@@ -22,35 +24,41 @@ ui :: #import "trame:ui"
 fs :: #import "fs"
 
 Folder :: struct {
-	listing:      fs.Listing,
-	loaded:       bool, // a listing came (it may be an error)
-	flat:         bool, // the listing is a flat read: its names are paths from the folder
-	tree:         bool, // the tree view: its names are paths too, the rows in the tree's order
-	group:        Group_By, // the rows grouped (by date, type or size), the sort's order in each group
-	group_now:    i64, // the date groups' "now" (ns), set when grouped by date
-	group_tz:     int, // UTC offset in minutes (0: UTC)
-	folded:       collections.Map(string, bool), // the groups folded (keys owned): their first row alone, as their title
-	sort:         fs.Sort,
-	show_hidden:  bool,
-	filter:       string, // owned; lower case; "" shows every row
-	kinds:        Kind_Filter, // files and folders, or one of them (the types' popup)
-	types_off:    collections.Map(string, bool), // the extensions left out, lower case, keys owned ("" the files with none)
-	dates_off:    Ranks, // the date groups left out (the Modified column's filter: group_rank .Date)
-	sizes_off:    Ranks, // the size groups left out (the Size column's filter: group_rank .Size)
-	filter_now:   i64, // the date filter's "now" (ns), set with it
-	today_of:     i64, // the "now" whose local day is `today` (one conversion per refilter, not per row)
-	today:        i64,
-	order:        collections.Array(u32), // every entry, sorted
-	shown:        collections.Array(u32), // the rows: `order` without what the filter and the hidden setting leave out
-	row_of:       collections.Array(i32), // per entry: its row in `shown`, -1: not shown
-	size_max:     i64, // the largest size among the rows (the Size column's bars are its share)
-	name_index:   collections.Map(string, int), // each entry's index by its name (folder_find_name), its keys the listing's
-	name_index_n: int, // the entries it was made for (another count, or -1: made again)
+	listing:   fs.Listing,
+	source:    ^Folder_Source, // owns the original names and entries used by filter workers
+	loaded:    bool, // a listing came (it may be an error)
+	flat:      bool, // the listing is a flat read: its names are paths from the folder
+	tree:      bool, // the tree view: its names are paths too, the rows in the tree's order
+	group:     Group_By, // the rows grouped (by date, type or size), the sort's order in each group
+	group_now: i64, // the date groups' "now" (ns), set when grouped by date
+	omit_group_headers: bool, // cards show the visible files of each group
+	group_tz:    int, // UTC offset in minutes (0: UTC)
+	folded:      collections.Map(string, bool), // the groups folded (keys owned): their first row alone, as their title
+	sort:        fs.Sort,
+	show_hidden: bool,
+	filter:      string, // owned; lower case; "" shows every row
+	kinds:       Kind_Filter, // files and folders, or one of them (the types' popup)
+	types_off:   collections.Map(string, bool), // extensions that differ from the default, with owned keys
+	all_types_off: bool,
+	dates\   _off: Ranks, // the date groups left out (the Modified column's filter: group_rank .Date)
+	sizes\   _off: Ranks, // the size groups left out (the Size column's filter: group_rank .Size)
+	filter_now:    i64, // the date filter's "now" (ns), set with it
+	today_of:      i64, // the "now" whose local day is `today` (one conversion per refilter, not per row)
+	today:         i64,
+	order:         collections.Array(u32), // every entry, sorted
+	shown:         collections.Array(u32), // the rows: `order` without what the filter and the hidden setting leave out
+	row_of:        collections.Array(i32), // per entry: its row in `shown`, -1: not shown
+	size_max:      i64, // the largest size among the rows (the Size column's bars are its share)
+	name_index:    collections.Map(string, int), // each entry's index by its name (folder_find_name), its keys the listing's
+	name_index_n:  int, // the entries it was made for (another count, or -1: made again)
 	ids:         collections.Array(u64), // a stable identity per row (the hash of its name): the virtual list's
 	ids_version: u64, // raised at each change of `ids` (the virtual list then compares nothing)
+	fixed:       ^Folder_Rows, // immutable; the list and snapshots retain it
+	positions:   collections.Map(u64, int), // borrows the current generation's reverse index
 	// per row, whether it can be selected: false for a folded group's title row (its files are not shown, no gesture
 	// takes its first one); empty when no group is folded (every row can)
 	selectable: collections.Array(bool),
+	groups:     collections.Array(ui.Group_Row),
 	// derived per shown row when `tree` is on and unfiltered (folder_tree_derive, matching ui.tree_derive)
 	tree_depths:  collections.Array(i32),
 	tree_parents: collections.Array(i32), // each row's parent row (-1: top level)
@@ -70,22 +78,84 @@ Folder :: struct {
 	folders_shown, files_shown: int,
 	// `sel` the cursor, `selected` the ids of the rows selected, `version` raised at each change (what is worked out of
 	// the selection is made again: its bytes, the inspector's summary)
-	using selection: ui.Item_Selection,
-	sel_bytes:       i64, // the bytes of the files selected (folders count none), as of `bytes_of`
-	sel_indices:     int, // XOR of selected entry indices plus one
-	sel_zips:        int, // selected ZIP files, kept with sel_bytes
-	bytes_of:        u64, // the selection's version `sel_bytes` was counted at
-	bytes_known:     bool, // `sel_bytes` holds for `bytes_of` (false: a new listing, sizes changed)
+	using selection:  ui.Item_Selection,
+	sel_bytes:        i64, // the bytes of the files selected (folders count none), as of `bytes_of`
+	sel_indices:      int, // XOR of selected entry indices plus one
+	sel_zips:         int, // selected ZIP files, kept with sel_bytes
+	bytes_of:         u64, // the selection's version `sel_bytes` was counted at
+	bytes_known:      bool, // `sel_bytes` holds for `bytes_of` (false: a new listing, sizes changed)
+	result_selection: ^Folder_Result_Selection, // worker summary for the current selection
+	result_selection_version, result_rows_version: u64,
 	// the types' popup's counts (folder_types_kept), exts owned: counted when the listing or its rows change, not each frame
 	types:      collections.Array(Type_Count),
-	types_of:   u64, // the `ids_version` they were counted at
-	types_n:    int, // the entries they were counted for
-	types_due:  bool, // counted again at the next ask (the popup opened)
-	types_made: int, // the times they were counted
+	types_made: int,
+	date_counts, size_counts: [8]int,
+}
+
+Folder_Rows :: struct {
+	references: int,
+	data:       ui.Fixed_Rows,
+	source:     ^Folder_Source,
+	entries:    []u32,
+	sizes:      []i64,
+}
+
+folder_rows_retain :: proc(rows: ^Folder_Rows) -> ^Folder_Rows {
+	if rows != nil { intrinsics.atomic_add(&rows.references, 1) }
+	return rows
+}
+
+folder_rows_release :: proc(rows: ^Folder_Rows) {
+	if rows == nil || intrinsics.atomic_sub(&rows.references, 1) != 1 do return
+	heap := os.heap_allocator()
+	ui.fixed_rows_destroy(&rows.data)
+	folder_source_release(rows.source)
+	memory.free(rows.entries, heap)
+	memory.free(rows.sizes, heap)
+	memory.free(rows, heap)
+}
+
+Folder_Source :: struct {
+	references: int,
+	listing:    fs.Listing,
+}
+
+folder_source_retain :: proc(source: ^Folder_Source) -> ^Folder_Source {
+	if source != nil { intrinsics.atomic_add(&source.references, 1) }
+	return source
+}
+
+folder_source_release :: proc(source: ^Folder_Source) {
+	if source == nil || intrinsics.atomic_sub(&source.references, 1) != 1 do return
+	fs.listing_destroy(&source.listing)
+	memory.free(source, os.heap_allocator())
+}
+
+// Each view owns its mutable entry metadata. The retained source owns the shared names.
+folder_source_copy :: proc(source: ^Folder_Source, listing: ^fs.Listing) -> bool {
+	input := &source.listing
+	heap  := os.heap_allocator()
+	listing.path, listing.error = input.path, input.error
+	listing.entries.allocator, listing.trashed.allocator = heap, heap
+	return collections.append_slice(&listing.entries, fs.entries_slice(input)) == .None &&
+	collections.append_slice(&listing.trashed, collections.to_slice(&input.trashed)) == .None
+}
+
+Folder_Result_Selection :: struct {
+	references: int,
+	summary:    Summary,
+	allocator:  Allocator,
+}
+
+folder_result_release :: proc(result: ^Folder_Result_Selection) {
+	if result == nil || intrinsics.atomic_sub(&result.references, 1) != 1 do return
+	collections.destroy(&result.summary.rows)
+	memory.free(result, result.allocator)
 }
 
 folder_destroy :: proc(f: ^Folder) {
 	fs.listing_destroy(&f.listing)
+	folder_source_release(f.source)
 	memory.free(f.filter, context.allocator)
 	collections.destroy(&f.name_index)
 
@@ -103,7 +173,9 @@ folder_destroy :: proc(f: ^Folder) {
 	collections.destroy(&f.order)
 	collections.destroy(&f.shown)
 	collections.destroy(&f.ids)
+	folder_rows_release(f.fixed)
 	collections.destroy(&f.selectable)
+	collections.destroy(&f.groups)
 	collections.destroy(&f.tree_depths)
 	collections.destroy(&f.tree_parents)
 	collections.destroy(&f.tree_ends)
@@ -115,6 +187,7 @@ folder_destroy :: proc(f: ^Folder) {
 	memory.destroy(&f.lower_arena)
 	collections.destroy(&f.days)
 	ui.item_selection_destroy(&f.selection)
+	folder_result_release(f.result_selection)
 
 	for x in collections.to_slice(&f.types) { memory.free(x.ext, context.allocator) }
 
@@ -129,6 +202,7 @@ folder_set_listing :: proc(f: ^Folder, l: ^fs.Listing) {
 	p: Folder
 	folder_view_copy(&p, f)
 	folder_prepare(&p, l)
+	if p.fixed == nil { folder_destroy(&p); return }
 	folder_take(f, &p)
 }
 
@@ -137,6 +211,7 @@ folder_set_listing :: proc(f: ^Folder, l: ^fs.Listing) {
 folder_view_copy :: proc(to, f: ^Folder) {
 	to.flat, to.tree = f.flat, f.tree
 	to.group, to.group_now, to.group_tz = f.group, f.group_now, f.group_tz
+	to.omit_group_headers = f.omit_group_headers
 
 	for entry in f.folded.entries {
 		if entry.state == .Occupied { _ = collections.set(&to.folded, (strings.clone(entry.key, context.allocator) or_else ""), true) }
@@ -144,7 +219,7 @@ folder_view_copy :: proc(to, f: ^Folder) {
 
 	to.sort, to.show_hidden = f.sort, f.show_hidden
 	to.filter = (strings.clone(f.filter, context.allocator) or_else "")
-	to.kinds  = f.kinds
+	to.kinds, to.all_types_off = f.kinds, f.all_types_off
 
 	for entry in f.types_off.entries {
 		if entry.state == .Occupied { _ = collections.set(&to.types_off, (strings.clone(entry.key, context.allocator) or_else ""), true) }
@@ -154,12 +229,12 @@ folder_view_copy :: proc(to, f: ^Folder) {
 }
 
 // Whether two folders' settings show the same rows of the same listing.
-@(private = "file")
 folder_view_same :: proc(a, b: ^Folder) -> bool {
 	if a.flat != b.flat || a.tree != b.tree || a.group != b.group || a.group_now != b.group_now || a.group_tz != b.group_tz { return false }
+	if a.omit_group_headers != b.omit_group_headers do return false
 	if a.sort != b.sort || a.show_hidden != b.show_hidden || a.filter != b.filter || a.kinds != b.kinds { return false }
 	if a.dates_off != b.dates_off || a.sizes_off != b.sizes_off || a.filter_now != b.filter_now { return false }
-	if a.folded.count != b.folded.count || a.types_off.count != b.types_off.count { return false }
+	if a.folded.count != b.folded.count || a.types_off.count != b.types_off.count || a.all_types_off != b.all_types_off { return false }
 
 	for entry in a.folded.entries {
 		if entry.state == .Occupied && !collections.has(&b.folded, entry.key) { return false }
@@ -201,24 +276,34 @@ folder_prepare :: proc(p: ^Folder, l: ^fs.Listing) {
 // were made with the folder's settings, else made again (a sort or a filter changed during the read). The names that
 // were selected stay selected (the ids are their hashes: the selection holds over the new rows) and the cursor stays on
 // its name, by the names' index.
-folder_take :: proc(f, p: ^Folder) {
+folder_take :: proc(f, p: ^Folder, take_selection: bool = false, destroy_source: bool = true, projected: bool = false) {
 	cursor_name := ""
-	if e := folder_cursor_entry(f); e != nil { cursor_name = (strings.clone(e.name, context.temp_allocator) or_else "") }
-	same := folder_view_same(f, p)
+	if !projected {
+		if e := folder_cursor_entry(f); e != nil { cursor_name = strings.clone(e.name, context.temp_allocator) or_else "" }
+	}
+	same := take_selection || folder_view_same(f, p)
 
 	// (swapped: `p` takes the old ones, and frees them with its settings' copies)
 	f.listing, p.listing = p.listing, f.listing
+	f.source, p.source   = p.source, f.source
 	f.order, p.order     = p.order, f.order
 	f.shown, p.shown     = p.shown, f.shown
 	f.row_of, p.row_of   = p.row_of, f.row_of
 	f.ids, p.ids         = p.ids, f.ids
-	f.selectable, p.selectable     = p.selectable, f.selectable
+	f.fixed, p.fixed     = p.fixed, f.fixed
+	f.positions, p.positions   = p.positions, f.positions
+	f.selectable, p.selectable = p.selectable, f.selectable
+	f.groups, p.groups         = p.groups, f.groups
 	f.tree_depths, p.tree_depths   = p.tree_depths, f.tree_depths
 	f.tree_parents, p.tree_parents = p.tree_parents, f.tree_parents
 	f.tree_ends, p.tree_ends       = p.tree_ends, f.tree_ends
 	f.tree_places, p.tree_places   = p.tree_places, f.tree_places
 	f.tree_kids, p.tree_kids       = p.tree_kids, f.tree_kids
-	f.tree_roots = p.tree_roots
+	f.tree_roots     = p.tree_roots
+	f.types, p.types = p.types, f.types
+	f.types_made    += 1
+	f.date_counts, f.size_counts = p.date_counts, p.size_counts
+	if take_selection { f.omit_group_headers = p.omit_group_headers }
 	f.entry_ids, p.entry_ids     = p.entry_ids, f.entry_ids
 	f.lowered, p.lowered         = p.lowered, f.lowered
 	f.lower_arena, p.lower_arena = p.lower_arena, f.lower_arena
@@ -232,25 +317,36 @@ folder_take :: proc(f, p: ^Folder) {
 	f.ids_version += 1
 	f.multi        = true
 	f.bytes_known  = false // (the same names, other sizes)
-	folder_destroy(p)
+	if projected {
+		f.result_selection, p.result_selection = p.result_selection, f.result_selection
+	} else if take_selection {
+		version := f.version
+		f.selection, p.selection = p.selection, f.selection
+		f.version = version + 1
+		f.sel_bytes, f.sel_indices, f.sel_zips = p.sel_bytes, p.sel_indices, p.sel_zips
+		f.bytes_of, f.bytes_known = f.version, p.bytes_known
+		f.result_selection, p.result_selection = p.result_selection, f.result_selection
+		f.result_selection_version, f.result_rows_version = f.version, f.ids_version
+	}
+	if !take_selection && !projected { folder_selection_restore(f, p.fixed) }
+	if destroy_source { folder_destroy(p) }
 
-	f.sel = -1
+	if !projected { f.sel = -1 }
 	if !same {
 		for &o, i in collections.to_slice(&f.order) { o = u32(i) }
 
 		fs.sort_order(fs.entries_slice(&f.listing), collections.to_slice(&f.order), f.sort)
 		if f.tree { tree_order(f) }
 		folder_refilter(f)
-	} else {
-		ui.item_selection_keep(&f.selection, folder_rows(f))
 	}
-	// (only move the cursor back by name: item_selection_keep already kept or dropped the Shift anchor)
+	// The live projection already resolved its cursor. Independent selections keep the previous cursor when possible.
 	if cursor_name != "" {
-		if i := folder_find_name(f, cursor_name); i >= 0 && i < f.row_of.count && f.row_of.data[i] >= 0 {
-			f.sel = int(f.row_of.data[i])
+		if i := folder_find_name(f, cursor_name); i >= 0 && i < f.row_of.count {
+			row := int(f.row_of.data[i])
+			if ui.item_rows_selectable(folder_rows(f), row) { f.sel = row }
 		}
 	}
-	if f.sel < 0 && f.shown.count > 0 { folder_cursor_place(f, 0) }
+	if f.sel < 0 && f.folders_shown + f.files_shown > 0 { f.sel = ui.item_rows_next(folder_rows(f), -1, 1) }
 }
 
 // What is kept per entry, made for the entries that have none yet (a new listing; a walk's batch added).
@@ -336,15 +432,13 @@ folder_add_entries :: proc(f: ^Folder, batch: ^fs.Listing) {
 	}
 	// (the new entries' lower-case names, types and days, for the filter: folder_derive extends them)
 	folder_derive(f)
-	// (the tree's order, a folded group's title row: the rows made again)
-	if f.tree || f.folded.count > 0 {
-		name := ""
-		if e := folder_cursor_entry(f); e != nil { name = (strings.clone(e.name, context.temp_allocator) or_else "") }
+	// A tree or a group can change the structure of rows already shown.
+	if f.tree || f.group != .None {
 		folder_refilter(f)
-		if name != "" { folder_cursor_to_name(f, name) }
 		return
 	}
 	folder_merge_shown(f, added)
+	folder_index_shown(f)
 }
 
 // Where a row goes among the rows shown (folder_refilter's order): the filter's score, else its group, then the sort's.
@@ -377,13 +471,10 @@ shown_before :: proc(f: ^Folder, a, b: Shown_Key) -> bool {
 	return fs.entry_less(f.listing.entries.data[a.i], f.listing.entries.data[b.i], f.sort)
 }
 
-// The rows of `added` (sorted) that the filters keep, put where folder_refilter would put them: each found by a search
-// among the rows shown, the rows after it moved once. The cursor stays on its row (the selection and its anchor are
-// ids: they need no move).
+// Merge only the new rows that pass the filter. Keep selection coordinates until the fixed rows are replaced.
 @(private = "file")
 folder_merge_shown :: proc(f: ^Folder, added: []u32) {
-	entries := fs.entries_slice(&f.listing)
-	kept    := collections.array_make(Shown_Key, len(added), context.temp_allocator)
+	kept := collections.array_make(Shown_Key, len(added), context.temp_allocator)
 
 	for i in added { if folder_keeps(f, i) { _ = collections.append(&kept, shown_key(f, i)) } }
 
@@ -413,34 +504,21 @@ folder_merge_shown :: proc(f: ^Folder, added: []u32) {
 
 	// from the end: each old row moved once, by the number of new rows before it
 	_         = collections.resize(&f.shown, old_n + kept.count)
-	_         = collections.resize(&f.ids, old_n + kept.count)
 	src, dst := old_n - 1, f.shown.count - 1
+	entries  := fs.entries_slice(&f.listing)
 
 	for j := kept.count - 1; j >= 0; j -= 1 {
 		for src >= at[j] {
-			f.shown.data[dst], f.ids.data[dst] = f.shown.data[src], f.ids.data[src]
+			f.shown.data[dst] = f.shown.data[src]
 			src -= 1
 			dst -= 1
 		}
 
-		i := kept_s[j].i
-		f.shown.data[dst] = i
-		f.ids.data[dst]   = hash.fnv64a(transmute([]u8) entries[i].name)
-		f.size_max        = max(f.size_max, entries[i].size)
+		index := kept_s[j].i
+		f.shown.data[dst] = index
+		f.size_max        = max(f.size_max, entries[index].size)
 		dst -= 1
 	}
-
-	moved :: proc(row: int, places: []int) -> int {
-		if row < 0 do return row
-		before := 0
-
-		for p in places { if p <= row { before += 1 } }
-
-		return row + before
-	}
-	f.sel = moved(f.sel, at)
-	// (the selected rows' order changed too: the inspector's summary, which lists them in it, keys on ids_version)
-	f.ids_version += 1
 }
 
 // The entry of a name in the listing (-1: none), by an index of the names made at the first ask after the listing changed.
@@ -470,7 +548,11 @@ folder_resort :: proc(f: ^Folder) {
 // A column's sort, a click after another: its first way (dates and sizes the largest first), the other way, then the
 // order there was before any (the names going up); the name's has two, the second being that order.
 folder_sort_by :: proc(f: ^Folder, key: fs.Sort_Key) {
-	s := f.sort
+	folder_set_sort(f, sort_with_key(f.sort, key))
+}
+
+sort_with_key :: proc(sort: fs.Sort, key: fs.Sort_Key) -> fs.Sort {
+	s := sort
 	first_down := sort_first_down(key)
 	switch {
 	case s.key != key:
@@ -480,7 +562,7 @@ folder_sort_by :: proc(f: ^Folder, key: fs.Sort_Key) {
 	case:
 		s.descending = !s.descending
 	}
-	folder_set_sort(f, s)
+	return s
 }
 
 // Whether a column sorts the largest first at its first click (dates, sizes).
@@ -525,32 +607,28 @@ folder_set_kinds :: proc(f: ^Folder, k: Kind_Filter) {
 }
 
 // A type in or out of the rows.
-folder_toggle_type :: proc(f: ^Folder, ext: string) {
+folder_toggle_type :: proc(f: ^Folder, ext: string, prepare: bool = true) {
 	if collections.has(&f.types_off, ext) {
 		key, _, _ := collections.remove_kv(&f.types_off, ext)
 		memory.free(key, context.allocator)
 	} else {
 		_ = collections.set(&f.types_off, (strings.clone(ext, context.allocator) or_else ""), true)
 	}
-	folder_refilter(f)
-	if f.sel < 0 && f.shown.count > 0 { f.sel = 0 }
+	if prepare {
+		folder_refilter(f)
+		if f.sel < 0 && f.shown.count > 0 { f.sel = 0 }
+	}
 }
 
 // Every type in or out at once (out: each type of the listing).
-folder_all_types :: proc(f: ^Folder, on: bool) {
+folder_all_types :: proc(f: ^Folder, on: bool, prepare: bool = true) {
 	for entry in f.types_off.entries {
 		if entry.state == .Occupied { memory.free(entry.key, context.allocator) }
 	}
 
 	collections.clear(&f.types_off)
-	if !on {
-		for e, i in fs.entries_slice(&f.listing) {
-			if e.kind == .Directory do continue
-			k := entry_type(f, i)
-			if !collections.has(&f.types_off, k) { _ = collections.set(&f.types_off, (strings.clone(k, context.allocator) or_else ""), true) }
-		}
-	}
-	folder_refilter(f)
+	f.all_types_off = !on
+	if prepare { folder_refilter(f) }
 }
 
 Type_Count :: struct { ext: string, count: int }
@@ -581,46 +659,58 @@ folder_types :: proc(f: ^Folder, allocator: Allocator = context.temp_allocator) 
 	return res
 }
 
-// folder_types, kept: counted again only when the listing or its rows changed (or `types_due`), not at each frame the
-// popup is open.
-folder_types_kept :: proc(f: ^Folder) -> []Type_Count {
-	if f.types_made > 0 && !f.types_due && f.types_of == f.ids_version && f.types_n == f.listing.entries.count { return collections.to_slice(&f.types) }
-
+folder_facets_prepare :: proc(f: ^Folder) {
 	for x in collections.to_slice(&f.types) { memory.free(x.ext, context.allocator) }
 
 	collections.clear(&f.types)
 
-	for x in folder_types(f) { _ = collections.append(&f.types, Type_Count { (strings.clone(x.ext, context.allocator) or_else ""), x.count }) }
+	for x in folder_types(f) { _ = collections.append(&f.types, Type_Count { strings.clone(x.ext, context.allocator) or_else "", x.count }) }
 
-	f.types_of, f.types_n, f.types_due = f.ids_version, f.listing.entries.count, false
+	f.date_counts, f.size_counts = {}, {}
+
+	for entry, i in fs.entries_slice(&f.listing) {
+		if !f.show_hidden && (.Hidden in entry.flags || .System in entry.flags) do continue
+		day, _  := entry_rank(f, u32(i), .Date, f.filter_now)
+		size, _ := entry_rank(f, u32(i), .Size, 0)
+		f.date_counts[day]  += 1
+		f.size_counts[size] += 1
+	}
+
 	f.types_made += 1
-	return collections.to_slice(&f.types)
+}
+
+folder_types_kept :: proc(f: ^Folder) -> []Type_Count { return collections.to_slice(&f.types) }
+
+folder_type_enabled :: proc(f: ^Folder, extension: string) -> bool {
+	return f.all_types_off == collections.has(&f.types_off, extension)
 }
 
 // Whether the types' popup leaves anything out.
-folder_types_filtered :: proc(f: ^Folder) -> bool { return f.kinds != .All || f.types_off.count > 0 || f.dates_off != {} || f.sizes_off != {} }
+folder_types_filtered :: proc(f: ^Folder) -> bool { return f.kinds != .All || f.all_types_off || f.types_off.count > 0 || f.dates_off != {} || f.sizes_off != {} }
 
 // The groups of a column's filter (group_rank's ranks).
 Ranks :: bit_set[0..<8; u8]
 
 // A date or size group shown or left out (the Modified and the Size columns' filters); `now` and `tz` place the days.
-folder_toggle_rank :: proc(f: ^Folder, by: Group_By, rank: int, now: i64, tz: int) {
+folder_toggle_rank :: proc(f: ^Folder, by: Group_By, rank: int, now: i64, tz: int, prepare: bool = true) {
 	#partial switch by {
 	case .Date: f.dates_off ~= {rank}
 	case .Size: f.sizes_off ~= {rank}
 	}
 	f.filter_now, f.group_tz = now, tz
-	folder_refilter(f)
-	if f.sel < 0 && f.shown.count > 0 { f.sel = 0 }
+	if prepare {
+		folder_refilter(f)
+		if f.sel < 0 && f.shown.count > 0 { f.sel = 0 }
+	}
 }
 
 // Every date (or size) shown again.
-folder_all_ranks :: proc(f: ^Folder, by: Group_By) {
+folder_all_ranks :: proc(f: ^Folder, by: Group_By, prepare: bool = true) {
 	#partial switch by {
 	case .Date: f.dates_off = {}
 	case .Size: f.sizes_off = {}
 	}
-	folder_refilter(f)
+	if prepare { folder_refilter(f) }
 }
 
 folder_set_show_hidden :: proc(f: ^Folder, show: bool) {
@@ -642,6 +732,7 @@ folder_refilter :: proc(f: ^Folder) {
 	entries := fs.entries_slice(&f.listing)
 	collections.clear(&f.shown)
 	collections.clear(&f.selectable)
+	collections.clear(&f.groups)
 	f.size_max = 0
 	// with a filter, the rows best matched first (letters side by side, at the start of a word: ui.fuzzy_score); the
 	// order of the sort between equals
@@ -670,10 +761,14 @@ folder_refilter :: proc(f: ^Folder) {
 		collections.clear(&f.shown)
 
 		for x, k in g {
-			if k > 0 && g[k - 1].key == x.key && collections.has(&f.folded, x.key) { continue }
+			first  := k == 0 || g[k - 1].key != x.key
+			folded := collections.has(&f.folded, x.key)
+			if folded && (!first || f.omit_group_headers) do continue
 			_ = collections.append(&f.shown, x.i)
-			// (the one row of a folded group is its title)
-			if f.folded.count > 0 { _ = collections.append(&f.selectable, !collections.has(&f.folded, x.key)) }
+			if !f.omit_group_headers {
+				_ = collections.append(&f.groups, folded ?ui.Group_Row.Header: first ? .Header_Item: .Item)
+				if f.folded.count > 0 { _ = collections.append(&f.selectable, !folded) }
+			}
 		}
 	}
 	if f.filter != "" {
@@ -686,8 +781,14 @@ folder_refilter :: proc(f: ^Folder) {
 
 		for r, k in ranked { f.shown.data[k] = r.i }
 	}
-	_ = collections.resize(&f.ids, f.shown.count)
-	_ = collections.resize(&f.row_of, len(entries))
+	folder_index_shown(f)
+}
+
+@(private = "file")
+folder_index_shown :: proc(f: ^Folder) {
+	entries := fs.entries_slice(&f.listing)
+	_        = collections.resize(&f.ids, f.shown.count)
+	_        = collections.resize(&f.row_of, len(entries))
 
 	for &r in collections.to_slice(&f.row_of) { r = -1 }
 
@@ -696,7 +797,9 @@ folder_refilter :: proc(f: ^Folder) {
 	for i, row in collections.to_slice(&f.shown) {
 		f.ids.data[row]  = f.entry_ids.data[i]
 		f.row_of.data[i] = i32(row)
-		if entries[i].kind == .Directory { f.folders_shown += 1 } else { f.files_shown += 1 }
+		if row >= f.selectable.count || f.selectable.data[row] {
+			if entries[i].kind == .Directory { f.folders_shown += 1 } else { f.files_shown += 1 }
+		}
 	}
 
 	folder_tree_derive(f)
@@ -709,8 +812,38 @@ folder_refilter :: proc(f: ^Folder) {
 		if e.kind == .Directory { f.folders += 1 } else { f.files += 1 }
 	}
 
-	ui.item_selection_keep(&f.selection, folder_rows(f))
+	folder_prepare_fixed(f)
+	folder_facets_prepare(f)
 	f.sel = min(f.sel, f.shown.count - 1)
+}
+
+@(private = "file")
+folder_prepare_fixed :: proc(f: ^Folder) {
+	next        := memory.new(Folder_Rows, os.heap_allocator()) or { return }
+	data, ready := ui.fixed_rows_prepare(collections.to_slice(&f.ids), collections.to_slice(&f.selectable), os.heap_allocator(), groups = collections.to_slice(&f.groups), virtual_selection = true)
+	if !ready {
+		memory.free(next, os.heap_allocator())
+		return
+	}
+	old  := f.fixed
+	next^ = {references = 1, .data, source = folder_source_retain(f.source)}
+	if next.source != nil && f.shown.count > 0 {
+		heap := os.heap_allocator()
+		indices, index_err      := slice.clone(collections.to_slice(&f.shown), heap)
+		sizes, size_err         := memory.make_slice(i64, f.shown.count, heap)
+		next.entries, next.sizes = indices, sizes
+		if index_err != nil || size_err != nil {
+			folder_rows_release(next)
+			return
+		}
+
+		for index, row in indices { sizes[row] = f.listing.entries.data[index].size }
+	}
+	f.fixed, f.positions = next, data.positions
+	f.multi       = true
+	f.bytes_known = false
+	folder_selection_restore(f, old)
+	folder_rows_release(old)
 }
 
 // Whether entry `i` is a row: the hidden setting, the types' popup, the columns' filters and the filter keep it (the
@@ -720,7 +853,7 @@ folder_keeps :: proc(f: ^Folder, i: u32) -> bool {
 	if !f.show_hidden && (.Hidden in e.flags || .System in e.flags) do return false
 	folder := e.kind == .Directory
 	if (f.kinds == .Files && folder) || (f.kinds == .Folders && !folder) { return false }
-	if !folder && f.types_off.count > 0 && collections.has(&f.types_off, entry_type(f, int(i))) { return false }
+	if !folder && !folder_type_enabled(f, entry_type(f, int(i))) do return false
 	if f.dates_off != {} { if r, _ := entry_rank(f, i, .Date, f.filter_now); r in f.dates_off { return false } }
 	if f.sizes_off != {} { if r, _ := entry_rank(f, i, .Size, 0); r in f.sizes_off { return false } }
 	return f.filter == "" || fuzzy_holds(f.lowered.data[i], f.filter)
@@ -733,14 +866,53 @@ folder_cursor_entry :: proc(f: ^Folder) -> ^fs.Entry {
 
 // The rows the selection is over: those shown, by their ids; a folded group's title row cannot be selected.
 folder_rows :: proc(f: ^Folder) -> ui.Item_Rows {
-	return {count = f.shown.count, ids = collections.to_slice(&f.ids), selectable = collections.to_slice(&f.selectable)}
+	return folder_rows_generation(f.fixed)
+}
+
+folder_rows_generation :: proc(generation: ^Folder_Rows) -> ui.Item_Rows {
+	if generation == nil do return {}
+	data := &generation.data
+	return ui.fixed_rows_items(data)
+}
+
+folder_selection_count :: proc(f: ^Folder) -> int {
+	return ui.item_selection_count(&f.selection, folder_rows(f))
+}
+
+// This bound also applies to synchronous actions with no worker path.
+SELECTION_INLINE_ROWS :: 64
+
+folder_selection_ids :: proc(selection: ^ui.Item_Selection, rows: ui.Item_Rows) -> []u64 {
+	snapshot, ready := ui.item_selection_snapshot(selection, rows)
+	if !ready do return nil
+	defer ui.item_selection_snapshot_destroy(&snapshot)
+	if rows.count > SELECTION_INLINE_ROWS do return ui.item_selection_snapshot_ids(snapshot, context.temp_allocator)
+	ids := collections.array_make(u64, snapshot.count, context.temp_allocator)
+
+	for id, row in rows.ids {
+		if ui.item_selection_has(selection, rows, row) { _ = collections.append(&ids, id) }
+	}
+
+	return collections.to_slice(&ids)
+}
+
+// Standalone model callers prepare rows off the interface thread, just like the folder reader.
+folder_selection_restore :: proc(f: ^Folder, old: ^Folder_Rows) {
+	before, after := folder_rows_generation(old), folder_rows(f)
+	if snapshot, captured := ui.item_selection_snapshot(&f.selection, before); captured {
+		defer ui.item_selection_snapshot_destroy(&snapshot)
+		projection, ready := ui.item_selection_project(snapshot, after)
+		defer ui.item_selection_projection_destroy(&projection)
+		if ready && ui.item_selection_publish_projection(&f.selection, before, after, &projection) do return
+	}
+	ui.item_selection_replace_rows(&f.selection, before, after)
 }
 
 // The cursor on `row`, the selection as it is; the anchor dropped, so that a Shift range starts from the cursor (a
 // filter typed, a name found again).
 folder_cursor_place :: proc(f: ^Folder, row: int) {
-	f.sel      = row
-	f.anchored = false
+	if f.sel != row || f.anchored { f.version += 1 }
+	f.sel, f.anchored = row, false
 }
 
 folder_row_entry :: proc(f: ^Folder, row: int) -> ^fs.Entry {
@@ -748,17 +920,30 @@ folder_row_entry :: proc(f: ^Folder, row: int) -> ^fs.Entry {
 	return &f.listing.entries.data[f.shown.data[row]]
 }
 
-// When Ctrl moves the cursor away from a single selection, read its index from the summary.
+// An explicit singleton takes precedence even if the cursor is on another selectable row.
 folder_single_target :: proc(f: ^Folder) -> ^fs.Entry {
-	if f.selected.count > 1 do return nil
+	count := folder_selection_count(f)
+	if count > 1 do return nil
 	rows := folder_rows(f)
-	if ui.item_rows_selectable(rows, f.sel) && (f.selected.count == 0 || folder_row_selected(f, f.sel)) {
-		return folder_cursor_entry(f)
+	if count == 0 {
+		return ui.item_rows_selectable(rows, f.sel) ?folder_cursor_entry(f): nil
 	}
-	i := f.sel_indices - 1
-	if f.selected.count == 1 && i >= 0 && i < f.row_of.count {
-		row := int(f.row_of.data[i])
-		if ui.item_rows_selectable(rows, row) && folder_row_selected(f, row) { return folder_row_entry(f, row) }
+	if folder_row_selected(f, f.sel) do return folder_cursor_entry(f)
+	// Bound the inline lookup so a toggle in a short list does not wait for the worker.
+	if rows.count <= SELECTION_INLINE_ROWS {
+		for row in 0..<rows.count {
+			if folder_row_selected(f, row) do return folder_row_entry(f, row)
+		}
+
+		return nil
+	}
+	result := f.result_selection
+	if result == nil || f.result_selection_version != f.version || f.result_rows_version != f.ids_version ||
+	result.summary.rows.count != 1 do return nil
+	index := int(result.summary.rows.data[0])
+	if index < f.row_of.count {
+		row := int(f.row_of.data[index])
+		if folder_row_selected(f, row) do return folder_row_entry(f, row)
 	}
 	return nil
 }
@@ -776,23 +961,19 @@ folder_row_selected :: proc(f: ^Folder, row: int) -> bool {
 
 // Whether entry `i` (of the listing, shown or not) is selected.
 folder_entry_selected :: proc(f: ^Folder, i: int) -> bool {
-	return i >= 0 && i < f.entry_ids.count && collections.has(&f.selected, f.entry_ids.data[i])
+	return i >= 0 && i < f.row_of.count && folder_row_selected(f, int(f.row_of.data[i]))
 }
 
-folder_select_none :: proc(f: ^Folder) { ui.item_selection_clear(&f.selection) }
+folder_select_none :: proc(f: ^Folder) {
+	ui.item_selection_clear(&f.selection)
+}
 
 folder_select_all :: proc(f: ^Folder) { ui.item_selection_all(&f.selection, folder_rows(f)) }
 
-// Row `row` in the selection or out of it (the rectangle's rows, one by one): the bytes follow it, row by row, so that a
-// rectangle drawn costs the rows it touches, not a count of the whole selection at each frame.
+// Set a row without visiting the rest of the selection.
 folder_set_row :: proc(f: ^Folder, row: int, on: bool) {
 	if row < 0 || row >= f.shown.count do return
-	known  := f.bytes_known && f.bytes_of == f.version
-	before := f.version
 	ui.item_selection_set(&f.selection, folder_rows(f), row, on)
-	if f.version == before || !known do return
-	folder_selection_tally(f, int(f.shown.data[row]), on ?1: -1)
-	f.bytes_of = f.version
 }
 
 // A press on a row, or a move of the keys to it (with Ctrl, Shift, Ctrl+Shift): the toolkit's rules.
@@ -801,29 +982,47 @@ folder_pick :: proc(f: ^Folder, row: int, mods: platform.Modifiers = {}) {
 	ui.item_selection_click(&f.selection, folder_rows(f), row, mods)
 }
 
-folder_invert_selection :: proc(f: ^Folder) {
-	rows := folder_rows(f)
-
-	for row in 0..<f.shown.count {
-		if ui.item_rows_selectable(rows, row) { folder_set_row(f, row, !folder_row_selected(f, row)) }
-	}
-}
-
 // The entries an action applies to: the selection, else the entry at the cursor (Ctrl and the arrows took the cursor
 // off a selection that Escape cleared).
 folder_targets :: proc(f: ^Folder, allocator: Allocator = context.temp_allocator) -> []^fs.Entry {
 	out := collections.array_make(^fs.Entry, 0, allocator)
-	if f.selected.count > 0 {
-		for i, row in collections.to_slice(&f.shown) {
-			if collections.has(&f.selected, f.ids.data[row]) {
-				_ = collections.append(&out, &f.listing.entries.data[i])
-			}
-		}
-	}
+
+	for row in folder_selected_rows(f) { _ = collections.append(&out, folder_row_entry(f, row)) }
+
 	if out.count == 0 {
-		if e := folder_cursor_entry(f); e != nil { _ = collections.append(&out, e) }
+		if entry := folder_single_target(f); entry != nil { _ = collections.append(&out, entry) }
 	}
 	return collections.to_slice(&out)
+}
+
+// Actions and the inspector use display order, independent of the order of the selection map.
+folder_selected_rows :: proc(f: ^Folder) -> []int {
+	count := folder_selection_count(f)
+	if count == 0 do return nil
+	if count == 1 && folder_row_selected(f, f.sel) {
+		rows   := memory.make_slice(int, 1, context.temp_allocator) or { return nil }
+		rows[0] = f.sel
+		return rows
+	}
+	if count <= SELECTION_INLINE_ROWS {
+		if result := f.result_selection; result != nil && f.result_selection_version == f.version &&
+		f.result_rows_version == f.ids_version && count == result.summary.rows.count {
+			rows := collections.array_make(int, count, context.temp_allocator)
+
+			for index in collections.to_slice(&result.summary.rows) { _ = collections.append(&rows, int(f.row_of.data[index])) }
+
+			return collections.to_slice(&rows)
+		}
+	}
+	ids := folder_selection_ids(&f.selection, folder_rows(f))
+	if len(ids) != count do return nil
+	rows := collections.array_make(int, count, context.temp_allocator)
+
+	for id in ids {
+		if row, found := collections.get(&f.positions, id); found { _ = collections.append(&rows, row) }
+	}
+
+	return collections.to_slice(&rows)
 }
 
 // Keep the selection summary in step with a row change.
@@ -836,22 +1035,19 @@ folder_selection_tally :: proc(f: ^Folder, i, delta: int) {
 }
 
 // The total size of the selected files (folders count none), and how many entries are selected. The summary is counted
-// again once after a change of the selection (a pass over the rows, the frame after a gesture); a rectangle keeps them
+// again once after a change of the selection (a pass over selected IDs); a rectangle keeps them
 // row by row (folder_set_row).
 folder_selection_size :: proc(f: ^Folder) -> (bytes: i64, files: int) {
 	if !f.bytes_known || f.bytes_of != f.version {
 		f.sel_bytes, f.sel_indices, f.sel_zips = 0, 0, 0
-		if f.selected.count > 0 {
-			for i, row in collections.to_slice(&f.shown) {
-				if collections.has(&f.selected, f.ids.data[row]) {
-					folder_selection_tally(f, int(i), 1)
-					if f.selected.count == 1 do break
-				}
-			}
-		}
+		rows := folder_selected_rows(f)
+		if len(rows) != folder_selection_count(f) do return 0, folder_selection_count(f)
+
+		for row in rows { folder_selection_tally(f, int(f.shown.data[row]), 1) }
+
 		f.bytes_of, f.bytes_known = f.version, true
 	}
-	return f.sel_bytes, f.selected.count
+	return f.sel_bytes, folder_selection_count(f)
 }
 
 // Whether the letters of `needle` are in `hay` in that order (both in lower case; spaces in the needle ignored).
@@ -1040,14 +1236,18 @@ day_number :: proc(ns: i64, tz: int) -> i64 {
 
 // A group folded, or unfolded again.
 folder_fold :: proc(f: ^Folder, key: string) {
+	folder_fold_toggle(f, key)
+	name := ""
+	if e := folder_cursor_entry(f); e != nil { name = (strings.clone(e.name, context.temp_allocator) or_else "") }
+	folder_refilter(f)
+	if name != "" { folder_cursor_to_name(f, name) }
+}
+
+folder_fold_toggle :: proc(f: ^Folder, key: string) {
 	if collections.has(&f.folded, key) {
 		k, _, _ := collections.remove_kv(&f.folded, key)
 		memory.free(k, context.allocator)
 	} else {
 		_ = collections.set(&f.folded, (strings.clone(key, context.allocator) or_else ""), true)
 	}
-	name := ""
-	if e := folder_cursor_entry(f); e != nil { name = (strings.clone(e.name, context.temp_allocator) or_else "") }
-	folder_refilter(f)
-	if name != "" { folder_cursor_to_name(f, name) }
 }

@@ -6,6 +6,7 @@
 
 #import "std:collections"
 #import "std:memory"
+#import "std:os"
 #import "std:strings"
 desktop :: #import "trame:desktop"
 ui :: #import "trame:ui"
@@ -13,15 +14,17 @@ ui :: #import "trame:ui"
 TYPE_NAMES_KEPT :: 4000
 
 Type_Name :: struct {
-	name:  string, // owned; "": the system has none
-	known: bool, // false: asked of a worker, not come yet
+	name:    string, // owned; "": the system has none
+	known:   bool, // false: asked of a worker, not come yet
+	pending: ^Type_Name_Job, // identifies the request across cache eviction
 }
 
 @(private = "file")
 Type_Name_Job :: struct {
-	app:  ^App,
-	ext:  string, // owned: the cache's key
-	name: string, // owned: the system's answer
+	app:   ^App,
+	reply: ^ui.Task_Reply,
+	ext:   string, // owned: the cache's key
+	name:  string, // owned: the system's answer
 }
 
 // The system's name of the type of the extension `ext` (without its dot); "" while it is asked, or when the system has
@@ -29,25 +32,43 @@ Type_Name_Job :: struct {
 type_name :: proc(app: ^App, ext: string) -> string {
 	if t, ok := collections.get(&app.type_names, ext); ok { return t.name }
 	if app.type_names.count > TYPE_NAMES_KEPT { type_names_free(app) }
-	_    = collections.set(&app.type_names, (strings.clone(ext, context.allocator) or_else ""), Type_Name {})
-	job := (memory.new(Type_Name_Job, context.allocator) or_else nil)
-	job^ = {.app, ext = (strings.clone(ext, context.allocator) or_else "")}
-	app_task_submit(app, &app.thumb_pool, type_name_run, job, {urgent = true}) // (a tiny read: not after the pictures' decodes)
+	heap := os.heap_allocator()
+	job  := memory.new(Type_Name_Job, heap) or { return "" }
+	job^  = {.app, reply = app_reply_reserve(app)}
+	if job.reply == nil { type_name_job_free(job); return "" }
+	job.ext = strings.clone(ext, heap) or { type_name_job_free(job); return "" }
+	key    := strings.clone(ext, heap) or { type_name_job_free(job); return "" }
+	if collections.set(&app.type_names, key, Type_Name { pending = job }) != nil {
+		memory.free(key, heap)
+		type_name_job_free(job)
+		return ""
+	}
+	// A tiny read must not wait behind image decodes.
+	if !app_task_submit(app, &app.thumb_pool, type_name_run, job, { urgent = true }, drop = type_name_job_free) {
+		collections.remove(&app.type_names, key)
+		memory.free(key, heap)
+		type_name_job_free(job)
+	}
 	return ""
 }
 
 @(private = "file")
 type_name_run :: proc(data: rawptr) {
-	job     := (^Type_Name_Job)(data)
-	job.name = desktop.type_name(strings.concatenate([]string {"a.", job.ext}, context.temp_allocator) or_else "")
-	if !ui.post(&job.app.main.state, type_name_done, job) { type_name_job_free(job) }
+	job      := (^Type_Name_Job)(data)
+	job.name  = desktop.type_name(strings.concatenate([]string {"a.", job.ext}, context.temp_allocator) or_else "", os.heap_allocator())
+	reply    := job.reply
+	job.reply = nil
+	_         = ui.task_reply_post(reply, type_name_done, job, type_name_job_free)
 }
 
 @(private = "file")
-type_name_job_free :: proc(job: ^Type_Name_Job) {
-	memory.free(job.ext, context.allocator)
-	memory.free(job.name, context.allocator)
-	memory.free(job, context.allocator)
+type_name_job_free :: proc(data: rawptr) {
+	job  := (^Type_Name_Job)(data)
+	heap := os.heap_allocator()
+	if job.reply != nil { ui.task_reply_release(job.reply) }
+	memory.free(job.ext, heap)
+	memory.free(job.name, heap)
+	memory.free(job, heap)
 }
 
 @(private = "file")
@@ -56,18 +77,19 @@ type_name_done :: proc(data: rawptr, _: u64) {
 	defer type_name_job_free(job)
 	app := job.app
 	t   := collections.get_ptr(&app.type_names, job.ext)
-	if t == nil do return // (the names were let go meanwhile)
-	memory.free(t.name, context.allocator)
+	if t == nil || t.pending != job do return
 	t^       = {name = job.name, known = true}
 	job.name = ""
 	app_frames(app)
 }
 
 type_names_free :: proc(app: ^App) {
+	heap := os.heap_allocator()
+
 	for entry in app.type_names.entries {
 		if entry.state != .Occupied do continue
-		memory.free(entry.key, context.allocator)
-		memory.free(entry.value.name, context.allocator)
+		memory.free(entry.key, heap)
+		memory.free(entry.value.name, heap)
 	}
 
 	collections.clear(&app.type_names)

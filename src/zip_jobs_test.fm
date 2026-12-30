@@ -5,10 +5,12 @@
 #import "std:collections"
 #import "std:os"
 #import "std:strings"
+#import "std:sync"
 #import "std:testing"
 #import "std:threads"
 archive :: #import "trame:archive"
 tasks :: #import "trame:tasks"
+testkit :: #import "trame:testkit"
 session :: #import "trame:testkit/session"
 unwatched :: #import "trame:testkit/unwatched"
 fs :: #import "fs"
@@ -16,6 +18,62 @@ fs :: #import "fs"
 zip_test_text :: proc(t: ^testing.T, path, text: string, loc := #caller_location) {
 	data, e := os.read_entire_file(path, context.temp_allocator)
 	if testing.expect_value(t, e, .None, loc = loc) { testing.expect_value(t, string(data), text, loc = loc) }
+}
+
+@(test)
+test_zip_batch_retry_during_sibling_retirement :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			directory   := make_fixture(t, {"Output/"})
+			s, app      := start(t, {directory})
+			destination := fs.join(directory, "Output", context.temp_allocator)
+			// Missing archives leave two failed attempts, both of which normally keep the batch alive.
+			sources := []string {
+				fs.join(directory, "missing-first.zip", context.temp_allocator),
+				fs.join(directory, "missing-second.zip", context.temp_allocator),
+			}
+			zip_extract_batch_add(app, sources, {destination, destination})
+			wait_jobs(s)
+			if !testing.expect_value(t, app.jobs.list.count, len(sources)) do return
+			sibling, previous := app.jobs.list.data[0], app.jobs.list.data[1]
+			batch := previous.zip_batch
+			if !testing.expect(t, batch != nil && sibling.zip_batch == batch) do return
+			// Keep an observer reference to check that the final job releases its ownership.
+			_ = batch.refs.add(1, .Relaxed)
+			defer zip_batch_release(batch)
+
+			Retirement_Gate :: struct { started, release, finished: sync.Sema, job: ^Job }
+			gate := Retirement_Gate {job = sibling}
+			retirement: Job_Retirement
+			defer {
+				sync.sema_post(&gate.release)
+				jobs_stop(app)
+				testing.expect_value(t, batch.refs.load(.Acquire), 1)
+			}
+			retire :: proc(data: rawptr) {
+				gate := (^Retirement_Gate)(data)
+				sync.sema_post(&gate.started)
+				_ = sync.sema_wait_with_timeout(&gate.release, testkit.AWAIT_LIMIT)
+				job_free(gate.job)
+				sync.sema_post(&gate.finished)
+			}
+			collections.ordered_remove(&app.jobs.list, 0)
+			jobs_retire(&app.jobs, &retirement, &gate, retire)
+			if !testing.expect(t, testkit.await(app, proc(app: ^App) -> bool {
+						jobs_submit(app)
+						return app.jobs.retired_pending == nil
+					}, SHUTDOWN_GATE_BOUND)) do return
+			if !testing.expect(t, sync.sema_wait_with_timeout(&gate.started, SHUTDOWN_GATE_BOUND)) do return
+			sync.sema_post(&gate.release)
+			job_retry(app, previous)
+			if !testing.expect(t, sync.sema_wait_with_timeout(&gate.finished, SHUTDOWN_GATE_BOUND)) do return
+			if !testing.expect_value(t, app.jobs.list.count, 1) do return
+			retry := app.jobs.list.data[0]
+			testing.expect(t, retry != previous && retry.zip_batch == batch)
+			// The sibling has released its reference. The previous attempt, retry and observer remain.
+			testing.expect_value(t, batch.refs.load(.Acquire), 3)
+			wait_jobs(s)
+			testing.expect_value(t, batch.refs.load(.Acquire), 2)
+		})
 }
 
 @(private = "file")

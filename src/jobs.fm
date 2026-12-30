@@ -4,7 +4,7 @@
 // slower than one after the other). A job is made on the interface's thread with what it must do (its sources, its
 // destination); the thread reports its progress in atomics the status bar reads, and posts to the interface when it
 // needs an answer (a name already taken) and when it ends. The interface owns the list of jobs; a job is freed by the
-// interface when it has ended and is no longer shown.
+// serial worker when it has ended and is no longer shown.
 
 #import "base:intrinsics"
 #import "trame:tasks"
@@ -12,12 +12,14 @@
 fmt :: #import "std:format"
 #import "std:math"
 #import "std:memory"
+#import "std:os"
 #import "std:strings"
 #import "std:sync"
 thread :: #import "std:threads"
 archive :: #import "trame:archive"
 fsx :: #import "trame:fsx"
 i18n :: #import "trame:i18n"
+platform :: #import "trame:platform"
 timefmt :: #import "trame:timefmt"
 ui :: #import "trame:ui"
 fs :: #import "fs"
@@ -76,11 +78,19 @@ zip_options_free :: proc(options: Zip_Options, a: Allocator) {
 }
 
 Job :: struct {
-	zip:       Zip_Options,
-	attempt:   tasks.Attempt,
-	id:        u64,
-	kind:      Job_Kind,
-	sources:   []string, // owned, absolute
+	allocator:  Allocator,
+	zip:        Zip_Options,
+	attempt:    tasks.Attempt,
+	id:         u64,
+	kind:       Job_Kind,
+	sources:    []string, // absolute; borrows the clipboard, drop or replay paths when present
+	clipboard:  ^Clipboard_File_Batch,
+	drop_batch: platform.Drop_Batch,
+	selection_read:  Folder_Selection_Read,
+	selection_count: int,
+	selection_name:  string,
+	delete_records:  bool,
+	replay:    ^Job_Result, // retains the source and target slices of a history replay
 	dest:      string, // owned: destination folder, or the full ZIP path (Compress)
 	zip_batch: ^Zip_Batch, // shared source paths that extraction cannot replace
 	targets:   []string, // owned: when set, each source's own target path (Copy, Move), not dest/<its name>
@@ -90,17 +100,24 @@ Job :: struct {
 	redo_step: Undo_Step, // an undo's job: the step undone, to the redo stack when the job ends well (else freed)
 
 	// written by the jobs' thread, read by the interface
-	state:        Job_State, // atomic
-	bytes_total:  i64, // atomic
-	bytes_done:   i64, // atomic
-	files_total:  int, // atomic
-	files_done:   int, // atomic
-	cancel:       bool, // atomic: set by the interface
-	mutex:        sync.Mutex, // guards `current`, `errors` and the two files asked about
-	current:      string, // owned: the name being done
-	errors:       collections.Array(string), // owned: what failed, one line each
-	zip_recovery: string, // borrows the first recovery message from errors
-	done:         collections.Array([2]string), // owned: each source done and where it is now (the undo module reads them)
+	drop_admitted: bool, // published with the terminal state; rejected drops need no refresh
+	state:         Job_State, // atomic
+	bytes_total:   i64, // atomic
+	bytes_done:    i64, // atomic
+	files_total:   int, // atomic
+	files_done:    int, // atomic
+	cancel:        bool, // atomic: set by the interface
+	mutex:         sync.Mutex, // guards `current`, `errors` and the two files asked about
+	current:       string, // owned: the name being done
+	shown_current: string, // the interface's last copy of current
+	errors:        collections.Array(string), // owned: what failed, one line each
+	zip_recovery:  string, // borrows the first recovery message from errors
+	done:    collections.Array([2]string), // owned until publication, then a view of result.pairs
+	result:  ^Job_Result,
+	touched: collections.Map(string, bool), // keys borrow the input paths and the published result
+	result_folder: string, // borrows dest
+	retirement:    Job_Retirement,
+	queue_next:    ^Job,
 
 	// a name taken: the jobs' thread waits on `answered` until the interface sets `answer`
 	ask_name:   string, // owned (by the jobs' thread while it waits)
@@ -118,21 +135,35 @@ Job :: struct {
 	rate_ms:      f64, // when it last stepped (0: not sampling: the job does not run)
 	rate_bytes:   i64, // bytes_done then
 	rate_from_ms: f64, // the first sample: no speed is shown in the first second
-	app: ^App,
+	app:       ^App,
+	move_gate: ^Job_Move_Test_Gate, // Headless tests hold a move immediately before the system call.
 }
+
+Job_Move_Test_Gate :: struct { started, release: sync.Sema }
+
+Job_Retirement :: struct {
+	next: ^Job_Retirement,
+	free: tasks.Work,
+	data: rawptr,
+}
+
+Job_Queue :: struct { first, last: ^Job }
 
 Jobs :: struct {
 	operations: tasks.Operations,
 	retry:      ^Job,
 	mutex:      sync.Mutex,
 	cond:       sync.Cond,
-	queue:      collections.Array(^Job), // waiting for the thread
-	submitted:  collections.Array(^Job), // new jobs, handed to the thread after the frame
-	signals:    collections.Array(^Job),
-	list:       collections.Array(^Job), // the interface's: every job not yet forgotten
-	thread:     ^thread.Thread,
-	quit:       bool,
-	next_id:    u64,
+	queue:      Job_Queue, // waiting for the thread
+	retired:    ^Job_Retirement, // handed to the worker under mutex
+	retired_pending: ^Job_Retirement, // detached in the frame and handed over after it
+	retired_tail:    ^Job_Retirement,
+	submitted:       Job_Queue, // new jobs, handed to the thread after the frame
+	signals:         collections.Array(^Job),
+	list:    collections.Array(^Job), // the interface's: every job not yet forgotten
+	thread:  ^thread.Thread,
+	quit:    bool,
+	next_id: u64,
 }
 
 jobs_start :: proc(app: ^App) {
@@ -140,43 +171,70 @@ jobs_start :: proc(app: ^App) {
 	app.jobs.thread = thread.create_and_start_with_data(app, jobs_work)
 }
 
-// Ends the thread after the job it runs (cancelled); the jobs waiting are dropped.
-jobs_stop :: proc(app: ^App) {
+// Cancel the running job and give the worker the jobs it must discard.
+jobs_stop_begin :: proc(app: ^App) {
 	j := &app.jobs
-	sync.mutex_lock(&j.mutex)
-	j.quit = true
 
 	for job in collections.to_slice(&j.list) { intrinsics.atomic_store(&job.cancel, true) }
 
-	sync.mutex_unlock(&j.mutex)
-	sync.cond_broadcast(&j.cond)
-
-	// (a job waiting for an answer is answered: skip)
 	for job in collections.to_slice(&j.list) {
-		if intrinsics.atomic_load(&job.state) == .Asking {
-			job.answer = .Skip
-			sync.sema_post(&job.answered)
-		}
+		if intrinsics.atomic_load(&job.state) == .Asking { sync.sema_post(&job.answered) }
 	}
 
+	sync.mutex_lock(&j.mutex)
+	j.quit = true
+
+	for job in collections.to_slice(&j.list) { jobs_retire(j, &job.retirement, job, job_dispose) }
+
+	jobs_handoff_retired(j)
+	sync.mutex_unlock(&j.mutex)
+	sync.cond_broadcast(&j.cond)
+}
+
+jobs_stop_finish :: proc(app: ^App) {
+	j := &app.jobs
 	if j.thread != nil {
 		thread.join(j.thread)
 		thread.destroy(j.thread)
+	} else {
+		for retired := j.retired; retired != nil; {
+			next := retired.next
+			retired.free(retired.data)
+			retired = next
+		}
 	}
 
-	for job in collections.to_slice(&j.list) { job_free(job) }
-
 	collections.destroy(&j.list)
-	collections.destroy(&j.queue)
-	collections.destroy(&j.submitted)
 	collections.destroy(&j.signals)
 	tasks.operations_destroy(&j.operations)
 	j^ = {}
 }
 
-// A new job, queued. `sources` are cloned.
-job_add :: proc(app: ^App, kind: Job_Kind, sources: []string, dest: string = "", policy: Conflict = Conflict.Ask, targets: []string = nil, undoing: bool = false, previous: ^Job = nil, batch: ^Zip_Batch = nil, zip: Zip_Options = {}) -> ^Job {
+jobs_stop :: proc(app: ^App) {
+	jobs_stop_begin(app)
+	jobs_stop_finish(app)
+}
+
+// On admission, move the clipboard or drop batch into the job.
+job_add :: proc(app: ^App, kind: Job_Kind, sources: []string, dest: string = "", policy: Conflict = Conflict.Ask, targets: []string = nil, undoing: bool = false, previous: ^Job = nil, batch: ^Zip_Batch = nil, zip: Zip_Options = {}, drop_batch: ^platform.Drop_Batch = nil, replay: ^Job_Result = nil, selection: ^Folder_Selection_Read = nil, delete_records: bool = false, clipboard: ^^Clipboard_File_Batch = nil) -> ^Job {
 	j := &app.jobs
+	if app.closing || j.quit do return nil
+	if collections.array_reserve(&j.list, j.list.count + 1) != .None do return nil
+	if j.operations.active.allocator.procedure == nil { j.operations.active.allocator = os.heap_allocator() }
+	if collections.array_reserve(&j.operations.active, j.operations.active.count + 1) != .None do return nil
+	if previous == nil {
+		registry := &j.operations.by_id
+		if registry.allocator.procedure == nil { registry.allocator = os.heap_allocator() }
+		// Leave room below the map's insertion threshold, even if the reserved count lands on it.
+		entries_with_spare := registry.count + 1 + 1
+		if collections.map_reserve(registry, entries_with_spare) != .None do return nil
+	}
+	job := memory.new(Job, context.allocator) or { return nil }
+	job.allocator = context.allocator
+	job.dest = strings.clone(dest, context.allocator) or {
+		memory.free(job, context.allocator)
+		return nil
+	}
 	attempt: tasks.Attempt
 	ok: bool
 	if previous == nil {
@@ -190,27 +248,61 @@ job_add :: proc(app: ^App, kind: Job_Kind, sources: []string, dest: string = "",
 	} else {
 		attempt, ok = tasks.operation_retry(&j.operations, previous.attempt)
 	}
-	if !ok do return nil
-	job        := (memory.new(Job, context.allocator) or_else nil)
+	if !ok {
+		job_free(job)
+		return nil
+	}
 	job.attempt = attempt
 	job.zip     = zip_options_clone(previous != nil ?previous.zip: zip, context.allocator)
+	job.replay  = job_result_retain(previous != nil ?previous.replay: replay)
 	job.id, job.kind, job.policy, job.app = attempt.serial, kind, policy, app
-	job.sources = (memory.make_slice(string, len(sources), context.allocator) or_else nil)
+	// Retry only transfers storage once the registry accepts the completed attempt.
+	received := drop_batch
+	if previous != nil && previous.drop_batch.allocator.procedure != nil {
+		received         = &previous.drop_batch
+		previous.sources = nil
+	}
+	received_clipboard := clipboard
+	if previous != nil && previous.clipboard != nil {
+		received_clipboard = &previous.clipboard
+		previous.sources   = nil
+	}
+	if received_clipboard != nil {
+		job.clipboard, received_clipboard^ = received_clipboard^, nil
+		job.sources = job.clipboard.reply.files
+	} else if selection != nil {
+		job.selection_read, selection^ = selection^, {}
+		job.selection_count = job.selection_read.snapshot.count
+		job.selection_name  = strings.clone(fs.base(job.selection_read.generation.source.listing.path), job.allocator) or_else ""
+	} else if previous != nil && previous.selection_count > 0 {
+		job.selection_read, previous.selection_read = previous.selection_read, {}
+		job.sources, previous.sources = previous.sources, nil
+		job.selection_count = previous.selection_count
+		job.selection_name  = strings.clone(previous.selection_name, job.allocator) or_else ""
+	} else if job.replay != nil {
+		job.sources, job.targets = sources, targets
+	} else if received != nil {
+		job.drop_batch, received^ = received^, {}
+		job.sources = collections.to_slice(&job.drop_batch.data.files)
+	} else {
+		job.sources = (memory.make_slice(string, len(sources), context.allocator) or_else nil)
 
-	for s, i in sources { job.sources[i] = (strings.clone(s, context.allocator) or_else "") }
+		for s, i in sources { job.sources[i] = (strings.clone(s, context.allocator) or_else "") }
+	}
 
-	job.dest      = (strings.clone(dest, context.allocator) or_else "")
 	job.zip_batch = previous != nil ?previous.zip_batch: batch
-	if job.zip_batch != nil { job.zip_batch.refs += 1 }
-	job.undoing = undoing
-	if targets != nil {
+	if job.zip_batch != nil { _ = job.zip_batch.refs.add(1, .Relaxed) }
+	job.undoing        = undoing
+	job.delete_records = previous != nil ?previous.delete_records: delete_records
+	if targets != nil && job.replay == nil {
 		job.targets = (memory.make_slice(string, len(targets), context.allocator) or_else nil)
 
 		for s, i in targets { job.targets[i] = (strings.clone(s, context.allocator) or_else "") }
 	}
 	_ = collections.append(&j.list, job)
 	job_feedback_begin(app, job)
-	_ = collections.append(&j.submitted, job)
+	if j.submitted.last != nil { j.submitted.last.queue_next = job } else { j.submitted.first = job }
+	j.submitted.last = job
 	app_frames(app)
 	return job
 }
@@ -224,40 +316,79 @@ jobs_submit :: proc(app: ^App) {
 	}
 
 	collections.clear(&j.signals)
-	if j.submitted.count == 0 do return
-	sync.mutex_lock(&j.mutex)
-	_ = collections.append_slice(&j.queue, collections.to_slice(&j.submitted))
+	if j.submitted.first == nil && j.retired_pending == nil do return
+	if !sync.mutex_try_lock(&j.mutex) {
+		app_frames(app)
+		return
+	}
+	if j.submitted.first != nil {
+		if j.queue.last != nil { j.queue.last.queue_next = j.submitted.first } else { j.queue.first = j.submitted.first }
+		j.queue.last = j.submitted.last
+		j.submitted  = {}
+	}
+	jobs_handoff_retired(j)
 	sync.mutex_unlock(&j.mutex)
-	collections.clear(&j.submitted)
 	sync.cond_signal(&j.cond)
 }
 
-job_free :: proc(job: ^Job) {
-	for s in job.sources { memory.free(s, context.allocator) }
+jobs_retire :: proc(j: ^Jobs, retirement: ^Job_Retirement, data: rawptr, free: tasks.Work) {
+	retirement^       = {next = j.retired_pending, .free, .data}
+	j.retired_pending = retirement
+	if j.retired_tail == nil { j.retired_tail = retirement }
+}
 
-	memory.free(job.sources, context.allocator)
-	memory.free(job.dest, context.allocator)
+@(private = "file")
+jobs_handoff_retired :: proc(j: ^Jobs) {
+	if j.retired_pending == nil do return
+	j.retired_tail.next = j.retired
+	j.retired = j.retired_pending
+	j.retired_pending, j.retired_tail = nil, nil
+}
+
+@(private = "file")
+job_dispose :: proc(data: rawptr) { job_free((^Job)(data)) }
+
+job_free :: proc(job: ^Job) {
+	if job.allocator.procedure == nil { job.allocator = context.allocator }
+	if job.replay != nil {
+		job_result_release(job.replay)
+	} else if job.clipboard != nil {
+		clipboard_file_batch_free(job.clipboard)
+	} else if job.drop_batch.allocator.procedure != nil {
+		platform.drop_batch_destroy(&job.drop_batch)
+	} else {
+		for s in job.sources { memory.free(s, job.allocator) }
+
+		memory.free(job.sources, job.allocator)
+	}
+	memory.free(job.dest, job.allocator)
+	folder_selection_read_destroy(&job.selection_read)
+	memory.free(job.selection_name, job.allocator)
 	zip_batch_release(job.zip_batch)
 
-	for s in job.targets { memory.free(s, context.allocator) }
+	if job.replay == nil {
+		for s in job.targets { memory.free(s, job.allocator) }
 
-	memory.free(job.targets, context.allocator)
-	zip_options_free(job.zip, context.allocator)
-
-	for d in collections.to_slice(&job.done) {
-		memory.free(d[0], context.allocator)
-		memory.free(d[1], context.allocator)
+		memory.free(job.targets, job.allocator)
 	}
+	zip_options_free(job.zip, job.allocator)
 
-	collections.destroy(&job.done)
+	collections.destroy(&job.touched)
+	if job.result != nil {
+		job_result_release(job.result)
+	} else {
+		job_pair_strings_free(collections.to_slice(&job.done), context.allocator)
+		collections.destroy(&job.done)
+	}
 	undo_step_free(&job.redo_step)
 	memory.free(job.current, context.allocator)
+	memory.free(job.shown_current, job.allocator)
 
 	for e in collections.to_slice(&job.errors) { memory.free(e, context.allocator) }
 
 	collections.destroy(&job.errors)
 	memory.free(job.ask_name, context.allocator)
-	memory.free(job, context.allocator)
+	memory.free(job, job.allocator)
 }
 
 job_cancel :: proc(job: ^Job) {
@@ -354,9 +485,15 @@ job_status_text :: proc(job: ^Job, now: f64) -> string {
 }
 
 job_current :: proc(job: ^Job, allocator: Allocator = context.temp_allocator) -> string {
-	sync.mutex_lock(&job.mutex)
-	defer sync.mutex_unlock(&job.mutex)
-	return (strings.clone(job.current, allocator) or_else "")
+	if sync.mutex_try_lock(&job.mutex) {
+		if job.shown_current != job.current {
+			owner := job.allocator.procedure != nil ?job.allocator: context.allocator
+			memory.free(job.shown_current, owner)
+			job.shown_current = strings.clone(job.current, owner) or_else ""
+		}
+		sync.mutex_unlock(&job.mutex)
+	}
+	return strings.clone(job.shown_current, allocator) or_else ""
 }
 
 // The ended jobs kept for the jobs' window: the oldest go past this many.
@@ -372,7 +509,7 @@ jobs_tidy :: proc(app: ^App) {
 			op := tasks.operation_find(&j.operations, job.attempt.id)
 			if op == nil || op.attempt != job.attempt {
 				collections.ordered_remove(&j.list, i)
-				job_free(job)
+				jobs_retire(j, &job.retirement, job, job_dispose)
 				continue
 			}
 		}
@@ -405,14 +542,23 @@ jobs_work :: proc(data: rawptr) {
 	for {
 		sync.mutex_lock(&j.mutex)
 
-		for j.queue.count == 0 && !j.quit { sync.cond_wait(&j.cond, &j.mutex) }
+		for j.queue.first == nil && j.retired == nil && !j.quit { sync.cond_wait(&j.cond, &j.mutex) }
+
+		if retired := j.retired; retired != nil {
+			j.retired = retired.next
+			sync.mutex_unlock(&j.mutex)
+			retired.free(retired.data)
+			continue
+		}
 
 		if j.quit {
 			sync.mutex_unlock(&j.mutex)
 			return
 		}
-		job := j.queue.data[0]
-		collections.ordered_remove(&j.queue, 0)
+		job := j.queue.first
+		j.queue.first = job.queue_next
+		if j.queue.first == nil { j.queue.last = nil }
+		job.queue_next = nil
 		sync.mutex_unlock(&j.mutex)
 		job_run(job)
 		memory.free_all(context.temp_allocator)
@@ -421,8 +567,28 @@ jobs_work :: proc(data: rawptr) {
 
 @(private = "file")
 job_run :: proc(job: ^Job) {
+	if job.selection_read.generation != nil && !cancelled(job) {
+		intrinsics.atomic_store(&job.state, Job_State.Counting)
+		if paths, ready := folder_selection_read_paths(&job.selection_read, job.allocator); ready {
+			job.sources = paths
+			folder_selection_read_destroy(&job.selection_read)
+		} else {
+			job_error(job, job.selection_name, .Other)
+		}
+	}
 	switch job.kind {
 	case .Copy, .Move:
+		if cancelled(job) do break
+		if job.drop_batch.allocator.procedure != nil {
+			job.drop_admitted = !cancelled(job) && drop_takes(job.sources, job.dest, &job.cancel) && !cancelled(job)
+			if !job.drop_admitted do break
+		}
+		physical_dest: string
+		if job.clipboard != nil {
+			physical, err := os.canonical_path(job.dest, context.temp_allocator)
+			if err != .None { job_error(job, job.dest, .Other); break }
+			physical_dest = physical
+		}
 		intrinsics.atomic_store(&job.state, Job_State.Counting)
 
 		for s in job.sources { count_tree(job, s) }
@@ -432,6 +598,22 @@ job_run :: proc(job: ^Job) {
 		for s, i in job.sources {
 			if cancelled(job) do break
 			target := job.targets != nil ?job.targets[i]: fs.join(job.dest, fs.base(s), context.temp_allocator)
+			if job.clipboard != nil {
+				parent      := fs.parent(s)
+				same_folder := parent == job.dest
+				if !same_folder {
+					physical_parent, err := os.canonical_path(parent, context.temp_allocator)
+					if err != .None { job_error(job, s, .Other); continue }
+					same_folder = physical_parent == physical_dest || fsx.same_entry(physical_parent, physical_dest)
+				}
+				if same_folder {
+					if job.kind == .Move do continue
+					name := fs.free_name(job.dest, fs.base(s), context.temp_allocator)
+					if name == "" { job_error(job, s, .Other); continue }
+					target = fs.join(job.dest, name, context.temp_allocator)
+				}
+				if target == "" { job_error(job, s, .Other); continue }
+			}
 			// (a folder merged into one that was there: no step, its undo would take what was there before)
 			merged := fs.exists(target) && is_folder(s) && is_folder(target) && target != s
 			at: string
@@ -460,7 +642,13 @@ job_run :: proc(job: ^Job) {
 				in_trash, e := fs.trash(s, context.temp_allocator)
 				if e != .None { job_error(job, s, e) } else if in_trash != "" { job_did(job, s, in_trash) }
 			} else {
-				if !fsx.remove_tree(s) { job_error(job, s, .Other) }
+				if !fsx.remove_tree(s) {
+					job_error(job, s, .Other)
+				} else if job.delete_records {
+					if record := fs.trash_record(s); record != "" {
+						if e := fs.remove(record); e != .None && e != .Not_Found { job_error(job, record, e) }
+					}
+				}
 			}
 			intrinsics.atomic_add(&job.files_done, 1)
 		}
@@ -469,10 +657,11 @@ job_run :: proc(job: ^Job) {
 	}
 	end: Job_State = .Done
 	if job.zip_recovery != "" { end = .Failed }
-	else if cancelled(job) { end = .Cancelled }
+	else if cancelled(job) || (job.drop_batch.allocator.procedure != nil && !job.drop_admitted) { end = .Cancelled }
 	else if job.errors.count > 0 { end = .Failed }
+	if job.drop_batch.allocator.procedure == nil || job.drop_admitted { job_prepare_result(job) }
 	intrinsics.atomic_store(&job.state, end)
-	_ = ui.post(&job.app.main.state, job_ended, job) // (false: the program ends, nobody reads it)
+	_ = ui.post(&job.app.main.state, job_ended, job.app, job.id)
 }
 
 cancelled :: proc(job: ^Job) -> bool { return intrinsics.atomic_load(&job.cancel) }
@@ -485,9 +674,7 @@ is_folder :: proc(path: string) -> bool {
 
 // A source done: where it is now.
 job_did :: proc(job: ^Job, source, now: string) {
-	sync.mutex_lock(&job.mutex)
 	_ = collections.append(&job.done, [2]string {(strings.clone(source, context.allocator) or_else ""), (strings.clone(now, context.allocator) or_else "")})
-	sync.mutex_unlock(&job.mutex)
 }
 
 set_current :: proc(job: ^Job, name: string) {
@@ -552,12 +739,13 @@ resolve :: proc(job: ^Job, target: string, there, coming: fs.Info) -> Conflict {
 	job.ask_there, job.ask_coming = there, coming
 	intrinsics.atomic_store(&job.state, Job_State.Asking)
 	// (cancelled meanwhile, or nobody to ask: skipped; jobs_stop sets `cancel` before it looks for a job that asks)
-	if cancelled(job) || !ui.post(&job.app.main.state, job_asks, job) {
+	if cancelled(job) || !ui.post(&job.app.main.state, job_asks, job.app) {
 		intrinsics.atomic_store(&job.state, Job_State.Running)
 		return .Skip
 	}
 	sync.sema_wait(&job.answered)
 	intrinsics.atomic_store(&job.state, Job_State.Running)
+	if cancelled(job) do return .Skip
 	if job.answer_all { job.policy = job.answer }
 	return job.answer
 }
@@ -571,14 +759,28 @@ copy_one :: proc(job: ^Job, from, target: string) -> (at: string, ok: bool) {
 	if !found && !fs.exists(from) { job_error(job, from, .Not_Found); return }
 	to     := target
 	is_dir := info.kind == .Directory && .Link not_in info.flags
-	if is_dir && (to == from || strings.has_prefix(to, strings.concatenate([]string { from, fs.SEPARATOR_STRING }, context.temp_allocator) or_else "")) {
+	inside_source := is_dir && (to == from || strings.has_prefix(to, strings.concatenate([]string {from, fs.SEPARATOR_STRING}, context.temp_allocator) or_else ""))
+	if is_dir && job.clipboard != nil && !inside_source {
+		physical_source, source_error := os.canonical_path(from, context.temp_allocator)
+		physical_parent, parent_error := os.canonical_path(fs.parent(to), context.temp_allocator)
+		if source_error != .None || parent_error != .None {
+			job_error(job, from, .Other)
+			return
+		}
+		prefix := strings.concatenate({ physical_source, fs.SEPARATOR_STRING }, context.temp_allocator) or {
+			job_error(job, from, .Other)
+			return
+		}
+		inside_source = strings.has_prefix(physical_parent, prefix) || fsx.same_entry(physical_parent, physical_source)
+	}
+	if inside_source {
 		append_line(job, fmt.to_string(i18n.tr("{} cannot be copied into itself."), fs.base(from), allocator = context.allocator))
 		return
 	}
 	set_current(job, fs.base(from))
 	if fs.exists(to) {
 		there, _ := fs.stat(to)
-		merge    := is_dir && there.kind == .Directory
+		merge    := is_dir && there.kind == .Directory && (job.clipboard == nil || .Link not_in there.flags)
 		if !merge || to == from {
 			choice := to == from ?Conflict.Keep_Both: resolve(job, to, there, info)
 			switch choice {
@@ -626,10 +828,14 @@ move_one :: proc(job: ^Job, from, target: string) -> (at: string, ok: bool) {
 	info, _ := fs.stat(from)
 	set_current(job, fs.base(from))
 	to := target
-	e  := fs.rename(from, to)
+	#if #config(TEST, false) {
+		if gate := job.move_gate; gate != nil { job_move_test_wait(gate) }
+	}
+	e := fs.rename(from, to)
 	if e == .Exists {
 		there, _ := fs.stat(to)
-		if info.kind == .Directory && there.kind == .Directory && .Link not_in info.flags {
+		if info.kind == .Directory && there.kind == .Directory && .Link not_in info.flags &&
+		(job.clipboard == nil || .Link not_in there.flags) {
 			e = .Cross_Volume // (a folder onto a folder: merged, as a copy is)
 		} else {
 			switch resolve(job, to, there, info) {
@@ -691,65 +897,83 @@ append_line :: proc(job: ^Job, line: string) {
 	sync.mutex_unlock(&job.mutex)
 }
 
+@(private = "file")
+job_pair_strings_free :: proc(pairs: [][2]string, allocator: Allocator) {
+	for pair in pairs {
+		memory.free(pair[0], allocator)
+		memory.free(pair[1], allocator)
+	}
+}
+
+@(private = "file")
+job_prepare_result :: proc(job: ^Job) {
+	replay := !job.undoing && (job.kind == .Copy || job.kind == .Move || job.kind == .Trash)
+	if result := job_result_copy(collections.to_slice(&job.done), context.allocator, prepare_replay = replay); result != nil {
+		job_pair_strings_free(collections.to_slice(&job.done), context.allocator)
+		collections.destroy(&job.done)
+		job.done   = result.pairs
+		job.result = result
+	}
+
+	job.result_folder = job.kind == .Compress ?fs.parent(job.dest): job.dest
+	if job.result_folder != "" { _ = collections.set(&job.touched, job.result_folder, true) }
+	if job.kind == .Extract {
+		for folder := fs.parent(job.result_folder); folder != ""; folder = fs.parent(folder) {
+			_ = collections.set(&job.touched, folder, true)
+		}
+	}
+	if job.kind != .Test_Archive {
+		for source in job.sources { _ = collections.set(&job.touched, fs.parent(source), true) }
+	}
+
+	for target in job.targets { _ = collections.set(&job.touched, fs.parent(target), true) }
+
+	for pair in collections.to_slice(&job.done) { _ = collections.set(&job.touched, fs.parent(pair[1]), true) }
+}
+
 ////////////////////////////////
 // On the interface's thread
 
 // A job asks: a frame shows its question.
 @(private = "file")
 job_asks :: proc(data: rawptr, _: u64) {
-	job := (^Job)(data)
-	app_frames(job.app)
+	app_frames((^App)(data))
+}
+
+@(private = "file")
+job_refresh :: proc(job: ^Job) {
+	app         := job.app
+	dest_folder := job.result_folder
+	select_outputs := job.kind == .Copy || job.kind == .Move || job.kind == .Compress || job.kind == .Extract
+	touches_trash  := job.kind == .Trash || job.kind == .Restore || job.kind == .Delete
+	if !job.undoing { undo_push_job(app, job) }
+	if job.redo_step.pairs != nil && intrinsics.atomic_load(&job.state) == .Done {
+		if collections.append(&app.redo, job.redo_step) == .None { job.redo_step = {} }
+	}
+
+	for p in collections.to_slice(&app.panels) {
+		for t in collections.to_slice(&p.tabs) {
+			if select_outputs && dest_folder != "" && t.path == dest_folder {
+				tab_select_forget(app, t)
+				t.select_result = job_result_retain(job.result)
+			}
+			if collections.has(&job.touched, t.path) || (touches_trash && t.path != "" && t.path == app.zip.trash_path) {
+				tab_load(app, t, from_job = true)
+			}
+		}
+	}
+
 }
 
 // Refresh the folders the job changed and publish its result.
 @(private = "file")
-job_ended :: proc(data: rawptr, _: u64) {
-	job         := (^Job)(data)
-	app         := job.app
-	touched     := collections.array_make(string, 0, context.temp_allocator)
-	dest_folder := job.kind == .Compress ?fs.parent(job.dest): job.dest
-	if dest_folder != "" { _ = collections.append(&touched, dest_folder) }
-	if job.kind == .Extract {
-		for folder := fs.parent(dest_folder); folder != ""; folder = fs.parent(folder) {
-			_ = collections.append(&touched, folder)
-		}
-	}
-	if job.kind != .Test_Archive {
-		for s in job.sources { _ = collections.append(&touched, fs.parent(s)) }
-	}
-
-	for s in job.targets { _ = collections.append(&touched, fs.parent(s)) }
-
-	for d in collections.to_slice(&job.done) { _ = collections.append(&touched, fs.parent(d[1])) } // (a restore: where the items came back)
-
-	// The sources and results can lie outside the path of the Trash tab.
-	if trash := app.zip.trash_path; trash != "" && (job.kind == .Trash || job.kind == .Restore || job.kind == .Delete) {
-		_ = collections.append(&touched, trash)
-	}
-	if !job.undoing { undo_push_job(app, job) }
-	if job.redo_step.pairs != nil && intrinsics.atomic_load(&job.state) == .Done {
-		_ = collections.append(&app.redo, job.redo_step)
-		job.redo_step = {}
-	}
-	touched_slice := collections.to_slice(&touched)
-
-	for p in collections.to_slice(&app.panels) {
-		for t in collections.to_slice(&p.tabs) {
-			// (a copy or a move into the tab's folder: what it made there is selected once the folder is read again)
-			if (job.kind == .Copy || job.kind == .Move || job.kind == .Compress || job.kind == .Extract) && dest_folder != "" && t.path == dest_folder {
-				tab_select_forget(t)
-
-				for d in collections.to_slice(&job.done) {
-					if fs.parent(d[1]) == t.path { _ = collections.append(&t.select_names, (strings.clone(fs.base(d[1]), context.allocator) or_else "")) }
-				}
-			}
-
-			for d in touched_slice { if t.path == d { tab_load(app, t); break } }
-		}
-	}
-
+job_ended :: proc(data: rawptr, id: u64) {
+	app := (^App)(data)
+	job := job_front(app)
+	if job == nil || job.id != id do return
 	st := intrinsics.atomic_load(&job.state)
-	n  := len(job.sources)
+	if job.drop_batch.allocator.procedure == nil || job.drop_admitted { job_refresh(job) }
+	n := len(job.sources)
 	if job.kind == .Extract || job.kind == .Compress { n = job.done.count }
 	said := ""
 	switch st {

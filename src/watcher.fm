@@ -1,114 +1,136 @@
 #module classeur
 
-// The folders of the tabs are watched (fsx.Watch, on a thread of its own): a change made by any program reads the folder
-// again, with the cursor and the selection kept. Each frame the interface gives the watcher the folders of its tabs
-// when they changed.
-
 #import "std:collections"
 #import "std:memory"
+#import "std:os"
 #import "std:slice"
 #import "std:strings"
-thread :: #import "std:threads"
-fsx :: #import "trame:fsx"
 ui :: #import "trame:ui"
 
 Folder_Watch :: struct {
-	watch:  fsx.Watch,
-	thread: ^thread.Thread,
-	on:     bool,
-	given:  collections.Array(string), // owned: what the watcher was given last (the interface's copy)
-	app:    ^App,
+	handle:  ^ui.Folder_Watch,
+	enabled: bool,
+	dirty:   bool,
+	retried: bool,
+	given:   collections.Array(string), // Owned copy of the last accepted set.
 }
 
 watcher_start :: proc(app: ^App) {
-	w    := &app.watch
-	w.app = app
-	if !fsx.watch_open(&w.watch) do return
-	w.on     = true
-	w.thread = thread.create_and_start_with_data(w, watcher_work)
+	app.watch.enabled = true
+	watcher_invalidate(app)
+}
+
+watcher_invalidate :: proc(app: ^App) {
+	w := &app.watch
+	if !w.enabled do return
+	w.retried = false
+	w.dirty   = true
 }
 
 watcher_stop :: proc(app: ^App) {
 	w := &app.watch
-	if w.on {
-		fsx.watch_stop(&w.watch)
-		thread.join(w.thread)
-		thread.destroy(w.thread)
-		fsx.watch_close(&w.watch)
-	}
-
-	for p in collections.to_slice(&w.given) { memory.free(p, context.allocator) }
-
-	collections.destroy(&w.given)
+	ui.folder_watch_stop(w.handle)
+	watcher_paths_free(&w.given)
 	w^ = {}
 }
 
-// The folders of every tab, given to the watcher when they are not what it has.
+@(private = "file")
+watcher_paths_free :: proc(paths: ^collections.Array(string)) {
+	for path in collections.to_slice(paths) { memory.free(path, os.heap_allocator()) }
+
+	collections.destroy(paths)
+}
+
+watcher_folder :: proc(tab: ^Tab) -> bool {
+	return tab.kind == .Location && tab.path != "" && !is_group_page(tab.path)
+}
+
+watcher_reattach :: proc(app: ^App, tab: ^Tab) {
+	if !watcher_folder(tab) do return
+	// A path the window already requested will not produce another activation report.
+	if slice.contains(collections.to_slice(&app.watch.given), tab.path) { tab.reload_due = true }
+	watcher_invalidate(app)
+}
+
+// A mutation marks the set dirty. A frame with no mutations does not inspect the tabs.
 watcher_update :: proc(app: ^App) {
 	w := &app.watch
-	if !w.on do return
-	paths := collections.array_make(string, 8, context.temp_allocator)
+	if !w.dirty do return
+	w.dirty = false
+	paths  := collections.map_make(string, bool, 0, context.temp_allocator)
+	defer collections.destroy(&paths)
 
-	for p in collections.to_slice(&app.panels) {
-		for t in collections.to_slice(&p.tabs) {
-			if t.kind == .Location && !is_group_page(t.path) && !slice.contains(collections.to_slice(&paths), t.path) { _ = collections.append(&paths, t.path) }
+	for panel in collections.to_slice(&app.panels) {
+		for tab in collections.to_slice(&panel.tabs) {
+			if watcher_folder(tab) && collections.set(&paths, tab.path, true) != nil do return
 		}
 	}
 
-	ps := collections.to_slice(&paths)
-	slice.sort(ps)
-	if slice.equal(ps, collections.to_slice(&w.given)) do return
-
-	for p in collections.to_slice(&w.given) { memory.free(p, context.allocator) }
-
-	collections.clear(&w.given)
-
-	for p in ps { _ = collections.append(&w.given, (strings.clone(p, context.allocator) or_else "")) }
-
-	fsx.watch_set(&w.watch, ps)
-}
-
-@(private = "file")
-watcher_work :: proc(data: rawptr) {
-	w := (^Folder_Watch)(data)
-
-	for {
-		changed, closed := fsx.watch_wait(&w.watch)
-		if closed do return
-
-		for p in changed {
-			c := (memory.new(Changed, context.allocator) or_else nil)
-			c^ = {app = w.app, path = (strings.clone(p, context.allocator) or_else "")}
-			if !ui.post(&w.app.main.state, folder_changed, c) { changed_free(c) }
-		}
-
-		memory.free_all(context.temp_allocator)
+	if w.handle == nil {
+		if paths.count == 0 do return
+		w.handle = ui.folder_watch_start(&app.main.state, watcher_changed, app)
+		if w.handle == nil do return
+	} else if watcher_paths_match(&w.given, &paths) {
+		return
 	}
-}
 
-@(private = "file")
-Changed :: struct {
-	app:  ^App,
-	path: string, // owned
-}
+	heap := os.heap_allocator()
+	next := collections.array_make(string, paths.count, heap)
+	defer watcher_paths_free(&next)
 
-@(private = "file")
-changed_free :: proc(c: ^Changed) {
-	memory.free(c.path, context.allocator)
-	memory.free(c, context.allocator)
-}
-
-// On the interface's thread: the tabs on that folder read it again (a tab reading it: once its read comes, load_done).
-@(private = "file")
-folder_changed :: proc(data: rawptr, _: u64) {
-	c := (^Changed)(data)
-	defer changed_free(c)
-	c.app.icon_refresh += 1
-
-	for p in collections.to_slice(&c.app.panels) {
-		for t in collections.to_slice(&p.tabs) {
-			if t.path != c.path do continue
-			if t.loading { t.reload_due = true } else { tab_load(c.app, t) }
+	for entry in paths.entries {
+		if entry.state != .Occupied do continue
+		path := strings.clone(entry.key, heap) or { return }
+		if collections.append(&next, path) != nil {
+			memory.free(path, heap)
+			return
 		}
 	}
+
+	if !ui.folder_watch_set(w.handle, collections.to_slice(&next)) do return
+	w.given, next = next, w.given
+}
+
+@(private = "file")
+watcher_paths_match :: proc(given: ^collections.Array(string), paths: ^collections.Map(string, bool)) -> bool {
+	if given.count != paths.count do return false
+
+	for path in collections.to_slice(given) { if !collections.has(paths, path) do return false }
+
+	return true
+}
+
+watcher_changed :: proc(user: rawptr, paths: collections.Map(string, bool)) {
+	app := (^App)(user)
+	w   := &app.watch
+	if !w.enabled || app.closing do return
+	if paths.count == 0 {
+		ui.folder_watch_stop(w.handle)
+		w.handle = nil
+		watcher_paths_free(&w.given)
+		w.given = {}
+		// One replacement is enough to recover from a transient failure. Wait for navigation if it fails too.
+		if !w.retried {
+			w.retried = true
+			w.dirty   = true
+		}
+		return
+	}
+
+	changed := false
+
+	for panel in collections.to_slice(&app.panels) {
+		for tab in collections.to_slice(&panel.tabs) {
+			if !watcher_folder(tab) || !collections.has(&paths, tab.path) do continue
+			watcher_refresh(app, tab)
+			changed = true
+		}
+	}
+
+	if changed { app.icon_refresh += 1 }
+}
+
+watcher_refresh :: proc(app: ^App, tab: ^Tab) {
+	tab.reload_due = true
+	if !tab.loading { tab_load(app, tab) }
 }

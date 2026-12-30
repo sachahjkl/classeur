@@ -1,6 +1,9 @@
 # classeur's texts in French (docs/i18n.md of trame). Written by `classeurtool i18n fr`; a translation left empty is the English.
 language fr
 
+en This command supports up to {} selected items.
+fr Pour cette commande, sélectionnez au maximum {} éléments.
+
 en {} cannot be taken out of its archive.
 fr Impossible d'extraire {} de son archive.
 
@@ -12,6 +15,9 @@ fr {} ne peut pas démarrer.
 
 en No terminal was found: set $TERMINAL.
 fr Aucun terminal trouvé : définissez la variable $TERMINAL.
+
+en The file change could not be queued.
+fr Impossible de mettre la modification des fichiers en attente.
 
 en Rename from the item's own folder: the search lists items of several folders.
 fr Renommez l'élément depuis son dossier : la recherche affiche des éléments de plusieurs dossiers.
@@ -63,6 +69,9 @@ en {} item copied.
 en+ {} items copied.
 fr {} élément copié.
 fr+ {} éléments copiés.
+
+en Could not put files on the clipboard.
+fr Impossible de placer les fichiers dans le presse-papiers.
 
 en The clipboard holds no files.
 fr Le presse-papiers ne contient aucun fichier.
@@ -695,6 +704,9 @@ fr Dossier
 en · newer
 fr · plus récent
 
+en Could not prepare the file drag.
+fr Impossible de préparer le glisser-déposer des fichiers.
+
 en Move to {}
 fr Déplacer vers {}
 
@@ -886,6 +898,9 @@ fr Emplacement
 en Enter goes to this location.
 fr Entrée ouvre cet emplacement.
 
+en Searching…
+fr Recherche…
+
 en Nothing there has these letters. Enter goes to the path typed.
 fr Rien ici ne contient ces lettres. Entrée ouvre le chemin saisi.
 
@@ -905,9 +920,6 @@ fr Rechercher un fichier ou un dossier, ou saisir un chemin
 
 en ↑ ↓ Choose   Tab Complete   Enter Open   Esc Close
 fr ↑ ↓ Choisir   Tab Compléter   Entrée Ouvrir   Échap Fermer
-
-en Searching…
-fr Recherche…
 
 en No device found
 fr Aucun appareil trouvé
@@ -1318,6 +1330,12 @@ fr Dossiers uniquement
 en Every type
 fr Tous les types
 
+en Previous
+fr Précédent
+
+en Next
+fr Suivant
+
 en Every date
 fr Toutes les dates
 
@@ -1615,6 +1633,9 @@ fr menu Démarrer
 en Settings > Apps
 fr Paramètres > Applications
 
+en The folder view could not be prepared.
+fr Impossible de préparer l’affichage du dossier.
+
 en A new panel at the right
 fr Un nouveau panneau à droite
 
@@ -1705,6 +1726,9 @@ fr Rien à annuler.
 en A file job is running: redo once it has ended.
 fr Une opération est en cours. Attendez la fin pour rétablir.
 
+en A change to files is being made: redo once it is done.
+fr Une modification des fichiers est en cours. Attendez la fin de cette modification avant de rétablir l’opération.
+
 en Nothing to do again.
 fr Rien à rétablir.
 
@@ -1781,6 +1805,9 @@ fr Les types ou les filtres des colonnes excluent toutes les lignes.
 
 en Show every row
 fr Afficher toutes les lignes
+
+en All groups are folded
+fr Tous les groupes sont repliés
 
 en Only hidden files are here
 fr Ce dossier ne contient que des fichiers cachés

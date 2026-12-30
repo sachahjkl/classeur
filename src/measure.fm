@@ -8,6 +8,7 @@
 #import "base:intrinsics"
 #import "std:collections"
 #import "std:memory"
+#import "std:os"
 #import "std:slice"
 #import "std:strings"
 ui :: #import "trame:ui"
@@ -17,11 +18,12 @@ MEASURE_THREADS :: 2
 
 Measure :: struct {
 	folders, files: i64,
-	bytes: i64,
-	mtime: i64, // the folder's date when it was measured
-	tab:   u64, // the tab that asked it
-	used:  u64, // the frame it came or was last shown in (beyond MEASURES_MAX, the least recent go)
-	done:  bool, // false: asked, not yet come
+	bytes:   i64,
+	mtime:   i64, // the folder's date when it was measured
+	tab:     u64, // the tab that asked it
+	used:    u64, // the frame it came or was last shown in (beyond MEASURES_MAX, the least recent go)
+	done:    bool, // false: asked, not yet come
+	pending: ^Measure_Job, // identifies the request even if a path returns to the same date
 }
 
 // The measures kept at most: beyond, the finished ones least recently used go, down to MEASURES_KEEP.
@@ -39,6 +41,7 @@ Measure_Ask :: struct {
 @(private = "file")
 Measure_Job :: struct {
 	app:   ^App,
+	reply: ^ui.Task_Reply,
 	path:  string, // owned
 	mtime: i64,
 	ask:   ^Measure_Ask,
@@ -48,14 +51,15 @@ Measure_Job :: struct {
 @(private = "file")
 ask_release :: proc(a: ^Measure_Ask) {
 	if intrinsics.atomic_sub(&a.refs, 1) == 1 {
-		memory.free(a.path, context.allocator)
-		memory.free(a, context.allocator)
+		heap := os.heap_allocator()
+		memory.free(a.path, heap)
+		memory.free(a, heap)
 	}
 }
 
 measures_free :: proc(app: ^App) {
 	for entry in app.measures.entries {
-		if entry.state == .Occupied { memory.free(entry.key, context.allocator) }
+		if entry.state == .Occupied { memory.free(entry.key, os.heap_allocator()) }
 	}
 
 	collections.destroy(&app.measures)
@@ -75,31 +79,66 @@ measures_cancel :: proc(app: ^App) {
 }
 
 // Asks the measures of the folders shown in `t` that are not known (or whose date changed).
-measure_tab :: proc(app: ^App, t: ^Tab) {
-	if !t.folder.loaded || t.folder.flat do return // (a flat listing holds its folders' content already)
-	measure_forget_asked(app) // (an ask of the tab's folder before: not this one's)
+measure_tab :: proc(app: ^App, t: ^Tab) -> bool {
+	if !t.folder.loaded || t.folder.flat do return true
 	ask, _  := collections.get(&app.measure_asks, t.id)
 	entries := fs.entries_slice(&t.folder.listing)
+	heap    := os.heap_allocator()
 
 	for i in collections.to_slice(&t.folder.shown) {
 		e := entries[i]
 		if e.kind != .Directory || .Link in e.flags do continue
 		path := fs.join(t.path, e.name, context.temp_allocator)
 		if m, ok := collections.get(&app.measures, path); ok && m.mtime == e.mtime { continue }
-		if old_key, _, _ := collections.remove_kv(&app.measures, path); old_key != "" {
-			memory.free(old_key, context.allocator)
+		new_ask := ask == nil
+		if new_ask {
+			ask      = memory.new(Measure_Ask, heap) or { return false }
+			ask^     = {refs = 1}
+			ask.path = strings.clone(t.path, heap) or { ask_release(ask); return false }
+			if collections.set(&app.measure_asks, t.id, ask) != nil { ask_release(ask); return false }
 		}
-		_ = collections.set(&app.measures, (strings.clone(path, context.allocator) or_else ""), Measure {mtime = e.mtime, tab = t.id, used = app.frame})
-		if ask == nil {
-			ask  = (memory.new(Measure_Ask, context.allocator) or_else nil)
-			ask^ = {path = (strings.clone(t.path, context.allocator) or_else ""), refs = 1}
-			_    = collections.set(&app.measure_asks, t.id, ask)
+		if !measure_request(app, t.id, path, e.mtime, ask) {
+			if new_ask {
+				collections.remove(&app.measure_asks, t.id)
+				ask_release(ask)
+			}
+			return false
 		}
-		intrinsics.atomic_add(&ask.refs, 1)
-		job := (memory.new(Measure_Job, context.allocator) or_else nil)
-		job^ = {.app, path = (strings.clone(path, context.allocator) or_else ""), mtime = e.mtime, .ask}
-		app_task_submit(app, &app.measure_pool, measure_run, job)
 	}
+
+	return true
+}
+
+@(private = "file")
+measure_request :: proc(app: ^App, tab: u64, path: string, mtime: i64, ask: ^Measure_Ask) -> bool {
+	heap := os.heap_allocator()
+	job  := memory.new(Measure_Job, heap) or { return false }
+	intrinsics.atomic_add(&ask.refs, 1)
+	job^ = {.app, reply = app_reply_reserve(app), .mtime, .ask}
+	if job.reply == nil { measure_free(job); return false }
+	job.path   = strings.clone(path, heap) or { measure_free(job); return false }
+	entry     := collections.get_ptr(&app.measures, path)
+	new_entry := entry == nil
+	new_key: string
+	if new_entry {
+		new_key = strings.clone(path, heap) or { measure_free(job); return false }
+		if collections.set(&app.measures, new_key, Measure {}) != nil {
+			memory.free(new_key, heap)
+			measure_free(job)
+			return false
+		}
+		entry = collections.get_ptr(&app.measures, path)
+	}
+	if !app_task_submit(app, &app.measure_pool, measure_run, job, drop = measure_free) {
+		if new_entry {
+			collections.remove(&app.measures, new_key)
+			memory.free(new_key, heap)
+		}
+		measure_free(job)
+		return false
+	}
+	entry^ = {.mtime, .tab, used = app.frame, pending = job}
+	return true
 }
 
 // The asks of the tabs gone elsewhere or closed: stopped, their measures not come yet forgotten (measure_run skips
@@ -132,7 +171,7 @@ measure_forget_asked :: proc(app: ^App) {
 
 	for k in collections.to_slice(&keys) {
 		old_key, _, _ := collections.remove_kv(&app.measures, k)
-		memory.free(old_key, context.allocator)
+		memory.free(old_key, os.heap_allocator())
 	}
 
 	// (another tab on one of those folders did not ask what this one had: asked again)
@@ -151,14 +190,15 @@ measure_update :: proc(app: ^App) {
 	for p in collections.to_slice(&app.panels) {
 		t := panel_tab(p)
 		if t == nil || t.loading || !t.folder.loaded || t.measured == t.serial { continue }
+		// A refused submission must not cause another full scan in the next frame.
 		t.measured = t.serial
-		measure_tab(app, t)
+		_ = measure_tab(app, t)
 	}
 }
 
 measure_of :: proc(app: ^App, t: ^Tab, e: fs.Entry) -> (Measure, bool) {
 	m := collections.get_ptr(&app.measures, fs.join(t.path, e.name, context.temp_allocator))
-	if m == nil || !m.done do return {}, false
+	if m == nil || !m.done || m.mtime != e.mtime do return {}, false
 	m.used = app.frame
 	return m^, true
 }
@@ -171,8 +211,11 @@ measure_run :: proc(data: rawptr) {
 		return
 	}
 	walk(job)
+	if intrinsics.atomic_load(&job.ask.cancel) { measure_free(job); return }
 	job.m.done = true
-	if !ui.post(&job.app.main.state, measure_done, job) { measure_free(job) }
+	reply     := job.reply
+	job.reply  = nil
+	_ = ui.task_reply_post(reply, measure_done, job, measure_free)
 }
 
 // The folders under the job's, read one by one from a stack (not a recursion): the temporary memory of each is freed
@@ -208,10 +251,13 @@ walk :: proc(job: ^Measure_Job) {
 }
 
 @(private = "file")
-measure_free :: proc(job: ^Measure_Job) {
-	memory.free(job.path, context.allocator)
+measure_free :: proc(data: rawptr) {
+	job  := (^Measure_Job)(data)
+	heap := os.heap_allocator()
+	if job.reply != nil { ui.task_reply_release(job.reply) }
+	memory.free(job.path, heap)
 	ask_release(job.ask)
-	memory.free(job, context.allocator)
+	memory.free(job, heap)
 }
 
 @(private = "file")
@@ -220,7 +266,7 @@ measure_done :: proc(data: rawptr, _: u64) {
 	defer measure_free(job)
 	app := job.app
 	if intrinsics.atomic_load(&job.ask.cancel) do return // (its tab went elsewhere: what it found may be stale)
-	if m := collections.get_ptr(&app.measures, job.path); m != nil && m.mtime == job.mtime {
+	if m := collections.get_ptr(&app.measures, job.path); m != nil && m.pending == job {
 		job.m.mtime, job.m.tab, job.m.used = job.mtime, m.tab, app.frame
 		m^ = job.m
 		app.measures_serial += 1
@@ -239,7 +285,7 @@ measure_done :: proc(data: rawptr, _: u64) {
 				if e.kind != .Directory || e.mtime != job.mtime do continue
 				e.size     = job.m.bytes
 				f.size_max = max(f.size_max, e.size)
-				if f.sort.key == .Size { t.resort_due = true }
+				if f.sort.key == .Size || folder_entry_selected(f, at) { t.resort_due = true }
 			}
 		}
 
@@ -263,30 +309,8 @@ measures_trim :: proc(app: ^App) {
 	for x in collections.to_slice(&old) {
 		if app.measures.count <= MEASURES_KEEP || x.used >= app.frame do break
 		key, _, _ := collections.remove_kv(&app.measures, x.key)
-		memory.free(key, context.allocator)
+		memory.free(key, os.heap_allocator())
 	}
-}
-
-// A listing come: the sizes of its folders measured already, in their entries (measure_done's, for a new read).
-// True when it changed one. (Nothing measured: no pass; each folder's path made in one buffer, not one allocation each.)
-measures_apply :: proc(app: ^App, l: ^fs.Listing) -> (changed: bool) {
-	if app.measures.count == 0 do return
-	key    := collections.array_make(u8, 0, context.temp_allocator)
-	_       = collections.append_slice(&key, transmute([]u8) fs.join(l.path, "x", context.temp_allocator))
-	parent := key.count - 1 // (fs.join's own separator kept: the folder's path, then the name)
-
-	for &e in fs.entries_slice(l) {
-		if e.kind != .Directory do continue
-		_      = collections.resize(&key, parent)
-		_      = collections.append_slice(&key, transmute([]u8) e.name)
-		m, ok := collections.get(&app.measures, string(collections.to_slice(&key)))
-		if ok && m.done && m.mtime == e.mtime && e.size != m.bytes {
-			e.size  = m.bytes
-			changed = true
-		}
-	}
-
-	return
 }
 
 MEASURES_RESORT_MS :: 250
@@ -311,7 +335,7 @@ measures_resort :: proc(app: ^App) {
 			if !t.resort_due do continue
 			app.measures_sorted_at = now
 			t.resort_due = false
-			folder_resort(&t.folder)
+			tab_prepare_view(app, t)
 		}
 	}
 }

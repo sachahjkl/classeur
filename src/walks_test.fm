@@ -49,6 +49,7 @@ test_flat_search_tree :: proc(t: ^testing.T) {
 			testing.expect(t, slice.contains(names, "d29"))
 			// "f042": that file of each folder
 			session.type_text(s, "f042")
+			wait_read(s)
 			names = shown_names(tab)
 			testing.expect_value(t, len(names), 30)
 

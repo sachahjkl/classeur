@@ -1,0 +1,151 @@
+#module classeur
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+time :: #import "std:temporal"
+#import "std:testing"
+tasks :: #import "trame:tasks"
+ui :: #import "trame:ui"
+unwatched :: #import "trame:testkit/unwatched"
+fs :: #import "fs"
+
+@(private = "file")
+LOCATION_WORKER_BOUND :: 5 * time.Second // Keep each worker wait bounded on slow test hosts.
+
+@(test)
+test_location_admission_refusal_keeps_state :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"source/", "target/"})
+			_, app := start(t, {dir}, home = dir)
+			if !testing.expect(t, tasks.stop(&app.pool, bound = LOCATION_WORKER_BOUND)) do return
+			if !testing.expect(t, tasks.stop(&app.edit_pool, bound = LOCATION_WORKER_BOUND)) do return
+			link := ui.task_link(&app.main.state)
+			defer ui.task_link_release(link)
+			refs := link.refs
+			places, language := app.places_asked, app.places_language
+			devices := app.devices_asked
+			answers := app.answers_due
+			tab     := current_tab(app)
+
+			places_load(app)
+			network_find(app)
+			share_open_start(app, "fixture://share", tab, true)
+			_ = same_volume_cached(app, fs.join(dir, "source/item", context.temp_allocator), fs.join(dir, "target", context.temp_allocator))
+
+			// A stopped edit pool refuses the request before the fixture device reaches a mount worker.
+			volumes := [1]fs.Volume {{device = "fixture-device", can_mount = true}}
+			previous_volumes, previous_path := app.volumes, tab.path
+			app.volumes, tab.path = volumes[:], THIS_PC
+			app.headless = false
+			act_volume_mount(app)
+			app.headless = true
+			app.volumes, tab.path = previous_volumes, previous_path
+
+			testing.expect(t, app.places_asked == places && app.places_language == language)
+			testing.expect(t, app.devices_asked == devices && !app.devices_searching)
+			testing.expect(t, !app.storage.reading && !app.storage.pending && app.storage.busy == "")
+			testing.expect(t, app.mounting.count == 0)
+			testing.expect(t, app.vol_from == "" && app.vol_to == "" && !app.vol_known)
+			testing.expect_value(t, app.answers_due, answers)
+			testing.expect_value(t, link.refs, refs)
+		})
+}
+
+@(test)
+test_location_admission_discards_published_reads :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"source/", "target/"})
+			_, app := start(t, {dir}, home = dir)
+			state  := &app.main.state
+			// Two ordinary ring slots force reserved replies to spill without blocking a worker.
+			CAPACITY :: 2
+			ui.post_configure(state, capacity = CAPACITY, overflow = .Fail)
+			link := ui.task_link(state)
+			defer ui.task_link_release(link)
+			refs    := link.refs
+			answers := app.answers_due
+
+			places_load(app)
+			network_find(app)
+			_ = same_volume_cached(app, fs.join(dir, "source/item", context.temp_allocator), fs.join(dir, "target", context.temp_allocator))
+			if !testing.expect(t, tasks.wait_rest(&app.pool, LOCATION_WORKER_BOUND)) do return
+
+			// Places, storage, network discovery and the volume comparison each publish one reply.
+			REPLIES :: 4
+			stats := ui.post_stats(state)
+			testing.expect_value(t, stats.posted, u64(REPLIES))
+			testing.expect(t, stats.spilled > 0)
+			testing.expect_value(t, link.refs, refs + REPLIES)
+			ui.post_close(state)
+			testing.expect(t, ui.post_discard_closed(state))
+			testing.expect_value(t, ui.post_stats(state).dropped, u64(REPLIES))
+			testing.expect_value(t, link.refs, refs)
+
+			// A closed window discards data without running its interface callbacks.
+			COUNTED_READS :: 3 // The volume comparison does not use answers_due.
+			testing.expect_value(t, app.answers_due, answers + COUNTED_READS)
+			testing.expect(t, app.storage.reading && app.devices_searching && !app.vol_known)
+		})
+}
+
+@(test)
+test_location_admission_drag_replaces_mount_guess :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"source/", "target/"})
+			_, app := start(t, {dir}, home = dir)
+			source := fs.join(dir, "source/item", context.temp_allocator)
+			target := fs.join(dir, "target", context.temp_allocator)
+			_       = collections.set(&app.storage.index.by_path, target, true)
+			defer { _ = collections.remove(&app.storage.index.by_path, target) }
+
+			testing.expect(t, !same_volume_cached(app, source, target), "the cached target mount makes the guess a copy")
+			if !testing.expect(t, tasks.wait_rest(&app.pool, LOCATION_WORKER_BOUND)) do return
+			_ = ui.drain_posts(&app.main.state)
+			testing.expect(t, app.vol_known && same_volume_cached(app, source, target), "the worker finds both folders on one volume")
+		})
+}
+
+@(test)
+test_location_admission_share_progress_and_terminal_dispose_separately :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir := make_fixture(t, {"folder/"})
+			close_before_terminal := [false, true]
+
+			for reject_terminal in close_before_terminal {
+				_, app := start(t, {dir}, home = dir)
+				state  := &app.main.state
+				ui.post_configure(state)
+				link := ui.task_link(state)
+				defer ui.task_link_release(link)
+				refs := link.refs
+
+				// This scheme cannot mount a share. The fixture injects the notice before resolving the URI.
+				heap    := os.heap_allocator()
+				job     := memory.new(Share_Open, heap) or { testing.expect(t, false, "allocate the share fixture"); return }
+				job^     = {app, reply = app_reply_reserve(app), connecting_reply = app_reply_reserve(app)}
+				job.text = strings.clone("fixture://share", heap) or_else ""
+				if !testing.expect(t, job.reply != nil && job.connecting_reply != nil && job.text != "") {
+					share_open_free(job)
+					return
+				}
+
+				share_open_progress(job)
+				testing.expect(t, job.connecting_reply == nil)
+				testing.expect_value(t, ui.post_stats(state).posted, u64(1))
+
+				// Close before or after the final publication. The independent notice remains queued in both cases.
+				if reject_terminal { ui.post_close(state) }
+				share_open_run(job)
+				published := 1 if reject_terminal else 2
+				testing.expect_value(t, ui.post_stats(state).posted, u64(published))
+				testing.expect_value(t, link.refs, refs + published)
+
+				ui.post_close(state)
+				testing.expect(t, ui.post_discard_closed(state))
+				testing.expect_value(t, ui.post_stats(state).dropped, u64(published))
+				testing.expect_value(t, link.refs, refs)
+			}
+		})
+}

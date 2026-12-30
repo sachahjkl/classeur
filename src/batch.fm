@@ -100,54 +100,115 @@ batch_names_answer :: proc(app: ^App, r: platform.Clipboard_Reply) {
 	rest := strings.trim_right_space(r.text)
 
 	for line in strings.lines_iterator(&rest) {
-		_ = collections.append(&b.list, (strings.clone(strings.trim_space(line), heap) or_else ""))
+		if b.list.count >= b.names.count do break
+		_ = collections.append(&b.list, strings.clone(strings.trim_space(line), heap) or_else "")
 	}
+}
+
+Batch_Open_Job :: struct {
+	app: ^App,
+	tab, navigation: u64,
+	read:       Folder_Selection_Read,
+	reply:      ^ui.Task_Reply,
+	retirement: Job_Retirement,
+	batch:      Batch,
+	ready:      bool,
 }
 
 @(nonblocking)
 batch_open :: proc(app: ^App, t: ^Tab) {
-	if read_only_here(app, t) do return
+	if read_only_here(app, t) || !inline_selection_supported(app, t) do return
+	app.batch_open_pending = nil
+	read, ready := folder_selection_capture(&t.folder)
+	if !ready do return
 	heap := os.heap_allocator()
-	b    := &app.batch
-	if b.names.allocator.procedure == nil { b.names = collections.array_make(string, 0, heap) }
-	if b.mtimes.allocator.procedure == nil { b.mtimes = collections.array_make(i64, 0, heap) }
-	if b.ids.allocator.procedure == nil { b.ids = collections.array_make(string, 0, heap) }
-	if b.taken.allocator.procedure == nil { b.taken = collections.map_make(string, bool, 0, heap) }
-	if b.list.allocator.procedure == nil { b.list = collections.array_make(string, 0, heap) }
-	batch_clear(b)
-	b.tab, b.focus_due, b.scroll, b.casing = t.id, true, 0, .Keep
-	b.dir     = (strings.clone(t.path, heap) or_else "")
-	b.tz      = app.tz
-	alphabet := "abcdefghijkmnpqrstuvwxyz23456789"
-	mine     := collections.map_make(string, bool, 8, context.temp_allocator)
-
-	for e in folder_targets(&t.folder) { _ = collections.set(&mine, e.name, true) }
-
-	for e in fs.entries_slice(&t.folder.listing) {
-		if !collections.has(&mine, e.name) {
-			_ = collections.set(&b.taken, fs.name_key(e.name, heap), true)
-		}
+	job := memory.new(Batch_Open_Job, heap) or {
+		folder_selection_read_destroy(&read)
+		return
 	}
+	link := ui.task_link(&app.main.state)
+	job^  = {.app, tab = t.id, navigation = t.navigation, .read, reply = ui.task_reply_reserve(link)}
+	ui.task_link_release(link)
+	job.batch = {tab = t.id, focus_due = true, tz = app.tz, id_generator = app.batch.id_generator}
+	if job.reply == nil || !app_task_submit(app, &app.pool, batch_open_run, job, drop = batch_open_free) {
+		batch_open_free(job)
+		return
+	}
+	app.batch_open_pending = job
+}
 
-	for e in folder_targets(&t.folder) {
-		_      = collections.append(&b.names, (strings.clone(e.name, heap) or_else ""))
-		_      = collections.append(&b.mtimes, e.mtime)
-		value := random.splitmix64_next(&b.id_generator)
-		id: [8]u8
+@(private = "file")
+batch_open_free :: proc(data: rawptr) {
+	job := (^Batch_Open_Job)(data)
+	batch_free(&job.batch)
+	folder_selection_read_destroy(&job.read)
+	if job.reply != nil { ui.task_reply_release(job.reply) }
+	memory.free(job, os.heap_allocator())
+}
 
-		for idx in 0..<len(id) {
-			id[idx] = alphabet[int(value % u64(len(alphabet)))]
-			value  /= u64(len(alphabet))
+@(private = "file")
+batch_open_run :: proc(data: rawptr) {
+	job := (^Batch_Open_Job)(data)
+	ids := ui.item_selection_snapshot_ids(job.read.snapshot, context.temp_allocator)
+	if len(ids) == job.read.snapshot.count {
+		heap     := os.heap_allocator()
+		b        := &job.batch
+		b.dir     = strings.clone(job.read.generation.source.listing.path, heap) or_else ""
+		b.names   = collections.array_make(string, len(ids), heap)
+		b.mtimes  = collections.array_make(i64, len(ids), heap)
+		b.ids     = collections.array_make(string, len(ids), heap)
+		b.taken   = collections.map_make(string, bool, 0, heap)
+		mine     := collections.map_make(int, bool, len(ids), context.temp_allocator)
+		alphabet := "abcdefghijkmnpqrstuvwxyz23456789"
+
+		for selected in ids {
+			index, entry, _ := folder_selection_read_entry(job.read.generation, selected) or_continue
+			_      = collections.set(&mine, index, true)
+			_      = collections.append(&b.names, strings.clone(entry.name, heap) or_else "")
+			_      = collections.append(&b.mtimes, entry.mtime)
+			value := random.splitmix64_next(&b.id_generator)
+			id: [8]u8
+
+			for &character in id {
+				character = alphabet[int(value % u64(len(alphabet)))]
+				value    /= u64(len(alphabet))
+			}
+
+			_ = collections.append(&b.ids, strings.clone(string(id[:]), heap) or_else "")
 		}
 
-		_ = collections.append(&b.ids, (strings.clone(string(id[:]), heap) or_else ""))
-	}
+		for entry, i in fs.entries_slice(&job.read.generation.source.listing) {
+			if collections.has(&mine, i) do continue
+			key := fs.name_key(entry.name, heap)
+			if collections.has(&b.taken, key) || collections.set(&b.taken, key, true) != nil { memory.free(key, heap) }
+		}
 
+		job.ready = b.dir != "" && b.names.count == len(ids) && b.mtimes.count == len(ids) && b.ids.count == len(ids)
+	}
+	reply    := job.reply
+	job.reply = nil
+	_         = ui.task_reply_post(reply, batch_open_done, job, batch_open_free)
+}
+
+@(private = "file")
+batch_open_done :: proc(data: rawptr, _: u64) {
+	job := (^Batch_Open_Job)(data)
+	app := job.app
+	defer {
+		if app.jobs.thread != nil { jobs_retire(&app.jobs, &job.retirement, job, batch_open_free) }
+		else { batch_open_free(job) }
+	}
+	if app.batch_open_pending != job do return
+	app.batch_open_pending = nil
+	t := current_tab(app)
+	if !job.ready || t == nil || t.id != job.tab || t.navigation != job.navigation do return
+	if t.folder.fixed != job.read.generation || t.folder.version != job.read.snapshot.version do return
+	app.batch, job.batch = job.batch, app.batch
+	b := &app.batch
 	ui.line_edit_set(&b.pattern, "{name}")
 	ui.line_edit_select_all(&b.pattern)
-	ui.line_edit_clear(&b.find)
-	ui.line_edit_clear(&b.replace)
 	ui.view_open(&app.views, BATCH_VIEW, app)
+	app_frames(app)
 }
 
 // Its width when it opens as a dialog (em), and its top in the window.
@@ -260,10 +321,13 @@ batch_problems :: proc(b: ^Batch, news: []string) -> []string {
 // The renames on their way to the edits' worker and back.
 @(private = "file")
 Batch_Ask :: struct {
-	app:   ^App,
-	tab:   u64,
-	pairs: collections.Array([2]string), // owned: (before, after)
-	done:  bool, // the answer: every name given
+	app:    ^App,
+	tab:    u64,
+	reply:  ^ui.Task_Reply,
+	pairs:  collections.Array([2]string), // owned: (before, after)
+	result: ^Job_Result,
+	count:  int,
+	done:   bool, // the answer: every name given
 }
 
 // The renames, all or nothing (the undo module renames swap: through free names, never over a name), by the edits' worker;
@@ -284,27 +348,54 @@ batch_apply :: proc(app: ^App, news: []string) {
 		if t := find_tab(app, b.tab); t != nil { tab_load(app, t) }
 		return
 	}
-	a := (memory.new(Batch_Ask, heap) or_else nil)
-	a^ = {.app, tab = b.tab, .pairs}
-	app.steps_due += 1
-	edit_submit(app, proc(data: rawptr) {
-			a     := (^Batch_Ask)(data)
-			a.done = renames_swap(collections.to_slice(&a.pairs), back = false)
-			if !ui.post(&a.app.main.state, batch_done, a) { batch_ask_free(a) }
-		}, a)
+	a := memory.new(Batch_Ask, heap) or {
+		batch_pairs_free(&pairs)
+		return
+	}
+	link := ui.task_link(&app.main.state)
+	a^    = {.app, tab = b.tab, .pairs, reply = ui.task_reply_reserve(link)}
+	ui.task_link_release(link)
+	if a.reply == nil || !app_task_submit(app, &app.edit_pool, batch_apply_run, a, drop = batch_ask_free) {
+		batch_ask_free(a)
+		say(app, i18n.tr("The names could not all be given: nothing was renamed."))
+		return
+	}
+	app.steps_due   += 1
+	app.answers_due += 1
 }
 
 @(private = "file")
-batch_ask_free :: proc(a: ^Batch_Ask) {
+batch_apply_run :: proc(data: rawptr) {
+	a     := (^Batch_Ask)(data)
+	pairs := collections.to_slice(&a.pairs)
+	a.done = renames_swap(pairs, back = false)
+	if a.done { a.result = job_result_copy(pairs, os.heap_allocator()) }
+	a.count = len(pairs)
+	batch_pairs_free(&a.pairs)
+	reply  := a.reply
+	a.reply = nil
+	_       = ui.task_reply_post(reply, batch_done, a, batch_ask_free)
+}
+
+@(private = "file")
+batch_ask_free :: proc(data: rawptr) {
+	a := (^Batch_Ask)(data)
+	if a.reply != nil { ui.task_reply_release(a.reply) }
+	job_result_release(a.result)
+	batch_pairs_free(&a.pairs)
+	memory.free(a, os.heap_allocator())
+}
+
+@(private = "file")
+batch_pairs_free :: proc(pairs: ^collections.Array([2]string)) {
 	heap := os.heap_allocator()
 
-	for p in collections.to_slice(&a.pairs) {
+	for p in collections.to_slice(pairs) {
 		memory.free(p[0], heap)
 		memory.free(p[1], heap)
 	}
 
-	collections.destroy(&a.pairs)
-	memory.free(a, heap)
+	collections.destroy(pairs)
 }
 
 // On the interface's thread: the step of the undo, said; the folder read again, whatever came of the renames.
@@ -320,9 +411,8 @@ batch_done :: proc(data: rawptr, _: u64) {
 		say(app, i18n.tr("The names could not all be given: nothing was renamed."))
 		return
 	}
-	pairs := collections.to_slice(&a.pairs)
-	undo_push(app, .Rename, pairs)
-	announce(app, .Good, i18n.tr(len(pairs), "{} item renamed.", "{} items renamed."), len(pairs))
+	undo_push(app, .Rename, a.result)
+	announce(app, .Good, i18n.tr(a.count, "{} item renamed.", "{} items renamed."), a.count)
 }
 
 // The view: the three fields, the options, the old names and the new ones. As a dialog it is as wide as the window

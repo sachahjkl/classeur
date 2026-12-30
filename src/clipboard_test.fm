@@ -5,14 +5,25 @@
 // names come the same way.
 
 #import "std:collections"
+fmt :: #import "std:format"
+#import "std:memory"
 #import "std:os"
 #import "std:strings"
 #import "std:testing"
+time :: #import "std:temporal"
 platform :: #import "trame:platform"
+tasks :: #import "trame:tasks"
 session :: #import "trame:testkit/session"
 unwatched :: #import "trame:testkit/unwatched"
 ui :: #import "trame:ui"
 fs :: #import "fs"
+
+wait_file_clipboard :: proc(s: ^session.Session) {
+	session.wait_until(s, proc(s: ^session.Session) -> bool {
+			app := (^App)(s.user)
+			return app.clipboard_transfer.pending == nil && !app.clipboard_transfer.busy && !app.clipboard_write_due
+		}, "the file clipboard write settled")
+}
 
 // Ctrl+V's action asks and returns: no job, nothing copied. The files come with the window's next events, the copy then.
 @(test)
@@ -26,6 +37,7 @@ test_paste_asks_and_does_not_wait :: proc(t: ^testing.T) {
 			tab := current_tab(app)
 			point_at(t, tab, "a.txt")
 			session.key(s, .C, {.Ctrl})
+			wait_file_clipboard(s)
 			point_at(t, tab, "Dest")
 			session.key(s, .Return)
 			wait_read(s)
@@ -71,7 +83,7 @@ test_paste_of_another_program_s_cut :: proc(t: ^testing.T) {
 			testing.expect(t, !fs.exists(source), "and gone from where it was")
 
 			// an empty clipboard: said, nothing done
-			app.paste = {id = ASKED + 1, dir = (strings.clone(dest, context.allocator) or_else "")}
+			app.paste = {id = ASKED + 1, epoch = app.hub.clipboard_serial, dir = (strings.clone(dest, context.allocator) or_else "")}
 			platform.inject_event(app.main.win, {kind = .Clipboard_Data, clipboard = {id = ASKED + 1, format = .Files}})
 			session.frames(s, 3)
 			testing.expect_value(t, app.paste.id, u64(0))
@@ -95,8 +107,9 @@ test_batch_names_from_the_clipboard :: proc(t: ^testing.T) {
 			testing.expect(t, folder_cursor_to_name(f, "b.txt"))
 			folder_pick(f, f.sel, {.Ctrl})
 			batch_open(app, tab)
-			session.frames(s, 2)
-			testing.expect(t, ui.view_is_open(&app.views, BATCH_VIEW), "the batch rename opens")
+			session.wait_until(s, proc(s: ^session.Session) -> bool {
+					return ui.view_is_open(&(^App)(s.user).views, BATCH_VIEW)
+				}, "the batch rename opens after preparing its targets")
 
 			ui.window_clipboard_set("one\ntwo\n")
 			session.click_text(s, "Names from the clipboard")
@@ -106,5 +119,475 @@ test_batch_names_from_the_clipboard :: proc(t: ^testing.T) {
 			testing.expect_value(t, list[1], "two")
 			testing.expect_value(t, app.batch.list_asked, u64(0))
 			session.key(s, .Escape)
+		})
+}
+
+@(test)
+test_prepared_clipboard_large_cut_and_supersession :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			root   := transfer_fixture(t)
+			source := fs.join(root, "Source", context.temp_allocator)
+			s, app := start(t, {source}, home = root)
+			tab    := current_tab(app)
+			folder_select_all(&tab.folder)
+			act_cut(app)
+			testing.expect(t, app.clipboard_transfer.pending != nil && app.cut == nil, "the frame only captures the cut")
+			wait_file_clipboard(s)
+			if !testing.expect(t, app.cut != nil) do return
+			testing.expect_value(t, app.cut.paths.count, TRANSFER_FIXTURE_FILES)
+			last := fmt.temp("file {}.txt", TRANSFER_FIXTURE_FILES - 1)
+			testing.expect(t, row_is_cut(app, fs.join(source, last, context.temp_allocator)))
+
+			// Two commands in one frame must not publish the first selection.
+			act_cut(app)
+			clipboard_tick(app)
+			point_at(t, tab, "file 0.txt")
+			act_copy(app)
+			act_paste(app)
+			testing.expect(t, app.paste.pending && app.paste.after_write, "paste waits for the newest copy")
+			wait_jobs(s)
+			testing.expect(t, app.cut == nil)
+			if !testing.expect_value(t, app.jobs.list.count, 1) do return
+			job := app.jobs.list.data[0]
+			testing.expect_value(t, job.kind, Job_Kind.Copy)
+			testing.expect_value(t, len(job.sources), 1)
+			testing.expect_value(t, fs.base(job.sources[0]), "file 0.txt")
+		})
+}
+
+@(test)
+test_paste_large_clipboard_copy_in_source_folder :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			root   := transfer_fixture(t)
+			source := fs.join(root, "Source", context.temp_allocator)
+			s, app := start(t, {source}, home = root)
+			tab    := current_tab(app)
+			folder_select_all(&tab.folder)
+			act_copy(app)
+			act_paste(app)
+			wait_jobs(s)
+			if !testing.expect_value(t, app.jobs.list.count, 1) do return
+			job := app.jobs.list.data[0]
+			testing.expect_value(t, len(job.sources), TRANSFER_FIXTURE_FILES)
+			testing.expect_value(t, job.done.count, TRANSFER_FIXTURE_FILES)
+			testing.expect_value(t, folder_selection_count(&tab.folder), TRANSFER_FIXTURE_FILES)
+			if !testing.expect_value(t, tab.folder.listing.entries.count, TRANSFER_FIXTURE_FILES + TRANSFER_FIXTURE_FILES) do return
+
+			for pair, index in collections.to_slice(&job.done) {
+				testing.expect_value(t, pair[0], job.sources[index])
+				// The first free copy name uses the suffix 2.
+				testing.expect_value(t, fs.base(pair[1]), fs.numbered_name(fs.base(pair[0]), 2, context.temp_allocator))
+			}
+
+			original := folder_find_name(&tab.folder, "file 0.txt")
+			copied   := folder_find_name(&tab.folder, "file 0 2.txt")
+			testing.expect(t, original >= 0 && !folder_entry_selected(&tab.folder, original))
+			testing.expect(t, copied >= 0 && folder_entry_selected(&tab.folder, copied))
+			testing.expect_value(t, app.undo.count, 1)
+		})
+}
+
+@(test)
+test_paste_same_folder_alias_keeps_directory_and_existing_copy :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir     := make_fixture(t, {"folder/", "folder/child.txt", "folder 2/", "folder 2/keep.txt"})
+			s, app  := start(t, {dir}, home = dir)
+			tab     := current_tab(app)
+			aliased := fs.join(dir, "./folder", context.temp_allocator)
+			// Synthetic IDs are separate from the window's requests, starting just above the 32-bit range.
+			request  := u64(max(u32)) + 1
+			app.paste = {id = request, dir = strings.clone(dir, os.heap_allocator()) or_else "", epoch = app.hub.clipboard_serial}
+			event    := paste_test_reply(app, request, {aliased}, cut = true)
+			if !testing.expect(t, event != nil) do return
+			clipboard_answer(app, event.clipboard)
+			wait_jobs(s)
+			if !testing.expect_value(t, app.jobs.list.count, 1) do return
+			testing.expect_value(t, app.jobs.list.data[0].done.count, 0)
+			testing.expect_value(t, app.undo.count, 0)
+
+			request  += 1
+			app.paste = {id = request, dir = strings.clone(dir, os.heap_allocator()) or_else "", epoch = app.hub.clipboard_serial}
+			event     = paste_test_reply(app, request, {aliased}, cut = false)
+			if !testing.expect(t, event != nil) do return
+			clipboard_answer(app, event.clipboard)
+			wait_jobs(s)
+			if !testing.expect_value(t, app.jobs.list.count, 2) do return
+			job := app.jobs.list.data[1]
+			if !testing.expect_value(t, job.done.count, 1) do return
+			testing.expect_value(t, job.done.data[0][0], aliased)
+			// The existing folder with suffix 2 keeps its name and contents.
+			testing.expect_value(t, fs.base(job.done.data[0][1]), "folder 3")
+			testing.expect(t, folder_find_name(&tab.folder, "folder") >= 0)
+			testing.expect(t, folder_find_name(&tab.folder, "folder 2") >= 0)
+			testing.expect(t, folder_entry_selected(&tab.folder, folder_find_name(&tab.folder, "folder 3")))
+			tab_go(app, tab, job.done.data[0][1])
+			wait_read(s)
+			testing.expect(t, folder_find_name(&tab.folder, "child.txt") >= 0)
+			testing.expect_value(t, app.undo.count, 1)
+			testing.expect_value(t, app.undo.data[0].pairs[0][1], job.done.data[0][1])
+		})
+}
+
+@(private = "file")
+paste_test_reply :: proc(app: ^App, id: u64, paths: []string, cut: bool) -> ^platform.Event {
+	platform.inject_event(app.main.win, {kind = .Clipboard_Data, clipboard = {.id, format = .Files, ok = true, .cut, files = paths}})
+
+	for &event in platform.poll_events(app.main.win, wait = false) {
+		if event.kind == .Clipboard_Data && event.clipboard.id == id do return &event
+	}
+
+	return nil
+}
+
+@(test)
+test_paste_large_reply_stale_refused_cancelled_and_moved_in_order :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			root   := transfer_fixture(t)
+			source := fs.join(root, "Source", context.temp_allocator)
+			dest   := fs.join(root, "Target", context.temp_allocator)
+			s, app := start(t, {dest}, home = root)
+			heap   := os.heap_allocator()
+			paths  := memory.make_slice(string, TRANSFER_FIXTURE_FILES, context.temp_allocator) or { return }
+
+			for &path, index in paths {
+				// Reverse the fixture order so a sort cannot pass this test.
+				path = fs.join(source, fmt.temp("file {}.txt", len(paths) - 1 - index), context.temp_allocator)
+			}
+
+			// Synthetic IDs are separate from the window's requests, starting just above the 32-bit range.
+			request  := u64(max(u32)) + 1
+			epoch    := app.hub.clipboard_serial
+			app.paste = {id = request, dir = strings.clone(dest, heap) or_else "", .epoch}
+			app.hub.clipboard_serial += 1
+			event := paste_test_reply(app, request, paths, cut = true)
+			if !testing.expect(t, event != nil) do return
+			clipboard_answer(app, event.clipboard)
+			testing.expect_value(t, len(event.clipboard.files), len(paths))
+			testing.expect_value(t, app.paste.id, u64(0))
+			testing.expect_value(t, app.jobs.list.count, 0)
+
+			request  += 1
+			epoch     = app.hub.clipboard_serial
+			app.paste = {id = request, dir = strings.clone(dest, heap) or_else "", .epoch}
+			event     = paste_test_reply(app, request, paths, cut = true)
+			if !testing.expect(t, event != nil) do return
+			files := raw_data(event.clipboard.files)
+			if !testing.expect_value(t, collections.array_reserve(&app.jobs.list, 1), memory.Allocator_Error.None) do return
+			// The reply is already in Trame's queue. Refuse the new job allocation only.
+			refuse :: proc(_: rawptr, _: memory.Allocator_Mode, _: int, _: int, _: rawptr, _: int, _: Source_Place) -> ([]u8, memory.Allocator_Error) {
+				return nil, .Out_Of_Memory
+			}
+			{
+				ctx := context
+				ctx.allocator = {procedure = transmute(rawptr) refuse}
+				context       = ctx
+				clipboard_answer(app, event.clipboard)
+			}
+			testing.expect_value(t, len(event.clipboard.files), 0)
+			testing.expect_value(t, app.paste.id, u64(0))
+			testing.expect_value(t, app.jobs.list.count, 0)
+			testing.expect_value(t, app.hub.clipboard_serial, epoch)
+			if !testing.expect(t, app.jobs.retired_pending != nil) do return
+			rejected := (^Clipboard_File_Batch)(app.jobs.retired_pending.data)
+			testing.expect(t, raw_data(rejected.reply.files) == files)
+
+			request  += 1
+			app.paste = {id = request, dir = strings.clone(dest, heap) or_else "", .epoch}
+			event     = paste_test_reply(app, request, paths, cut = true)
+			if !testing.expect(t, event != nil) do return
+			files = raw_data(event.clipboard.files)
+			clipboard_answer(app, event.clipboard)
+			testing.expect_value(t, len(event.clipboard.files), 0)
+			if !testing.expect_value(t, app.jobs.list.count, 1) do return
+			job := app.jobs.list.data[0]
+			testing.expect(t, raw_data(job.sources) == files)
+			job_cancel(job)
+			wait_jobs(s)
+			testing.expect_value(t, job.state, Job_State.Cancelled)
+			testing.expect_value(t, job.done.count, 0)
+			testing.expect_value(t, current_tab(app).folder.listing.entries.count, 0)
+
+			job_retry(app, job)
+			wait_jobs(s)
+			if !testing.expect_value(t, app.jobs.list.count, 1) do return
+			retry := app.jobs.list.data[0]
+			testing.expect_value(t, retry.kind, Job_Kind.Move)
+			testing.expect(t, raw_data(retry.sources) == files)
+			if !testing.expect_value(t, retry.done.count, len(paths)) do return
+
+			for pair, index in collections.to_slice(&retry.done) {
+				testing.expect_value(t, retry.sources[index], paths[index])
+				testing.expect_value(t, pair[0], paths[index])
+			}
+
+			testing.expect_value(t, current_tab(app).folder.listing.entries.count, len(paths))
+		})
+}
+
+@(test)
+test_prepared_clipboard_rejects_mutation_and_detachment :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"Other/", "first.txt", "second.txt"})
+			s, app := start(t, {dir}, home = dir)
+			tab    := current_tab(app)
+			point_at(t, tab, "first.txt")
+			act_cut(app)
+			point_at(t, tab, "second.txt")
+			wait_file_clipboard(s)
+			testing.expect(t, app.cut == nil, "selection mutation rejected the cut")
+
+			act_cut(app)
+			tab_go(app, tab, fs.join(dir, "Other", context.temp_allocator))
+			wait_read(s)
+			wait_file_clipboard(s)
+			testing.expect(t, app.cut == nil, "navigation rejected the cut")
+
+			tab_go(app, tab, dir)
+			wait_read(s)
+			point_at(t, tab, "first.txt")
+			act_cut(app)
+			panel    := current_panel(app)
+			detached := tab_detach(app, panel, panel.active)
+			if !testing.expect(t, detached != nil) do return
+			tab_adopt(app, panel, detached)
+			wait_file_clipboard(s)
+			testing.expect(t, app.cut == nil, "detachment rejected the cut even after reattachment")
+		})
+}
+
+@(test)
+test_prepared_clipboard_rejects_replaced_rows :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"first.txt", "second.txt"})
+			s, app := start(t, {dir}, home = dir)
+			tab    := current_tab(app)
+			point_at(t, tab, "first.txt")
+			rows := tab.folder.ids_version
+
+			// Both reads are issued before either reply can reach the interface.
+			tab_load(app, tab)
+			tab_load(app, tab)
+			serial := tab.serial
+			act_cut(app)
+			transfer := app.clipboard_transfer.pending
+			if !testing.expect(t, tab.loading && transfer != nil && transfer.serial == serial) do return
+			epoch := transfer.request
+			act_paste(app)
+			testing.expect(t, app.paste.pending && app.paste.after_write)
+			clipboard_tick(app)
+
+			// Let the listing replies arrive before admitting the prepared Cut to the platform.
+			WORKER_BOUND :: 5 * time.Second // The pool prepares two small listings and a single file path.
+			if !testing.expect(t, tasks.wait_rest(&app.pool, WORKER_BOUND)) do return
+			if !testing.expect(t, transfer.ready, "the worker prepared the captured Cut") do return
+			_ = ui.drain_posts(&app.main.state)
+			if !testing.expect(t, !tab.loading && tab.serial == serial) do return
+			testing.expect_value(t, tab.folder.ids_version, rows + 1) // Only the newest read publishes rows.
+			testing.expect(t, folder_entry_selected(&tab.folder, folder_find_name(&tab.folder, "first.txt")))
+			testing.expect(t, folder_selection_count(&tab.folder) == 1)
+
+			clipboard_tick(app)
+			clipboard_flush(app, false)
+			testing.expect_value(t, app.clipboard_failed, epoch)
+			testing.expect(t, !app.clipboard_write_due && app.hub.clipboard_publisher == nil && app.cut == nil)
+			testing.expect(t, !app.paste.pending && app.paste.id == 0 && app.jobs.list.count == 0)
+
+			act_cut(app)
+			wait_file_clipboard(s)
+			testing.expect(t, row_is_cut(app, fs.join(dir, "first.txt", context.temp_allocator)))
+		})
+}
+
+@(test)
+test_prepared_clipboard_copy_survives_selection_and_navigation :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir         := make_fixture(t, {"Other/", "first.txt", "second.txt"})
+			s, app      := start(t, {dir}, home = dir)
+			tab         := current_tab(app)
+			destination := fs.join(dir, "Other", context.temp_allocator)
+
+			point_at(t, tab, "first.txt")
+			act_copy(app)
+			point_at(t, tab, "Other")
+			tab_go(app, tab, destination)
+			act_paste(app)
+			testing.expect(t, app.paste.after_write, "paste waits for the captured copy")
+			wait_jobs(s)
+
+			if !testing.expect_value(t, app.jobs.list.count, 1) do return
+			job := app.jobs.list.data[0]
+			if !testing.expect_value(t, job.done.count, 1) do return
+			testing.expect_value(t, job.done.data[0][0], fs.join(dir, "first.txt", context.temp_allocator))
+			testing.expect_value(t, job.done.data[0][1], fs.join(destination, "first.txt", context.temp_allocator))
+		})
+}
+
+@(test)
+test_prepared_clipboard_copy_rejects_retired_tabs :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"first.txt"})
+			s, app := start(t, {dir}, home = dir)
+			panel  := current_panel(app)
+			Retirement :: enum { Detach, Close }
+
+			for retirement in Retirement {
+				point_at(t, current_tab(app), "first.txt")
+				act_copy(app)
+				act_paste(app)
+				switch retirement {
+				case .Detach:
+					tab := tab_detach(app, panel, panel.active)
+					if !testing.expect(t, tab != nil) do return
+					tab_adopt(app, panel, tab)
+				case .Close:
+					tab_close(app, panel, panel.active)
+				}
+				wait_jobs(s)
+				testing.expect_value(t, app.jobs.list.count, 0)
+			}
+		})
+}
+
+@(test)
+test_prepared_clipboard_delayed_confirmation :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			Outcome :: enum { Published, Replaced, Closed }
+
+			for outcome in Outcome {
+				dir    := make_fixture(t, {"first.txt", "second.txt", "Target/"})
+				s, app := start(t, {dir}, home = dir)
+				if !testing.expect(t, app.main.win.offscreen) do return
+				tab := current_tab(app)
+				point_at(t, tab, "first.txt")
+				act_cut(app)
+				request := app.clipboard_request
+				clipboard_tick(app)
+				// Stop before the next event pump so the test controls the confirmation.
+				WORKER_BOUND :: 5 * time.Second // The local worker resolves one path in a temporary directory.
+				if !testing.expect(t, tasks.wait_rest(&app.pool, WORKER_BOUND)) do return
+				clipboard_tick(app)
+				if !testing.expect(t, app.clipboard_publication != nil && app.clipboard_publication.ready) do return
+				point_at(t, tab, "Target")
+				act_paste_into(app)
+				clipboard_publication_finish(app, .Pending)
+				clipboard_flush(app, false)
+				testing.expect(t, app.paste.pending && app.paste.after_write && app.paste.id == 0)
+				testing.expect(t, app.cut == nil && app.hub.clipboard_publisher == app && app.jobs.list.count == 0)
+
+				switch outcome {
+				case .Published:
+					clipboard_publication_finish(app, .Published)
+					testing.expect(t, app.hub.clipboard_cut_owner == app && row_is_cut(app, fs.join(dir, "first.txt", context.temp_allocator)))
+					testing.expect(t, app.clipboard_request == 0 && app.hub.clipboard_publisher == nil)
+					wait_jobs(s)
+					if !testing.expect_value(t, app.jobs.list.count, 1) do return
+					testing.expect(t, fs.exists(fs.join(dir, "Target/first.txt", context.temp_allocator)))
+					testing.expect(t, !fs.exists(fs.join(dir, "first.txt", context.temp_allocator)))
+				case .Replaced:
+					point_at(t, tab, "second.txt")
+					act_copy(app)
+					newer := app.clipboard_request
+					clipboard_publication_finish(app, .Published)
+					testing.expect(t, newer != request && newer == app.clipboard_request && app.cut == nil)
+					wait_file_clipboard(s)
+					clipboard_flush(app, false)
+					testing.expect(t, !app.paste.pending && app.paste.id == 0 && app.jobs.list.count == 0)
+					testing.expect(t, app.hub.clipboard_serial == newer && app.hub.clipboard_cut_owner == nil)
+				case .Closed:
+					clipboard_close(app)
+					clipboard_publication_finish(app, .Published)
+					testing.expect(t, app.hub.clipboard_writer == nil && app.hub.clipboard_publisher == nil)
+					testing.expect(t, app.clipboard_publication == nil && app.cut == nil && !app.clipboard_write_due)
+					testing.expect(t, app.hub.clipboard_serial != request && app.clipboard_request == 0)
+					testing.expect(t, !app.paste.pending && app.paste.dir == "" && app.jobs.list.count == 0)
+				}
+			}
+		})
+}
+
+@(test)
+test_prepared_clipboard_rejected_publication_cancels_waiting_paste :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"first.txt"})
+			_, app := start(t, {dir}, home = dir)
+			tab    := current_tab(app)
+			point_at(t, tab, "first.txt")
+			act_cut(app)
+			transfer := app.clipboard_transfer.pending
+			if !testing.expect(t, transfer != nil) do return
+			// Hold the confirmation separately from preparation. No test writes the system pasteboard.
+			app.clipboard_transfer.pending = nil
+			app.clipboard_publication      = transfer
+			app.clipboard_write_due        = true
+			app.clipboard_publish_serial   = transfer.request
+			app.hub.clipboard_publisher    = app
+			act_paste(app)
+			clipboard_publication_finish(app, .Pending)
+			testing.expect(t, app.cut == nil && app.paste.pending && app.paste.after_write)
+			testing.expect(t, app.clipboard_write_due && app.clipboard_publication == transfer)
+			epoch := transfer.request
+			clipboard_publication_finish(app, .Failed)
+			clipboard_flush(app, false)
+			testing.expect_value(t, app.clipboard_failed, epoch)
+			testing.expect(t, app.cut == nil && app.clipboard_publication == nil && !app.clipboard_write_due)
+			testing.expect(t, !app.paste.pending && app.paste.dir == "" && app.paste.id == 0)
+			testing.expect(t, app.hub.clipboard_publisher == nil && app.clipboard_request == 0)
+			testing.expect_value(t, app.jobs.list.count, 0)
+		})
+}
+
+@(test)
+test_prepared_clipboard_newer_copy_wins :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"Other/", "first.txt", "second.txt"})
+			s, app := start(t, {dir}, home = dir)
+			tab    := current_tab(app)
+
+			point_at(t, tab, "first.txt")
+			act_copy(app)
+			clipboard_tick(app)
+			point_at(t, tab, "second.txt")
+			act_copy(app)
+			point_at(t, tab, "Other")
+			act_paste_into(app)
+			wait_jobs(s)
+
+			if !testing.expect_value(t, app.jobs.list.count, 1) do return
+			job := app.jobs.list.data[0]
+			if !testing.expect_value(t, job.done.count, 1) do return
+			testing.expect_value(t, fs.base(job.done.data[0][0]), "second.txt")
+			testing.expect_value(t, job.done.data[0][1], fs.join(dir, "Other/second.txt", context.temp_allocator))
+		})
+}
+
+@(test)
+test_prepared_clipboard_orders_windows :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir       := make_fixture(t, {"Other/", "first.txt", "Other/second.txt"})
+			s, app    := start(t, {dir}, home = dir)
+			other_dir := fs.join(dir, "Other", context.temp_allocator)
+			other     := hub_open_window(app.hub, {folders = {other_dir}, headless = true, standalone = true, profile_source = app}, show = false)
+			if !testing.expect(t, other != nil) do return
+			out := session.attach(t, {win = other.main.win, state = &other.main.state, renderer = &other.shared.r,
+					user = other, allocator = context.allocator, frame = proc(user: rawptr) { app_frame((^App)(user)) } })
+			wait_read(out)
+			point_at(t, current_tab(app), "first.txt")
+			point_at(t, current_tab(other), "second.txt")
+
+			act_cut(app)
+			clipboard_tick(app)
+			act_copy(other)
+			act_paste(app)
+			session.frame(s)
+			testing.expect(t, app.paste.pending, "the older window waits for the newer clipboard command")
+			wait_file_clipboard(out)
+			wait_file_clipboard(s)
+			wait_jobs(s)
+			if !testing.expect_value(t, app.jobs.list.count, 1) do return
+			job := app.jobs.list.data[0]
+			testing.expect_value(t, job.kind, Job_Kind.Copy)
+			testing.expect_value(t, len(job.sources), 1)
+			testing.expect_value(t, fs.base(job.sources[0]), "second.txt")
+			testing.expect(t, app.cut == nil && other.cut == nil)
 		})
 }

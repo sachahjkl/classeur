@@ -1,0 +1,177 @@
+#module classeur
+
+#import "base:intrinsics"
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:testing"
+fs :: #import "fs"
+platform :: #import "trame:platform"
+testkit :: #import "trame:testkit"
+session :: #import "trame:testkit/session"
+unwatched :: #import "trame:testkit/unwatched"
+
+// Exceed the inline limit and the 1,200-file transfer case.
+TRANSFER_FIXTURE_FILES :: 1201
+
+transfer_fixture :: proc(t: ^testing.T) -> string {
+	names := collections.array_make(string, TRANSFER_FIXTURE_FILES + 2, context.temp_allocator)
+	_      = collections.append(&names, "Source/")
+	_      = collections.append(&names, "Target/")
+
+	for index in 0..<TRANSFER_FIXTURE_FILES {
+		_ = collections.append(&names, fmt.temp("Source/file {}.txt", index))
+	}
+
+	return make_fixture(t, collections.to_slice(&names))
+}
+
+@(private = "file")
+transfer_row_press :: proc(t: ^testing.T, s: ^session.Session, app: ^App, all_files: bool) -> [2]f32 {
+	tab := current_tab(app)
+	point_at(t, tab, "file 0.txt")
+	if all_files { folder_select_all(&tab.folder) }
+	session.frame(s)
+	rect := tab.cursor_rect
+	// Use the label area, past the leading row controls.
+	label_inset :: 65
+	position := [2]f32 {rect.min.x + label_inset, (rect.min.y + rect.max.y) * 0.5}
+	session.press(s, position)
+	return position
+}
+
+@(private = "file")
+move_past_drag_threshold :: proc(s: ^session.Session, app: ^App, from: [2]f32) -> [2]f32 {
+	threshold := platform.drag_threshold(app.main.win)
+	to        := from + {0, threshold.y + 1}
+	// Stop after the frame that submits the worker, before a second frame can collect its result.
+	s.pointer = to
+	session.event(s, {kind = .Mouse_Move, pos = to})
+	session.frame(s)
+	return to
+}
+
+@(test)
+test_prepared_file_drag_cross_window :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			root   := transfer_fixture(t)
+			source := fs.join(root, "Source", context.temp_allocator)
+			dest   := fs.join(root, "Target", context.temp_allocator)
+			s, app := start(t, {source}, home = root)
+			other  := hub_open_window(app.hub, {folders = {dest}, headless = true, standalone = true, profile_source = app}, show = false)
+			if !testing.expect(t, other != nil) do return
+			out := session.attach(t, {win = other.main.win, state = &other.main.state, renderer = &other.shared.r,
+					user = other, allocator = context.allocator, frame = proc(user: rawptr) { app_frame((^App)(user)) } })
+			wait_read(out)
+			at: [2]f32
+
+			for zone in collections.to_slice(&other.drop_zones_last) {
+				if zone.path == dest { at = (zone.rect.min + zone.rect.max) * 0.5 }
+			}
+
+			if !testing.expect(t, at != {}, "the other window has a drop target") do return
+
+			Probe :: struct { app, other: ^App, test: ^testing.T, target: [2]f32, drops: int }
+			probe := Probe {.app, .other, test = t, target = at}
+			previous, user := platform.drop_sync_get(app.main.win)
+			defer platform.drop_sync_set(app.main.win, previous, user)
+			platform.drop_sync_set(app.main.win, proc(user: rawptr, _: ^platform.Window, event: platform.Event) -> Maybe(platform.Drop_Effect) {
+					probe := (^Probe)(user)
+					testing.expect_value(probe.test, len(probe.app.dragging), TRANSFER_FIXTURE_FILES)
+					if event.kind == .Drop_Enter {
+						testing.expect(probe.test, drop_answer(probe.app, event) == nil, "the source folder refuses its own files")
+					}
+					// Offer identifiers belong to the receiving window. Dispatch its own event synchronously.
+					window := probe.other.main.win
+					if !testing.expect(probe.test, platform.drop_inject(window, event.kind, probe.target, allowed = event.drop_allowed, mods = event.mods)) do return nil
+					handler, target := platform.drop_sync_get(window)
+					effect: Maybe(platform.Drop_Effect)
+					dispatched := false
+
+					for cross in platform.poll_events(window, wait = false) {
+						if cross.kind != event.kind do continue
+						effect     = handler(target, window, cross)
+						dispatched = true
+					}
+
+					testing.expect(probe.test, dispatched)
+					if event.kind == .Drop {
+						platform.drop_data_release(probe.app.main.win, event.drop_offer)
+						probe.drops += 1
+						testing.expect(probe.test, effect == .Copy)
+					}
+					return effect
+				}, &probe)
+			from := transfer_row_press(t, s, app, true)
+			app.file_drag_early = true
+			// The script enters the source list; the probe routes its native callbacks to the other window.
+			_   = platform.drag_script(app.main.win, {{from, {.Ctrl}}, {from, {.Ctrl}}})
+			to := move_past_drag_threshold(s, app, from)
+			session.wait_until(s, proc(s: ^session.Session) -> bool { return !(^App)(s.user).drag_transfer.busy }, "the native drag returned")
+			session.release(s, to)
+			testing.expect_value(t, probe.drops, 1)
+			testing.expect(t, app.file_drag_ready == nil && app.dragging == nil && app.hub.file_drag_source == nil)
+			wait_jobs(out)
+			if !testing.expect_value(t, other.jobs.list.count, 1) do return
+			job := other.jobs.list.data[0]
+			testing.expect_value(t, job.kind, Job_Kind.Copy)
+			testing.expect_value(t, len(job.sources), TRANSFER_FIXTURE_FILES)
+			testing.expect_value(t, job.done.count, TRANSFER_FIXTURE_FILES)
+		})
+}
+
+@(test)
+test_prepared_file_drag_rejects_stale_gestures :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"file 0.txt", "file 1.txt"})
+			s, app := start(t, {dir}, home = dir)
+			Invalidation :: enum { Release, Selection, Detach }
+
+			for reason in Invalidation {
+				from := transfer_row_press(t, s, app, true)
+				to   := move_past_drag_threshold(s, app, from)
+				testing.expectf(t, app.drag_transfer.busy && app.file_drag_ready == nil, "{} starts at the threshold", reason)
+				switch reason {
+				case .Release: session.release(s, to)
+				case .Selection: folder_select_none(&current_tab(app).folder)
+				case .Detach:
+					panel := current_panel(app)
+					tab   := tab_detach(app, panel, panel.active)
+					tab_adopt(app, panel, tab)
+				}
+				session.wait_until(s, proc(s: ^session.Session) -> bool { return !(^App)(s.user).drag_transfer.busy }, "the stale drag was received")
+				testing.expectf(t, !app.file_drag && app.file_drag_ready == nil, "{} rejects the stale drag", reason)
+				testing.expect_value(t, app.jobs.next_id, 0)
+				if reason != .Release { session.release(s, to) }
+			}
+		})
+}
+
+@(test)
+test_prepared_file_transfers_release_busy_window :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"file 0.txt"})
+			_, app := start(t, {dir}, home = dir)
+			other  := hub_open_window(app.hub, {folders = {dir}, headless = true, standalone = true, profile_source = app}, show = false)
+			if !testing.expect(t, other != nil) do return
+			if !testing.expect(t, testkit.await(other, proc(other: ^App) -> bool {
+						app_frame(other)
+						return !current_tab(other).loading
+					})) do return
+			tab := current_tab(other)
+			point_at(t, tab, "file 0.txt")
+			rows := folder_rows_retain(tab.folder.fixed)
+			defer folder_rows_release(rows)
+
+			act_cut(other)
+			clipboard_tick(other)
+			act_copy(other)
+			drag := file_transfer_capture(other, tab, .Drag)
+			if !testing.expect(t, drag != nil) do return
+			file_transfer_stage(other, &other.drag_transfer, drag)
+			_ = file_transfer_submit(other, &other.drag_transfer)
+			testing.expect(t, other.clipboard_transfer.busy && other.clipboard_transfer.pending != nil && other.drag_transfer.busy)
+			hub_close_window(app.hub, app.hub.windows.count - 1)
+			testing.expect(t, app.hub.clipboard_writer == nil && app.hub.clipboard_publisher == nil)
+			testing.expect_value(t, intrinsics.atomic_load(&rows.references), 1)
+		})
+}

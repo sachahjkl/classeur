@@ -1,0 +1,77 @@
+#module classeur
+
+#import "std:testing"
+platform :: #import "trame:platform"
+unwatched :: #import "trame:testkit/unwatched"
+fs :: #import "fs"
+
+@(test)
+test_prepared_clipboard_darwin_requires_the_observed_generation :: proc(t: ^testing.T) {
+	window: platform.Window
+	transfer := File_Transfer {window = &window}
+	testing.expect(t, !clipboard_capture_sequence(&transfer), "a missing watch cannot authorize a write")
+	// The snapshot only tests whether a timer exists. This local marker never enters AppKit.
+	window.clip_timer      = rawptr(&window)
+	window.clip_watch_seen = 0
+	if !testing.expect(t, clipboard_capture_sequence(&transfer)) do return
+	window.clip_watch_seen += 1
+	testing.expect_value(t, transfer.clipboard_sequence, u32(0))
+	testing.expect(t, !clipboard_publish_files(&transfer), "a changed generation requires another gesture")
+	testing.expect_value(t, window.clip_commands.count, 0)
+	testing.expect_value(t, clipboard_publication_status(&window), Clipboard_Publication.Failed)
+	window.clip_write_status = .Pending
+	testing.expect_value(t, clipboard_publication_status(&window), Clipboard_Publication.Pending)
+	window.clip_write_status = .Changed
+	testing.expect_value(t, clipboard_publication_status(&window), Clipboard_Publication.Failed)
+	window.clip_write_status = .Published
+	testing.expect_value(t, clipboard_publication_status(&window), Clipboard_Publication.Published)
+}
+
+@(test)
+test_prepared_clipboard_darwin_clears_only_the_pasted_cut :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			// The second cut keeps the same format and marker. Only its change count distinguishes it.
+			for replaced in bool.[false, true] {
+				root         := make_fixture(t, {"first.txt", "second.txt", "Target/"})
+				target       := fs.join(root, "Target", context.temp_allocator)
+				first        := fs.join(root, "first.txt", context.temp_allocator)
+				second       := fs.join(root, "second.txt", context.temp_allocator)
+				session, app := start(t, {target}, home = root)
+				window       := app.main.win
+				if !testing.expect(t, window.offscreen) do return
+				defer _ = platform.clipboard_set(window, {})
+				if !testing.expect(t, platform.clipboard_set(window, { files = { first }, files_cut = true })) do return
+				act_paste(app)
+				clipboard_flush(app, false)
+				if !testing.expect(t, app.paste.id != 0) do return
+
+				for event in platform.poll_events(window, wait = false) {
+					if event.kind != .Clipboard_Data || event.clipboard.id != app.paste.id do continue
+					if !testing.expect(t, event.clipboard.ok && event.clipboard.cut && event.clipboard.cut_token.board == .Private) do return
+					if replaced {
+						testing.expect(t, platform.clipboard_set_later(window, {files = {second}, files_cut = true}))
+					}
+					clipboard_answer(app, event.clipboard)
+				}
+
+				if !testing.expect_value(t, app.jobs.list.count, 1) do return
+				testing.expect(t, app.clipboard_write_due, "the admitted move requested a conditional clear")
+				wait_jobs(session)
+				testing.expect(t, !fs.exists(first) && fs.exists(fs.join(target, "first.txt", context.temp_allocator)))
+				testing.expect(t, fs.exists(second))
+				request  := platform.clipboard_request(window, .Files)
+				answered := false
+
+				for event in platform.poll_events(window, wait = false) {
+					if event.kind != .Clipboard_Data || event.clipboard.id != request do continue
+					answered = true
+					testing.expect_value(t, event.clipboard.ok, replaced)
+					if replaced {
+						testing.expect(t, event.clipboard.cut && len(event.clipboard.files) == 1 && event.clipboard.files[0] == second)
+					}
+				}
+
+				testing.expect(t, answered)
+			}
+		})
+}

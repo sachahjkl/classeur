@@ -1,8 +1,7 @@
 #module classeur
 
-// The preferences: one registry (trame:config), its user file at <config>/FromentSoftware/Classeur/prefs, read at the start and written at
-// each change made in the options. `settings_apply` copies classeur's values where the program reads
-// them; the toolkit's standard ones go to the toolkit by themselves (prefs_page.standard_watch).
+// The preferences: one user layer and writer per process. Each window has its own effective registry.
+// `settings_apply` copies classeur's values where the program reads them.
 
 #import "std:collections"
 #import "std:log"
@@ -66,37 +65,115 @@ Settings :: struct {
 	single_click:     bool,
 }
 
-// Prepare an unwatched registry. Only the startup worker can open the user's file.
-prefs_prepare :: proc(app: ^App, pref_args: []string, profile: ^config.Prefs = nil) {
-	app.prefs_words = memory.growing_arena_make(os.page_allocator())
-	defs  := [1][]config.Def {PREF_DEFS[:]}
-	files := app.files
-	args  := pref_args
-	if profile != nil {
-		files.prefs = ""
-		args        = nil
-	}
+@(private = "file")
+prefs_register :: proc(prefs: ^config.Prefs, words: ^memory.Growing_Arena, files: prefs_page.Program_Files = {}) {
+	words^    = memory.growing_arena_make(os.page_allocator())
+	defs     := [1][]config.Def {PREF_DEFS[:]}
 	standard := prefs_page.STANDARD_ALL + {.Rows}
 	#if !INTEGRATED_INSTALL { standard -= { .Update } }
-	_, pref_problems := prefs_page.prefs_open(&app.prefs, files, standard, standard_defaults(), defs, args, memory.allocator(&app.prefs_words))
+	_, problems := prefs_page.prefs_open(prefs, files, standard, standard_defaults(), defs, nil, memory.allocator(words))
 
-	for p in collections.to_slice(&pref_problems) { log.warn(p) }
+	for problem in collections.to_slice(&problems) { log.warn(problem) }
+}
 
-	if profile != nil {
-		text        := config.export(profile, .Own, allocator = context.temp_allocator)
-		_, problems := config.load_text(&app.prefs, text, .User, app.files.prefs)
+Preference_Profile :: struct {
+	user:       config.Prefs,
+	words:      memory.Growing_Arena,
+	writer:     config.User_Writer,
+	windows:    int,
+	projecting: bool,
+}
 
-		for p in collections.to_slice(&problems) { log.warn(p) }
+// Only the first window's startup worker can open the profile file.
+prefs_read :: proc(app: ^App, pref_args: []string) {
+	profile := memory.new(Preference_Profile, os.heap_allocator()) or_else nil
+	prefs_register(&profile.user, &profile.words, app.files)
+	prefs_prepare(app, pref_args, profile)
+}
 
-		_, arg_problems := config.apply_args(&app.prefs, pref_args, context.temp_allocator)
+prefs_prepare :: proc(app: ^App, pref_args: []string, profile: ^Preference_Profile) {
+	app.profile      = profile
+	profile.windows += 1
+	prefs_register(&app.prefs, &app.prefs_words)
+	text := config.export(&profile.user, .Own, allocator = context.temp_allocator)
+	_     = config.load_text(&app.prefs, text, .User)
+	_, problems := config.apply_args(&app.prefs, pref_args, context.temp_allocator)
 
-		for p in collections.to_slice(&arg_problems) { log.warn(p) }
+	for problem in collections.to_slice(&problems) { log.warn(problem) }
 
-		// The sidebar belongs to the live profile even if the source window set it on the command line.
-		for key in ([]string { "side.order", "side.groups" }) {
-			value := config.string_of(profile, key)
-			if value != config.string_of(&app.prefs, key) { config.set_string(&app.prefs, key, value) }
-		}
+	app.prefs_seen = app.prefs.user_version
+}
+
+// Only the last closing window hands the writer to its shutdown worker.
+prefs_detach :: proc(app: ^App) -> ^Preference_Profile {
+	prefs_reconcile(app)
+	profile         := app.profile
+	app.profile      = nil
+	profile.windows -= 1
+	return profile if profile.windows == 0 else nil
+}
+
+prefs_profile_stop :: proc(profile: ^Preference_Profile) {
+	if profile == nil do return
+	_ = config.user_writer_stop(&profile.writer, &profile.user)
+	config.prefs_destroy(&profile.user)
+	memory.destroy(&profile.words)
+	memory.free(profile, os.heap_allocator())
+}
+
+// Ordinary changes arrive here in edit order, regardless of which window draws or closes next.
+@(private = "file")
+prefs_changed :: proc(user: rawptr, name: string, _: ^config.Prefs) {
+	app     := (^App)(user)
+	profile := app.profile
+	if profile == nil || profile.projecting do return
+	prefs_publish(app, name)
+}
+
+@(private = "file")
+prefs_publish :: proc(app: ^App, name: string) {
+	profile := app.profile
+	if name == prefs_page.PLACEMENT_PREF && app.standalone do return
+	value, present  := config.user_text(&app.prefs, name)
+	before, existed := config.user_text(&profile.user, name)
+	if present == existed && value == before do return
+	version := profile.user.user_version
+	prefs_project(&profile.user, name, value, present)
+	if profile.user.user_version == version do return
+	// Placement is sampled by its own window. Other windows only need the saved value at startup.
+	if app.hub == nil || name == prefs_page.PLACEMENT_PREF do return
+	profile.projecting = true
+	defer profile.projecting = false
+
+	for other in collections.to_slice(&app.hub.windows) {
+		if other == app || other.profile != profile do continue
+		window_version := other.prefs.version
+		prefs_project(&other.prefs, name, value, present)
+		if other.prefs.version == window_version do continue
+		if name == "side.groups" { groups_read(other, config.string_of(&other.prefs, name)) }
+		if name == "side.order" { side_order_read(other, config.string_of(&other.prefs, name)) }
+		other.prefs_apply_due = true
+		app_frames(other)
+	}
+}
+
+@(private = "file")
+prefs_project :: proc(prefs: ^config.Prefs, name, value: string, present: bool) {
+	if present { _ = config.set_from_string(prefs, name, value, .User) }
+	else { _ = config.reset(prefs, name) }
+}
+
+// Changes hidden under a command-line value and names not yet registered have no change notification.
+prefs_reconcile :: proc(app: ^App) {
+	if app.prefs.user_version == app.prefs_seen do return
+	app.prefs_seen = app.prefs.user_version
+
+	for preference in collections.to_slice(&app.prefs.entries) {
+		if preference.source > .User { prefs_publish(app, preference.def.name) }
+	}
+
+	for pending in app.prefs.pending.entries {
+		if pending.state == .Occupied && pending.value.has[.User] { prefs_publish(app, pending.key) }
 	}
 }
 
@@ -121,7 +198,10 @@ prefs_install :: proc(app: ^App) {
 	// motion, the scrolling, the text's rendering, the font families, live; classeur's own monospace face is the
 	// monospace setting's Default; the person's keys and aliases, keys.custom and keys.aliases, into the keymap and back)
 	prefs_page.standard_watch(&app.standard, &app.prefs, &app.main.state, {renderer = &app.shared.r, fonts = &app.shared.fonts, partial_redraw = &app.main.partial_redraw, pacer = &app.main.pacer, faces = ui.Text_Faces {.Interface = 0, .Mono = app.mono, .Prose = 0}, keymap = &app.keymap})
-	if app.files.prefs != "" { config.user_writer_start(&app.prefs_writer, &app.prefs, app.files.prefs) }
+	_ = config.watch(&app.prefs, "", prefs_changed, app)
+	if app.files.prefs != "" && app.profile.windows == 1 {
+		config.user_writer_start(&app.profile.writer, &app.profile.user, app.files.prefs)
+	}
 }
 
 prefs_close :: proc(app: ^App) {
@@ -146,9 +226,11 @@ emoji_apply :: proc(app: ^App) {
 // the interface's thread never waits for the disk; many changes, one write).
 prefs_tidy :: proc(app: ^App) {
 	// (the window's place, the toolkit's window.placement, kept as it moves: a crash or an update's restart finds it)
-	if !app.headless { prefs_page.placement_track(&app.placement, &app.prefs, app.main.win, ui.now_ms()) }
-	config.user_writer_save(&app.prefs_writer, &app.prefs)
-	if config.user_writer_failed(&app.prefs_writer) { say(app, i18n.tr("The settings cannot be written to {}"), app.files.prefs) }
+	if !app.headless && !app.standalone { prefs_page.placement_track(&app.placement, &app.prefs, app.main.win, ui.now_ms()) }
+	prefs_reconcile(app)
+	profile := app.profile
+	config.user_writer_save(&profile.writer, &profile.user)
+	if config.user_writer_failed(&profile.writer) { say(app, i18n.tr("The settings cannot be written to {}"), app.files.prefs) }
 }
 
 // The values where the program reads them, the program changed to follow them.
@@ -180,7 +262,11 @@ settings_apply :: proc(app: ^App) {
 		app.show_hidden = hidden
 
 		for q in collections.to_slice(&app.panels) {
-			for t in collections.to_slice(&q.tabs) { folder_set_show_hidden(&t.folder, hidden) }
+			for t in collections.to_slice(&q.tabs) {
+				if t.kind == .Settings || t.folder.show_hidden == hidden do continue
+				t.folder.show_hidden = hidden
+				if t.folder.loaded { tab_prepare_view(app, t) }
+			}
 		}
 	}
 	mixed := !config.bool_of(p, "files.folders_first")
@@ -191,7 +277,7 @@ settings_apply :: proc(app: ^App) {
 			for t in collections.to_slice(&q.tabs) {
 				sort      := t.folder.sort
 				sort.mixed = mixed
-				folder_set_sort(&t.folder, sort)
+				if t.kind != .Settings { tab_sort_set(app, t, sort) }
 			}
 		}
 	}

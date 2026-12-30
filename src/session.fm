@@ -24,29 +24,29 @@
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
+#import "std:os"
 #import "std:slice"
 strconv :: #import "std:text/strconv"
 #import "std:strings"
 #import "std:sync"
 fsx :: #import "trame:fsx"
-platform :: #import "trame:platform"
 store :: #import "trame:store"
-tasks :: #import "trame:tasks"
 ui :: #import "trame:ui"
 fs :: #import "fs"
 
 // Where the session is kept: <config>/FromentSoftware/Classeur/session, unless the tests gave theirs.
 session_file :: proc(app: ^App, allocator: Allocator = context.temp_allocator) -> string {
+	if app.standalone do return ""
 	if app.session_path != "" { return (strings.clone(app.session_path, allocator) or_else "") }
-	if app.headless || app.standalone do return ""
-	return strings.concatenate([]string {platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/session"}, allocator) or_else ""
+	if app.files.config_dir == "" do return ""
+	return fs.join(app.files.config_dir, "session", allocator)
 }
 
 // `later`: written by its writer's thread (the session changed while the window runs); else now, waited for (the window
 // closes: whatever was pending is superseded by this one). Nothing while the start's read has not come: the start's
 // state written then would replace the last session before it is read.
 session_save :: proc(app: ^App, later: bool = false) {
-	if app.start_read == .Reading do return
+	if app.start_read == .Reading || app.start_read == .Unavailable do return
 	path := session_file(app)
 	if path == "" do return
 	b := strings.builder_make(0, context.temp_allocator)
@@ -72,7 +72,7 @@ SESSION_SETTLE_MS :: 400
 
 session_autosave :: proc(app: ^App) {
 	// (before the start's read came, session_written would note a text never written: session_save)
-	if app.start_read == .Reading || session_file(app) == "" || ui.active_key() != 0 { return }
+	if app.start_read == .Reading || app.start_read == .Unavailable || session_file(app) == "" || ui.active_key() != 0 { return }
 	b := strings.builder_make(0, context.temp_allocator)
 	session_rest(app, &b)
 	text := strings.to_string(&b)
@@ -186,7 +186,7 @@ panels_open :: proc(app: ^App, text: string) -> bool {
 	// (a panel left with no tab, a version's file cut short: dropped)
 	for i := app.panels.count - 1; i >= first; i -= 1 {
 		if app.panels.data[i].tabs.count == 0 {
-			panel_destroy(app.panels.data[i])
+			panel_destroy(app.panels.data[i], app)
 			collections.ordered_remove(&app.panels, i)
 		}
 	}
@@ -200,16 +200,18 @@ panels_open :: proc(app: ^App, text: string) -> bool {
 // The start's read of the session and the layouts (src/md/features/session.md). Reading is the zero value: a new App
 // writes neither file until the answer has come.
 Start_Read :: enum {
-	Reading, // a worker reads the files: nothing of them is written (session_save, layouts_save)
+	Reading, // a worker reads the files: nothing of them is written (session_save, layouts_flush)
 	Applied, // the answer was applied: the session's panels, if it had any, in place of the start's
 	Dropped, // the answer came after the person acted: its panels dropped, the person's kept
+	Unavailable, // no read was admitted: neither file can be replaced
 }
 
 // The session and the layouts as the start's worker read them, on their way to the interface's thread.
 @(private = "file")
 Start_Read_Job :: struct {
-	app:  ^App,
-	gate: ^sync.Sema, // the tests: waited for before the read
+	app:   ^App,
+	reply: ^ui.Task_Reply,
+	gate:  ^sync.Sema, // the tests: waited for before the read
 	session_path: string, // owned ("": none)
 	layouts_path: string, // owned ("": none)
 	panels:       string, // owned: the session's focus, panel and tab lines
@@ -226,17 +228,24 @@ start_read_ask :: proc(app: ^App, folders: []string) {
 		app.start_read = .Applied // (nothing to read: a test's window with no session file)
 		return
 	}
-	app.start_read = .Reading
+	app.start_read = .Unavailable
+	heap := os.heap_allocator()
+	r    := memory.new(Start_Read_Job, heap) or { return }
+	r^    = {.app, reply = app_reply_reserve(app), gate = app.start_gate}
+	r.session_path = strings.clone(session_path, heap) or_else ""
+	r.layouts_path = strings.clone(layouts_path, heap) or_else ""
+	if r.reply == nil || r.session_path != session_path || r.layouts_path != layouts_path ||
+	!app_task_submit(app, &app.pool, start_read_run, r, drop = start_read_free) {
+		start_read_free(r)
+		return
+	}
+	app.start_read   = .Reading
+	app.answers_due += 1
 	b := strings.builder_make(0, context.temp_allocator)
 	panels_text(app, &b)
 	app.start_panels = (strings.clone(strings.to_string(&b), context.allocator) or_else "")
 
 	for f in folders { _ = collections.append(&app.start_folders, (strings.clone(f, context.allocator) or_else "")) }
-
-	app.answers_due += 1
-	r := (memory.new(Start_Read_Job, context.allocator) or_else nil)
-	r^ = {.app, gate = app.start_gate, session_path = (strings.clone(session_path, context.allocator) or_else ""), layouts_path = (strings.clone(layouts_path, context.allocator) or_else "")}
-	tasks.add(&app.pool, start_read_run, r)
 }
 
 @(private = "file")
@@ -249,14 +258,18 @@ start_read_run :: proc(data: rawptr) {
 	if r.layouts_path != "" {
 		if text, ok := fsx.read_all(r.layouts_path, context.temp_allocator); ok { r.layouts = layouts_parse(string(text)) }
 	}
-	if !ui.post(&r.app.main.state, start_read_done, r) { start_read_free(r) }
+	reply  := r.reply
+	r.reply = nil
+	_       = ui.task_reply_post(reply, start_read_done, r, start_read_free)
 }
 
 // On the worker: the session's lines sorted out (a line not understood is skipped).
 @(private = "file")
 session_parse :: proc(r: ^Start_Read_Job, text: string) {
+	heap        := os.heap_allocator()
 	rest_text   := text
-	panel_lines := strings.builder_make(0, context.allocator)
+	panel_lines := strings.builder_make(0, heap)
+	r.bookmarks.allocator, r.recents.allocator = heap, heap
 
 	for line in strings.lines_iterator(&rest_text) {
 		word, _, rest := strings.partition(line, " ")
@@ -264,9 +277,9 @@ session_parse :: proc(r: ^Start_Read_Job, text: string) {
 		case "focus", "panel", "tab":
 			_, _ = fmt.writeln(&panel_lines, "{}", line)
 		case "bookmark":
-			if rest != "" { _ = collections.append(&r.bookmarks, (strings.clone(rest, context.allocator) or_else "")) }
+			if rest != "" { _ = collections.append(&r.bookmarks, (strings.clone(rest, heap) or_else "")) }
 		case "recent":
-			if rest != "" && r.recents.count < RECENTS_MAX { _ = collections.append(&r.recents, (strings.clone(rest, context.allocator) or_else "")) }
+			if rest != "" && r.recents.count < RECENTS_MAX { _ = collections.append(&r.recents, (strings.clone(rest, heap) or_else "")) }
 		}
 	}
 
@@ -325,7 +338,7 @@ start_panels_replace :: proc(app: ^App, text: string) {
 		return
 	}
 
-	for p in collections.to_slice(&old) { panel_destroy(p) }
+	for p in collections.to_slice(&old) { panel_destroy(p, app) }
 
 	collections.destroy(&old)
 	folders_show(app, collections.to_slice(&app.start_folders))
@@ -344,24 +357,27 @@ start_read_forget :: proc(app: ^App) {
 }
 
 @(private = "file")
-start_read_free :: proc(r: ^Start_Read_Job) {
-	memory.free(r.session_path, context.allocator)
-	memory.free(r.layouts_path, context.allocator)
-	memory.free(r.panels, context.allocator)
+start_read_free :: proc(data: rawptr) {
+	r    := (^Start_Read_Job)(data)
+	heap := os.heap_allocator()
+	if r.reply != nil { ui.task_reply_release(r.reply) }
+	memory.free(r.session_path, heap)
+	memory.free(r.layouts_path, heap)
+	memory.free(r.panels, heap)
 
-	for p in collections.to_slice(&r.bookmarks) { memory.free(p, context.allocator) }
+	for p in collections.to_slice(&r.bookmarks) { memory.free(p, heap) }
 
 	collections.destroy(&r.bookmarks)
 
-	for p in collections.to_slice(&r.recents) { memory.free(p, context.allocator) }
+	for p in collections.to_slice(&r.recents) { memory.free(p, heap) }
 
 	collections.destroy(&r.recents)
 
 	for x in collections.to_slice(&r.layouts) {
-		memory.free(x.name, context.allocator)
-		memory.free(x.text, context.allocator)
+		memory.free(x.name, heap)
+		memory.free(x.text, heap)
 	}
 
 	collections.destroy(&r.layouts)
-	memory.free(r, context.allocator)
+	memory.free(r, heap)
 }

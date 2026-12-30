@@ -15,12 +15,12 @@
 //   - Spring-open: the files held still on a folder's row for SPRING_MS open it in its tab, on a tab show that tab
 //     (Finder's): the drag goes on there.
 
+#import "base:intrinsics"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:math"
 #import "std:memory"
 #import "std:os"
-#import "std:slice"
 #import "std:strings"
 draw :: #import "trame:draw"
 host :: #import "trame:host"
@@ -61,82 +61,107 @@ drop_target :: proc(app: ^App, pos: [2]f32) -> string {
 	return ""
 }
 
-// What a drop of `files` into `dir` would do.
-// `checked`: drop_takes's answer for these files and `dir`, known already (nil: asked here).
+// The first source's volume sets the default for the whole offer.
 @(private = "file")
-drop_effect :: proc(app: ^App, files: []string, dir: string, allowed: platform.Drop_Effects, mods: platform.Modifiers, checked: Maybe(bool) = nil) -> Maybe(platform.Drop_Effect) {
-	if dir == "" || is_group_page(dir) || len(files) == 0 do return nil
-	takes, known := checked.?
-	if !known { takes = drop_takes(files, dir) }
-	if !takes do return nil
-	want: platform.Drop_Effect = same_volume_cached(app, files[0], dir) ? .Move: .Copy
-	if .Ctrl in mods { want = .Copy }
-	if .Shift in mods { want = .Move }
+drop_effect :: proc(app: ^App, first, dir: string, allowed: platform.Drop_Effects, mods: platform.Modifiers) -> Maybe(platform.Drop_Effect) {
 	if .Alt in mods do return nil
-	if want not_in allowed {
-		want = want == .Move ? .Copy: .Move
-		if want not_in allowed do return nil
-	}
-	return want
+	if .Copy not_in allowed && .Move not_in allowed do return nil
+	if .Copy not_in allowed do return .Move
+	if .Move not_in allowed do return .Copy
+	if .Shift in mods do return .Move
+	if .Ctrl in mods do return .Copy
+	if first == "" do return .Copy
+	return same_volume_cached(app, first, dir) ? .Move: .Copy
 }
 
 // Whether `dir` takes a drop of `files`: not a folder into itself or below it, not all of them where they are already.
-// A pass over every file: asked once per target of a drag, not at each frame (file_drag_frame).
-@(private = "file")
-drop_takes :: proc(files: []string, dir: string) -> bool {
+// The job worker checks the whole external batch before changing any files.
+drop_takes :: proc(files: []string, dir: string, cancel: ^bool = nil) -> bool {
 	if is_group_page(dir) do return false
 	all_here := true
 
 	for f in files {
+		if cancel != nil && intrinsics.atomic_load(cancel) do return false
 		if is_group_page(f) do return false
 		if fs.parent(f) != dir { all_here = false }
 		// (a folder into itself or below it)
-		if dir == f || (strings.has_prefix(dir, f) && len(dir) > len(f) && fs.is_separator(dir[len(f)])) { return false }
+		if under_or_at(dir, f) do return false
 	}
 
 	return !all_here
 }
 
 // Whether the files' folder and the target are on one volume, asked once per pair (a drag sends an event per move).
-@(private = "file")
 same_volume_cached :: proc(app: ^App, file, dir: string) -> bool {
-	heap := os.heap_allocator()
 	from := fs.parent(file)
 	if app.vol_from == from && app.vol_to == dir {
 		if app.vol_known do return app.vol_same
 		return vol_guess(app, from, dir)
 	}
+
+	// A share can be slow to answer. Use the cached mount paths until the worker replies.
+	guess := vol_guess(app, from, dir)
+	heap  := os.heap_allocator()
+	q     := memory.new(Volume_Comparison, heap) or { return guess }
+	q^     = {.app, reply = app_reply_reserve(app)}
+	cached_from, cached_to: string
+	accepted := false
+	defer {
+		if !accepted {
+			volume_comparison_free(q)
+			memory.free(cached_from, heap)
+			memory.free(cached_to, heap)
+		}
+	}
+	if q.reply == nil do return guess
+	q.from      = strings.clone(from, heap) or { return guess }
+	q.to        = strings.clone(dir, heap) or { return guess }
+	cached_from = strings.clone(from, heap) or { return guess }
+	cached_to   = strings.clone(dir, heap) or { return guess }
+	accepted    = app_task_submit(app, &app.pool, volume_comparison_run, q, drop = volume_comparison_free)
+	if !accepted do return guess
 	memory.free(app.vol_from, heap)
 	memory.free(app.vol_to, heap)
-	app.vol_from, app.vol_to = (strings.clone(from, heap) or_else ""), (strings.clone(dir, heap) or_else "")
+	app.vol_from, app.vol_to = cached_from, cached_to
 	app.vol_known = false
-	// (asked on a worker: a share of the network may be slow to answer; meanwhile a guess that reads no disk)
-	Ask :: struct { app: ^App, from, to: string, same: bool }
-	q := (memory.new(Ask, heap) or_else nil)
-	q^ = {.app, from = (strings.clone(from, heap) or_else ""), to = (strings.clone(dir, heap) or_else "")}
-	app_task_submit(app, &app.pool, proc(data: rawptr) {
-			q     := (^Ask)(data)
-			q.same = fs.same_volume(q.from, q.to)
-			if !ui.post(&q.app.main.state, proc(data: rawptr, word: u64) {
-					q   := (^Ask)(data)
-					app := q.app
-					// (the answer of the pair asked last: an older one is for a place the pointer left)
-					if app.vol_from == q.from && app.vol_to == q.to {
-						app.vol_same, app.vol_known = q.same, true
-						app_frames(app)
-					}
-					heap := os.heap_allocator()
-					memory.free(q.from, heap)
-					memory.free(q.to, heap)
-					memory.free(q, heap)
-				}, q, 0) {
-				heap := os.heap_allocator()
-				memory.free(q.from, heap)
-				memory.free(q.to, heap)
-				memory.free(q, heap)
-			}
-		}, q)
-	return vol_guess(app, from, dir)
+	return guess
+}
+
+@(private = "file")
+Volume_Comparison :: struct {
+	app:      ^App,
+	reply:    ^ui.Task_Reply,
+	from, to: string,
+	same:     bool,
+}
+
+@(private = "file")
+volume_comparison_run :: proc(data: rawptr) {
+	q      := (^Volume_Comparison)(data)
+	q.same  = fs.same_volume(q.from, q.to)
+	reply  := q.reply
+	q.reply = nil
+	_       = ui.task_reply_post(reply, volume_comparison_done, q, volume_comparison_free)
+}
+
+@(private = "file")
+volume_comparison_done :: proc(data: rawptr, _: u64) {
+	q := (^Volume_Comparison)(data)
+	defer volume_comparison_free(q)
+	app := q.app
+	if app.vol_from != q.from || app.vol_to != q.to do return
+	app.vol_same, app.vol_known = q.same, true
+	app_frames(app)
+}
+
+@(private = "file")
+volume_comparison_free :: proc(data: rawptr) {
+	q := (^Volume_Comparison)(data)
+	if q.reply != nil { ui.task_reply_release(q.reply) }
+	heap := os.heap_allocator()
+	memory.free(q.from, heap)
+	memory.free(q.to, heap)
+	memory.free(q, heap)
 }
 
 // Whether two folders are on one volume, guessed from the volumes and shares known (the longest one each is under):
@@ -144,13 +169,14 @@ same_volume_cached :: proc(app: ^App, file, dir: string) -> bool {
 @(private = "file")
 vol_guess :: proc(app: ^App, from, dir: string) -> bool {
 	root_of :: proc(app: ^App, path: string) -> string {
-		best := ""
+		folder := path
 
-		for v in app.volumes { if v.path != "" && under_or_at(path, v.path) && len(v.path) > len(best) { best = v.path } }
+		for folder != "" {
+			if collections.has(&app.storage.index.by_path, folder) || collections.has(&app.storage.share_paths, folder) do return folder
+			folder = fs.parent(folder)
+		}
 
-		for s in app.shares { if under_or_at(path, s.path) && len(s.path) > len(best) { best = s.path } }
-
-		return best
+		return ""
 	}
 	return root_of(app, from) == root_of(app, dir)
 }
@@ -160,102 +186,185 @@ under_or_at :: proc(path, root: string) -> bool {
 	return strings.has_prefix(path, root) && len(path) > len(root) && fs.is_separator(path[len(root)])
 }
 
-// The answer to a Drop_* at `pos`: the effect, and for a Drop the job.
-drop_answer :: proc(app: ^App, kind: platform.Event_Kind, pos: [2]f32, mods: platform.Modifiers, allowed: platform.Drop_Effects) -> Maybe(platform.Drop_Effect) {
-	if source := file_drag_source(app); source != nil {
-		return file_drop_answer(app, source, kind, pos, mods, allowed)
+// The terminal event owns its data even if the next offer has already entered.
+drop_answer :: proc(app: ^App, event: platform.Event, native_sync: bool = true) -> Maybe(platform.Drop_Effect) {
+	// Trame interprets zero as the current offer rather than an event identifier.
+	if event.drop_offer == 0 || app.closing || app.jobs.thread == nil do return nil
+	win := app.main.win
+	if platform.is_closed(win) do return nil
+	data := platform.drop_data(win, event.drop_offer)
+	if data == nil do return nil
+	terminal := event.kind == .Drop || event.kind == .Drop_Leave
+	owner: ^Retired_Drop_Batch
+	if terminal {
+		owner = drop_terminal_take(win, event.drop_offer, include_leave = event.kind == .Drop_Leave)
+		if owner == nil do return nil
+		data = &owner.batch.data
+	} else if !platform.drop_active(win, event.drop_offer) {
+		return nil
 	}
-	heap := os.heap_allocator()
-	data := platform.drop_data(app.main.win)
-	if kind == .Drop_Leave || data == nil {
+	defer drop_batch_retire(app, owner)
+	if native_sync {
+		if source := file_drag_source(app); source != nil { return file_drop_answer(app, source, event) }
+	}
+	if event.kind == .Drop_Leave {
 		tab_coming_end(app)
 		file_drag_hover(app, "", nil)
 		return nil
 	}
 	// (a classeur tab, from this window or another: tab dragging)
-	if e, is_tab := tab_drop(app, data, pos, kind); is_tab { app_frames(app); return e }
-	dir := drop_target(app, pos)
-	// The files are already known when this window is the source.
-	files := collections.to_slice(&data.files)
-	if len(files) == 0 && len(app.dragging) > 0 { files = app.dragging }
+	if effect, is_tab := tab_drop(app, data, event); is_tab { app_frames(app); return effect }
+	dir      := drop_target(app, event.pos)
+	released := event.kind == .Drop
+	if released || dir == "" { file_drag_hover(app, "", nil) }
+	if dir == "" do return nil
+
+	effect: Maybe(platform.Drop_Effect)
 	#if COPY_EXTERNAL_DROP {
-		effect := external_copy_effect(kind, files, dir, allowed)
+		if released {
+			if .Copy not_in event.drop_allowed || !drop_enqueue(app, &owner.batch, dir, .Copy) do return nil
+			return .Copy
+		}
+		if .Copy in event.drop_allowed && platform.drop_has_files(win, event.drop_offer) { effect = .Copy }
 	} else {
-		effect := drop_effect(app, files, dir, allowed, mods)
-		// Linux reads the file list only at release. The offered types identify files during hover.
-		if kind != .Drop && data.files.count == 0 && dir != "" && slice.contains(platform.drop_types(app.main.win), "text/uri-list") {
-			effect = platform.drop_effect_for(allowed, mods, .Copy)
+		if data.files.count > 0 {
+			effect = drop_effect(app, data.files.data[0], dir, event.drop_allowed, event.mods)
+		}
+		if released {
+			if action, ok := effect.?; ok && drop_enqueue(app, &owner.batch, dir, action) { return effect }
+			return nil
+		}
+		if data.files.count == 0 && platform.drop_has_files(win, event.drop_offer) {
+			effect = drop_effect(app, "", dir, event.drop_allowed, event.mods)
 		}
 	}
-	memory.free(app.drop_hover, heap)
-	app.drop_hover = effect != nil ? (strings.clone(dir, heap) or_else ""): ""
-	if kind == .Drop {
-		memory.free(app.drop_hover, heap)
-		app.drop_hover = ""
-		if e, ok := effect.?; ok {
-			job := job_add(app, e == .Move ? .Move: .Copy, files, dir)
-			if job == nil { effect = nil }
-		}
-	}
-	app_frames(app)
+	file_drag_hover(app, dir, effect)
 	return effect
 }
 
+// The worker decides if the destination can take the files.
 @(private = "file")
-external_copy_effect :: proc(kind: platform.Event_Kind, files: []string, dir: string, allowed: platform.Drop_Effects) -> Maybe(platform.Drop_Effect) {
-	if dir == "" || len(files) == 0 || .Copy not_in allowed do return nil
-	// The source can offer a large batch. Check it once, when the pointer releases it.
-	if kind == .Drop && !drop_takes(files, dir) do return nil
-	return .Copy
+drop_enqueue :: proc(app: ^App, batch: ^platform.Drop_Batch, dir: string, effect: platform.Drop_Effect) -> bool {
+	if batch.data.files.count == 0 do return false
+	return job_add(app, effect == .Move ? .Move: .Copy, nil, dir, drop_batch = batch) != nil
+}
+
+@(private = "file")
+Retired_Drop_Batch :: struct {
+	retirement: Job_Retirement,
+	batch:      platform.Drop_Batch,
+}
+
+@(private = "file")
+drop_terminal_take :: proc(win: ^platform.Window, offer: u64, include_leave: bool = false) -> ^Retired_Drop_Batch {
+	// Reserve disposal before taking the payload. On failure Trame still owns it.
+	owner      := memory.new(Retired_Drop_Batch, os.heap_allocator()) or { return nil }
+	owner.batch = platform.drop_data_take(win, offer, include_leave)
+	if owner.batch.data.offer != 0 do return owner
+	memory.free(owner, os.heap_allocator())
+	return nil
+}
+
+@(private = "file")
+drop_batch_retire :: proc(app: ^App, owner: ^Retired_Drop_Batch) {
+	if owner == nil do return
+	if owner.batch.allocator.procedure == nil {
+		memory.free(owner, os.heap_allocator())
+		return
+	}
+	jobs_retire(&app.jobs, &owner.retirement, owner, proc(data: rawptr) {
+			retired := (^Retired_Drop_Batch)(data)
+			platform.drop_batch_destroy(&retired.batch)
+			memory.free(retired, os.heap_allocator())
+		})
+	app_frames(app)
 }
 
 // The window answers its own drags at once (they come back while drag_start blocks).
 dnd_start :: proc(app: ^App) {
+	platform.drop_target_enable(app.main.win, true)
 	if !app.headless {
-		platform.drop_target_enable(app.main.win, true)
 		#if COPY_EXTERNAL_DROP { platform.drop_target_effects(app.main.win, { .Copy }) }
 		app.file_drag_early = platform.native_surface_handles(app.main.win).backend == .Wayland
 	}
-	platform.drop_sync_set(app.main.win, proc(user: rawptr, w: ^platform.Window, ev: platform.Event) -> Maybe(platform.Drop_Effect) {
-			return drop_answer((^App)(user), ev.kind, ev.pos, ev.mods, ev.drop_allowed)
+	platform.drop_sync_set(app.main.win, proc(user: rawptr, _: ^platform.Window, event: platform.Event) -> Maybe(platform.Drop_Effect) {
+			return drop_answer((^App)(user), event)
 		}, app)
 }
 
-// A press on a selected row that moved past the system's distance: the selection is dragged (after this frame).
+// The threshold captures the selection once. A late answer cannot start a second press on the same row.
 drag_maybe :: proc(app: ^App, t: ^Tab, pressed: ^fs.Entry, sig: ui.Signal) {
-	if app.file_drag || app.drag_out || len(app.dragging) > 0 || file_drag_source(app) != nil { return }
-	if sig.pressed { app.drag_started = false } // (a new press: it may drag)
-	if !sig.dragging || app.drag_started || app.band.active || app.band.pending || app.gesture_cancelled { return } // (a band selects; it drags no file)
+	if app.file_drag || app.drag_out || len(app.dragging) > 0 || file_drag_source(app) != nil do return
+	if sig.pressed { app.drag_started = false }
+	if !sig.dragging || app.drag_started || app.band.active || app.band.pending || app.gesture_cancelled do return
 	d  := sig.drag_delta
 	th := platform.drag_threshold(app.main.win)
 	if abs(d.x) < th.x && abs(d.y) < th.y do return
-	heap := os.heap_allocator()
 	app.drag_started = true
+	if folder_selection_count(&t.folder) == 0 do return
+	transfer := file_transfer_capture(app, t, .Drag)
+	if transfer == nil do return
+	transfer.press, transfer.gesture = ui.active_key(), app.file_gesture
+	app.file_drag_gesture_id         = transfer.gesture
+	transfer.preview_path = entry_path(t, pressed, os.heap_allocator())
+	transfer.preview = {icon = file_drag_icon(pressed), image_due = true,
+		thumbnail_due = pressed.kind == .File, thumbnail_size = pressed.size, thumbnail_date = pressed.mtime}
+	file_transfer_stage(app, &app.drag_transfer, transfer)
+}
 
-	for p in collections.to_slice(&app.drag_paths) { memory.free(p, heap) }
+file_drag_input :: proc(app: ^App, event: platform.Event) {
+	if ((event.kind == .Mouse_Press || event.kind == .Mouse_Release) && event.button == .Left) ||
+	((event.kind == .Pointer_Down || event.kind == .Pointer_Up) && event.pointer.primary) ||
+	event.kind == .Pointer_Cancel || event.kind == .Frame_Press || event.kind == .Activate {
+		file_drag_invalidate_request(app)
+	}
+}
 
-	collections.clear(&app.drag_paths)
-	targets      := folder_targets(&t.folder)
-	preview      := &app.drag_preview
-	preview.index = 0
+@(private = "file")
+file_drag_invalidate_request :: proc(app: ^App) {
+	app.file_gesture += 1
+	file_transfer_retire(app, app.drag_transfer.pending)
+	app.drag_transfer.pending = nil
+}
 
-	for e, i in targets {
-		if e == pressed { preview.index = i }
-		_ = collections.append(&app.drag_paths, entry_path(t, e, heap))
+file_drag_prepare :: proc(transfer: ^File_Transfer, paths: []string) -> bool {
+	transfer.drag   = platform.drag_prepare_files(paths) or_return
+	transfer.paths  = collections.map_make(string, bool, len(paths), os.heap_allocator())
+	prepared       := collections.to_slice(&transfer.drag.data.files)
+	transfer.parent = fs.parent(prepared[0])
+	found := false
+
+	for path, index in prepared {
+		if collections.set(&transfer.paths, path, true) != nil do return false
+		if fs.parent(path) != transfer.parent { transfer.parent = "" }
+		if path == transfer.preview_path {
+			transfer.preview.index = index
+			found = true
+		}
 	}
 
-	if len(targets) > 0 {
-		entry       := targets[preview.index]
-		preview.icon = file_drag_icon(entry)
-		preview.image_due     = true
-		preview.thumbnail_due = entry.kind == .File
-		preview.thumbnail_size, preview.thumbnail_date = entry.size, entry.mtime
+	return found
+}
+
+@(private = "file")
+file_drag_receive :: proc(app: ^App) {
+	transfer := file_transfer_receive(&app.drag_transfer)
+	if transfer == nil do return
+	if app.file_drag_ready != nil || !app.no_dialog || app.gesture_cancelled || app.band.active || app.band.pending ||
+	transfer.press == 0 || transfer.press != ui.active_key() || app.file_gesture != transfer.gesture ||
+	file_drag_source(app) != nil || !file_transfer_valid(app, transfer, current_tab(app)) {
+		file_transfer_retire(app, transfer)
+		return
 	}
-	app.drag_check_valid = false // (other files: checked again against their target)
-	memory.free(app.spring_target, heap)
-	app.spring_target = ""
-	app.file_drag     = app.drag_paths.count > 0
-	app.drag_out      = app.file_drag && app.file_drag_early
+	if !transfer.ready {
+		file_transfer_retire(app, transfer)
+		say(app, i18n.tr("Could not prepare the file drag."))
+		return
+	}
+	app.file_drag_ready = transfer
+	app.drag_paths      = transfer.drag.data.files
+	app.drag_preview    = transfer.preview
+	app.file_drag, app.drag_out = true, app.file_drag_early
 	app_frames(app)
 }
 
@@ -309,23 +418,30 @@ file_preview_mods :: proc(app, source: ^App, reported: platform.Modifiers) -> pl
 @(private = "file")
 file_drag_source :: proc(app: ^App) -> ^App {
 	if app.hub != nil do return app.hub.file_drag_source
-	if app.file_drag_early && len(app.dragging) > 0 do return app
+	if len(app.dragging) > 0 do return app
 	return nil
 }
 
 @(private = "file")
-file_drop_answer :: proc(app, source: ^App, kind: platform.Event_Kind, pos: [2]f32, mods: platform.Modifiers, allowed: platform.Drop_Effects) -> Maybe(platform.Drop_Effect) {
-	if kind == .Drop_Leave {
+file_drop_answer :: proc(app, source: ^App, event: platform.Event) -> Maybe(platform.Drop_Effect) {
+	if event.kind == .Drop_Enter {
+		file_drop_clear(app)
+	} else {
+		over, tracked := app.file_drop_over.?
+		if !tracked || over.drop_offer != event.drop_offer do return nil
+	}
+	if event.kind == .Drop_Leave {
 		file_drop_clear(app)
 		return nil
 	}
-	dir    := drop_target(app, pos)
-	effect := file_drag_effect(app, source.dragging, dir, allowed, mods)
-	if kind == .Drop {
-		if e, ok := effect.?; ok { job_add(app, e == .Move ? .Move: .Copy, source.dragging, dir) }
+	dir    := drop_target(app, event.pos)
+	effect := file_drag_effect(app, source, dir, event.drop_allowed, event.mods)
+	if event.kind == .Drop {
+		if e, ok := effect.?; ok && !file_drag_drop(app, source, dir, e) { effect = nil }
 		file_drop_clear(app)
 	} else {
-		app.file_drop_over = platform.Event {.kind, .pos, .mods, drop_allowed = allowed}
+		app.file_drop_over  = event
+		app.drop_effect_due = 0
 		file_drag_hover(app, dir, effect)
 	}
 	return effect
@@ -337,9 +453,8 @@ file_drop_clear :: proc(app: ^App) {
 		app.file_drop_redraw = true
 		app_frames(app)
 	}
-	app.file_drop_over   = nil
-	app.drop_effect_due  = false
-	app.drag_check_valid = false
+	app.file_drop_over  = nil
+	app.drop_effect_due = 0
 	memory.free(app.spring_target, os.heap_allocator())
 	app.spring_target = ""
 	file_drag_hover(app, "", nil)
@@ -355,34 +470,45 @@ file_drag_hover :: proc(app: ^App, dir: string, effect: Maybe(platform.Drop_Effe
 	app_frames(app)
 }
 
-// Check the dragged files against a target only when the target changes.
+// Reject a source or its descendant by looking up only the target's ancestors.
 @(private = "file")
-file_drag_effect :: proc(app: ^App, files: []string, dir: string, allowed: platform.Drop_Effects, mods: platform.Modifiers) -> Maybe(platform.Drop_Effect) {
-	if !app.drag_check_valid || app.drag_checked != dir {
-		heap := os.heap_allocator()
-		memory.free(app.drag_checked, heap)
-		app.drag_checked     = strings.clone(dir, heap) or_else ""
-		app.drag_check_ok    = dir != "" && drop_takes(files, dir)
-		app.drag_check_valid = true
+file_drag_effect :: proc(app, source: ^App, dir: string, allowed: platform.Drop_Effects, mods: platform.Modifiers) -> Maybe(platform.Drop_Effect) {
+	transfer := source.file_drag_ready
+	if source.closing || transfer == nil || transfer.read.generation == nil || dir == "" ||
+	dir == transfer.parent || is_group_page(dir) do return nil
+
+	for ancestor := dir; ancestor != ""; ancestor = fs.parent(ancestor) {
+		if collections.has(&transfer.paths, ancestor) do return nil
 	}
-	return drop_effect(app, files, dir, allowed, mods, app.drag_check_ok)
+
+	return drop_effect(app, transfer.drag.data.files.data[0], dir, allowed, mods)
+}
+
+@(private = "file")
+file_drag_drop :: proc(app, source: ^App, dir: string, effect: platform.Drop_Effect) -> bool {
+	transfer := source.file_drag_ready
+	if app.closing || app.jobs.thread == nil || transfer == nil || transfer.read.generation == nil do return false
+	// The job takes the retained selection. The prepared paths stay live until the native loop returns.
+	return job_add(app, effect == .Move ? .Move: .Copy, nil, dir, selection = &transfer.read) != nil
 }
 
 // Each build while the files are dragged in the window: the folder under the pointer lit, the ghost; the release
 // makes the job, Escape gives it up, the window's edge hands it to the system's drag.
 file_drag_frame :: proc(app: ^App, em: f32) {
+	file_drag_receive(app)
 	if source := file_drag_source(app); source != nil {
 		over, ok := app.file_drop_over.?
 		if ok {
 			dir    := drop_target(app, over.pos)
 			mods   := file_preview_mods(app, source, over.mods)
-			effect := file_drag_effect(app, source.dragging, dir, over.drop_allowed, mods)
+			effect := file_drag_effect(app, source, dir, over.drop_allowed, mods)
 			file_drag_hover(app, dir, effect)
-			app.drop_effect_due, app.drop_effect = true, effect
+			app.drop_effect_due, app.drop_effect = over.drop_offer, effect
 			spring(app, over.pos, dir)
 			if size, offset, held := platform.drag_image_held(source.main.win); held {
 				file_drop_hint(app, source, over.pos, size, offset, file_drop_action(effect, dir), em)
 			} else {
+				#if COPY_EXTERNAL_DROP { if !source.headless do return }
 				file_ghost(app, source, over.pos, effect, dir, em)
 			}
 		}
@@ -396,13 +522,12 @@ file_drag_frame :: proc(app: ^App, em: f32) {
 	if ui.key_held(.Ctrl) { mods += { .Ctrl } }
 	if ui.key_held(.Shift) { mods += { .Shift } }
 	if ui.key_held(.Alt) { mods += { .Alt } }
-	drag_paths := collections.to_slice(&app.drag_paths)
-	effect     := file_drag_effect(app, drag_paths, dir, {.Copy, .Move}, mods)
+	effect := file_drag_effect(app, app, dir, {.Copy, .Move}, mods)
 	file_drag_hover(app, dir, effect)
 	spring(app, m, dir)
 	// (let go: the press's box has no longer the pointer's)
 	if ui.active_key() == 0 {
-		if e, ok := effect.?; ok { job_add(app, e == .Move ? .Move: .Copy, drag_paths, dir) }
+		if e, ok := effect.?; ok { _ = file_drag_drop(app, app, dir, e) }
 		file_drag_end(app)
 		return
 	}
@@ -411,7 +536,7 @@ file_drag_frame :: proc(app: ^App, em: f32) {
 	// in the window (as a tab's)
 	size := app.window_px
 	edge := em * TAB_OUT_EDGE_EM
-	if m.x < edge || m.x >= size.x - edge || m.y >= size.y - edge || m.y < 0 {
+	if !app.file_drag_ready.drag.used && (m.x < edge || m.x >= size.x - edge || m.y >= size.y - edge || m.y < 0) {
 		if !platform.drag_image_valid(app.drag_preview.image) { app.drag_preview.image_due = true }
 		app.file_drag, app.drag_out = false, true
 		file_drag_hover(app, "", nil)
@@ -536,18 +661,24 @@ file_ghost :: proc(app, source: ^App, m: [2]f32, effect: Maybe(platform.Drop_Eff
 	}
 }
 
+file_drag_gesture :: proc(app: ^App) -> bool {
+	return app.file_drag || app.drag_out ||
+	((app.drag_transfer.busy || app.drag_transfer.pending != nil) && app.drag_started &&
+		app.file_drag_gesture_id == app.file_gesture && ui.active_key() != 0 && !app.gesture_cancelled)
+}
+
 file_drag_end :: proc(app: ^App) {
 	// A nested frame cannot free the paths while the compositor still has the drag.
 	if len(app.dragging) > 0 do return
-	heap := os.heap_allocator()
+	file_drag_invalidate_request(app)
 	app.file_drag, app.drag_out = false, false
 	app.drag_preview.image_due  = false
 	file_drag_image_free(app)
 	file_drop_clear(app)
 
-	for p in collections.to_slice(&app.drag_paths) { memory.free(p, heap) }
-
-	collections.clear(&app.drag_paths)
+	app.drag_paths = {}
+	file_transfer_retire(app, app.file_drag_ready)
+	app.file_drag_ready = nil
 	app_frames(app)
 }
 
@@ -575,9 +706,10 @@ file_drag_carry_paint :: proc(app: ^App) {
 }
 
 file_drag_flush :: proc(app: ^App) {
-	if app.drop_effect_due {
-		app.drop_effect_due = false
-		platform.drop_set_effect(app.main.win, app.drop_effect)
+	if !app.closing { _ = file_transfer_submit(app, &app.drag_transfer) }
+	if offer := app.drop_effect_due; offer != 0 {
+		app.drop_effect_due = 0
+		platform.drop_set_effect(app.main.win, app.drop_effect, offer)
 	}
 	if app.drag_preview.image_due {
 		app.drag_preview.image_due = false
@@ -589,20 +721,21 @@ file_drag_flush :: proc(app: ^App) {
 drag_run :: proc(app: ^App) {
 	if !app.drag_out || len(app.dragging) > 0 || file_drag_source(app) != nil { return }
 	app.drag_out = false
-	if app.drag_paths.count == 0 do return
-	// Inner frames reset temporary memory. Borrow the drag paths until drag_start returns.
-	data        := platform.Drag_Data {files = app.drag_paths}
-	app.dragging = collections.to_slice(&app.drag_paths)
-	carry: platform.Drag_Carry
-	if app.file_drag_early {
-		if app.hub != nil { app.hub.file_drag_source = app }
-		carry = {user = app, frame = file_drag_carry_frame}
+	batch       := app.file_drag_ready
+	if batch == nil do return
+	if app.closing || platform.is_closed(app.main.win) || batch.gesture != app.file_gesture {
+		file_drag_end(app)
+		return
 	}
+	// Inner frames reset temporary memory. Borrow the paths from the batch until the native loop returns.
+	app.dragging = collections.to_slice(&app.drag_paths)
+	if app.hub != nil { app.hub.file_drag_source = app }
+	carry := platform.Drag_Carry {user = app, frame = file_drag_carry_frame, local_drop_frame = file_drag_carry_frame}
 	image: Maybe(platform.Drag_Image)
 	if platform.drag_image_valid(app.drag_preview.image) { image = app.drag_preview.image }
-	_, started  := platform.drag_start(app.main.win, data, {.Copy, .Move, .Link}, image, carry)
+	_, started  := platform.drag_start_prepared(app.main.win, &batch.drag, {.Copy, .Move, .Link}, image, carry)
 	app.dragging = nil
-	if app.file_drag_early && app.hub != nil {
+	if app.hub != nil {
 		app.hub.file_drag_source = nil
 
 		for w in collections.to_slice(&app.hub.windows) {
@@ -642,15 +775,21 @@ dnd_free :: proc(app: ^App) {
 	collections.destroy(&app.drop_zones)
 	collections.destroy(&app.drop_zones_last)
 
-	for p in collections.to_slice(&app.drag_paths) { memory.free(p, heap) }
-
-	collections.destroy(&app.drag_paths)
 	memory.free(app.drop_hover, heap)
 	memory.free(app.spring_target, heap)
-	memory.free(app.drag_checked, heap)
 }
 
 // The tests' way to ask drop_effect.
 drop_effect_for_test :: proc(app: ^App, files: []string, dir: string) -> Maybe(platform.Drop_Effect) {
-	return drop_effect(app, files, dir, {.Copy, .Move}, {})
+	if dir == "" || len(files) == 0 || !drop_takes(files, dir) do return nil
+	return drop_effect(app, files[0], dir, {.Copy, .Move}, {})
+}
+
+// The job result tests exercise native batch admission independently of target hit testing.
+drop_copy_enqueue :: proc(app: ^App, offer: u64, dir: string) -> bool {
+	if app.closing || app.jobs.thread == nil do return false
+	owner := drop_terminal_take(app.main.win, offer)
+	if owner == nil do return false
+	defer drop_batch_retire(app, owner)
+	return drop_enqueue(app, &owner.batch, dir, .Copy)
 }

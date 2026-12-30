@@ -56,9 +56,9 @@ location_say :: proc(app: ^App, text: string, e: location.Error) {
 	}
 }
 
-@(private = "file")
 Share_Open :: struct {
-	app:        ^App,
+	app: ^App,
+	reply, connecting_reply: ^ui.Task_Reply,
 	text:       string, // owned: the URI asked
 	tab:        u64,
 	navigation: u64,
@@ -69,47 +69,84 @@ Share_Open :: struct {
 	why:     string, // owned: why the mount failed
 }
 
-// Finds a share's folder on a worker, mounting it first when it is not, then brings tab `tab` there (one task per URI
-// at a time).
-@(private = "file")
+// Accept one request per URI. The worker can mount the share before bringing the tab there.
 share_open_start :: proc(app: ^App, text: string, tab: ^Tab, history: bool) {
+	for uri in collections.to_slice(&app.mounting) { if uri == text do return }
+
 	heap := os.heap_allocator()
+	m    := memory.new(Share_Open, heap) or { return }
+	m^    = {.app, tab = tab.id, navigation = tab.navigation, .history, reply = app_reply_reserve(app)}
+	if m.reply == nil { share_open_free(m); return }
+	m.text = strings.clone(text, heap) or { share_open_free(m); return }
+	m.connecting_reply = app_reply_reserve(app)
 
-	for u in collections.to_slice(&app.mounting) { if u == text do return }
-
-	_ = collections.append(&app.mounting, (strings.clone(text, heap) or_else ""))
+	uri := strings.clone(text, heap) or { share_open_free(m); return }
+	if collections.reserve(&app.mounting, app.mounting.count + 1) != .None ||
+	!app_task_submit(app, &app.pool, share_open_run, m, drop = share_open_free) {
+		memory.free(uri, heap)
+		share_open_free(m)
+		return
+	}
+	_ = collections.append(&app.mounting, uri)
 	app.answers_due += 1
-	m := (memory.new(Share_Open, heap) or_else nil)
-	m^ = {.app, text = (strings.clone(text, heap) or_else ""), tab = tab.id, navigation = tab.navigation, .history}
-	app_task_submit(app, &app.pool, proc(data: rawptr) {
-			m    := (^Share_Open)(data)
-			heap := os.heap_allocator()
-			if uri, ok := location.uri_parse(m.text); ok && uri.scheme == "trash" {
-				m.path = fs.trash_path(uri.path, heap)
-				if m.path == "" { m.e = .Unsupported }
-				if !ui.post(&m.app.main.state, share_opened, m, 0) { share_open_free(m) }
-				return
+}
+
+share_open_run :: proc(data: rawptr) {
+	m    := (^Share_Open)(data)
+	heap := os.heap_allocator()
+	if uri, ok := location.uri_parse(m.text); ok && uri.scheme == "trash" {
+		m.path = fs.trash_path(uri.path, heap)
+		if m.path == "" { m.e = .Unsupported }
+	} else {
+		r, e := location.resolve(m.text, context.temp_allocator)
+		if e == .Not_Mounted {
+			share_open_progress(m)
+			mounted, why := location.mount(r.uri, context.temp_allocator)
+			if mounted {
+				m.mounted = true
+				r, e      = location.resolve(m.text, context.temp_allocator)
+				if e == .Not_Mounted { why = i18n.tr("it is mounted, but Classeur finds no folder for it") }
 			}
-			r, e := location.resolve(m.text, context.temp_allocator)
-			if e == .Not_Mounted {
-				// (the interface says it connects: a mount can take long, or wait for a password)
-				_        = ui.post(&m.app.main.state, share_connecting, m, 0)
-				ok, why := location.mount(r.uri, context.temp_allocator)
-				if ok {
-					m.mounted = true
-					r, e      = location.resolve(m.text, context.temp_allocator)
-					if e == .Not_Mounted { why = i18n.tr("it is mounted, but Classeur finds no folder for it") }
-				}
-				m.why = (strings.clone(why, heap) or_else "")
-			}
-			m.path, m.e = (strings.clone(r.path, heap) or_else ""), e
-			// (the window gone meanwhile: nobody to tell)
-			if !ui.post(&m.app.main.state, share_opened, m, 0) { share_open_free(m) }
-		}, m)
+			m.why = strings.clone(why, heap) or_else ""
+		}
+		m.path, m.e = (strings.clone(r.path, heap) or_else ""), e
+	}
+	if m.connecting_reply != nil {
+		ui.task_reply_release(m.connecting_reply)
+		m.connecting_reply = nil
+	}
+	reply  := m.reply
+	m.reply = nil
+	_       = ui.task_reply_post(reply, share_opened, m, share_open_free)
 }
 
 @(private = "file")
-share_open_free :: proc(m: ^Share_Open) {
+Share_Connecting :: struct { app: ^App, text: string }
+
+// A mount can wait for credentials. Its notice owns its text independently of the final result.
+share_open_progress :: proc(m: ^Share_Open) {
+	if m.connecting_reply == nil do return
+	heap   := os.heap_allocator()
+	notice := memory.new(Share_Connecting, heap) or { return }
+	text   := strings.clone(m.text, heap) or { memory.free(notice, heap); return }
+	notice^ = {app = m.app, .text}
+	reply  := m.connecting_reply
+	m.connecting_reply = nil
+	_ = ui.task_reply_post(reply, share_connecting, notice, share_connecting_free)
+}
+
+@(private = "file")
+share_connecting_free :: proc(data: rawptr) {
+	notice := (^Share_Connecting)(data)
+	heap   := os.heap_allocator()
+	memory.free(notice.text, heap)
+	memory.free(notice, heap)
+}
+
+share_open_free :: proc(data: rawptr) {
+	m := (^Share_Open)(data)
+	if m.reply != nil { ui.task_reply_release(m.reply) }
+	if m.connecting_reply != nil { ui.task_reply_release(m.connecting_reply) }
 	heap := os.heap_allocator()
 	memory.free(m.text, heap)
 	memory.free(m.path, heap)
@@ -120,9 +157,10 @@ share_open_free :: proc(m: ^Share_Open) {
 // The share is not mounted: the worker mounts it.
 @(private = "file")
 share_connecting :: proc(data: rawptr, _: u64) {
-	m := (^Share_Open)(data)
-	say(m.app, i18n.tr("Connecting to {}…"), m.text)
-	app_frames(m.app)
+	notice := (^Share_Connecting)(data)
+	defer share_connecting_free(notice)
+	say(notice.app, i18n.tr("Connecting to {}…"), notice.text)
+	app_frames(notice.app)
 }
 
 // Back on the interface's thread: the share's folder (its tab goes there, the sidebar lists it when it was mounted) or

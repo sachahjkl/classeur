@@ -4,7 +4,6 @@
 // or its icon large, its name and its size. The rows are a virtual list: only those in view are built. The keys move
 // the cursor card by card (the view module list keys); a row of the list is a row of cards.
 
-#import "std:collections"
 fmt :: #import "std:format"
 #import "std:math"
 draw :: #import "trame:draw"
@@ -27,6 +26,7 @@ grid_card_em :: proc(t: ^Tab, z: Zoom) -> f32 {
 grid_list :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 	f := &t.folder
 	if empty_state(app, t, em) do return
+	if !tab_fixed_rows(app, t) do return
 	z     := ZOOMS[clamp(t.zoom, 0, len(ZOOMS) - 1)]
 	lines := z.mode == .Columns
 	// an item's size: a line of a column, or a card of the zoom's size, which goes from step to step smoothly (File
@@ -44,12 +44,11 @@ grid_list :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 	cols := max(1, int(room / (item_w + gap)))
 	if lines { item_w = room / f32(cols) - gap }
 	t.grid_cols = cols
-	n := f.shown.count
-	grid_ids_update(t, cols)
+	n       := f.shown.count
 	t.vl.sel = f.sel >= 0 ?f.sel / cols: -1
 	t.vl.list.no_typeahead = true // (the letters typed go to the filter: filter_field)
 	t.vl.end_space         = 0 // (the details' list is the same Virtual_List)
-	rows, ok := ui.vlist("###grid", &t.vl, collections.to_slice(&t.grid_ids), ids_version = t.grid_ids_version)
+	rows, ok := ui.vlist_grid("###grid", &t.vl, cols, item_h + gap)
 	if !ok do return
 	if t.focus_due == .List && t.vl.key != 0 {
 		ui.set_focus(t.vl.key)
@@ -84,34 +83,20 @@ grid_list :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 	band_update(app, t, pressed_item, pressed_empty, right_empty, {kind = .Grid, count = cols, .item_w, .gap})
 }
 
-// The identities of the grid's rows (a row: `cols` cards, named by its first card and their number), made again only
-// when the folder's rows or the cards per row changed. Their version has its top bit set: never 0 (compared), never a
-// folder's ids_version (the details' list shares the tab's virtual list).
-grid_ids_update :: proc(t: ^Tab, cols: int) {
-	f       := &t.folder
-	version := (u64(1) << 63) | (f.ids_version << 16) | u64(cols & 0xffff)
-	if t.grid_ids_made > 0 && t.grid_ids_version == version do return
-	rows_n := (f.shown.count + cols - 1) / cols
-	_       = collections.resize(&t.grid_ids, rows_n)
-
-	for r in 0..<rows_n { t.grid_ids.data[r] = f.ids.data[r * cols] ~ u64(cols) }
-
-	t.grid_ids_version = version
-	t.grid_ids_made   += 1
-}
-
 // One item: a line (the icon, the name) or a card (the thumbnail or the icon large, the name, the size). True: it
 // opened what it shows (the list is gone).
 @(private = "file")
 item :: proc(app: ^App, t: ^Tab, row: int, look: ^Row_Look, active_branch: int, line: bool, width, height, em: f32) -> (opened, pressed: bool) {
 	f        := &t.folder
 	e        := &f.listing.entries.data[f.shown.data[row]]
-	selected := collections.has(&f.selected, f.ids.data[row])
-	cursor   := row == f.sel && (!selected || f.selected.count > 1)
+	selected := folder_row_selected(f, row)
+	cursor   := row == f.sel && (!selected || folder_selection_count(f) > 1)
 	ui.next({width = ui.px(width), height = ui.px(height), axis = line ?ui.Axis.X: ui.Axis.Y, radius = 0, cross = line ?ui.Cross_Align.Center: nil})
+	if !ui.item_rows_selectable(folder_rows(f), row) do return false, false
 	// (the wheel's click on a folder opens it in a tab; on a file it scrolls, the toolkit's autoscroll)
 	flags := ui.Box_Flags {.Clickable, .Draw_Hot_Effects, .Hot_Within}
 	if e.kind == .Directory { flags += { .Middle_Click } }
+	ui.a11y({role = .List_Box_Option, name = e.name, .selected, position = row + 1, set_size = f.shown.count})
 	b := ui.build_box(flags, fmt.temp("###item{}", row))
 	// (the pill and the ring of the rows; a card has no line under it)
 	card_look := look
@@ -145,8 +130,9 @@ item :: proc(app: ^App, t: ^Tab, row: int, look: ^Row_Look, active_branch: int, 
 	}
 	if selected && look.focused { ui.pop_tags() }
 	pressed = sig.pressed || sig.right_clicked
-	if sig.pressed && selected && sig.mods == {} && f.selected.count > 1 {
-		f.sel = row // (a press on the selection may drag it: the item alone is picked at the click)
+	if sig.pressed && selected && sig.mods == {} && folder_selection_count(f) > 1 {
+		// Moving the cursor on press keeps the rest of the selection available for dragging.
+		ui.item_selection_move(&f.selection, folder_rows(f), row, {.Ctrl})
 	} else if sig.pressed && .Ctrl in sig.mods && .Shift not_in sig.mods {
 		// (Ctrl: the card toggled, and a drag from it does the same to the cards it passes, as the list's rows)
 		band_begin_on_row(app, t, selected)
@@ -154,7 +140,7 @@ item :: proc(app: ^App, t: ^Tab, row: int, look: ^Row_Look, active_branch: int, 
 	} else if sig.pressed {
 		folder_pick(f, row, sig.mods)
 	}
-	if sig.clicked && selected && sig.mods == {} && f.selected.count > 1 && !app.drag_started { folder_pick(f, row) }
+	if sig.clicked && selected && sig.mods == {} && folder_selection_count(f) > 1 && !app.drag_started { folder_pick(f, row) }
 	drag_maybe(app, t, e, sig)
 	if e.kind == .Directory {
 		dir := fs.join(t.path, e.name, context.temp_allocator)
@@ -232,6 +218,7 @@ big_icon :: proc(app: ^App, dir: string, e: fs.Entry, size: f32, on_selection: b
 columns_list :: proc(app: ^App, t: ^Tab, focused: bool, em: f32) {
 	f := &t.folder
 	if empty_state(app, t, em) do return
+	if !tab_fixed_rows(app, t) do return
 	row_h := ui.dense(em * ROW_EM)
 	col_w := em * COLUMN_EM
 	size  := [2]f32 {col_w * 3, row_h * 12}

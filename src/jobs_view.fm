@@ -44,7 +44,8 @@ jobs_view_focused :: proc(app: ^App) -> bool {
 job_retry :: proc(app: ^App, job: ^Job) {
 	retry := job_add(app, job.kind, job.sources, job.dest, targets = job.targets, previous = job)
 	if retry == nil do return
-	retry.undoing, retry.redoing = job.undoing, job.redoing
+	retry.undoing, retry.redoing   = job.undoing, job.redoing
+	retry.redo_step, job.redo_step = job.redo_step, {}
 	jobs_tidy(app)
 }
 
@@ -92,6 +93,9 @@ job_view_subject :: proc(job: ^Job) -> (name, destination: string, more: int) {
 	dest := job.dest
 	if job.kind == .Compress { return job_view_name(dest), job_view_name(fs.parent(dest)), 0 }
 	if len(job.targets) == 1 { dest = fs.parent(job.targets[0]) }
+	if job.selection_count > 0 {
+		return fmt.temp(i18n.tr(job.selection_count, "{} item", "{} items"), job.selection_count), job_view_name(dest), 0
+	}
 	if len(job.sources) == 0 do return "", job_view_name(dest), 0
 	return job_view_name(job.sources[0]), job_view_name(dest), len(job.sources) - 1
 }

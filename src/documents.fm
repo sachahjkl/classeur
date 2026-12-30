@@ -1,159 +1,287 @@
 #module classeur
 
+#import "base:intrinsics"
 #import "std:collections"
 #import "std:memory"
 #import "std:os"
+#import "std:slice"
 #import "std:strings"
 host :: #import "trame:host"
 i18n :: #import "trame:i18n"
+platform :: #import "trame:platform"
 ui :: #import "trame:ui"
 fs :: #import "fs"
 
+// Limit tab changes and reveals to one small group of input items between host frames.
+DOCUMENTS_PER_FRAME :: 16
+
+Document_Kind :: enum u8 { Missing, Directory, File }
+
 Document :: struct {
-	path: string,
-	info: Maybe(fs.Info),
+	kind:   Document_Kind,
+	hidden: bool,
+	stored_from, stored_size: int, // zero size keeps the native path
+	target: int,
+}
+
+Document_Target :: struct {
+	folder: string,
+	hidden: bool, // at least one requested file needs hidden rows
+	tab, navigation:       u64,
+	selected, unavailable: bool,
 }
 
 Document_Batch :: struct {
-	app:   ^App,
-	items: []Document,
-	next:  ^Document_Batch,
+	input:   platform.Open_Batch,
+	items:   []Document,
+	stored:  collections.Array(u8),
+	targets: collections.Array(Document_Target),
+	next:    int,
+	panel:   ^Panel,
 }
 
-document_open :: proc(h: ^host.Host, paths: []string) {
-	app := (^App)(h.user)
-	if app.closing || len(paths) == 0 do return
-	heap  := os.heap_allocator()
-	batch := memory.new(Document_Batch, heap) or { return }
-	items := memory.make_slice(Document, len(paths), heap) or { memory.free(batch, heap); return }
-	batch^ = {.app, .items}
-
-	for path, index in paths {
-		items[index].path = strings.clone(path, heap) or {
-			document_free(batch)
-			return
-		}
+document_open :: proc(h: ^host.Host, input: platform.Open_Batch) {
+	app   := (^App)(h.user)
+	owned := input
+	if app.closing || app.document_busy || len(owned.paths) == 0 {
+		platform.open_batch_destroy(&owned)
+		return
 	}
 
-	// Protect the incoming request even if session loading finishes before the worker gets to it.
+	// Protect the request while the startup read and the Finder worker are still pending.
 	app.start_acted = true
-	if app.document_last != nil { app.document_last.next = batch } else { app.document_first = batch }
-	app.document_last = batch
-	app.answers_due  += 1
-	document_submit(app)
-}
-
-@(private = "file")
-document_submit :: proc(app: ^App) {
-	if app.closing || app.document_active != nil do return
-
-	for app.document_first != nil {
-		batch := app.document_first
-		app.document_first = batch.next
-		if app.document_first == nil { app.document_last = nil }
-		if app_task_submit(app, &app.pool, document_read, batch) {
-			app.document_active = batch
-			return
-		}
-		app.answers_due -= 1
-		document_free(batch)
+	if !app.headless { platform.raise_window(h.win) }
+	batch := memory.new(Document_Batch, os.heap_allocator()) or {
+		platform.open_batch_destroy(&owned)
+		return
 	}
+	batch.input = owned
+	intrinsics.atomic_store(&app.document_work, batch)
+	if !app_task_submit(app, &app.pool, document_read, app) {
+		intrinsics.atomic_store(&app.document_work, nil)
+		document_free(batch)
+		return
+	}
+	app.document_busy = true
+	app.answers_due  += 1
+	// Finder's queue already holds the rest in order. Leave it there instead of building another queue.
+	h.open_batch = nil
 }
 
 @(private = "file")
 document_read :: proc(data: rawptr) {
-	batch := (^Document_Batch)(data)
-
-	for &item in batch.items {
-		info     := fs.stat(item.path) or_continue
-		item.info = info
-		stored   := fs.stored_path(item.path)
-		if stored == item.path do continue
-		heap  := os.heap_allocator()
-		owned := strings.clone(stored, heap) or_continue
-		memory.free(item.path, heap)
-		item.path = owned
+	app   := (^App)(data)
+	batch := intrinsics.atomic_exchange(&app.document_work, nil)
+	if batch == nil do return
+	if !document_classify(app, batch) {
+		memory.free(batch.items, os.heap_allocator())
+		batch.items = nil
 	}
+	intrinsics.atomic_store(&app.document_result, batch)
 
-	_ = ui.post(&batch.app.main.state, document_done, batch)
+	// A refused or discarded wake does not own the result. Close can take either mailbox.
+	if intrinsics.atomic_load(&app.document_cancel) {
+		document_free(intrinsics.atomic_exchange(&app.document_result, nil))
+		return
+	}
+	_ = ui.post(&app.main.state, proc(_: rawptr, _: u64) {})
 }
 
 @(private = "file")
-document_done :: proc(data: rawptr, _: u64) {
-	batch := (^Document_Batch)(data)
-	defer document_free(batch)
-	app := batch.app
-	app.answers_due    -= 1
-	app.document_active = nil
-	panel := current_panel(app)
-	if panel != nil {
-		revealed := collections.map_make(^Tab, bool, 0, context.temp_allocator)
+document_classify :: proc(app: ^App, batch: ^Document_Batch) -> bool {
+	heap         := os.heap_allocator()
+	items        := memory.make_slice(Document, len(batch.input.paths), heap) or { return false }
+	batch.items   = items
+	batch.stored  = collections.array_make(u8, 0, heap)
+	batch.targets = collections.array_make(Document_Target, 0, heap)
+	scratch      := memory.growing_arena_make(heap)
+	defer memory.growing_arena_destroy(&scratch)
+	worker_context := context
+	worker_context.temp_allocator = memory.growing_arena_allocator(&scratch)
 
-		for item in batch.items {
-			info, found := item.info.?
-			if !found {
-				say(app, i18n.tr("{}: cannot open."), item.path)
-				continue
-			}
-			directory := info.kind == .Directory
-			folder    := directory ?item.path: fs.parent(item.path)
-			tab: ^Tab
-
-			for candidate, index in collections.to_slice(&panel.tabs) {
-				if candidate.kind != .Location || candidate.path != folder do continue
-				if !directory && (candidate.filter_open || candidate.flat) do continue
-				tab = candidate
-				tab_activate(app, panel, index)
-				break
-			}
-
-			if tab == nil {
-				tab_open(app, panel, folder, panel.active + 1, literal = true)
-				tab_activate(app, panel, panel.active)
-				tab = panel_tab(panel)
-			}
-			if !directory {
-				name        := fs.base(item.path)
-				show_hidden := !tab.folder.show_hidden && (.Hidden in info.flags || strings.has_prefix(name, "."))
-				_, prepared := collections.get(&revealed, tab)
-				if !prepared { tab_select_forget(tab) }
-				if !prepared || show_hidden {
-					tab.folder.show_hidden = tab.folder.show_hidden || show_hidden
-					tab_load(app, tab)
-					_ = collections.set(&revealed, tab, true)
-				}
-				owned := strings.clone(name, os.heap_allocator()) or { continue }
-				if collections.append(&tab.select_names, owned) != nil { memory.free(owned, os.heap_allocator()) }
+	for path, index in batch.input.paths {
+		if intrinsics.atomic_load(&app.document_cancel) do return false
+		context = worker_context
+		defer memory.free_all(context.temp_allocator)
+		item       := &items[index]
+		info       := fs.stat(path) or_continue
+		item.kind   = info.kind == .Directory ? .Directory: .File
+		item.hidden = .Hidden in info.flags
+		stored     := fs.stored_path(path)
+		if stored != path {
+			offset := batch.stored.count
+			if collections.append_slice(&batch.stored, transmute([]u8) stored) == nil {
+				item.stored_from, item.stored_size = offset, len(stored)
 			}
 		}
 	}
-	app_frames(app)
-	document_submit(app)
-}
 
-document_forget :: proc(app: ^App) {
-	for app.document_first != nil {
-		batch := app.document_first
-		app.document_first = batch.next
-		document_free(batch)
+	// The folder index borrows from the finished storage, which no longer moves.
+	groups := collections.map_make(string, int, 0, heap)
+	defer collections.destroy(&groups)
+
+	for &item, index in items {
+		if intrinsics.atomic_load(&app.document_cancel) do return false
+		if item.kind != .File do continue
+		path   := document_path(batch, index)
+		folder := fs.parent(path)
+		target, found := collections.get(&groups, folder)
+		if !found {
+			target = batch.targets.count
+			if collections.append(&batch.targets, { .folder }) != nil do return false
+			if collections.set(&groups, folder, target) != nil do return false
+		}
+		item.target = target
+		group      := &batch.targets.data[target]
+		if item.hidden || strings.has_prefix(fs.base(path), ".") { group.hidden = true }
 	}
 
-	app.document_last = nil
+	return true
 }
 
-// Closing discards posted results and can discard work that never started.
-document_release_active :: proc(app: ^App) {
-	if app.document_active == nil do return
+@(private = "file")
+document_path :: proc(batch: ^Document_Batch, index: int) -> string {
+	item := &batch.items[index]
+	if item.stored_size == 0 do return batch.input.paths[index]
+	return string(collections.to_slice(&batch.stored)[item.stored_from:][:item.stored_size])
+}
+
+document_tick :: proc(app: ^App) {
+	if !app.document_busy || app.closing || platform.is_closed(app.main.win) do return
+	if app.document_active == nil {
+		app.document_active = intrinsics.atomic_exchange(&app.document_result, nil)
+		if app.document_active == nil {
+			// A post can fail. The next frame can still take the published result.
+			ui.wake_within(&app.main.state, DOCUMENT_RESULT_WAKE_MS)
+			return
+		}
+		app.document_active.panel = current_panel(app)
+	}
+	batch := app.document_active
+	if !slice.contains(collections.to_slice(&app.panels), batch.panel) {
+		document_finish(app)
+		return
+	}
+
+	stop := batch.next + min(DOCUMENTS_PER_FRAME, len(batch.items) - batch.next)
+
+	for batch.next < stop {
+		if !document_dispatch(app, batch, batch.next) do return
+		batch.next += 1
+	}
+
+	if batch.next == len(batch.items) { document_finish(app) } else { app_frames(app) }
+}
+
+// A long filesystem read normally wakes via ui.post. This deadline covers a refused post.
+@(private = "file") DOCUMENT_RESULT_WAKE_MS :: 100
+
+@(private = "file")
+document_dispatch :: proc(app: ^App, batch: ^Document_Batch, index: int) -> bool {
+	item := &batch.items[index]
+	path := document_path(batch, index)
+	if item.kind == .Missing {
+		say(app, i18n.tr("{}: cannot open."), path)
+		return true
+	}
+
+	panel := batch.panel
+	if item.kind == .Directory {
+		document_tab(app, panel, path, false)
+		return true
+	}
+
+	group := &batch.targets.data[item.target]
+	if group.unavailable do return true
+	tab: ^Tab
+	if group.tab == 0 {
+		tab = document_tab(app, panel, group.folder, true)
+		if tab == nil do return true
+		group.tab, group.navigation = tab.id, tab.navigation
+		tab_select_forget(app, tab)
+		show_hidden := group.hidden && !tab.folder.show_hidden
+		tab.folder.show_hidden = tab.folder.show_hidden || group.hidden
+		if !tab.loading || show_hidden { tab_load(app, tab) }
+	} else {
+		for candidate, slot in collections.to_slice(&panel.tabs) {
+			if candidate.id != group.tab do continue
+			if !document_target_matches(group, candidate) do break
+			tab = candidate
+			if tab.loading do return false
+			tab_activate(app, panel, slot)
+			break
+		}
+
+		if tab == nil do return true
+	}
+	if tab.loading do return false
+
+	view := &tab.folder
+	// A normal folder read prepares this index. Do not rebuild it from a frame.
+	if !view.loaded || view.listing.path != group.folder || view.name_index_n != view.listing.entries.count do return true
+	entry := folder_find_name(view, fs.base(path))
+	if entry < 0 || entry >= view.row_of.count || view.row_of.data[entry] < 0 do return true
+	row := int(view.row_of.data[entry])
+	if !group.selected {
+		folder_select_none(view)
+		view.sel_bytes, view.sel_indices, view.sel_zips = 0, 0, 0
+		view.bytes_of, view.bytes_known = view.version, true
+		folder_cursor_place(view, row)
+		ui.list_select(&tab.vl, row / tab_row_items(tab))
+		group.selected = true
+	}
+	folder_set_row(view, row, true)
+	return true
+}
+
+@(private = "file")
+document_target_matches :: proc(group: ^Document_Target, tab: ^Tab) -> bool {
+	return tab.id == group.tab && tab.navigation == group.navigation && tab.path == group.folder && !tab.filter_open && !tab.flat
+}
+
+@(private = "file")
+document_tab :: proc(app: ^App, panel: ^Panel, folder: string, reveal: bool) -> ^Tab {
+	for candidate, index in collections.to_slice(&panel.tabs) {
+		if candidate.kind != .Location || candidate.path != folder do continue
+		if reveal && (candidate.filter_open || candidate.flat) do continue
+		tab_activate(app, panel, index)
+		return candidate
+	}
+
+	tab_open(app, panel, folder, panel.active + 1, literal = true)
+	tab_activate(app, panel, panel.active)
+	return panel_tab(panel)
+}
+
+@(private = "file")
+document_finish :: proc(app: ^App) {
+	document_free(app.document_active)
+	app.document_active = nil
+	app.document_busy   = false
+	app.answers_due    -= 1
+	app.main.open_batch = document_open
+	app_frames(app)
+	if platform.open_batch_pending(app.main.win) { platform.wake(app.main.win) }
+}
+
+document_close :: proc(app: ^App) {
+	app.main.open_batch = nil
+	intrinsics.atomic_store(&app.document_cancel, true)
+	document_free(intrinsics.atomic_exchange(&app.document_work, nil))
+	document_free(intrinsics.atomic_exchange(&app.document_result, nil))
+	if app.document_busy { app.answers_due -= 1 }
+	app.document_busy = false
 	document_free(app.document_active)
 	app.document_active = nil
 }
 
 @(private = "file")
 document_free :: proc(batch: ^Document_Batch) {
+	if batch == nil do return
+	platform.open_batch_destroy(&batch.input)
+	collections.destroy(&batch.stored)
+	collections.destroy(&batch.targets)
 	heap := os.heap_allocator()
-
-	for item in batch.items { memory.free(item.path, heap) }
-
 	memory.free(batch.items, heap)
 	memory.free(batch, heap)
 }

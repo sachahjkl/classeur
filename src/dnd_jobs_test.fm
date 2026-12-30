@@ -1,0 +1,185 @@
+#module classeur
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+fs :: #import "fs"
+platform :: #import "trame:platform"
+session :: #import "trame:testkit/session"
+tasks :: #import "trame:tasks"
+unwatched :: #import "trame:testkit/unwatched"
+
+@(test)
+drop_offer_zero_sync :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			root   := make_fixture(t, {"Destination/", "source.txt"})
+			s, app := start(t, {root}, home = root)
+			dir    := fs.join(root, "Destination", context.temp_allocator)
+			source := fs.join(root, "source.txt", context.temp_allocator)
+			position: [2]f32
+
+			for zone in collections.to_slice(&app.drop_zones_last) {
+				if zone.path == dir { position = (zone.rect.min + zone.rect.max) * 0.5 }
+			}
+
+			if !testing.expect(t, position != {}) do return
+			data := platform.Drag_Data {files = collections.array_make(string, 1, os.heap_allocator())}
+			defer collections.destroy(&data.files)
+			_    = collections.append(&data.files, source)
+			win := app.main.win
+			if !testing.expect(t, platform.drop_inject(win, .Drop_Enter, position, &data, { .Copy })) do return
+			session.frame(s)
+			testing.expect_value(t, app.drop_hover, dir)
+			handler, user := platform.drop_sync_get(win)
+			if !testing.expect(t, handler != nil) do return
+			offer := platform.drop_data(win).offer
+			testing.expect(t, handler(user, win, {kind = .Drop_Over}) == nil)
+			testing.expect(t, handler(user, win, {kind = .Drop_Leave}) == nil)
+			testing.expect_value(t, app.drop_hover, dir)
+			if !testing.expect(t, platform.drop_inject(win, .Drop, position, allowed = { .Copy })) do return
+			testing.expect(t, handler(user, win, {kind = .Drop, pos = position, drop_allowed = {.Copy}}) == nil)
+			testing.expect_value(t, app.jobs.next_id, 0)
+			testing.expect_value(t, app.drop_hover, dir)
+			testing.expect(t, platform.drop_data(win, offer) != nil, "zero did not release the real terminal offer")
+			drop       := platform.Event {kind = .Drop, pos = position, drop_allowed = {.Copy}, drop_offer = offer}
+			app.closing = true
+			testing.expect(t, handler(user, win, drop) == nil, "closing refuses a terminal event")
+			app.closing = false
+			testing.expect_value(t, app.jobs.next_id, 0)
+			original := platform.drop_data(win, offer)
+			if !testing.expect(t, original != nil, "closing leaves the offer with the platform") do return
+			paths, bytes := original.files.data, raw_data(original.files.data[0])
+			session.frame(s)
+			testing.expect_value(t, app.jobs.next_id, 1)
+			if !testing.expect_value(t, app.jobs.list.count, 1) do return
+			job := app.jobs.list.data[0]
+			testing.expect(t, job.drop_batch.data.offer == offer && raw_data(job.sources) == paths &&
+				raw_data(job.sources[0]) == bytes, "the admitted job takes the original terminal payload")
+			wait_jobs(s)
+
+			// Reuse the registered identifier to force refusal after the terminal batch is taken.
+			app.jobs.next_id = 0
+			if !testing.expect(t, platform.drop_inject(win, .Drop_Enter, position, &data, { .Copy })) do return
+			drop.drop_offer = platform.drop_data(win).offer
+			if !testing.expect(t, platform.drop_inject(win, .Drop, position, allowed = { .Copy })) do return
+			retired := app.jobs.retired_pending
+			testing.expect(t, handler(user, win, drop) == nil, "a refused job cannot accept the drop")
+			testing.expect(t, platform.drop_data(win, drop.drop_offer) == nil, "only the rejected offer was taken")
+			testing.expect(t, app.jobs.retired_pending != retired, "the worker owns the rejected payload")
+			testing.expect_value(t, app.jobs.list.count, 1)
+			session.frame(s)
+		})
+}
+
+@(test)
+drop_offer_late_invalid_source :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			root   := make_fixture(t, {"Destination/", "Destination/selected.txt", "valid.txt"})
+			dir    := fs.join(root, "Destination", context.temp_allocator)
+			valid  := fs.join(root, "valid.txt", context.temp_allocator)
+			local  := fs.join(dir, "selected.txt", context.temp_allocator)
+			target := fs.join(dir, "valid.txt", context.temp_allocator)
+			s, app := start(t, {dir}, home = root)
+			tab    := current_tab(app)
+			point_at(t, tab, "selected.txt")
+			serial := tab.serial
+			data   := platform.Drag_Data {files = collections.array_make(string, 2, os.heap_allocator())}
+			defer collections.destroy(&data.files)
+			win := app.main.win
+			position: [2]f32
+
+			for zone in collections.to_slice(&app.drop_zones_last) {
+				if zone.path == dir { position = (zone.rect.min + zone.rect.max) * 0.5 }
+			}
+
+			if !testing.expect(t, position != {}) do return
+
+			// A valid first source must not copy before a later source fails.
+			// An entirely local batch must not start a copy or ask about a collision.
+			batches := [2][]string {{valid, root}, {local}}
+
+			for sources, index in batches {
+				collections.clear(&data.files)
+				_ = collections.append_slice(&data.files, sources)
+				if !testing.expect(t, platform.drop_inject(win, .Drop_Enter, position, &data, { .Copy })) do return
+				offer := platform.drop_data(win).offer
+				if !testing.expect(t, platform.drop_inject(win, .Drop, position, allowed = { .Copy })) do return
+				session.frame(s)
+				testing.expect(t, platform.drop_data(win, offer) == nil)
+				if !testing.expect_value(t, app.jobs.list.count, index + 1) do return
+				job := app.jobs.list.data[index]
+				wait_jobs(s)
+				operation := tasks.operation_find(&app.jobs.operations, job.attempt.id)
+				testing.expect(t, operation != nil && operation.phase == .Cancelled)
+				testing.expect_value(t, job.state, Job_State.Cancelled)
+				testing.expect_value(t, job.files_total, 0)
+				testing.expect_value(t, job.done.count, 0)
+				testing.expect_value(t, tab.serial, serial)
+				testing.expect_value(t, folder_selection_count(&tab.folder), 1)
+				testing.expect_value(t, app.undo.count, 0)
+			}
+
+			testing.expect(t, !fs.exists(target), "the first source did not leave a partial copy")
+		})
+}
+
+@(test)
+drop_offer_retry_and_release :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			root    := make_fixture(t, {"Destination/", "source.txt"})
+			dir     := fs.join(root, "Destination", context.temp_allocator)
+			source  := fs.join(root, "source.txt", context.temp_allocator)
+			heap    := os.heap_allocator()
+			tracker := memory.tracking_allocator_make(heap, heap)
+			defer memory.tracking_allocator_destroy(&tracker)
+			allocator := memory.tracking_allocator(&tracker)
+			s, app    := start(t, {dir}, home = root)
+			defer jobs_stop(app)
+			data := platform.Drag_Data {files = collections.array_make(string, 1, heap)}
+			defer collections.destroy(&data.files)
+			_      = collections.append(&data.files, source)
+			batch := platform.Drop_Batch {data = platform.drag_data_clone(data, allocator), .allocator}
+			defer platform.drop_batch_destroy(&batch)
+			paths, bytes := batch.data.files.data, raw_data(batch.data.files.data[0])
+			id_before    := app.jobs.next_id
+			job := job_add(app, .Copy, nil, dir, drop_batch = &batch)
+			if !testing.expect(t, job != nil) do return
+			testing.expect(t, batch.allocator.procedure == nil, "admission cleared the caller's ownership")
+			retained := tracker.live_count
+			job_retry(app, job)
+			testing.expect_value(t, app.jobs.list.count, 1)
+			testing.expect(t, job.drop_batch.data.files.data == paths, "refused retry kept the predecessor's batch")
+
+			rejected := platform.Drop_Batch {data = platform.drag_data_clone(data, allocator), .allocator}
+			defer platform.drop_batch_destroy(&rejected)
+			app.jobs.next_id = id_before // The registry refuses a second operation with the same identifier.
+			testing.expect(t, job_add(app, .Copy, nil, dir, drop_batch = &rejected) == nil)
+			testing.expect(t, rejected.allocator.procedure != nil, "refused admission kept caller ownership")
+			platform.drop_batch_destroy(&rejected)
+			testing.expect_value(t, tracker.live_count, retained)
+
+			job_cancel(job)
+			wait_jobs(s)
+			testing.expect_value(t, job.state, Job_State.Cancelled)
+			testing.expect_value(t, job.files_total, 0)
+			job_retry(app, job)
+			if !testing.expect_value(t, app.jobs.list.count, 1) do return
+			retry := app.jobs.list.data[0]
+			testing.expect(t, retry != job && retry.drop_batch.data.files.data == paths)
+			testing.expect(t, len(retry.sources) == 1 && raw_data(retry.sources) == paths && raw_data(retry.sources[0]) == bytes)
+			testing.expect_value(t, tracker.live_count, retained)
+			wait_jobs(s)
+			testing.expect_value(t, retry.state, Job_State.Done)
+			testing.expect_value(t, folder_selection_count(&current_tab(app).folder), 1)
+			testing.expect_value(t, app.undo.count, 1)
+
+			// Closing can also discard a batch the worker has not received.
+			waiting := platform.Drop_Batch {data = platform.drag_data_clone(data, allocator), .allocator}
+			defer platform.drop_batch_destroy(&waiting)
+			if !testing.expect(t, job_add(app, .Copy, nil, dir, drop_batch = &waiting) != nil) do return
+			jobs_stop(app)
+			testing.expect_value(t, tracker.live_count, 0)
+			testing.expect_value(t, tracker.bad_free_count, 0)
+		})
+}

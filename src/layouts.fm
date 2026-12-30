@@ -13,9 +13,9 @@ fmt :: #import "std:format"
 #import "std:strings"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
-platform :: #import "trame:platform"
 store :: #import "trame:store"
 ui :: #import "trame:ui"
+fs :: #import "fs"
 
 Layout :: struct {
 	name, text: string, // owned
@@ -41,9 +41,10 @@ layouts_free :: proc(l: ^Layouts) {
 }
 
 layouts_file :: proc(app: ^App) -> string {
+	if app.standalone do return ""
 	if app.session_path != "" { return strings.concatenate([]string { app.session_path, ".layouts" }, context.temp_allocator) or_else "" }
-	if app.headless do return ""
-	return strings.concatenate([]string {platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/layouts"}, context.temp_allocator) or_else ""
+	if app.files.config_dir == "" do return ""
+	return fs.join(app.files.config_dir, "layouts", context.temp_allocator)
 }
 
 // The layouts of the file's text. Read at the start by the session's worker (the session module start read request), never on
@@ -107,7 +108,7 @@ layouts_save :: proc(app: ^App) {
 }
 
 layouts_flush :: proc(app: ^App) {
-	if app.start_read == .Reading do return
+	if app.start_read == .Reading || app.start_read == .Unavailable do return
 	if !app.layouts.write_due do return
 	app.layouts.write_due = false
 	b := strings.builder_make(0, context.temp_allocator)
@@ -149,7 +150,7 @@ layout_open :: proc(app: ^App, name: string) -> bool {
 		if x.name != name do continue
 		text := (strings.clone(x.text, context.temp_allocator) or_else "")
 
-		for p in collections.to_slice(&app.panels) { panel_destroy(p) }
+		for p in collections.to_slice(&app.panels) { panel_destroy(p, app) }
 
 		collections.clear(&app.panels)
 		if !panels_open(app, text) {

@@ -45,10 +45,11 @@ main :: proc() {
 	cli.exit(run(os.args[1:]))
 }
 
-run :: proc(given: []string) -> cli.Exit {
-	if len(given) == 1 && given[0] == "--file-manager-service" { return file_manager_service() }
+run :: proc(raw: []string) -> cli.Exit {
+	arguments, literal_paths := cli.launch_documents(raw)
+	if len(arguments) == 1 && arguments[0] == "--file-manager-service" && len(literal_paths) == 0 { return file_manager_service() }
 	// (--install, --uninstall and --status: no window; --setup: the window, the install's dialog open)
-	cmd, rest := setup.command_of(given)
+	cmd, rest := setup.command_of(arguments)
 	#if INTEGRATED_INSTALL {
 		if setup.command_alone(cmd) { return setup.command_run(cmd, setup_options(), process.console_write) }
 	} else {
@@ -62,6 +63,8 @@ run :: proc(given: []string) -> cli.Exit {
 	// (the toolkit's `--pref name=value`, as every program takes it: kept for the registry, which app_run makes, and
 	// never read as a folder)
 	pref_args := collections.array_make(string, 0, context.temp_allocator)
+	if collections.array_reserve(&folders, len(args) + len(literal_paths)) != .None do return .Failed
+	if collections.array_reserve(&pref_args, len(args)) != .None do return .Failed
 	setup_asked, standalone := cmd == .Setup, false
 
 	for i := 0; i < len(args); i += 1 {
@@ -78,7 +81,7 @@ run :: proc(given: []string) -> cli.Exit {
 		}
 		switch a {
 		case "--select", "--properties":
-			if folders.count != 0 || i + 1 == len(args) do return .Usage
+			if folders.count != 0 || (i + 1 == len(args) && len(literal_paths) == 0) do return .Usage
 			_ = collections.append(&folders, a)
 			continue
 		case "--window":
@@ -91,10 +94,14 @@ run :: proc(given: []string) -> cli.Exit {
 			_ = os.write_standard_output(USAGE)
 			return .Done
 		}
-		// (absolute: a second start hands them to the first, which runs in another folder)
-		abs, err := os.absolute_path(a, context.temp_allocator)
-		_         = collections.append(&folders, err == .None ?abs: a)
+		_ = collections.append(&folders, a)
 	}
 
-	return app_run(collections.to_slice(&folders), setup_asked, standalone, collections.to_slice(&pref_args))
+	literal_from := folders.count
+
+	for path in literal_paths {
+		_ = collections.append(&folders, path)
+	}
+
+	return app_run(collections.to_slice(&folders), setup_asked, standalone, collections.to_slice(&pref_args), literal_from)
 }

@@ -98,6 +98,10 @@ test_large_folder :: proc(t: ^testing.T) {
 
 			// the selection's size, counted as it changes: every row, the bytes of the files that hold one
 			folder_select_all(f)
+			session.wait_until(s, proc(s: ^session.Session) -> bool {
+					folder := &current_tab((^App)(s.user)).folder
+					return folder.bytes_known && folder.bytes_of == folder.version
+				}, "the worker counts the selected file bytes")
 			bytes, n := folder_selection_size(f)
 			testing.expect_value(t, n, LARGE_FOLDER)
 			testing.expect_value(t, bytes, i64(LARGE_FOLDER / LARGE_EVERY_BYTE))
@@ -109,6 +113,7 @@ test_large_folder :: proc(t: ^testing.T) {
 			// typed in the filter: the rows that hold its letters in their order, the best matched first
 			session.key(s, .F, {.Ctrl})
 			session.type_text(s, LARGE_FILTER)
+			wait_read(s)
 			want := 0
 
 			for e in fs.entries_slice(&f.listing) { if fuzzy_holds(e.name, LARGE_FILTER) { want += 1 } }
@@ -125,17 +130,21 @@ test_large_folder :: proc(t: ^testing.T) {
 			}
 
 			session.key(s, .Escape)
-			session.frames(s, 2)
+			wait_read(s)
 			testing.expect_value(t, f.shown.count, LARGE_FOLDER)
 
 			// a type left out (by the types kept with the listing), then back
-			folder_toggle_type(f, "md")
+			folder_toggle_type(f, "md", prepare = false)
+			tab_prepare_view(app, tab)
+			wait_read(s)
 			testing.expect_value(t, f.shown.count, LARGE_FOLDER - LARGE_FOLDER / LARGE_EVERY_MD)
 			testing.expect_value(t, f.files, LARGE_FOLDER)
-			folder_toggle_type(f, "md")
+			folder_toggle_type(f, "md", prepare = false)
+			tab_prepare_view(app, tab)
+			wait_read(s)
 			testing.expect_value(t, f.shown.count, LARGE_FOLDER)
 
-			// a paste of many names: they are selected when the folder is read again, the cursor on the first
+			// A reveal batch keeps its order and survives a superseding read.
 			// (owned: the tab deletes them)
 			if tab.select_names.allocator.procedure == nil { tab.select_names.allocator = os.heap_allocator() }
 
@@ -143,8 +152,9 @@ test_large_folder :: proc(t: ^testing.T) {
 
 			_ = collections.append(&tab.select_names, (strings.clone("gone.txt", context.allocator) or_else ""))
 			tab_load(app, tab)
+			tab_load(app, tab)
 			wait_read(s)
-			testing.expect_value(t, f.selected.count, LARGE_FOLDER / 2)
+			testing.expect_value(t, folder_selection_count(f), LARGE_FOLDER / 2)
 			testing.expect_value(t, tab.select_names.count, 0)
 			e := folder_cursor_entry(f)
 			testing.expect(t, e != nil && e.name == large_name(LARGE_FOLDER - 1), "the cursor on the first name pasted")
@@ -157,7 +167,8 @@ test_large_folder :: proc(t: ^testing.T) {
 // it shows is made with the new ones (sorted, hidden files shown, a type left out); the names selected and the cursor stay on their entries.
 @(test)
 test_folder_take_settings_changed :: proc(t: ^testing.T) {
-	unwatched.run(t, proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t   := (^testing.T)(data)
 			ctx := context
 			ctx.allocator = os.heap_allocator()
 			context       = ctx
@@ -178,7 +189,7 @@ test_folder_take_settings_changed :: proc(t: ^testing.T) {
 			folder_cursor_to_name(&f, "c.txt")
 			folder_pick(&f, f.sel, {.Ctrl})
 			folder_pick(&f, 1, {.Ctrl}) // (b.txt)
-			testing.expect_value(t, f.selected.count, 2)
+			testing.expect_value(t, folder_selection_count(&f), 2)
 
 			p: Folder
 			folder_view_copy(&p, &f)
@@ -193,13 +204,13 @@ test_folder_take_settings_changed :: proc(t: ^testing.T) {
 			for i in collections.to_slice(&f.shown) { _ = collections.append(&names, f.listing.entries.data[i].name) }
 
 			testing.expect_value(t, perf_names_str(collections.to_slice(&names)), `["e.txt", "d.txt", "c.txt", "b.txt", "a.txt"]`)
-			testing.expect_value(t, f.selected.count, 2)
+			testing.expect_value(t, folder_selection_count(&f), 2)
 			testing.expect(t, folder_entry_selected(&f, folder_find_name(&f, "b.txt")) && folder_entry_selected(&f, folder_find_name(&f, "c.txt")), "the names selected")
 			testing.expect_value(t, folder_cursor_entry(&f).name, "b.txt") // (the last picked)
 			bytes, _ := folder_selection_size(&f)
 			testing.expect_value(t, bytes, i64(5))
 			testing.expect_value(t, f.files, 5)
-		})
+		}, t)
 }
 
 // The date filter by the days kept with the listing: today's entry left out, the others kept.

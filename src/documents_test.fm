@@ -8,8 +8,10 @@ fmt :: #import "std:format"
 #import "std:sync"
 #import "std:testing"
 fs :: #import "fs"
+platform :: #import "trame:platform"
 session :: #import "trame:testkit/session"
 unwatched :: #import "trame:testkit/unwatched"
+ui :: #import "trame:ui"
 
 @(test)
 test_finder_open_keeps_batches_in_order :: proc(t: ^testing.T) {
@@ -39,19 +41,35 @@ test_finder_open_keeps_batches_in_order :: proc(t: ^testing.T) {
 			app := app_open({headless = true, home = root, session = session_path, start_gate = &gate})
 			if !testing.expect(t, app != nil) { sync.sema_post(&gate); return }
 			testing.cleanup(t, proc(data: rawptr) { app_close((^App)(data)) }, app)
-			// Delivery can precede completion of the session read. The callback borrows its strings.
-			app.main.open_documents(&app.main, {first, folder})
-			borrowed := memory.make_slice(u8, len(file), heap) or_else nil
-			_         = copy(borrowed, transmute([]u8) file)
-			app.main.open_documents(&app.main, {string(borrowed)})
-
-			for &byte in borrowed { byte = ' ' }
-
-			memory.free(borrowed, heap)
-			sync.sema_post(&gate)
 			s := session.attach(t, {win = app.main.win, state = &app.main.state, renderer = &app.shared.r,
 					user = app, allocator = heap, frame = proc(user: rawptr) { app_frame((^App)(user)) } })
-			wait_read(s)
+			// These views stay alive with the fixture. The native batch owns its views in production.
+			folders := [first, folder]
+			app.main.open_batch(&app.main, {paths = folders[:]})
+			#if target.OS == .Darwin && #config(TRAME_DARWIN_DESKTOP_TEST, false) {
+				// The second delivery must stay in the native queue while the first is active.
+				input := memory.make_slice(u8, len(file), heap) or_else nil
+				_      = copy(input, transmute([]u8) file)
+				taken := platform.inject_open_batch(app.main.win, {string(input)})
+
+				for &byte in input { byte = ' ' }
+
+				memory.free(input, heap)
+				testing.expect(t, taken)
+				testing.expect(t, app.main.open_batch == nil && platform.open_batch_pending(app.main.win))
+				sync.sema_post(&gate)
+				session.wait_until(s, proc(s: ^session.Session) -> bool {
+						app := (^App)(s.user)
+						return !platform.open_batch_pending(app.main.win)
+					}, "the second Finder batch reaches the app")
+				wait_read(s)
+			} else {
+				sync.sema_post(&gate)
+				wait_read(s)
+				paths := [file]
+				app.main.open_batch(&app.main, {paths = paths[:]})
+				wait_read(s)
+			}
 			testing.expect_value(t, app.start_read, Start_Read.Dropped)
 			tab := current_tab(app)
 			if !testing.expect(t, tab != nil) do return
@@ -65,10 +83,140 @@ test_finder_open_keeps_batches_in_order :: proc(t: ^testing.T) {
 			testing.expect(t, tabs[2] == tab)
 
 			// A later Finder request reuses a tab. No request schedules a file transfer.
-			root_tab := tabs[0]
-			app.main.open_documents(&app.main, {root_tab.path})
+			root_tab   := tabs[0]
+			root_paths := [root_tab.path]
+			app.main.open_batch(&app.main, {paths = root_paths[:]})
 			wait_read(s)
 			testing.expect(t, current_tab(app) == root_tab)
 			testing.expect_value(t, app.jobs.next_id, 0)
+		})
+}
+
+@(test)
+test_finder_open_reveals_same_folder_across_frames :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			folder\ _name :: "Photos"
+			first\  _name :: "z-first.txt" // Finder order differs from the folder's sort order.
+			hidden\ _name :: ".last.txt" // Hidden rows are needed only by the last path.
+			full_frames :: 2 // The selection crosses the growth threshold of a table sized for the first frame.
+			file_count :: DOCUMENTS_PER_FRAME * full_frames + 1
+			names: [file_count]string
+			names[0], names[file_count - 1] = first_name, hidden_name
+
+			for index in 1..<file_count - 1 { names[index] = fmt.temp("photo-{}.txt", index) }
+
+			files: [file_count + 1]string
+			files[0] = folder_name + "/"
+
+			for name, index in names { files[index + 1] = fmt.temp("{}/{}", folder_name, name) }
+
+			root := make_fixture(t, files)
+			heap := os.heap_allocator()
+			paths: [file_count]string
+
+			for entry, index in files[1:] { paths[index] = fs.join(root, entry, heap) }
+
+			defer for path in paths { memory.free(path, heap) }
+
+			s, app := start(t, {root}, home = root)
+			testing.expect(t, !current_tab(app).folder.show_hidden)
+			app.main.open_batch(&app.main, {paths = paths[:]})
+
+			session.wait_until(s, proc(s: ^session.Session) -> bool {
+					app := (^App)(s.user)
+					return !app.document_busy || (app.document_active != nil && app.document_active.next > 0)
+				}, "the first frame applies Finder results")
+			if !testing.expect(t, app.document_active != nil, "one frame leaves part of the batch") do return
+			testing.expect_value(t, app.document_active.next, DOCUMENTS_PER_FRAME)
+			tab := current_tab(app)
+			if !testing.expect(t, tab != nil) do return
+			testing.expect_value(t, folder_selection_count(&tab.folder), DOCUMENTS_PER_FRAME)
+
+			wait_read(s)
+			testing.expect(t, current_tab(app) == tab)
+			testing.expect_value(t, current_panel(app).tabs.count, 2)
+			testing.expect_value(t, folder_selection_count(&tab.folder), file_count)
+			testing.expect(t, tab.folder.show_hidden)
+			cursor := folder_cursor_entry(&tab.folder)
+			if testing.expect(t, cursor != nil) { testing.expect_value(t, cursor.name, first_name) }
+
+			for name in names {
+				entry := folder_find_name(&tab.folder, name)
+				testing.expect(t, folder_entry_selected(&tab.folder, entry))
+			}
+
+			testing.expect_value(t, app.jobs.next_id, 0)
+		})
+}
+
+@(test)
+test_finder_open_ignores_closed_tab_during_batch :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			folder\ _name :: "Photos"
+			repeated_name :: "same.txt" // A path repeated past the budget still belongs to the old reveal target.
+			root   := make_fixture(t, {folder_name + "/", folder_name + "/" + repeated_name})
+			heap   := os.heap_allocator()
+			folder := fs.join(root, folder_name, heap)
+			defer memory.free(folder, heap)
+			path := fs.join(folder, repeated_name, heap)
+			defer memory.free(path, heap)
+			paths: [DOCUMENTS_PER_FRAME + 1]string
+
+			for &name in paths { name = path }
+
+			s, app    := start(t, {root}, home = root)
+			panel     := current_panel(app)
+			first_tab := current_tab(app)
+			app.main.open_batch(&app.main, {paths = paths[:]})
+			session.wait_until(s, proc(s: ^session.Session) -> bool {
+					app := (^App)(s.user)
+					return !app.document_busy || (app.document_active != nil && app.document_active.next > 0)
+				}, "the first frame applies Finder results")
+			if !testing.expect(t, app.document_active != nil, "close the tab before the batch ends") do return
+			if !testing.expect_value(t, current_tab(app).path, folder) do return
+			tab_close(app, panel, panel.active)
+			wait_read(s)
+			testing.expect(t, current_tab(app) == first_tab)
+			testing.expect_value(t, panel.tabs.count, 1)
+			testing.expect_value(t, folder_selection_count(&first_tab.folder), 0)
+			testing.expect(t, !app.document_busy && app.main.open_batch != nil)
+
+			// A new request for the same folder can open it again.
+			app.main.open_batch(&app.main, {paths = paths[:1]})
+			session.wait_until(s, proc(s: ^session.Session) -> bool {
+					app := (^App)(s.user)
+					tab := current_tab(app)
+					return !app.document_busy && tab != nil && folder_selection_count(&tab.folder) == 1
+				}, "the reopened tab selects the file")
+			testing.expect_value(t, panel.tabs.count, 2)
+			testing.expect_value(t, current_tab(app).path, folder)
+			testing.expect_value(t, folder_selection_count(&current_tab(app).folder), 1)
+		})
+}
+
+@(test)
+test_finder_open_recovers_when_post_is_closed :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			// A directory that already has a tab needs no new folder-read post.
+			folder_name :: "Photos"
+			root   := make_fixture(t, {folder_name + "/"})
+			heap   := os.heap_allocator()
+			folder := fs.join(root, folder_name, heap)
+			defer memory.free(folder, heap)
+
+			s, app    := start(t, {root, folder}, home = root)
+			panel     := current_panel(app)
+			photo_tab := collections.to_slice(&panel.tabs)[1]
+			tab_activate(app, panel, 0)
+			answers_before := app.answers_due
+			ui.post_close(&app.main.state)
+			paths := [folder]
+			app.main.open_batch(&app.main, {paths = paths[:]})
+			wait_read(s)
+
+			testing.expect(t, current_tab(app) == photo_tab)
+			testing.expect_value(t, panel.tabs.count, 2)
+			testing.expect_value(t, app.answers_due, answers_before)
+			testing.expect(t, !app.document_busy && app.main.open_batch != nil)
 		})
 }

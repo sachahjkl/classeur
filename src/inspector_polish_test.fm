@@ -10,6 +10,7 @@
 png :: #import "trame:png"
 unwatched :: #import "trame:testkit/unwatched"
 session :: #import "trame:testkit/session"
+ui :: #import "trame:ui"
 fs :: #import "fs"
 
 @(private = "file")
@@ -34,10 +35,15 @@ test_inspector_summary :: proc(t: ^testing.T) {
 			tab    := current_tab(app)
 			polish_inspect(t, s, tab, "three.txt")
 			folder_select_all(&tab.folder)
-			session.frames(s, 2)
+			_ = session.wait_text(s, "2 folders · 1 file")
 			testing.expect(t, session.find_text(s, "3 items") != nil, "how many are selected")
 			testing.expect(t, session.find_text(s, "2 folders · 1 file") != nil, "of which kinds")
 			testing.expect(t, session.find(s, "insp_s2") != nil, "their list")
+
+			for name in ([]string { "one", "two", "three.txt" }) {
+				testing.expect(t, ui.box_find(s.state, "", name, within = session.get(s, "insp_items")) != nil, name)
+			}
+
 			testing.expect(t, session.find(s, "insp_close") != nil, "the close button")
 		})
 }

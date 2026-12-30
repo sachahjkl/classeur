@@ -1,0 +1,213 @@
+#module classeur
+
+#import "std:collections"
+#import "std:os"
+#import "std:strings"
+time :: #import "std:temporal"
+#import "std:testing"
+tasks :: #import "trame:tasks"
+unwatched :: #import "trame:testkit/unwatched"
+ui :: #import "trame:ui"
+
+@(test)
+test_selection_load_reply_survives_saturation :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir := make_fixture(t, {"a.txt", "b.txt", "c.txt"})
+			session, app := start(t, {dir})
+			tab   := current_tab(app)
+			state := &app.main.state
+			CAPACITY :: 2 // The minimum ring size.
+			WORKER_BOUND :: 5 * time.Second
+			ui.post_configure(state, capacity = CAPACITY, overflow = .Fail)
+			noop :: proc(_: rawptr, _: u64) {}
+
+			for _ in 0..<CAPACITY {
+				if !testing.expect(t, ui.post(state, noop)) do return
+			}
+
+			_ = collections.append(&tab.select_names, strings.clone("b.txt", os.heap_allocator()) or_else "")
+			tab.folder.sort = {key = .Name, descending = true}
+			tab_load(app, tab)
+			if !testing.expect(t, tab.loading && tab.selection_load != nil) do return
+			if !testing.expect(t, tasks.wait_rest(&app.pool, WORKER_BOUND), "the worker finishes before the queue drains") do return
+			// The staged result is already queued. A click must win over that result.
+			point_at(t, tab, "c.txt")
+			_ = ui.drain_posts(state, CAPACITY)
+			_ = ui.drain_posts(state, 1)
+			// This read supersedes the reprojection. It must keep the latest selection and sort.
+			tab_load(app, tab)
+			wait_read(session)
+			testing.expect(t, ui.post_stats(state).spilled >= 1)
+			testing.expect(t, tab.selection_load == nil && tab.selection_names == nil && tab.select_names.count == 0)
+			testing.expect_value(t, folder_selection_count(&tab.folder), 1)
+			testing.expect(t, folder_row_selected(&tab.folder, 0) && tab.folder.sel == 0)
+			names := shown_names(tab)
+			if !testing.expect_value(t, len(names), 3) do return
+			testing.expect_value(t, names[0], "c.txt")
+			testing.expect_value(t, names[1], "b.txt")
+			testing.expect_value(t, names[2], "a.txt")
+
+			_ = collections.append(&tab.select_names, strings.clone("b.txt", os.heap_allocator()) or_else "")
+			_ = collections.append(&tab.select_names, strings.clone("a.txt", os.heap_allocator()) or_else "")
+			tab_load(app, tab)
+			tab_load(app, tab)
+			wait_read(session)
+			testing.expect_value(t, folder_selection_count(&tab.folder), 2)
+			testing.expect(t, !folder_row_selected(&tab.folder, 0) && tab.folder.sel == 1, "the first staged name keeps the cursor")
+
+			_ = collections.append(&tab.select_names, strings.clone("b.txt", os.heap_allocator()) or_else "")
+			tab_load(app, tab)
+			point_at(t, tab, "a.txt")
+			tab_load(app, tab)
+			wait_read(session)
+			testing.expect_value(t, folder_selection_count(&tab.folder), 1)
+			testing.expect(t, folder_row_selected(&tab.folder, 2) && tab.folder.sel == 2, "superseding the read does not revive its staged cursor")
+		})
+}
+
+@(test)
+test_selection_flat_walk_reply_survives_saturation :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir := make_fixture(t, {"deep/", "deep/leaf.txt", "top.txt"})
+			session, app := start(t, {dir})
+			tab   := current_tab(app)
+			state := &app.main.state
+			CAPACITY :: 2 // The minimum ring size.
+			WORKER_BOUND :: 5 * time.Second
+			ui.post_configure(state, capacity = CAPACITY, overflow = .Block)
+			noop :: proc(_: rawptr, _: u64) {}
+
+			for _ in 0..<CAPACITY {
+				if !testing.expect(t, ui.post(state, noop)) do return
+			}
+
+			tab.flat = true
+			tab_load(app, tab)
+			if !testing.expect(t, tab.walk != nil) do return
+			if !testing.expect(t, tasks.wait_rest(&app.pool, WORKER_BOUND), "the walk finishes before the queue drains") do return
+			testing.expect(t, ui.post_stats(state).spilled >= 1)
+			wait_read(session)
+			testing.expect(t, tab.walk == nil && tab.selection_load == nil && tab.folder.flat)
+			testing.expect_value(t, tab.folder.folders_shown, 1)
+			testing.expect_value(t, tab.folder.files_shown, 2)
+		})
+}
+
+@(test)
+test_selection_worker_refusal_clears_load_and_staged_names :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"a.txt", "b.txt"})
+			_, app := start(t, {dir})
+			tab    := current_tab(app)
+			point_at(t, tab, "b.txt")
+			tab.folder.bytes_known = false
+			_ = collections.append(&tab.select_names, strings.clone("a.txt", os.heap_allocator()) or_else "")
+			tab.flat, tab.open_filter = true, true
+			ui.line_edit_set(&tab.filter, "a")
+
+			// Closing makes the submission contract refuse without taking ownership.
+			app.closing = true
+			tab_load(app, tab, filter = "a")
+			folder_summary_request(app, tab)
+			folder_invert_selection(app, tab)
+			batch_open(app, tab)
+			app.closing = false
+
+			testing.expect(t, !tab.loading && !tab.open_filter && tab.walk == nil && tab.selection_load == nil)
+			testing.expect(t, tab.filter_asked == "" && ui.line_edit_string(&tab.filter) == "")
+			testing.expect(t, tab.selection_names == nil && tab.select_names.count == 0)
+			testing.expect(t, tab.selection_summary == nil && app.batch_open_pending == nil)
+			testing.expect_value(t, folder_selection_count(&tab.folder), 1)
+			testing.expect(t, folder_row_selected(&tab.folder, tab.folder.sel))
+		})
+}
+
+@(test)
+test_selection_invert_repeated_before_reply :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"a.txt", "b.txt", "c.txt"})
+			_, app := start(t, {dir}, home = dir)
+			tab    := current_tab(app)
+			active := &tab.folder
+			point_at(t, tab, "b.txt")
+			version := active.version
+			// A worker can finish at any point, but only drain_posts can apply its result.
+			WORKER_BOUND :: 5 * time.Second // Limit a stalled local worker without timing the calculation.
+			act_select_invert(app)
+			act_select_invert(app)
+			if !testing.expect(t, tasks.wait_rest(&app.pool, WORKER_BOUND)) do return
+			_ = ui.drain_posts(&app.main.state)
+			testing.expect_value(t, active.version, version)
+			testing.expect_value(t, folder_selection_count(active), 1)
+			testing.expect(t, folder_row_selected(active, active.sel))
+
+			point_at(t, tab, "b.txt")
+			act_select_invert(app)
+			act_select_invert(app)
+			act_select_invert(app)
+			if !testing.expect(t, tasks.wait_rest(&app.pool, WORKER_BOUND)) do return
+			_ = ui.drain_posts(&app.main.state)
+			testing.expect_value(t, folder_selection_count(active), 2)
+			testing.expect(t, !folder_row_selected(active, active.sel))
+
+			// The click starts a new selection even if the first calculation has not returned.
+			act_select_invert(app)
+			point_at(t, tab, "c.txt")
+			act_select_invert(app)
+			if !testing.expect(t, tasks.wait_rest(&app.pool, WORKER_BOUND)) do return
+			_ = ui.drain_posts(&app.main.state)
+			testing.expect_value(t, folder_selection_count(active), 2)
+			testing.expect(t, !folder_row_selected(active, active.sel))
+		})
+}
+
+@(test)
+test_selection_calculations_reply_on_full_queue :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"a.txt", "b.txt", "c.txt"})
+			_, app := start(t, {dir})
+			tab    := current_tab(app)
+			state  := &app.main.state
+			point_at(t, tab, "b.txt")
+			tab.folder.bytes_known = false
+			CAPACITY :: 2 // The minimum ring size.
+			INITIAL_REPLIES :: 2 // The summary and the batch dialog.
+			WORKER_BOUND :: 5 * time.Second
+			ui.post_configure(state, capacity = CAPACITY, overflow = .Fail)
+			noop :: proc(_: rawptr, _: u64) {}
+
+			for _ in 0..<CAPACITY {
+				if !testing.expect(t, ui.post(state, noop)) do return
+			}
+
+			folder_summary_request(app, tab)
+			batch_open(app, tab)
+			if !testing.expect(t, tasks.wait_rest(&app.pool, WORKER_BOUND), "each calculation finishes before the queue drains") do return
+			testing.expect(t, ui.post_stats(state).spilled >= INITIAL_REPLIES)
+			_ = ui.drain_posts(state)
+			testing.expect(t, tab.selection_summary == nil && app.batch_open_pending == nil)
+			if !testing.expect(t, tab.folder.bytes_known && tab.folder.result_selection != nil) do return
+			testing.expect_value(t, tab.folder.result_selection.summary.count, 1)
+			if !testing.expect_value(t, app.batch.names.count, 1) do return
+			testing.expect_value(t, app.batch.names.data[0], "b.txt")
+
+			for _ in 0..<CAPACITY {
+				if !testing.expect(t, ui.post(state, noop)) do return
+			}
+
+			spilled := ui.post_stats(state).spilled
+			folder_invert_selection(app, tab)
+			if !testing.expect(t, tasks.wait_rest(&app.pool, WORKER_BOUND), "invert finishes before the queue drains") do return
+			testing.expect(t, ui.post_stats(state).spilled > spilled)
+			_ = ui.drain_posts(state)
+			testing.expect_value(t, folder_selection_count(&tab.folder), 2)
+			testing.expect(t, folder_row_selected(&tab.folder, 0) && folder_row_selected(&tab.folder, 2))
+
+			folder_invert_selection(app, tab)
+			point_at(t, tab, "c.txt")
+			if !testing.expect(t, tasks.wait_rest(&app.pool, WORKER_BOUND), "the stale invert finishes") do return
+			_ = ui.drain_posts(state)
+			testing.expect_value(t, folder_selection_count(&tab.folder), 1)
+			testing.expect(t, folder_row_selected(&tab.folder, 2) && tab.folder.sel == 2)
+		})
+}

@@ -1,0 +1,41 @@
+#module classeur
+
+#import "std:memory"
+#import "std:os"
+platform :: #import "trame:platform"
+ui :: #import "trame:ui"
+
+clipboard_ask_files :: proc(app: ^App) -> bool {
+	heap     := os.heap_allocator()
+	batch    := memory.new(Clipboard_File_Batch, heap) or { return false }
+	delivery := ui.task_link(&app.main.state)
+	if delivery == nil {
+		memory.free(batch, heap)
+		return false
+	}
+	batch.delivery = delivery
+	if !platform.clipboard_read_later(app.main.win, .Files, clipboard_file_reply, batch) {
+		ui.task_link_release(delivery)
+		memory.free(batch, heap)
+		return false
+	}
+	app.paste_request_id += 1
+	app.paste.id, app.paste.deferred = app.paste_request_id, batch
+	return true
+}
+
+@(private = "file")
+clipboard_file_reply :: proc(data: rawptr, reply: platform.Clipboard_Reply) {
+	batch         := (^Clipboard_File_Batch)(data)
+	delivery      := batch.delivery
+	batch.delivery = nil
+	defer ui.task_link_release(delivery)
+	owned := reply
+	clipboard_file_batch_move(batch, &owned)
+	// After publication the interface can retire the batch. Only the link remains ours.
+	if batch.state.exchange(.Ready, .Acq_Rel) == .Abandoned {
+		clipboard_file_batch_free(batch)
+	} else {
+		ui.task_link_wake(delivery)
+	}
+}

@@ -144,10 +144,13 @@ Folder_Place :: struct { path, icon: string }
 // A question: the path typed and the places copied (lists of a few dozen), then the reading and the matching on a worker.
 // Under `/` the text is a path (its first separator is the prefix: "/home/x"; a drive, a share or "~" as they are) and
 // words; in a plain search, words only.
-@(private = "file")
+@(private = "file", nonblocking)
 folders_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
 	app := (^App)(src.user)
-	job := (memory.new(Folders_Job, context.allocator) or_else nil)
+	job := memory.new(Folders_Job, os.heap_allocator()) or {
+		ui.palette_question_drop_here(q)
+		return
+	}
 	job.app, job.q, job.show_hidden = app, q, app.show_hidden
 	al   := ui.palette_answer_allocator(&job.answer)
 	text := strings.trim_space(q.query)
@@ -172,7 +175,20 @@ folders_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pale
 	for x in collections.to_slice(&app.places) { _ = collections.append(&places, Folder_Place { (strings.clone(x.path, al) or_else ""), lucide.HOME }) }
 
 	job.places = collections.to_slice(&places)
-	app_task_submit(app, &app.pool, folders_run, job)
+	// The question already reserves the toolkit's answer delivery.
+	if !app_task_submit(app, &app.pool, folders_run, job, drop = folders_drop) {
+		ui.palette_question_drop_here(q)
+		ui.palette_answer_free(&job.answer)
+		memory.free(job, os.heap_allocator())
+	}
+}
+
+@(private = "file")
+folders_drop :: proc(data: rawptr) {
+	job := (^Folders_Job)(data)
+	ui.palette_question_drop(job.q)
+	ui.palette_answer_free(&job.answer)
+	memory.free(job, os.heap_allocator())
 }
 
 // The last folder the folders source listed: its path, its modification time when it was listed, the names of its
@@ -240,7 +256,7 @@ folders_names :: proc(c: ^Folders_Cache, dir: string) -> (names: []string, err: 
 @(private = "file")
 folders_run :: proc(data: rawptr) {
 	job := (^Folders_Job)(data)
-	defer memory.free(job, context.allocator)
+	defer memory.free(job, os.heap_allocator())
 	al    := ui.palette_answer_allocator(&job.answer)
 	items := collections.array_make(ui.Palette_Item, 0, al)
 	seen  := collections.map_make(string, bool, 0, context.temp_allocator)

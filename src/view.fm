@@ -96,6 +96,10 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	layouts_build(app, em)
 	// (the installed copy starts once this one has ended: app_run)
 	#if INTEGRATED_INSTALL {
+		if app.setup_due {
+			app.setup_due = false
+			prefs_page.install_open(&app.install)
+		}
 		if prefs_page.install_frame(&app.install) == .Launched { platform.request_close(app.main.win) }
 	}
 	zoom_slider_build(app, em)
@@ -470,7 +474,7 @@ list_keys :: proc(app: ^App) {
 			if !ok || !ui.key_press(key, mods) do continue
 			if vertical {
 				// A folder can remember a cursor even when no file is selected.
-				if f.selected.count == 0 || f.sel < 0 || to == f.sel {
+				if folder_selection_count(f) == 0 || f.sel < 0 || to == f.sel {
 					to = key == .Down ?0: n - 1
 				}
 				t.focus_due = .List
@@ -519,7 +523,7 @@ list_keys :: proc(app: ^App) {
 // A gesture that Escape ends is running: files or a tab dragged, a rectangle drawn, a section of the sidebar or a
 // bookmark dragged, the jobs' view open.
 gesture_running :: proc(app: ^App) -> bool {
-	return app.file_drag || app.tab_drag.active || app.band.active || app.band.pending || app.side_dragging || app.bm_dragging || app.jobs_view.open
+	return file_drag_gesture(app) || app.tab_drag.active || app.band.active || app.band.pending || app.side_dragging || app.bm_dragging || app.jobs_view.open
 }
 
 // Escape ends the gesture running, before anything built takes it (a focused list takes Escape for itself): the files'
@@ -528,7 +532,7 @@ gesture_running :: proc(app: ^App) -> bool {
 gesture_escape :: proc(app: ^App) {
 	if !gesture_running(app) || !ui.key_press(.Escape) do return
 	switch {
-	case app.file_drag:
+	case file_drag_gesture(app):
 		file_drag_end(app)
 		app.gesture_cancelled = true
 	case app.tab_drag.active:

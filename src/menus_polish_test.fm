@@ -40,7 +40,7 @@ test_menu_rename_several :: proc(t: ^testing.T) {
 			folder_pick(&tab.folder, 2)
 			folder_pick(&tab.folder, 3, {.Ctrl})
 			folder_pick(&tab.folder, 4, {.Ctrl})
-			testing.expect_value(t, tab.folder.selected.count, 3)
+			testing.expect_value(t, folder_selection_count(&tab.folder), 3)
 			entry_menu_open(app, tab, {300, 200})
 			session.frames(s, 3)
 			testing.expect(t, session.find_text(s, "Rename 3 items…") != nil, "titled with the count")

@@ -99,7 +99,7 @@ app_menu_state :: proc(app: ^App, command: ui.Command, state: ui.Command_State) 
 	tab     := panel_tab(panel)
 	local   := tab != nil && !is_group_page(tab.path)
 	loaded  := local && tab.folder.loaded && tab.folder.listing.path == tab.path && tab.folder.listing.error == .None
-	targets := loaded && (tab.folder.selected.count > 0 || folder_cursor_entry(&tab.folder) != nil)
+	targets := loaded && (folder_selection_count(&tab.folder) > 0 || folder_cursor_entry(&tab.folder) != nil)
 	writes  := loaded && !tab.in_archive
 	checked  = state.checked
 	#partial switch command.id {

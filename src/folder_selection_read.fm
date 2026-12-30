@@ -1,0 +1,253 @@
+#module classeur
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+ui :: #import "trame:ui"
+fs :: #import "fs"
+
+Folder_Selection_Read :: struct {
+	generation:  ^Folder_Rows,
+	snapshot:    ui.Item_Selection_Snapshot,
+	all_entries: bool,
+}
+
+folder_selection_capture :: proc(folder: ^Folder) -> (Folder_Selection_Read, bool) {
+	generation := folder.fixed
+	if generation == nil || generation.source == nil do return {}, false
+	snapshot, ready := ui.item_selection_snapshot(&folder.selection, folder_rows(folder))
+	if !ready do return {}, false
+	return {generation = folder_rows_retain(generation), .snapshot}, true
+}
+
+folder_selection_read_destroy :: proc(read: ^Folder_Selection_Read) {
+	ui.item_selection_snapshot_destroy(&read.snapshot)
+	folder_rows_release(read.generation)
+	read^ = {}
+}
+
+folder_selection_read_entry :: proc(generation: ^Folder_Rows, id: u64) -> (index: int, entry: ^fs.Entry, size: i64, found: bool) {
+	row, present := collections.get(&generation.data.positions, id)
+	if !present do return
+	index = int(generation.entries[row])
+	return index, &generation.source.listing.entries.data[index], generation.sizes[row], true
+}
+
+folder_selection_read_paths :: proc(read: ^Folder_Selection_Read, allocator: Allocator) -> (paths: []string, ready: bool) {
+	ids: []u64
+	if !read.all_entries {
+		ids = ui.item_selection_snapshot_ids(read.snapshot, context.temp_allocator)
+		if len(ids) != read.snapshot.count do return
+	}
+	paths = memory.make_slice(string, read.snapshot.count, allocator) or { return }
+	defer if !ready {
+		for path in paths { memory.free(path, allocator) }
+
+		memory.free(paths, allocator)
+		paths = nil
+	}
+	listing := &read.generation.source.listing
+
+	for i in 0..<len(paths) {
+		entry: ^fs.Entry
+		if read.all_entries {
+			entry = &listing.entries.data[i]
+		} else {
+			_, entry, _ = folder_selection_read_entry(read.generation, ids[i]) or { return }
+		}
+		if record, trashed := fs.entry_trashed(listing, entry); trashed {
+			paths[i] = strings.clone(record.item, allocator) or { return }
+		} else {
+			paths[i] = fs.join(listing.path, entry.name, allocator)
+		}
+		if paths[i] == "" do return
+	}
+
+	ready = true
+	return
+}
+
+Selection_Summary_Job :: struct {
+	app:        ^App,
+	tab:        u64,
+	read:       Folder_Selection_Read,
+	reply:      ^ui.Task_Reply,
+	retirement: Job_Retirement,
+	result:     ^Folder_Result_Selection,
+	bytes:      i64,
+	index:      int,
+	archives:   int,
+}
+
+folder_summary_request :: proc(app: ^App, tab: ^Tab) {
+	folder := &tab.folder
+	if tab.selection_summary != nil || folder_selection_count(folder) == 0 do return
+	if folder.bytes_known && folder.bytes_of == folder.version do return
+	if tab.selection_summary_version == folder.version && tab.selection_summary_rows == folder.ids_version do return
+	job         := memory.new(Selection_Summary_Job, os.heap_allocator()) or { return }
+	read, ready := folder_selection_capture(folder)
+	if !ready {
+		memory.free(job, os.heap_allocator())
+		return
+	}
+	link := ui.task_link(&app.main.state)
+	job^  = {.app, tab = tab.id, .read, reply = ui.task_reply_reserve(link)}
+	ui.task_link_release(link)
+	if job.reply == nil || !app_task_submit(app, &app.pool, folder_summary_run, job, drop = folder_summary_free) {
+		folder_summary_free(job)
+		return
+	}
+	tab.selection_summary = job
+	tab.selection_summary_version, tab.selection_summary_rows = folder.version, folder.ids_version
+}
+
+@(private = "file")
+folder_summary_free :: proc(data: rawptr) {
+	job := (^Selection_Summary_Job)(data)
+	folder_selection_read_destroy(&job.read)
+	folder_result_release(job.result)
+	if job.reply != nil { ui.task_reply_release(job.reply) }
+	memory.free(job, os.heap_allocator())
+}
+
+@(private = "file")
+folder_summary_run :: proc(data: rawptr) {
+	job := (^Selection_Summary_Job)(data)
+	ids := ui.item_selection_snapshot_ids(job.read.snapshot, context.temp_allocator)
+	if len(ids) == job.read.snapshot.count {
+		heap := os.heap_allocator()
+		if result := memory.new(Folder_Result_Selection, heap) or_else nil; result != nil {
+			result^ = {references = 1, allocator = heap}
+			result.summary.rows = collections.array_make(u32, min(len(ids), INSPECTOR_SUMMARY_ROWS), heap)
+			job.result = result
+			summary   := &result.summary
+
+			for id in ids {
+				index, entry, bytes := folder_selection_read_entry(job.read.generation, id) or_continue
+				if entry.kind == .Directory { summary.folders += 1 } else { summary.files += 1 }
+				summary.bytes += max(bytes, 0)
+				job.bytes     += file_bytes(entry^)
+				if zip_archive_entry(entry) { job.archives += 1 }
+				if summary.rows.count < INSPECTOR_SUMMARY_ROWS { _ = collections.append(&summary.rows, u32(index)) }
+				job.index      = index + 1
+				summary.count += 1
+			}
+		}
+	}
+	reply    := job.reply
+	job.reply = nil
+	_         = ui.task_reply_post(reply, folder_summary_done, job, folder_summary_free)
+}
+
+@(private = "file")
+folder_summary_done :: proc(data: rawptr, _: u64) {
+	job := (^Selection_Summary_Job)(data)
+	defer {
+		if job.app.jobs.thread != nil { jobs_retire(&job.app.jobs, &job.retirement, job, folder_summary_free) }
+		else { folder_summary_free(job) }
+	}
+	tab := find_tab(job.app, job.tab)
+	if tab == nil || tab.selection_summary != job do return
+	tab.selection_summary = nil
+	folder := &tab.folder
+	if job.read.generation == folder.fixed && folder.version == job.read.snapshot.version &&
+	job.result != nil && job.result.summary.count == job.read.snapshot.count {
+		folder_result_release(folder.result_selection)
+		folder.result_selection, job.result = job.result, nil
+		folder.result_selection_version, folder.result_rows_version = folder.version, folder.ids_version
+		folder.sel_bytes, folder.sel_indices, folder.sel_zips       = job.bytes, job.index, job.archives
+		folder.bytes_of, folder.bytes_known = folder.version, true
+		job.app.inspector.summary.key       = {}
+	}
+	app_frames(job.app)
+}
+
+// A second command can cancel an inversion even when its reply is already in the UI queue.
+Inversion_State :: enum { Idle, Invert, Keep }
+Pending_Inversion :: struct {
+	rows, selection: u64,
+	state: Inversion_State,
+}
+
+Selection_Invert_Job :: struct {
+	app:        ^App,
+	tab:        u64,
+	read:       Folder_Selection_Read,
+	reply:      ^ui.Task_Reply,
+	retirement: Job_Retirement,
+	result:     ui.Item_Selection,
+	ready:      bool,
+}
+
+folder_invert_selection :: proc(app: ^App, tab: ^Tab) {
+	folder := &tab.folder
+	if app.closing || folder.folders_shown + folder.files_shown == 0 do return
+	pending := &tab.inversion
+	if pending.state != .Idle && pending.rows == folder.ids_version && pending.selection == folder.version {
+		pending.state = pending.state == .Invert ? .Keep: .Invert
+		return
+	}
+	job         := memory.new(Selection_Invert_Job, os.heap_allocator()) or { return }
+	read, ready := folder_selection_capture(folder)
+	if !ready {
+		memory.free(job, os.heap_allocator())
+		return
+	}
+	job^ = {.app, tab = tab.id, .read, reply = app_reply_reserve(app)}
+	if job.reply == nil || !app_task_submit(app, &app.pool, folder_invert_run, job, drop = folder_invert_free) {
+		folder_invert_free(job)
+		return
+	}
+	pending^ = {rows = folder.ids_version, selection = folder.version, state = .Invert}
+}
+
+@(private = "file")
+folder_invert_free :: proc(data: rawptr) {
+	job := (^Selection_Invert_Job)(data)
+	ui.item_selection_destroy(&job.result)
+	folder_selection_read_destroy(&job.read)
+	if job.reply != nil { ui.task_reply_release(job.reply) }
+	memory.free(job, os.heap_allocator())
+}
+
+@(private = "file")
+folder_invert_run :: proc(data: rawptr) {
+	job        := (^Selection_Invert_Job)(data)
+	generation := job.read.generation
+	rows       := folder_rows_generation(generation)
+	ids        := ui.item_selection_snapshot_ids(job.read.snapshot, context.temp_allocator)
+	if len(ids) == job.read.snapshot.count {
+		job.result.multi = true
+		ui.item_selection_all(&job.result, rows)
+
+		for id in ids {
+			if row, present := collections.get(&generation.data.positions, id); present { ui.item_selection_set(&job.result, rows, row, false) }
+		}
+
+		job.ready = ui.item_selection_count(&job.result, rows) == generation.data.selection_index.selectable_count - len(ids)
+	}
+	reply    := job.reply
+	job.reply = nil
+	_         = ui.task_reply_post(reply, folder_invert_done, job, folder_invert_free)
+}
+
+@(private = "file")
+folder_invert_done :: proc(data: rawptr, _: u64) {
+	job := (^Selection_Invert_Job)(data)
+	defer {
+		if job.app.jobs.thread != nil { jobs_retire(&job.app.jobs, &job.retirement, job, folder_invert_free) }
+		else { folder_invert_free(job) }
+	}
+	tab := find_tab(job.app, job.tab)
+	if tab == nil do return
+	folder := &tab.folder
+	if job.read.generation != folder.fixed || job.read.snapshot.version != folder.version do return
+	pending      := tab.inversion
+	tab.inversion = {}
+	if !job.ready || pending.state != .Invert || pending.rows != folder.ids_version do return
+	job.result.sel     = folder.sel
+	job.result.version = folder.version + 1
+	folder.selection, job.result = job.result, folder.selection
+	app_frames(job.app)
+}

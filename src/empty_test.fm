@@ -38,11 +38,11 @@ test_filter_empty_state :: proc(t: ^testing.T) {
 			context       = ctx
 			tab := current_tab(app)
 			session.type_text(s, "zzq")
-			session.frames(s, 2)
+			wait_read(s)
 			testing.expect_value(t, tab.folder.shown.count, 0)
 			testing.expect(t, session.find_text(s, "No name matches") != nil, "said")
 			session.click(s, "empty_action0")
-			session.frames(s, 2)
+			wait_read(s)
 			testing.expect_value(t, ui.line_edit_string(&tab.filter), "")
 			testing.expect(t, tab.folder.shown.count > 0, "every row again")
 		})

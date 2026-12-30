@@ -4,8 +4,7 @@
 // a press on the empty part of a list, then a drag, selects every row the rectangle touches; with Ctrl the rows are
 // added to the selection there was; Ctrl and a press on a row start it from there. A folded group's title row is not
 // selectable (folder_rows): the band leaves it. Classeur adds what its folder has and the toolkit's band does not know:
-// one band for the window (its tab), the folder's menu on the empty part, and the selection's bytes kept row by row
-// (Item_Band.changed).
+// one band for the window (its tab) and the folder's menu on the empty part.
 
 fmt :: #import "std:format"
 ui :: #import "trame:ui"
@@ -14,13 +13,14 @@ Band :: struct {
 	using band: ui.Item_Band,
 	tab:        u64, // the tab whose list it runs in
 	frame:      u64, // the last build of that list
+	rows_version: u64,
 }
 
 // Ctrl and a press on a row: a band from there, its rows taken out of the selection when that row was in it. Called
 // before the press toggles the row: the base is the selection there was.
 band_begin_on_row :: proc(app: ^App, t: ^Tab, removing: bool) {
 	ui.item_band_begin(&app.band.band, band_box(t), &t.folder.selection, removing)
-	if app.band.active { app.band.tab, app.band.frame = t.id, u64(app.frame) }
+	if app.band.active { app.band.tab, app.band.frame, app.band.rows_version = t.id, u64(app.frame), t.folder.ids_version }
 }
 
 // The box the items of `t` are laid out in: the columns view's, or the virtual list's.
@@ -51,14 +51,14 @@ band_update :: proc(app: ^App, t: ^Tab, pressed_row: bool, pressed_empty := fals
 		if b.frame + 1 >= u64(app.frame) do return
 		b.active, b.pending = false, false // (its list is shown no more)
 	}
+	if b.tab == t.id && b.rows_version != f.ids_version {
+		// The range belongs to the old order. Keep the selection already applied to the new generation.
+		b.active, b.pending = false, false
+	}
 	lay := layout
 	if lay.vl == nil { lay.vl = &t.vl }
-	// (a folded group's title row is not selectable in folder_rows: the band leaves it as it is)
-	bytes: Band_Bytes
-	band_bytes_begin(b, &bytes, f)
 	running := ui.item_band_update(&b.band, &f.selection, folder_rows(f), box, lay, pressed_row, pressed_empty, fmt.temp("###band{}", t.id), row_press)
-	band_bytes_end(b, &bytes)
-	if running || b.pending { b.tab, b.frame = t.id, u64(app.frame) }
+	if running || b.pending { b.tab, b.frame, b.rows_version = t.id, u64(app.frame), f.ids_version }
 	if !running do return
 	t.cols_cursor = f.sel // (the rectangle moves the cursor: the columns scroll by the pointer, not to the cursor)
 	app_frames(app)
@@ -68,43 +68,9 @@ band_update :: proc(app: ^App, t: ^Tab, pressed_row: bool, pressed_empty := fals
 band_cancel :: proc(app: ^App) {
 	b := &app.band
 	t := find_tab(app, b.tab)
-	if t == nil {
+	if t == nil || b.rows_version != t.folder.ids_version {
 		b.active, b.pending = false, false
 		return
 	}
-	bytes: Band_Bytes
-	band_bytes_begin(b, &bytes, &t.folder)
 	_ = ui.item_band_cancel(&b.band, &t.folder.selection, folder_rows(&t.folder))
-	band_bytes_end(b, &bytes)
-}
-
-// The selection's bytes follow each row the band changes (Item_Band.changed; folder_set_row's rule): a rectangle drawn
-// over 100 000 rows costs the rows it changes, not a count of the whole selection at each frame. They are kept only
-// when they held before the band's call; else folder_selection_size counts them again once.
-@(private = "file")
-Band_Bytes :: struct {
-	f:     ^Folder,
-	known: bool,
-}
-
-// (the band's `user` points to the caller's Band_Bytes for the one call: it is told nothing outside it)
-@(private = "file")
-band_bytes_begin :: proc(b: ^Band, bb: ^Band_Bytes, f: ^Folder) {
-	bb^ = {.f, known = f.bytes_known && f.bytes_of == f.version}
-	b.changed, b.user = band_row_changed, bb
-}
-
-@(private = "file")
-band_bytes_end :: proc(b: ^Band, bb: ^Band_Bytes) {
-	b.user = nil
-	// (the cursor moved by the band raised the version too: the bytes still hold, the rows' changes were counted)
-	if bb.known { bb.f.bytes_of = bb.f.version }
-}
-
-@(private = "file")
-band_row_changed :: proc(user: rawptr, row: int, now_selected: bool) {
-	bb := (^Band_Bytes)(user)
-	if bb == nil || !bb.known do return
-	f := bb.f
-	folder_selection_tally(f, int(f.shown.data[row]), now_selected ?1: -1)
 }

@@ -1,0 +1,61 @@
+#+build darwin
+#module classeur
+
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+testkit :: #import "trame:testkit"
+unwatched :: #import "trame:testkit/unwatched"
+fs :: #import "fs"
+
+@(test)
+test_instance_macos_window_requires_the_current_listing :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir    := make_fixture(t, {"visible.txt"})
+			_, app := start(t, {dir}, home = dir)
+			tab    := current_tab(app)
+			if !testing.expect(t, tab != nil && instance_window_ready(app), "the opened folder has a listing") do return
+			app.document_busy = true
+			testing.expect(t, !instance_window_ready(app), "a Finder request can replace the listing")
+			app.document_busy = false
+			tab.loading       = true
+			testing.expect(t, !instance_window_ready(app), "a read is pending")
+			tab.loading = false
+			path       := tab.path
+			tab.path    = "another folder"
+			testing.expect(t, !instance_window_ready(app), "the previous listing is still visible")
+			tab.path = path
+			tab.folder.listing.error = .Denied
+			testing.expect(t, !instance_window_ready(app), "a refused read has no listing")
+			tab.folder.listing.error = .None
+			testing.expect(t, instance_window_ready(app), "a later read can make the window ready")
+		})
+}
+
+@(test)
+test_instance_macos_explicit_window_is_private :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			directory := make_fixture(t, {"target"})
+			target    := fs.join(directory, "target", context.temp_allocator)
+			queue: Instance_Queue
+			defer instance_queue_cleanup(&queue)
+			args  := []string {"--select", target}
+			start := Instance_Start {queue = &queue, given = args, standalone = true, literal_from = len(args)}
+			if !testkit.run_worker(t, instance_start_work, &start) do return
+			heap := os.heap_allocator()
+			defer {
+				if start.private_root != "" { _ = os.remove_all(start.private_root) }
+
+				for folder in start.folders { memory.free(folder, heap) }
+
+				memory.free(start.folders, heap)
+				memory.free(start.private_root, heap)
+				memory.free(start.archive_root, heap)
+			}
+			if !testing.expect(t, start.run && start.server == nil, "explicit window never claims the normal instance") do return
+			testing.expect(t, os.is_dir(start.private_root), "private runtime root exists")
+			testing.expect_value(t, fs.parent(start.archive_root), start.private_root)
+			testing.expect_value(t, start.first[0], directory)
+			testing.expect(t, instance_queue_pending(&queue), "initial reveal was staged on the startup worker")
+		})
+}

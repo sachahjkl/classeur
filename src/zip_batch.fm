@@ -7,7 +7,7 @@
 fs :: #import "fs"
 
 Zip_Batch :: struct {
-	refs:    int, // The interface owns each reference, including those held by jobs.
+	refs:    Atomic(int), // Admission retains a live batch, while the serial worker can release a sibling.
 	paths:   collections.Map(string, string),
 	entries: collections.Map(fs.Zip_Identity, bool), // The worker builds this index only if it needs to check aliases.
 	scan_at: int,
@@ -22,7 +22,7 @@ zip_extract_batch_add :: proc(app: ^App, sources, destinations: []string) {
 	}
 	batch := (memory.new(Zip_Batch, os.heap_allocator()) or_else nil)
 	if batch == nil do return
-	batch.refs  = 1
+	batch.refs.store(1, .Relaxed)
 	batch.arena = memory.growing_arena_make(os.heap_allocator())
 	allocator  := memory.growing_arena_allocator(&batch.arena)
 	batch.paths = collections.map_make(string, string, len(sources), allocator)
@@ -37,9 +37,7 @@ zip_extract_batch_add :: proc(app: ^App, sources, destinations: []string) {
 }
 
 zip_batch_release :: proc(batch: ^Zip_Batch) {
-	if batch == nil do return
-	batch.refs -= 1
-	if batch.refs != 0 do return
+	if batch == nil || batch.refs.sub(1, .Acq_Rel) != 1 do return
 	memory.destroy(&batch.arena)
 	memory.free(batch, os.heap_allocator())
 }

@@ -1,0 +1,185 @@
+#module classeur
+
+#import "base:intrinsics"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+platform :: #import "trame:platform"
+ui :: #import "trame:ui"
+
+Clipboard_File_State :: enum u8 { Reading, Ready, Abandoned }
+
+Clipboard_File_Batch :: struct {
+	retirement: Job_Retirement,
+	reply:      platform.Clipboard_Reply,
+	state:      Atomic(Clipboard_File_State),
+	delivery:   ^ui.Task_Box,
+}
+
+clipboard_file_batch_move :: proc(batch: ^Clipboard_File_Batch, source: ^platform.Clipboard_Reply) {
+	batch.reply, source^ = source^, {}
+}
+
+clipboard_file_batch_free :: proc(data: rawptr) {
+	batch := (^Clipboard_File_Batch)(data)
+	platform.clipboard_reply_free(&batch.reply)
+	memory.free(batch, os.heap_allocator())
+}
+
+clipboard_file_batch_retire :: proc(app: ^App, batch: ^Clipboard_File_Batch) {
+	if batch == nil do return
+	jobs_retire(&app.jobs, &batch.retirement, batch, clipboard_file_batch_free)
+	app_frames(app)
+}
+
+File_Transfer_Kind :: enum { Copy, Cut, Drag }
+Clipboard_Publication :: enum { Pending, Published, Failed }
+
+File_Transfer :: struct {
+	kind:       File_Transfer_Kind,
+	retirement: Job_Retirement,
+	delivery:   ^ui.Task_Box,
+	read:       Folder_Selection_Read,
+	window:     ^platform.Window,
+	window_id:  u64,
+	tab, navigation, serial, request: u64,
+	gesture:      u64,
+	press:        ui.Key,
+	preview_path: string,
+	preview:      File_Drag_Preview,
+	clipboard:    platform.Prepared_Clipboard,
+	clipboard_sequence: u32,
+	cut:    ^Clipboard_Cut,
+	drag:   platform.Prepared_Drag,
+	paths:  collections.Map(string, bool), // borrows the prepared drag's paths
+	parent: string, // common parent, or empty when the paths have different parents
+	ready:  bool,
+}
+
+Transfer_Stream :: struct {
+	work, result: ^File_Transfer, // atomic mailboxes
+	pending:      ^File_Transfer, // newest request waiting for this stream's worker
+	busy:         bool,
+	closed:       bool, // atomic
+}
+
+file_transfer_capture :: proc(app: ^App, tab: ^Tab, kind: File_Transfer_Kind) -> ^File_Transfer {
+	if app.closing || app.jobs.thread == nil || tab.in_archive || is_group_page(tab.path) ||
+	tab.path != tab.folder.listing.path do return nil
+	heap     := os.heap_allocator()
+	transfer := memory.new(File_Transfer, heap) or { return nil }
+	delivery := ui.task_link(&app.main.state)
+	if delivery == nil {
+		memory.free(transfer, heap)
+		return nil
+	}
+	read, ok := folder_selection_capture(&tab.folder)
+	if !ok {
+		ui.task_link_release(delivery)
+		memory.free(transfer, heap)
+		return nil
+	}
+	transfer^ = {.kind, .read, .delivery,
+		window = app.main.win, window_id = app.window_id, tab = tab.id, navigation = tab.navigation, serial = tab.serial}
+	return transfer
+}
+
+file_transfer_valid :: proc(app: ^App, transfer: ^File_Transfer, tab: ^Tab) -> bool {
+	if app.closing || app.main.win != transfer.window || app.window_id != transfer.window_id ||
+	platform.is_closed(app.main.win) || tab == nil || tab.id != transfer.tab do return false
+	// Copy publishes the retained selection even after the tab shows a different folder.
+	if transfer.kind == .Copy do return true
+	return tab.navigation == transfer.navigation && tab.serial == transfer.serial &&
+	tab.folder.fixed == transfer.read.generation && tab.folder.version == transfer.read.snapshot.version
+}
+
+file_transfer_retire :: proc(app: ^App, transfer: ^File_Transfer) {
+	if transfer == nil do return
+	jobs_retire(&app.jobs, &transfer.retirement, transfer, file_transfer_free)
+	app_frames(app)
+}
+
+@(private = "file")
+file_transfer_free :: proc(data: rawptr) {
+	transfer := (^File_Transfer)(data)
+	folder_selection_read_destroy(&transfer.read)
+	ui.task_link_release(transfer.delivery)
+	clipboard_cut_destroy(transfer.cut)
+	platform.clipboard_prepared_destroy(&transfer.clipboard)
+	collections.destroy(&transfer.paths)
+	platform.drag_prepared_destroy(&transfer.drag)
+	memory.free(transfer.preview_path, os.heap_allocator())
+	memory.free(transfer, os.heap_allocator())
+}
+
+file_transfer_stage :: proc(app: ^App, stream: ^Transfer_Stream, transfer: ^File_Transfer) {
+	file_transfer_retire(app, stream.pending)
+	stream.pending = transfer
+	app_frames(app)
+}
+
+// The task queue owns a pointer to the stream. Close can take work that has not started.
+file_transfer_submit :: proc(app: ^App, stream: ^Transfer_Stream) -> bool {
+	if stream.busy || stream.pending == nil do return true
+	intrinsics.atomic_store(&stream.work, stream.pending)
+	stream.pending = nil
+	if !app_task_submit(app, &app.pool, file_transfer_run, stream) {
+		file_transfer_retire(app, intrinsics.atomic_exchange(&stream.work, nil))
+		return false
+	}
+	stream.busy = true
+	app_frames(app)
+	return true
+}
+
+file_transfer_receive :: proc(stream: ^Transfer_Stream) -> ^File_Transfer {
+	transfer := intrinsics.atomic_exchange(&stream.result, nil)
+	if transfer != nil { stream.busy = false }
+	return transfer
+}
+
+file_transfer_close :: proc(app: ^App, stream: ^Transfer_Stream) {
+	intrinsics.atomic_store(&stream.closed, true)
+	file_transfer_retire(app, stream.pending)
+	stream.pending = nil
+	file_transfer_retire(app, intrinsics.atomic_exchange(&stream.work, nil))
+	file_transfer_retire(app, intrinsics.atomic_exchange(&stream.result, nil))
+}
+
+@(private = "file")
+file_transfer_run :: proc(data: rawptr) {
+	stream   := (^Transfer_Stream)(data)
+	transfer := intrinsics.atomic_exchange(&stream.work, nil)
+	if transfer == nil do return
+	link := transfer.delivery
+	transfer.delivery = nil
+	defer ui.task_link_release(link)
+
+	file_transfer_prepare(transfer)
+	intrinsics.atomic_store(&stream.result, transfer)
+	if intrinsics.atomic_load(&stream.closed) {
+		if lost := intrinsics.atomic_exchange(&stream.result, nil); lost != nil { file_transfer_free(lost) }
+	} else {
+		ui.task_link_wake(link)
+	}
+}
+
+@(private = "file")
+file_transfer_prepare :: proc(transfer: ^File_Transfer) {
+	paths, ok := folder_selection_read_paths(&transfer.read, context.temp_allocator)
+	if !ok || len(paths) == 0 do return
+	if transfer.kind == .Drag {
+		transfer.ready = file_drag_prepare(transfer, paths)
+		return
+	}
+	text := strings.join(paths, "\n", context.temp_allocator) or { return }
+	cut  := transfer.kind == .Cut
+	transfer.clipboard, ok = platform.clipboard_prepare_files(paths, cut, text)
+	if !ok do return
+	if cut {
+		transfer.cut = clipboard_cut_prepare(paths)
+		if transfer.cut == nil do return
+	}
+	transfer.ready = true
+}

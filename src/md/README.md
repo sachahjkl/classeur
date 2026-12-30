@@ -38,8 +38,8 @@ the Windows runtime beside the tests. A writable copy can hide accidental writes
 ## State machines
 
 - A tab's read: asked (with a `serial`), then done; an answer with an old serial is dropped.
-- The start's read of the session and the layouts (`app.start_read`): Reading, then Applied or Dropped (the person
-  changed the panels first); nothing of them is written while Reading. See [features/session.md](features/session.md).
+- The initial read of the session and layouts can finish as Applied or Dropped. A refusal leaves it Unavailable.
+  Keep both files unchanged while Reading or Unavailable. See [features/session.md](features/session.md).
 - A job: counting, copying, asking (name taken), done or cancelled.
 - Who has the keyboard (`app.keys_at`): see [features/keyboard.md](features/keyboard.md).
 - A paste: asked of the clipboard, then started when the files come (a `Clipboard_Data` event).
@@ -98,6 +98,10 @@ Manual builds run their own checks. The Linux package uses Debian for its glibc 
 - [features/keyboard.md](features/keyboard.md): the order in which a build reads the keys, the person's keys and
   aliases (the toolkit's keymap, classeur's ids), who has the keyboard, why F6 stays classeur's
 - [features/groups.md](features/groups.md): sidebar groups, their identities and folder shortcuts.
+- [features/folder-watch.md](features/folder-watch.md): watched locations, activation refresh and window ownership.
+- [features/instance-admission.md](features/instance-admission.md): launch order, profile ownership and shutdown.
+- [features/prepared-file-transfers.md](features/prepared-file-transfers.md): selection snapshots, clipboard changes and drag ownership.
+- [features/drop-ownership.md](features/drop-ownership.md): offer identity and the transfer of dropped files to a job.
 - [features/session.md](features/session.md): the session and the layouts read on a worker at the start, the state
   machine of that read, why a late session does not replace what the person did, no write before the answer
 - [features/palette.md](features/palette.md): the command palette's sources (commands, moves, settings, `@` tabs, `/`
@@ -111,5 +115,4 @@ Manual builds run their own checks. The Linux package uses Debian for its glibc 
   keeps state; acts that call the program's own procedures; a simulated failure sets the real failure's state
 - [features/context-menu.md](features/context-menu.md): asynchronous system shell context-menu integration via
   `trame:desktop`'s `Context_Menu` (Windows shell extensions, Linux KIO/Nemo/Thunar actions) without delaying menu open
-- [data/folder.md](data/folder.md): a folder as a panel shows it: the selection as flags, the worker that prepares the
-  order, the serial of a read, edits in order
+- [data/folder.md](data/folder.md): prepared rows, virtual selection by identity, and worker-owned folder reads.

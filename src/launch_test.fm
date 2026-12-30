@@ -59,10 +59,10 @@ test_tab_window_in_process :: proc(t: ^testing.T) {
 			defer collections.destroy(&data.custom)
 			session.frames(s, 2)
 			at := (app.tab_rects_last.data[0].rect.min + app.tab_rects_last.data[0].rect.max) * 0.5
-			platform.drop_inject(app.main.win, .Drop_Enter, at, &data, {.Move})
-			platform.drop_inject(app.main.win, .Drop_Over, at, nil, {.Move})
+			if !testing.expect(t, platform.drop_inject(app.main.win, .Drop_Enter, at, &data, { .Move })) do return
+			if !testing.expect(t, platform.drop_inject(app.main.win, .Drop_Over, at, nil, { .Move })) do return
 			session.frames(s, 2)
-			platform.drop_inject(app.main.win, .Drop, at, nil, {.Move})
+			if !testing.expect(t, platform.drop_inject(app.main.win, .Drop, at, nil, { .Move })) do return
 			session.frames(s, 2)
 			testing.expect_value(t, p.tabs.count, 2)
 			testing.expect(t, app.hub.handoff == nil, "handoff claimed by target window")
@@ -74,14 +74,14 @@ test_tab_window_in_process :: proc(t: ^testing.T) {
 			tab_adopt(win2, win2.panels.data[0], tab_detach(app, p, p.active))
 			data.custom.data[0].data = tab_mime_data(int(os.pid()), win2.window_id, moved.id, moved.path)
 			tab_handoff(win2, moved.id)
-			_, taken := tab_drop(app, &data, at, .Drop)
+			_, taken := tab_drop(app, &data, {kind = .Drop, pos = at, drop_allowed = {.Move}})
 			testing.expect(t, taken && app.hub.handoff == nil && current_tab(app) == moved, "a queued drop takes the same tab")
 
 			// A tab can re-enter its own strip after crossing the window edge.
 			session.frames(s, 2)
 			last := app.tab_rects_last.data[1].rect
 			data.custom.data[0].data = tab_mime_data(int(os.pid()), app.window_id, moved.id, moved.path)
-			_, home := tab_drop(app, &data, {last.max.x - 1, at.y}, .Drop)
+			_, home := tab_drop(app, &data, {kind = .Drop, pos = {last.max.x - 1, at.y}, drop_allowed = {.Move}})
 			testing.expect(t, home && app.tab_out_home && p.tabs.count == 2 && p.tabs.data[1] == moved, "the previewed gap becomes the new index")
 
 			// A secondary window can open another one with its own pending preference change.

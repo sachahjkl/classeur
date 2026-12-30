@@ -10,13 +10,15 @@ ui :: #import "trame:ui"
 fs :: #import "fs"
 
 Storage :: struct {
-	index: Storage_Index,
+	index:       Storage_Index,
+	share_paths: collections.Map(string, bool), // keys borrow the current places result's share paths
 	reading, pending: bool,
 	busy: string,
 }
 
 Storage_Index :: struct {
 	by_device: collections.Map(string, int),
+	by_path:   collections.Map(string, bool), // keys borrow the current volume paths
 	rows:      collections.Array(Storage_Row),
 	position:  collections.Array(int),
 	disks:     int,
@@ -26,6 +28,7 @@ Storage_Row :: struct { volume: int, heading: bool }
 
 Storage_Read :: struct {
 	app:     ^App,
+	reply:   ^ui.Task_Reply,
 	index:   Storage_Index,
 	volumes: []fs.Volume,
 	space:   collections.Array(fs.Space),
@@ -36,6 +39,7 @@ volume_id :: proc(v: fs.Volume) -> string { return v.device != "" ?v.device: v.p
 storage_index :: proc(volumes: []fs.Volume, a: Allocator) -> Storage_Index {
 	r := Storage_Index {
 		by_device = collections.map_make(string, int, len(volumes), a),
+		by_path   = collections.map_make(string, bool, len(volumes), a),
 		rows      = collections.array_make(Storage_Row, len(volumes) * 2, a),
 		position  = collections.array_make(int, len(volumes), a),
 	}
@@ -46,6 +50,7 @@ storage_index :: proc(volumes: []fs.Volume, a: Allocator) -> Storage_Index {
 			r.disks += 1
 		}
 		_ = collections.set(&r.by_device, volume_id(v), i)
+		if v.path != "" { _ = collections.set(&r.by_path, v.path, true) }
 		_ = collections.append(&r.position, r.rows.count)
 		_ = collections.append(&r.rows, Storage_Row {i, false})
 	}
@@ -55,6 +60,7 @@ storage_index :: proc(volumes: []fs.Volume, a: Allocator) -> Storage_Index {
 
 storage_index_free :: proc(r: ^Storage_Index) {
 	collections.destroy(&r.by_device)
+	collections.destroy(&r.by_path)
 	collections.destroy(&r.position)
 	collections.destroy(&r.rows)
 	r^ = {}
@@ -71,8 +77,11 @@ storage_refresh :: proc(app: ^App) {
 	if app.storage.reading { app.storage.pending = true; return }
 	a := os.heap_allocator()
 	r := memory.new(Storage_Read, a) or { return }
-	r^ = {.app}
-	if !app_task_submit(app, &app.pool, storage_run, r) { memory.free(r, a); return }
+	r^ = {.app, reply = app_reply_reserve(app)}
+	if r.reply == nil || !app_task_submit(app, &app.pool, storage_run, r, drop = storage_read_free) {
+		storage_read_free(r)
+		return
+	}
 	app.storage.reading = true
 	app.answers_due    += 1
 }
@@ -91,11 +100,15 @@ storage_run :: proc(data: rawptr) {
 		_ = collections.append(&r.space, sp)
 	}
 
-	if !ui.post(&r.app.main.state, storage_done, r) { storage_read_free(r) }
+	reply  := r.reply
+	r.reply = nil
+	_       = ui.task_reply_post(reply, storage_done, r, storage_read_free)
 }
 
 @(private = "file")
-storage_read_free :: proc(r: ^Storage_Read) {
+storage_read_free :: proc(data: rawptr) {
+	r := (^Storage_Read)(data)
+	if r.reply != nil { ui.task_reply_release(r.reply) }
 	storage_index_free(&r.index)
 	if r.volumes != nil { fs.volumes_destroy(r.volumes, os.heap_allocator()) }
 	collections.destroy(&r.space)
@@ -216,7 +229,8 @@ storage_other_panel :: proc(app: ^App, t: ^Tab) {
 }
 
 Mount_Request :: struct {
-	app: ^App,
+	app:   ^App,
+	reply: ^ui.Task_Reply,
 	device, uuid, why: string,
 	mount, ok:         bool,
 }
@@ -238,12 +252,19 @@ storage_can_unmount :: proc(app: ^App) -> bool {
 @(private = "file")
 storage_mount :: proc(app: ^App, mount: bool) {
 	if app.headless || !(mount ?storage_can_mount(app): storage_can_unmount(app)) { return }
-	v := app.volumes[storage_selected(app, current_tab(app))]
-	a := os.heap_allocator()
-	r := memory.new(Mount_Request, a) or { return }
-	r^ = {.app, device = strings.clone(v.device, a) or_else "", uuid = strings.clone(v.uuid, a) or_else "", .mount}
-	if !app_task_submit(app, &app.pool, mount_run, r) { mount_free(r); return }
-	app.storage.busy = strings.clone(v.device, a) or_else ""
+	v       := app.volumes[storage_selected(app, current_tab(app))]
+	a       := os.heap_allocator()
+	r       := memory.new(Mount_Request, a) or { return }
+	r^       = {.app, .mount, reply = app_reply_reserve(app)}
+	r.device = strings.clone(v.device, a) or { mount_free(r); return }
+	r.uuid   = strings.clone(v.uuid, a) or { mount_free(r); return }
+	busy    := strings.clone(v.device, a) or { mount_free(r); return }
+	if r.reply == nil || !app_task_submit(app, &app.edit_pool, mount_run, r, drop = mount_free) {
+		memory.free(busy, a)
+		mount_free(r)
+		return
+	}
+	app.storage.busy = busy
 	app.answers_due += 1
 }
 
@@ -251,11 +272,15 @@ storage_mount :: proc(app: ^App, mount: bool) {
 mount_run :: proc(data: rawptr) {
 	r := (^Mount_Request)(data)
 	r.ok, r.why = fs.volume_mount(r.device, r.uuid, r.mount, os.heap_allocator())
-	if !ui.post(&r.app.main.state, mount_done, r) { mount_free(r) }
+	reply      := r.reply
+	r.reply     = nil
+	_ = ui.task_reply_post(reply, mount_done, r, mount_free)
 }
 
 @(private = "file")
-mount_free :: proc(r: ^Mount_Request) {
+mount_free :: proc(data: rawptr) {
+	r := (^Mount_Request)(data)
+	if r.reply != nil { ui.task_reply_release(r.reply) }
 	a := os.heap_allocator()
 	memory.free(r.device, a)
 	memory.free(r.uuid, a)

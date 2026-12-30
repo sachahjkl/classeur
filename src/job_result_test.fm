@@ -1,0 +1,151 @@
+#module classeur
+
+#import "base:target"
+#import "std:collections"
+#import "std:os"
+#import "std:testing"
+fs :: #import "fs"
+platform :: #import "trame:platform"
+session :: #import "trame:testkit/session"
+tasks :: #import "trame:tasks"
+unwatched :: #import "trame:testkit/unwatched"
+
+@(private = "file")
+job_result_drop :: proc(t: ^testing.T, s: ^session.Session, app: ^App, destination: string, sources: []string) -> ^Job {
+	position: [2]f32
+
+	for zone in collections.to_slice(&app.drop_zones_last) {
+		if zone.path == destination { position = (zone.rect.min + zone.rect.max) * 0.5 }
+	}
+
+	if !testing.expect(t, position != {}, "the destination is a registered drop zone") do return nil
+	data := platform.Drag_Data {files = collections.array_make(string, len(sources), os.heap_allocator())}
+	defer collections.destroy(&data.files)
+	_    = collections.append_slice(&data.files, sources)
+	win := app.main.win
+	if !testing.expect(t, platform.drop_inject(win, .Drop_Enter, position, &data, { .Copy })) do return nil
+	offer := platform.drop_data(win).offer
+	if !testing.expect(t, platform.drop_inject(win, .Drop, position, allowed = { .Copy })) do return nil
+	#if !COPY_EXTERNAL_DROP {
+		if !testing.expect(t, drop_copy_enqueue(app, offer, destination)) do return nil
+	}
+	session.frame(s)
+	if !testing.expect(t, app.jobs.list.count > 0) do return nil
+	return app.jobs.list.data[app.jobs.list.count - 1]
+}
+
+@(private = "file")
+job_result_selected :: proc(t: ^testing.T, tab: ^Tab, names: []string) {
+	testing.expect_value(t, folder_selection_count(&tab.folder), len(names))
+	if cursor := folder_cursor_entry(&tab.folder); testing.expect(t, cursor != nil) {
+		testing.expect_value(t, cursor.name, names[0])
+	}
+
+	for name in names {
+		index := folder_find_name(&tab.folder, name)
+		testing.expect(t, folder_entry_selected(&tab.folder, index), name)
+	}
+}
+
+@(test)
+job_result_drop_survives_expiry :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			root := make_fixture(t, {"Destination/", "Destination/decoy.txt", "Destination/z.txt", "a.txt", "z.txt"})
+			data_home, had_data_home := os.lookup_env("XDG_DATA_HOME", context.temp_allocator)
+			defer if target.OS == .Linux {
+				if had_data_home { _ = os.set_env("XDG_DATA_HOME", data_home) }
+				else { _ = os.unset_env("XDG_DATA_HOME") }
+			}
+			#if target.OS == .Linux {
+				// Use the fixture's Trash for the undo, not the person's Trash.
+				_ = os.set_env("XDG_DATA_HOME", fs.join(root, ".data", context.temp_allocator))
+			}
+			destination := fs.join(root, "Destination", context.temp_allocator)
+			s, app      := start(t, {destination}, home = root)
+			tab         := current_tab(app)
+			// One retained attempt makes the next completion evict the successful drop.
+			app.jobs.operations.history_limit = 1
+			// The drop order differs from display order. The decoy makes a default cursor fail the check.
+			sources := []string {fs.join(root, "z.txt", context.temp_allocator), fs.join(root, "a.txt", context.temp_allocator)}
+			job     := job_result_drop(t, s, app, destination, sources)
+			if job == nil do return
+			attempt := job.attempt
+			session.wait_until(s, proc(s: ^session.Session) -> bool { return job_asking((^App)(s.user)) != nil }, "the first output needs a new name")
+			job_answer(job, .Keep_Both, false)
+			wait_jobs(s)
+			job_result_selected(t, tab, {"z 2.txt", "a.txt"})
+			if !testing.expect_value(t, app.undo.count, 1) do return
+			testing.expect(t, app.undo.data[0].result == job.result, "history owns the published paths")
+			summary := summary_update(app, tab)
+			testing.expect_value(t, summary.count, len(sources))
+			testing.expect_value(t, summary.rows.count, len(sources))
+			testing.expect_value(t, tab.folder.listing.entries.data[summary.rows.data[0]].name, "a.txt")
+			// The empty job touches no file and preserves the copy's undo step.
+			if !testing.expect(t, job_add(app, .Delete, nil) != nil) do return
+			wait_jobs(s)
+			testing.expect(t, tasks.operation_find(&app.jobs.operations, attempt.id) == nil, "the drop expired")
+			testing.expect_value(t, app.jobs.list.count, 1)
+
+			// Issue both reads before a frame can deliver either answer.
+			tab_load(app, tab)
+			tab_load(app, tab)
+			wait_read(s)
+			job_result_selected(t, tab, {"z 2.txt", "a.txt"})
+			point_at(t, tab, "decoy.txt")
+			tab_load(app, tab)
+			wait_read(s)
+			job_result_selected(t, tab, {"decoy.txt"})
+			#if target.OS == .Linux {
+				retained := app.undo.data[0].result
+				act_undo(app)
+				replay := app.jobs.list.data[app.jobs.list.count - 1]
+				testing.expect(t, replay.replay == retained, "undo borrows the expired job's retained paths")
+				testing.expect(t, &replay.sources[0] == &retained.replay_paths[len(sources)], "undo uses the prepared after paths")
+				wait_jobs(s)
+				testing.expect_value(t, app.redo.count, 1)
+				testing.expect(t, !fs.exists(fs.join(destination, "a.txt", context.temp_allocator)))
+				testing.expect(t, !fs.exists(fs.join(destination, "z 2.txt", context.temp_allocator)))
+				testing.expect(t, fs.exists(fs.join(destination, "z.txt", context.temp_allocator)), "undo keeps the original destination file")
+				act_redo(app)
+				replay = app.jobs.list.data[app.jobs.list.count - 1]
+				testing.expect(t, replay.replay == retained, "redo retains the same result after the stack releases it")
+				testing.expect(t, &replay.targets[0] == &retained.replay_paths[len(sources)], "redo uses the prepared destinations")
+				wait_jobs(s)
+				testing.expect(t, fs.exists(fs.join(destination, "a.txt", context.temp_allocator)))
+				testing.expect(t, fs.exists(fs.join(destination, "z 2.txt", context.temp_allocator)))
+			}
+		})
+}
+
+@(test)
+job_result_cancelled_partial_copy :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			root        := make_fixture(t, {"Destination/", "Destination/conflict.txt", "Elsewhere/", "Elsewhere/decoy.txt", "z.txt", "conflict.txt", "later.txt"})
+			destination := fs.join(root, "Destination", context.temp_allocator)
+			elsewhere   := fs.join(root, "Elsewhere", context.temp_allocator)
+			s, app      := start(t, {destination}, home = root)
+			staying     := current_tab(app)
+			tab_open(app, current_panel(app), destination)
+			leaving := current_tab(app)
+			wait_read(s)
+			sources := []string {
+				fs.join(root, "z.txt", context.temp_allocator),
+				fs.join(root, "conflict.txt", context.temp_allocator),
+				fs.join(root, "later.txt", context.temp_allocator),
+			}
+			job := job_result_drop(t, s, app, destination, sources)
+			if job == nil do return
+			session.wait_until(s, proc(s: ^session.Session) -> bool { return job_asking((^App)(s.user)) != nil }, "the second copy asks about a collision")
+			tab_go(app, leaving, elsewhere)
+			job_cancel(job)
+			wait_jobs(s)
+			testing.expect_value(t, job.state, Job_State.Cancelled)
+			job_result_selected(t, staying, {"z.txt"})
+			testing.expect_value(t, leaving.path, elsewhere)
+			testing.expect_value(t, folder_selection_count(&leaving.folder), 0)
+			testing.expect(t, !fs.exists(fs.join(destination, "later.txt", context.temp_allocator)))
+			if testing.expect_value(t, app.undo.count, 1) {
+				testing.expect_value(t, len(app.undo.data[0].pairs), 1)
+			}
+		})
+}

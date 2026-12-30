@@ -1,0 +1,9 @@
+#+build !windows
+#module classeur
+
+platform :: #import "trame:platform"
+
+clipboard_ask_files :: proc(app: ^App) -> bool {
+	app.paste.id = platform.clipboard_request(app.main.win, .Files)
+	return app.paste.id != 0
+}

@@ -30,6 +30,7 @@ thumbs_options :: proc() -> ui.Thumb_Options {
 @(private = "file")
 Thumb_Job :: struct {
 	app:    ^App,
+	reply:  ^ui.Task_Reply,
 	ticket: u64,
 	path:   string, // owned
 	side:   int,
@@ -53,23 +54,36 @@ thumbs_free :: proc(app: ^App) { ui.thumb_cache_destroy(&app.thumbs) }
 @(private = "file")
 thumb_ask :: proc(user: rawptr, path: string, side: int, ticket: u64) {
 	app := (^App)(user)
+	if !thumb_submit(app, path, side, ticket) { ui.thumb_cache_failed(&app.thumbs, ticket) }
+}
+
+@(private = "file")
+thumb_submit :: proc(app: ^App, path: string, side: int, ticket: u64) -> bool {
 	a   := os.heap_allocator()
-	job := (memory.new(Thumb_Job, a) or_else nil)
-	job^ = {.app, .ticket, path = (strings.clone(path, a) or_else ""), .side, system = app.system_thumbs}
-	if !app_task_submit(app, &app.thumb_pool, thumb_run, job) { thumb_free(job) }
+	job := memory.new(Thumb_Job, a) or { return false }
+	job^ = {.app, reply = app_reply_reserve(app), .ticket, .side, system = app.system_thumbs}
+	if job.reply == nil { thumb_free(job); return false }
+	job.path = strings.clone(path, a) or { thumb_free(job); return false }
+	if app_task_submit(app, &app.thumb_pool, thumb_run, job, drop = thumb_free) do return true
+	thumb_free(job)
+	return false
 }
 
 @(private = "file")
 thumb_run :: proc(data: rawptr) {
-	job := (^Thumb_Job)(data)
-	defer if !ui.post(&job.app.main.state, thumb_done, job) { thumb_free(job) }
+	job   := (^Thumb_Job)(data)
 	t, ok := ui.file_thumbnail_make(job.path, job.side, job.system, os.heap_allocator())
 	if ok { job.rgba, job.size = t.rgba, { t.width, t.height } }
+	reply    := job.reply
+	job.reply = nil
+	_         = ui.task_reply_post(reply, thumb_done, job, thumb_free)
 }
 
 @(private = "file")
-thumb_free :: proc(job: ^Thumb_Job) {
-	a := os.heap_allocator()
+thumb_free :: proc(data: rawptr) {
+	job := (^Thumb_Job)(data)
+	a   := os.heap_allocator()
+	if job.reply != nil { ui.task_reply_release(job.reply) }
 	memory.free(job.path, a)
 	memory.free(job.rgba, a)
 	memory.free(job, a)

@@ -4,6 +4,16 @@ The desktop's ShowItems request names files, not folders. Carry the selection th
 message and session restore as a normal launch. Apply it when the parent folder finishes loading. The
 FileManager1 service has no window and waits on the session bus independently of the file manager.
 
+Finder uses the window's native open queue. Take ownership of one batch and pause delivery until it finishes.
+Mark startup as acted on at receipt, even if the worker has not read the paths yet. Finder never queues a transfer.
+The worker checks the original paths and resolves stored spellings for tab and entry lookup.
+Keep the native storage for unchanged paths. Pack changed spellings together and keep one reveal target per folder.
+Keep paths in request order and advance through the results with a frame budget.
+Files in one folder share a reveal target and one hidden-file decision across frame boundaries.
+Reserve selection storage with the folder read so a frame does not grow a large selection table.
+After a tab closes or changes location, the remaining files for that target must not reopen it or select another tab.
+The batch owns its result storage. Closing abandons the current batch without walking its paths.
+
 The session (`session.fm`: the panels and their tabs, the bookmarks, the recent folders) and the layouts
 (`layouts.fm`) are two small files of the settings' folder. They come back at the start.
 
@@ -11,10 +21,12 @@ The order of sidebar sections belongs to the profile, not to an open folder. A m
 closing the window immediately. A second window that saves its placement must not restore an older
 order. Verify this by reopening the same profile, not by inspecting the live list after a drag.
 
-The writer serializes the last user layer on shutdown. Stop it before destroying the registry.
-Each window writes a complete profile, so copy section moves to all windows using that file.
+One process owns the user layer and its writer. Each window keeps its effective preferences and command-line overrides.
+Apply each edit to the user layer when it occurs. A closing window cannot publish its own snapshot.
 A new window takes the live user layer before the first frame, even when the disk write is pending.
-Keep the live sidebar settings when a command-line override changes them in the source window.
+Keep placement and view memory with the window. Only the primary window supplies the placement for the next launch.
+Flush the process writer on the last close, on the shutdown worker.
+An explicit `--window` process can read the profile at startup but keeps its edits in memory.
 
 The Settings tab is transient. Save the previous location tab as active when Settings is visible.
 If a panel only contains Settings, omit that panel from the session or layout.
@@ -34,9 +46,9 @@ read would leave file commands active forever: a group uses the window's places 
 ## Decision: read on a worker
 
 The window opens at once with the start's panels: one panel, a tab for each folder of the command line, or one tab at
-the home folder. A task of `app.pool` (`start_read_ask`) reads the session file and the layouts file, parses them on its
-worker, and posts the result with `ui.post`. The interface's thread applies it (`start_read_done`). It counts in
-`app.answers_due`, so the tests' `wait_read` waits for it.
+the home folder. Reserve a reply before admitting the task to `app.pool`. The worker reads and parses both files,
+then publishes the reserved reply. The interface applies it in `start_read_done`.
+Only an admitted read counts in `app.answers_due`, so tests can wait for it with `wait_read`.
 
 Refused: a read on the interface's thread before the first frame. It was "only two small files", but the settings'
 folder can be on a share. A share that does not answer blocks that read, and the window never opens.
@@ -48,6 +60,8 @@ folder can be on a share. A share that does not answer blocks that read, and the
 - `Applied`: the answer came and was applied. If the session had panels, they replaced the start's panels; if it had
   none (no file, a file with no tab), the start's panels stay.
 - `Dropped`: the answer came after the person changed the panels or the tabs. Its panels are dropped.
+- `Unavailable`: admission failed. Keep the start's panels and stop waiting for an answer. Disable writes to both
+  files for this window because it never loaded them.
 
 When the read has no file to read (headless with no session file given), `start_read_ask` goes to `Applied` at once.
 
@@ -87,9 +101,8 @@ already holds them. `app.start_folders` keeps them until the answer.
 
 ### No write before the answer
 
-`session_save`, `session_autosave` and `layouts_save` write nothing while `start_read` is `Reading`. Else a save before
-the answer (a bookmark, a settled change, the window closed at once) writes the start's state over the file and the
-last session is lost. A window closed before the answer writes no session: the file stays as it was. The window's
+Session and layout writes require an applied or dropped answer. An early save or a refused read must leave both files
+as they were. A close can discard the admitted read or its reply; each path releases its own storage. The window's
 place is a preference of the toolkit (`window.placement`) and is not concerned.
 
 ## Tests
@@ -97,3 +110,6 @@ place is a preference of the toolkit (`window.placement`) and is not concerned.
 `app_open`'s `start_gate` (tests only) holds the task before it reads, until the test posts the semaphore. This makes a
 late answer certain: `test_session_late` acts first, checks that nothing is written, then lets the read go and checks
 that the person's tabs stay.
+
+A stopped read pool refuses admission after the window reserves a reply. The refusal test closes with a pending
+layout save and checks that both files keep their original contents.

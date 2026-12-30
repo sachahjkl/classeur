@@ -1,5 +1,6 @@
 #module classeur
 
+#import "std:collections"
 fmt :: #import "std:format"
 #import "std:os"
 #import "std:testing"
@@ -245,14 +246,15 @@ test_zip_multi_menu :: proc(t: ^testing.T) {
 			session.key(s, .F, {.Ctrl, .Shift})
 			wait_read(s)
 			zip_select_pair(t, tab, "a/alpha.ZIP", "b/beta.zip")
-			session.frames(s, 1)
 			folder_set_row(&tab.folder, tab.folder.sel, false)
 			testing.expect(t, can_zip_open(app), "the remaining selected archive is the target even when it is off the cursor")
+			targets := zip_targets(app, tab, true)
+			if testing.expect_value(t, len(targets), 1) { testing.expect_value(t, targets[0], alpha) }
 			folder_pick(&tab.folder, tab.folder.sel, {.Ctrl})
 
 			zip_menu_show(s, "beta.zip")
 			_ = session.wait_text(s, "Test archives")
-			testing.expect_value(t, tab.folder.selected.count, 2)
+			testing.expect_value(t, folder_selection_count(&tab.folder), 2)
 			testing.expect(t, session.find_text(s, "Open archive") == nil)
 			session.click_text(s, "Test archives")
 			wait_jobs(s)
@@ -301,6 +303,77 @@ test_zip_multi_menu :: proc(t: ^testing.T) {
 			zip_menu_expect_entry(t, dest, "beta.txt", "beta.txt")
 			zip_menu_expect_entry(t, dest, "shared.txt", "alpha.txt")
 			zip_menu_expect_entry(t, dest, "shared 2.txt", "beta.txt")
+		})
+}
+
+@(test)
+test_zip_open_after_selection_toggle :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir   := make_fixture(t, {"notes.txt"})
+			alpha := fs.join(dir, "alpha.zip", context.temp_allocator)
+			zip_menu_fixture_archive(t, alpha, "alpha.txt", false)
+			s, app := start(t, {dir})
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			tab := current_tab(app)
+			zip_select_pair(t, tab, "notes.txt", "alpha.zip")
+			session.key(s, .Space, {.Ctrl})
+			testing.expect_value(t, folder_selection_count(&tab.folder), 1)
+			testing.expect(t, !can_zip_open(app), "the unselected archive under the cursor is not a target")
+
+			zip_select_pair(t, tab, "alpha.zip", "notes.txt")
+			session.key(s, .Space, {.Ctrl})
+			testing.expect_value(t, folder_selection_count(&tab.folder), 1)
+			testing.expect_value(t, folder_cursor_entry(&tab.folder).name, "notes.txt")
+			testing.expect(t, can_zip_open(app), "the archive stays available when the last gesture deselects another file")
+			act_zip_open(app)
+			wait_read(s)
+			testing.expect_value(t, tab.path, alpha)
+			testing.expect(t, tab.in_archive)
+			testing.expect(t, folder_cursor_to_name(&tab.folder, "alpha.txt"))
+		})
+}
+
+@(test)
+test_zip_singleton_waits_for_current_summary :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			// One row beyond the inline limit is enough to require the worker's singleton identity.
+			files := collections.array_make(string, SELECTION_INLINE_ROWS, context.temp_allocator)
+
+			for index in 0..<SELECTION_INLINE_ROWS { _ = collections.append(&files, fmt.temp("note_{}.txt", index)) }
+
+			dir  := make_fixture(t, collections.to_slice(&files))
+			path := fs.join(dir, "archive.zip", context.temp_allocator)
+			zip_menu_fixture_archive(t, path, "archive.txt", false)
+			s, app := start(t, {dir})
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			tab    := current_tab(app)
+			folder := &tab.folder
+			testing.expect_value(t, folder.shown.count, SELECTION_INLINE_ROWS + 1)
+			point_at(t, tab, "archive.zip")
+			if !testing.expect(t, folder_cursor_to_name(folder, "note_0.txt")) do return
+			session.wait_until(s, proc(s: ^session.Session) -> bool { return can_zip_open((^App)(s.user)) },
+				"the off-cursor archive from the worker")
+
+			// Keep the old result in place while changing the selection without pumping another frame.
+			zip_select_pair(t, tab, "note_0.txt", "archive.zip")
+			folder_pick(folder, folder.sel, {.Ctrl})
+			testing.expect_value(t, folder_selection_count(folder), 1)
+			testing.expect(t, !can_zip_open(app), "neither the old summary nor the cursor can target the unselected ZIP")
+			testing.expect_value(t, len(zip_targets(app, tab, true)), 0)
+
+			folder_summary_request(app, tab)
+			testing.expect(t, tab.selection_summary != nil, "the non-archive reply is pending when the selection changes")
+			zip_select_pair(t, tab, "archive.zip", "note_0.txt")
+			folder_pick(folder, folder.sel, {.Ctrl})
+			testing.expect(t, !can_zip_open(app), "a stale summary cannot validate an archive even if it is selected again")
+			session.wait_until(s, proc(s: ^session.Session) -> bool { return can_zip_open((^App)(s.user)) },
+				"the archive from the current selection summary")
+			targets := zip_targets(app, tab, true)
+			if testing.expect_value(t, len(targets), 1) { testing.expect_value(t, targets[0], path) }
 		})
 }
 

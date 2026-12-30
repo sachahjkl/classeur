@@ -476,8 +476,8 @@ tab_handoff :: proc(app: ^App, id: u64) {
 	}
 }
 
-// Moves tab `t` into a new in-process window sharing host.Shared (no OS process spawn, no graphics device init, no
-// folder re-read). On failure, the tab stays and an error is shown.
+// Move the live tab into a new window that shares the graphics device and shows the existing listing at once.
+// On failure, restore the tab and show the error.
 tab_window :: proc(app: ^App, t: ^Tab) {
 	if app.panels.count == 1 && app.panels.data[0].tabs.count == 1 do return
 	if app.window_fails {
@@ -524,6 +524,8 @@ tab_window :: proc(app: ^App, t: ^Tab) {
 			_     = collections.insert(&dest.tabs, at, detached)
 			dest.active = at
 		}
+		watcher_reattach(app, detached)
+		if detached.loading || detached.reload_due { tab_load(app, detached) }
 		say(app, i18n.tr("No window could be started."))
 		app_frames(app)
 		return
@@ -534,7 +536,7 @@ tab_window :: proc(app: ^App, t: ^Tab) {
 
 // A tab of a classeur window dropped here (Drop_* with TAB_MIME): it goes to the panel under the pointer. From this window
 // itself: moved there; from another window of this process: adopted directly; from another process: opened there.
-tab_drop :: proc(app: ^App, data: ^platform.Drag_Data, pos: [2]f32, kind: platform.Event_Kind) -> (effect: Maybe(platform.Drop_Effect), is_tab: bool) {
+tab_drop :: proc(app: ^App, data: ^platform.Drag_Data, event: platform.Event) -> (effect: Maybe(platform.Drop_Effect), is_tab: bool) {
 	pid, win_id, id, path := 0, u64(0), u64(0), ""
 
 	for e in collections.to_slice(&data.custom) {
@@ -543,17 +545,21 @@ tab_drop :: proc(app: ^App, data: ^platform.Drag_Data, pos: [2]f32, kind: platfo
 	}
 
 	// (Linux reads the data at the drop only: before it, a tab is told by its type, and taken)
-	if kind != .Drop && path == "" && slice.contains(platform.drop_types(app.main.win), TAB_MIME) {
-		tab_coming(app, pos)
-		return .Move, true
+	win := app.main.win
+	if path == "" && (event.kind == .Drop || .Move not_in event.drop_allowed || !platform.drop_active(win, event.drop_offer) ||
+		platform.drop_has_files(win, event.drop_offer) || !slice.contains(platform.drop_types(win), TAB_MIME)) do return nil, false
+	if .Move not_in event.drop_allowed {
+		tab_coming_end(app)
+		return nil, true
 	}
-	if path == "" do return nil, false
-	same_window := pid == os.pid() && win_id == app.window_id
+	pos := event.pos
 	// (over the window: its ghost where it would land, its folder known on Windows)
-	if kind != .Drop {
+	if event.kind != .Drop {
 		tab_coming(app, pos)
 		return .Move, true
 	}
+	same_process := pid == os.pid()
+	same_window  := same_process && win_id == app.window_id
 	tab_coming_end(app)
 	panel, at := app.focus, -1
 	if to, place, _, ok := tab_drop_place(app, pos, own = false); ok { panel, at = to, place }
@@ -573,12 +579,12 @@ tab_drop :: proc(app: ^App, data: ^platform.Drag_Data, pos: [2]f32, kind: platfo
 	}
 	p         := app.panels.data[panel]
 	insert_at := at >= 0 ?at: p.active + 1
-	if hub := app.hub; pid == os.pid() && hub != nil && hub.drag_source != nil && hub.drag_source.window_id == win_id && hub.drag_tab == id {
+	if hub := app.hub; same_process && hub != nil && hub.drag_source != nil && hub.drag_source.window_id == win_id && hub.drag_tab == id {
 		source := hub.drag_source
 		hub.drag_source, hub.drag_tab = nil, 0
 		tab_handoff(source, id)
 	}
-	if pid == os.pid() && app.hub != nil && app.hub.handoff != nil && app.hub.handoff_id == id && app.hub.handoff_from == win_id {
+	if same_process && app.hub != nil && app.hub.handoff != nil && app.hub.handoff_id == id && app.hub.handoff_from == win_id {
 		adopted := app.hub.handoff
 		app.hub.handoff, app.hub.handoff_id, app.hub.handoff_from, app.hub.handoff_ttl = nil, 0, 0, 0
 		tab_adopt(app, p, adopted, insert_at)

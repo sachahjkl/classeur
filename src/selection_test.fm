@@ -8,6 +8,7 @@ fmt :: #import "std:format"
 #import "std:os"
 #import "std:strings"
 #import "std:testing"
+testkit :: #import "trame:testkit"
 session :: #import "trame:testkit/session"
 ui :: #import "trame:ui"
 unwatched :: #import "trame:testkit/unwatched"
@@ -45,7 +46,8 @@ selected_names :: proc(f: ^Folder) -> string {
 // bytes follow; a sort keeps the names selected; a filter drops those it hides.
 @(test)
 test_folder_selection_gestures :: proc(t: ^testing.T) {
-	unwatched.run(t, proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t   := (^testing.T)(data)
 			ctx := context
 			ctx.allocator = os.heap_allocator()
 			context       = ctx
@@ -53,7 +55,7 @@ test_folder_selection_gestures :: proc(t: ^testing.T) {
 			defer folder_destroy(&f)
 			l := sized_listing({1, 2, 4, 8, 16, 32})
 			folder_set_listing(&f, &l)
-			testing.expect_value(t, f.selected.count, 0)
+			testing.expect_value(t, folder_selection_count(&f), 0)
 
 			folder_pick(&f, 1)
 			folder_pick(&f, 3, {.Ctrl})
@@ -99,10 +101,10 @@ test_folder_selection_gestures :: proc(t: ^testing.T) {
 			testing.expect_value(t, bytes, i64(100))
 
 			folder_select_all(&f)
-			testing.expect_value(t, f.selected.count, 6)
+			testing.expect_value(t, folder_selection_count(&f), 6)
 			folder_select_none(&f)
-			testing.expect_value(t, f.selected.count, 0)
-		})
+			testing.expect_value(t, folder_selection_count(&f), 0)
+		}, t)
 }
 
 @(test)
@@ -156,7 +158,7 @@ test_list_selection_keys :: proc(t: ^testing.T) {
 
 			// the cut takes the three, c.txt at their middle not
 			session.key(s, .X, {.Ctrl})
-			session.frames(s, 2)
+			session.wait_until(s, proc(s: ^session.Session) -> bool { return (^App)(s.user).cut != nil }, "the cut markers published")
 
 			for name in ([]string { "a.txt", "b.txt", "d.txt" }) {
 				testing.expectf(t, row_is_cut(app, fs.join(dir, name, context.temp_allocator)), "{} cut", name)

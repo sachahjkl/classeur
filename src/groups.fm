@@ -155,17 +155,8 @@ groups_save :: proc(app: ^App) {
 		for p in collections.to_slice(&g.paths) { _, _ = fmt.write(&b, "{}:{}", len(p), p) }
 	}
 
-	value := strings.to_string(&b)
-	config.set_string(&app.prefs, "side.groups", value)
+	config.set_string(&app.prefs, "side.groups", strings.to_string(&b))
 	app_frames(app)
-	if app.hub == nil do return
-
-	for other in collections.to_slice(&app.hub.windows) {
-		if other == app || other.files.prefs != app.files.prefs do continue
-		config.set_string(&other.prefs, "side.groups", value)
-		groups_read(other, value)
-		app_frames(other)
-	}
 }
 
 group_path_index :: proc(g: ^Folder_Group, path: string) -> int {

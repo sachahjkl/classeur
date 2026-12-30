@@ -2,13 +2,73 @@
 
 #import "std:collections"
 fmt :: #import "std:format"
+#import "std:os"
 #import "std:strings"
 #import "std:testing"
 fs :: #import "fs"
 platform :: #import "trame:platform"
 session :: #import "trame:testkit/session"
+testkit :: #import "trame:testkit"
 unwatched :: #import "trame:testkit/unwatched"
 ui :: #import "trame:ui"
+
+@(test)
+drop_offer_terminal_then_enter :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			files  := FIXTURE
+			root   := make_fixture(t, files)
+			s, app := start(t, {root}, home = root)
+			source := testkit.temp_folder(t, "classeur_drop_offers")
+			first  := fs.join(source, "first.txt", context.temp_allocator)
+			second := fs.join(source, "second.txt", context.temp_allocator)
+			if !testing.expect(t, os.write_entire_file(first, transmute([]u8) string("first")) == .None) do return
+			if !testing.expect(t, os.write_entire_file(second, transmute([]u8) string("second")) == .None) do return
+			documents := fs.join(root, "Documents", context.temp_allocator)
+			photos    := fs.join(root, "Photos", context.temp_allocator)
+			documents_position, photos_position: [2]f32
+
+			for zone in collections.to_slice(&app.drop_zones_last) {
+				center := (zone.rect.min + zone.rect.max) * 0.5
+				if zone.path == documents { documents_position = center }
+				if zone.path == photos { photos_position = center }
+			}
+
+			if !testing.expect(t, documents_position != {} && photos_position != {} && documents_position != photos_position) do return
+			data := platform.Drag_Data {files = collections.array_make(string, 1, os.heap_allocator())}
+			defer collections.destroy(&data.files)
+			_    = collections.append(&data.files, first)
+			win := app.main.win
+			if !testing.expect(t, platform.drop_inject(win, .Drop_Enter, documents_position, &data, { .Copy })) do return
+			original := platform.drop_data(win)
+			if !testing.expect(t, original != nil && original.files.count == 1) do return
+			offer, paths, bytes := original.offer, original.files.data, raw_data(original.files.data[0])
+			if !testing.expect(t, platform.drop_inject(win, .Drop, documents_position, allowed = { .Copy })) do return
+			data.files.data[0] = second
+			if !testing.expect(t, platform.drop_inject(win, .Drop_Enter, photos_position, &data, { .Copy })) do return
+			session.frame(s)
+			testing.expect_value(t, app.jobs.next_id, 1)
+			if !testing.expect_value(t, app.jobs.list.count, 1) do return
+			job := app.jobs.list.data[0]
+			if !testing.expect_value(t, len(job.sources), 1) do return
+			testing.expect(t, raw_data(job.sources) == paths)
+			testing.expect(t, raw_data(job.sources[0]) == bytes)
+			testing.expect(t, platform.drop_data(win, offer) == nil)
+			testing.expect_value(t, job.drop_batch.data.offer, offer)
+			testing.expect_value(t, app.drop_hover, photos)
+			testing.expect(t, platform.drop_active(win))
+			if !testing.expect(t, platform.drop_inject(win, .Drop, photos_position, allowed = { .Copy })) do return
+			session.frame(s)
+			testing.expect_value(t, app.jobs.next_id, 2)
+			wait_jobs(s)
+			testing.expect(t, fs.exists(fs.join(documents, "first.txt", context.temp_allocator)), "the first drop uses its own files")
+			testing.expect(t, !fs.exists(fs.join(documents, "second.txt", context.temp_allocator)), "the later enter does not replace the first payload")
+			testing.expect(t, fs.exists(fs.join(photos, "second.txt", context.temp_allocator)), "the second offer survives and can drop")
+		})
+}
+
+wait_file_drag :: proc(s: ^session.Session) {
+	session.wait_until(s, proc(s: ^session.Session) -> bool { return (^App)(s.user).file_drag }, "the local file drag is ready")
+}
 
 @(test)
 test_wayland_file_drag_threshold_list :: proc(t: ^testing.T) {
@@ -46,7 +106,7 @@ wayland_file_drag_threshold :: proc(t: ^testing.T, zoom: int) {
 	platform.drop_sync_set(app.main.win, proc(user: rawptr, w: ^platform.Window, ev: platform.Event) -> Maybe(platform.Drop_Effect) {
 			p      := (^Probe)(user)
 			app    := p.app
-			effect := drop_answer(app, ev.kind, ev.pos, ev.mods, ev.drop_allowed)
+			effect := drop_answer(app, ev)
 			size, offset, held := platform.drag_image_held(w)
 			if ev.kind == .Drop_Enter {
 				p.enters += 1
@@ -89,11 +149,12 @@ wayland_file_drag_threshold :: proc(t: ^testing.T, zoom: int) {
 	s.buttons -= {.Left}
 	session.event(s, {kind = .Mouse_Release, button = .Left, pos = from, mods = {.Ctrl}})
 	session.frame(s)
-	testing.expect_value(t, tab.folder.selected.count, 2)
+	testing.expect_value(t, folder_selection_count(&tab.folder), 2)
 	session.press(s, from)
-	testing.expect_value(t, tab.folder.selected.count, 2)
+	testing.expect_value(t, folder_selection_count(&tab.folder), 2)
 	testing.expect_value(t, probe.enters, 0)
 	session.move(s, from + {0, 12})
+	session.wait_until(s, proc(s: ^session.Session) -> bool { return !(^App)(s.user).drag_transfer.busy }, "the drag is prepared")
 	testing.expect_value(t, probe.enters, 2)
 	testing.expect_value(t, app.jobs.next_id, 1)
 	testing.expect(t, !app.file_drag && app.drag_paths.count == 0 && app.drop_hover == "", "the drag is over")
@@ -118,6 +179,7 @@ test_file_drag_image_cleanup :: proc(t: ^testing.T) {
 			from := [2]f32 {row.min.x + 65, (row.min.y + row.max.y) * 0.5}
 			session.press(s, from)
 			session.move(s, from + {0, 12})
+			wait_file_drag(s)
 			testing.expect(t, platform.drag_image_valid(app.drag_preview.image), "the image is ready before the native handoff")
 			ghost := session.find(s, "file_ghost")
 			if testing.expect(t, ghost != nil, "a local drag shows a ghost") {
@@ -136,6 +198,8 @@ test_file_drag_image_cleanup :: proc(t: ^testing.T) {
 			app.file_drag_early = true
 			session.press(s, from)
 			session.move(s, from + {0, 12})
+			wait_file_drag(s)
+			session.frame(s)
 			testing.expect(t, app.file_drag, "the local drag continues after refusal")
 			testing.expect_value(t, len(app.drag_preview.image.rgba), 0)
 			testing.expect(t, session.find(s, "file_ghost") != nil, "the local ghost returns when the system has no image")

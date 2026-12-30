@@ -1,0 +1,266 @@
+#module classeur
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+time :: #import "std:temporal"
+instance :: #import "trame:instance"
+platform :: #import "trame:platform"
+ui :: #import "trame:ui"
+fs :: #import "fs"
+
+// Limit outstanding launches and tab changes independently. A large selection in one folder
+// consumes one tab change; the listener groups the names and the folder worker resolves them.
+INSTANCE_QUEUE_CAPACITY :: 16
+INSTANCE_TABS_PER_TURN :: 4
+// Give a local session read a chance to merge, without letting a slow profile hold explicit launches.
+INSTANCE_RESTORE_GRACE :: 250 * time.Millisecond
+
+Instance_Queue :: struct {
+	slots:         [INSTANCE_QUEUE_CAPACITY]^Instance_Request,
+	written, read: Atomic(u64),
+	closing:       Atomic(bool),
+	wake:        Atomic(^ui.Task_Box),
+	quit_queued: bool, // producer only
+	next:        int, // interface only: next target in the oldest launch
+	window:      u64,
+	restore_until: time.Monotonic_Instant,
+}
+
+Instance_Request :: struct {
+	token:   string,
+	targets: collections.Array(Instance_Target),
+	reveal, properties, quit, initial: bool,
+}
+
+Instance_Target :: struct {
+	path:  string,
+	names: collections.Array(string),
+}
+
+instance_request_plan :: proc(launch: instance.Launch, allocator: Allocator = os.heap_allocator()) -> ^Instance_Request {
+	request := memory.new(Instance_Request, allocator) or { return nil }
+	ok      := false
+	defer if !ok { instance_request_free(request, allocator) }
+	if strings.index_byte(launch.token, '\x00') >= 0 do return nil
+	request.token   = strings.clone(launch.token, allocator) or { return nil }
+	request.targets = collections.array_make(Instance_Target, 0, allocator)
+	args := launch.args
+	if len(args) > 0 && (args[0] == "--select" || args[0] == "--properties") {
+		if len(args) == 1 do return nil
+		request.reveal, request.properties = true, args[0] == "--properties"
+		args = args[1:]
+	}
+
+	parents := collections.map_make(string, int, 0, allocator)
+	defer collections.destroy(&parents)
+
+	for argument in args {
+		absolute := fs.root_length(argument) != 0
+		if strings.index_byte(argument, '\x00') >= 0 do return nil
+		if request.reveal {
+			if !absolute || fs.is_root(argument) || fs.is_separator(argument[len(argument) - 1]) do return nil
+			parent       := fs.parent(argument)
+			index, found := collections.get(&parents, parent)
+			if !found {
+				index = request.targets.count
+				if !instance_target_append(request, parent, allocator) do return nil
+				if collections.set(&parents, parent, index) != .None do return nil
+			}
+			target := &request.targets.data[index]
+			name   := strings.clone(fs.base(argument), allocator) or { return nil }
+			if collections.append(&target.names, name) != .None {
+				memory.free(name, allocator)
+				return nil
+			}
+		} else {
+			if !absolute && !is_group_page(argument) && !is_uri(argument) do return nil
+			if !instance_target_append(request, argument, allocator) do return nil
+		}
+	}
+
+	ok = true
+	return request
+}
+
+@(private = "file")
+instance_target_append :: proc(request: ^Instance_Request, name: string, allocator: Allocator) -> bool {
+	owned := strings.clone(name, allocator) or { return false }
+	if collections.append(&request.targets, { path = owned, names = collections.array_make(string, 0, allocator) }) == .None do return true
+	memory.free(owned, allocator)
+	return false
+}
+
+instance_request_free :: proc(request: ^Instance_Request, allocator: Allocator = os.heap_allocator()) {
+	if request == nil do return
+
+	for &target in collections.to_slice(&request.targets) {
+		for name in collections.to_slice(&target.names) { memory.free(name, allocator) }
+
+		collections.destroy(&target.names)
+		memory.free(target.path, allocator)
+	}
+
+	collections.destroy(&request.targets)
+	memory.free(request.token, allocator)
+	memory.free(request, allocator)
+}
+
+// On the interface thread. The exchange transfers the queue's reference; a concurrent
+// producer either returns its temporary reference or releases it after a change of window.
+instance_queue_wake_on :: proc(queue: ^Instance_Queue, state: ^ui.State) -> bool {
+	link := ui.task_link(state)
+	ui.task_link_release(queue.wake.exchange(link, .Acq_Rel))
+	return link != nil
+}
+
+instance_queue_pending :: proc(queue: ^Instance_Queue) -> bool {
+	return queue.read.load(.Relaxed) != queue.written.load(.Acquire)
+}
+
+instance_queue_ready :: proc(hub: ^App_Hub) -> bool {
+	queue := &hub.launches
+	if !instance_queue_pending(queue) do return false
+	request := queue.slots[queue.read.load(.Relaxed) % INSTANCE_QUEUE_CAPACITY]
+	return !request.initial || hub.windows.data[0].start_read != .Reading || queue.closing.load(.Acquire) ||
+	time.monotonic_diff(time.monotonic_now(), queue.restore_until) <= 0
+}
+
+instance_queue_publish :: proc(queue: ^Instance_Queue, request: ^Instance_Request) -> bool {
+	written := queue.written.load(.Relaxed)
+	if queue.closing.load(.Acquire) || queue.quit_queued || written - queue.read.load(.Acquire) >= INSTANCE_QUEUE_CAPACITY do return false
+	slot := &queue.slots[written % INSTANCE_QUEUE_CAPACITY]
+	instance_request_free(slot^)
+	slot^ = request
+	queue.quit_queued = request.quit
+	queue.written.store(written + 1, .Release)
+
+	if link := queue.wake.exchange(nil, .Acq_Rel); link != nil {
+		ui.task_link_wake(link)
+		if _, restored := queue.wake.compare_exchange(nil, link, .Release, .Relaxed); !restored { ui.task_link_release(link) }
+	}
+	return true
+}
+
+// On the server thread. The request fits in one transport envelope before we copy any data.
+instance_message_checked :: proc(user: rawptr, message: []byte) -> bool {
+	queue := (^Instance_Queue)(user)
+	if queue.closing.load(.Acquire) || queue.quit_queued do return false
+	switch string(message) {
+	case instance.MESSAGE_PING: return true
+	}
+	if len(message) > instance.ENVELOPE_MAX ||
+	queue.written.load(.Relaxed) - queue.read.load(.Acquire) >= INSTANCE_QUEUE_CAPACITY do return false
+	request: ^Instance_Request
+	if string(message) == instance.MESSAGE_QUIT {
+		request      = memory.new(Instance_Request, os.heap_allocator()) or { return false }
+		request.quit = true
+	} else {
+		launch := instance.launch_decode(message) or_return
+		request = instance_request_plan(launch)
+		if request == nil do return false
+	}
+	if instance_queue_publish(queue, request) do return true
+	instance_request_free(request)
+	return false
+}
+
+instance_message_legacy :: proc(user: rawptr, message: []byte) {
+	_ = instance_message_checked(user, message)
+}
+
+instance_queue_cleanup :: proc(user: rawptr) {
+	queue := (^Instance_Queue)(user)
+	ui.task_link_release(queue.wake.exchange(nil, .Acq_Rel))
+
+	for request in queue.slots { instance_request_free(request) }
+}
+
+// Interface only. The reader holds its slot until the request reaches the tab layer.
+instance_queue_dispatch :: proc(hub: ^App_Hub) {
+	queue := &hub.launches
+	if hub.windows.count == 0 || !instance_queue_ready(hub) do return
+	cursor  := queue.read.load(.Relaxed)
+	request := queue.slots[cursor % INSTANCE_QUEUE_CAPACITY]
+	if request.quit {
+		for app in collections.to_slice(&hub.windows) { act_app_quit(app) }
+	} else {
+		app := instance_destination(hub, queue.window)
+		if app == nil do return
+		// When the first read is still pending, an explicit launch takes priority.
+		app.start_acted = true
+		if !instance_request_apply(app, request, &queue.next) {
+			queue.window = app.window_id
+			return
+		}
+		if !app.headless && !platform.is_closed(app.main.win) { platform.raise_window_token(app.main.win, request.token) }
+	}
+	queue.next, queue.window = 0, 0
+	queue.read.store(cursor + 1, .Release)
+}
+
+@(private = "file")
+instance_destination :: proc(hub: ^App_Hub, window: u64) -> ^App {
+	first, active: ^App
+
+	for app in collections.to_slice(&hub.windows) {
+		if platform.is_closed(app.main.win) do continue
+		if app.window_id == window do return app
+		if first == nil { first = app }
+		if app.main.win.active { active = app }
+	}
+
+	if active != nil do return active
+	if first != nil do return first
+	// A native close can arrive between admission and dispatch. The hub retains a window for the final save.
+	return hub.windows.data[0]
+}
+
+@(private = "file")
+instance_request_apply :: proc(app: ^App, request: ^Instance_Request, next: ^int) -> bool {
+	if request.targets.count == 0 {
+		p := current_panel(app)
+		tab_open(app, p, app.home, p.active + 1)
+	} else {
+		stop := min(next^ + INSTANCE_TABS_PER_TURN, request.targets.count)
+
+		for next^ < stop {
+			target := &request.targets.data[next^]
+			if request.reveal { instance_reveal(app, target) }
+			else { folders_show(app, { target.path }, literal = fs.root_length(target.path) != 0) }
+			next^ += 1
+		}
+
+		if next^ != request.targets.count {
+			app_frames(app)
+			return false
+		}
+		if request.properties { act_properties(app) }
+	}
+	app_frames(app)
+	return true
+}
+
+@(private = "file")
+instance_reveal :: proc(app: ^App, target: ^Instance_Target) {
+	p := current_panel(app)
+	tab: ^Tab
+
+	for candidate, index in collections.to_slice(&p.tabs) {
+		if candidate.path != target.path || candidate.filter_open || candidate.flat do continue
+		p.active = index
+		tab      = candidate
+		break
+	}
+
+	if tab == nil {
+		tab_open(app, p, target.path, p.active + 1, literal = true)
+		tab = current_tab(app)
+	}
+	tab_select_forget(app, tab)
+	collections.destroy(&tab.select_names)
+	tab.select_names, target.names = target.names, {}
+	tab.focus_due = .List
+	tab_load(app, tab)
+}

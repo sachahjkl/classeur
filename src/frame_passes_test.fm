@@ -1,14 +1,14 @@
 #module classeur
 
 // A frame does no work in proportion to the number of entries: in a folder of a few thousand, the frames with nothing
-// changed make the inspector's summary, the types' counts and the grid's row ids again none of the times; a change makes
-// them once.
+// changed reuse the inspector's summary, the types' counts and the fixed row source.
 
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:testing"
+fs :: #import "fs"
 unwatched :: #import "trame:testkit/unwatched"
 session :: #import "trame:testkit/session"
 ui :: #import "trame:ui"
@@ -40,13 +40,20 @@ test_frame_passes_summary :: proc(t: ^testing.T) {
 			session.key(s, .Space)
 			testing.expect(t, inspector_shown(app), "the inspector")
 			folder_select_all(f)
-			session.wait_idle(s)
+			session.wait_until(s, proc(s: ^session.Session) -> bool {
+					return (^App)(s.user).inspector.summary.rows.count == INSPECTOR_SUMMARY_ROWS
+				}, "the worker summarizes the selection")
 			testing.expect(t, session.find_text(s, fmt.temp("{} items", PASSES_ENTRIES)) != nil, "the summary")
 			made := app.inspector.summary.made
 			session.frames(s, 5)
 			testing.expect_value(t, app.inspector.summary.made, made)
 			// a row left out of the selection: made once again
 			folder_set_row(f, 0, false)
+			session.wait_until(s, proc(s: ^session.Session) -> bool {
+					app    := (^App)(s.user)
+					folder := &current_tab(app).folder
+					return folder.bytes_known && folder.bytes_of == folder.version
+				}, "the worker summarizes the new selection")
 			session.frames(s, 1)
 			testing.expect_value(t, app.inspector.summary.made, made + 1)
 			testing.expect(t, session.find_text(s, fmt.temp("{} items", PASSES_ENTRIES - 1)) != nil, "the summary made again")
@@ -73,8 +80,9 @@ test_frame_passes_types :: proc(t: ^testing.T) {
 			session.frames(s, 5)
 			testing.expect_value(t, f.types_made, made)
 			// a type left out: the rows change, counted once again
-			folder_toggle_type(f, "md")
-			session.frames(s, 1)
+			folder_toggle_type(f, "md", prepare = false)
+			tab_prepare_view(app, tab)
+			wait_read(s)
 			testing.expect_value(t, f.types_made, made + 1)
 			session.frames(s, 5)
 			testing.expect_value(t, f.types_made, made + 1)
@@ -115,23 +123,83 @@ test_frame_passes_grid :: proc(t: ^testing.T) {
 			context       = ctx
 			tab := current_tab(app)
 			f   := &tab.folder
+			testing.expect(t, tab.vl.fixed_rows, "the details list uses a fixed source")
+			testing.expect_value(t, tab.vl.count, PASSES_ENTRIES)
+			revision := tab.vl.prepared_revision
+			offsets  := tab.vl.offsets_made
 			tab_set_zoom(app, tab, ZOOM_GRID)
 			// (the cards grow to their size: the cards per row settle with them)
 			session.wait_idle(s)
 			testing.expect_value(t, tab_mode(tab), View_Mode.Grid)
 			cols := max(tab.grid_cols, 1)
-			testing.expect_value(t, tab.grid_ids.count, (PASSES_ENTRIES + cols - 1) / cols)
-			made := tab.grid_ids_made
-			session.frames(s, 5)
-			testing.expect_value(t, tab.grid_ids_made, made)
+			testing.expect_value(t, tab.vl.count, (PASSES_ENTRIES + cols - 1) / cols)
+			testing.expect_value(t, tab.vl.prepared_revision, revision)
+			// Start far from the top so an accidental scroll reset fails this check.
+			probe := tab.vl.count / 2
+			ui.vlist_scroll_to(&tab.vl, ui.vlist_row_top(&tab.vl, probe))
+			session.wait_idle(s)
+			anchor := tab.vl.anchor_id
+			// A narrower viewport changes the stride and must reuse the prepared source.
+			session.resize(s, {770, 700})
+			session.wait_idle(s)
+			narrow_cols := tab.grid_cols
+			testing.expect(t, narrow_cols < cols, "the resize reduces the grid stride")
+			testing.expect_value(t, tab.vl.count, (PASSES_ENTRIES + narrow_cols - 1) / narrow_cols)
+			testing.expect_value(t, tab.vl.prepared_revision, revision)
+			testing.expect_value(t, tab.vl.offsets_made, offsets)
+			if card, found := collections.get(&tab.vl.prepared.positions, anchor); testing.expect(t, found) {
+				row := card / narrow_cols
+				testing.expect(t, tab.vl.first <= row && row < tab.vl.last, "the resized grid still shows the anchor card")
+			}
+			// A stale read must not replace the source while the new stride is in use.
+			tab_load(app, tab)
+			tab_load(app, tab)
+			wait_read(s)
+			testing.expect_value(t, tab.vl.prepared_revision, revision + 1)
+			revision += 1
 			// a filter: the rows change, the ids made once again (the field's text goes to the folder in a build: the
 			// grid's may come before it, then in the next one)
+			source := f.source
+			ui.line_edit_set(&tab.filter, "no match")
+			tab_filter_request(app, tab, "no match")
 			ui.line_edit_set(&tab.filter, "0001")
-			session.frames(s, 2)
+			tab_filter_request(app, tab, "0001")
+			wait_read(s)
 			testing.expect(t, f.filter == "0001" && f.shown.count < PASSES_ENTRIES, "filtered")
-			testing.expect_value(t, tab.grid_ids_made, made + 1)
-			testing.expect_value(t, tab.grid_ids.count, (f.shown.count + cols - 1) / cols)
-			session.frames(s, 5)
-			testing.expect_value(t, tab.grid_ids_made, made + 1)
+			testing.expect(t, f.source == source, "typing reuses the accepted listing")
+			testing.expect_value(t, tab.vl.prepared_revision, revision + 1)
+			testing.expect_value(t, tab.vl.count, (f.shown.count + narrow_cols - 1) / narrow_cols)
+			tab_set_zoom(app, tab, 0)
+			session.wait_idle(s)
+			testing.expect_value(t, tab.vl.prepared_revision, revision + 1)
+			testing.expect_value(t, tab.vl.count, f.shown.count)
+			testing.expect_value(t, tab.vl.offsets_made, offsets)
 		})
+}
+
+@(test)
+test_frame_passes_refuses_duplicate_source :: proc(t: ^testing.T) {
+	ctx := context
+	ctx.allocator = os.heap_allocator()
+	context       = ctx
+	folder: Folder
+	defer folder_destroy(&folder)
+	listing: fs.Listing
+	entry := fs.Entry {name = fs.keep_name(&listing, "kept.txt")}
+	_      = collections.append(&listing.entries, entry)
+	folder_set_listing(&folder, &listing)
+	folder_pick(&folder, 0)
+	generation := folder.ids_version
+
+	rejected: fs.Listing
+	duplicate := fs.Entry {name = fs.keep_name(&rejected, "duplicate.txt")}
+	_ = collections.append_slice(&rejected.entries, []fs.Entry {duplicate, duplicate})
+	folder_set_listing(&folder, &rejected)
+
+	testing.expect_value(t, folder.ids_version, generation)
+	testing.expect_value(t, folder.shown.count, 1)
+	testing.expect(t, folder_entry_selected(&folder, 0), "the previous selection still belongs to the accepted source")
+	if cursor := folder_cursor_entry(&folder); testing.expect(t, cursor != nil) {
+		testing.expect_value(t, cursor.name, "kept.txt")
+	}
 }

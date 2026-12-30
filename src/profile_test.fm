@@ -1,0 +1,109 @@
+#module classeur
+
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+config :: #import "trame:config"
+testkit :: #import "trame:testkit"
+unwatched :: #import "trame:testkit/unwatched"
+fs :: #import "fs"
+
+@(test)
+test_session_profile_close_orders :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			allocator := os.heap_allocator()
+			ctx       := context
+			ctx.allocator = allocator
+			context       = ctx
+			close_orders := []bool {true, false}
+
+			for primary_closes_first in close_orders {
+				directory := testkit.temp_folder(t, "classeur-profile")
+				profile   := fs.join(directory, "session", allocator)
+				defer memory.free(profile, allocator)
+				hub: App_Hub
+				defer hub_destroy(&hub)
+				options       := Open_Options {folders = {directory}, headless = true, session = profile}
+				first_options := options
+				first_options.pref_args = {"--pref", "open.single_click=true"}
+				first := hub_open_window(&hub, first_options, show = false)
+				if !testing.expect(t, first != nil) do return
+				second := hub_open_window(&hub, {folders = {directory}, headless = true, standalone = true, profile_source = first}, show = false)
+				if !testing.expect(t, second != nil) do return
+				pref_set_bool(first, "files.show_hidden", true)
+				pref_set_bool(second, "files.show_extensions", false)
+				_ = config.set_string(&first.prefs, "files.date_format", "relative")
+				testing.expect(t, first.settings.single_click && !second.settings.single_click, "the override stays with its window")
+				_ = config.set_bool(&first.prefs, "open.single_click", true)
+				prefs_tidy(first)
+				_ = config.set_string(&second.prefs, "files.date_format", "day month year")
+				testing.expect_value(t, config.string_of(&first.prefs, "files.date_format"), "day month year")
+				ordered_first := hub_remove_window(&hub, primary_closes_first ?0: 1)
+				retiring      := Window_Close {app = ordered_first}
+				window_close_start(&retiring)
+				remaining := hub.windows.data[0]
+				pref_set_bool(remaining, "files.folders_first", false)
+				prefs_tidy(remaining)
+				if !testing.expect(t, testkit.await(&retiring, window_close_ready), "the first close finishes") do return
+				window_close_finish(&retiring)
+				hub_close_window(&hub, 0)
+
+				reopened := app_open(options)
+				if !testing.expect(t, reopened != nil) do return
+				defer app_close(reopened)
+				testing.expect(t, !reopened.settings.show_extensions, "extension visibility persisted")
+				testing.expect(t, reopened.show_hidden, "hidden-file visibility persisted")
+				testing.expect(t, reopened.settings.single_click, "the user edit under the override persisted")
+				testing.expect(t, reopened.default_sort.mixed, "an edit while the other window closes persisted")
+				testing.expect_value(t, reopened.settings.date_format, Date_Format.Day_Month_Year)
+			}
+		})
+}
+
+@(test)
+test_session_profile_private_window :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			allocator := os.heap_allocator()
+			ctx       := context
+			ctx.allocator = allocator
+			context       = ctx
+			directory    := testkit.temp_folder(t, "classeur-private-profile")
+			profile      := fs.join(directory, "session", allocator)
+			defer memory.free(profile, allocator)
+			prefs_path := fs.join(directory, "session.prefs", allocator)
+			defer memory.free(prefs_path, allocator)
+			options  := Open_Options {folders = {directory}, headless = true, session = profile}
+			ordinary := app_open(options)
+			if !testing.expect(t, ordinary != nil) do return
+			pref_set_bool(ordinary, "files.show_hidden", true)
+			app_close(ordinary)
+			before, read := testkit.try_read_fixture(t, prefs_path, allocator)
+			if !testing.expect(t, read, "the ordinary process saves its preferences") do return
+			defer memory.free(before, allocator)
+
+			hub: App_Hub
+			defer hub_destroy(&hub)
+			private_options := options
+			private_options.standalone = true
+			isolated := hub_open_window(&hub, private_options, show = false)
+			if !testing.expect(t, isolated != nil) do return
+			testing.expect(t, isolated.show_hidden, "the private process reads the profile at startup")
+			testing.expect(t, isolated.files.prefs == "" && session_file(isolated) == "" && layouts_file(isolated) == "", "no shared persistence")
+			pref_set_bool(isolated, "files.show_hidden", false)
+			secondary := hub_open_window(&hub, {folders = {directory}, headless = true, profile_source = isolated}, show = false)
+			if !testing.expect(t, secondary != nil) do return
+			testing.expect(t, !secondary.show_hidden, "another private window sees the in-memory edit")
+			pref_set_bool(secondary, "files.show_extensions", false)
+			hub_close_window(&hub, 0)
+			hub_close_window(&hub, 0)
+			after, read := testkit.try_read_fixture(t, prefs_path, allocator)
+			if !testing.expect(t, read, "the ordinary profile still exists") do return
+			defer memory.free(after, allocator)
+			testing.expect_value(t, string(after), string(before))
+
+			reopened := app_open(options)
+			if !testing.expect(t, reopened != nil) do return
+			defer app_close(reopened)
+			testing.expect(t, reopened.show_hidden && reopened.settings.show_extensions, "the ordinary profile is unchanged")
+		})
+}

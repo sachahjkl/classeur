@@ -32,6 +32,7 @@ Sys_Icon :: struct {
 @(private = "file")
 Icon_Job :: struct {
 	app:    ^App,
+	reply:  ^ui.Task_Reply,
 	key:    string, // owned: the cache's key
 	path:   string, // owned
 	folder: bool,
@@ -57,12 +58,24 @@ icon_key :: proc(app: ^App, path: string, folder: bool, px: int) -> string {
 	name       := fs.base(path)
 	key, known := collections.get(&app.icon_keys, name)
 	if !known {
-		// (the toolkit's key may read the system's type database: asked on a worker, "" until it answers)
-		if app.icon_keys.count > ICON_KEYS_KEPT { icon_keys_free(app) }
-		_    = collections.set(&app.icon_keys, (strings.clone(name, heap) or_else ""), "")
-		job := (memory.new(Icon_Key_Job, heap) or_else nil)
-		job^ = {.app, name = (strings.clone(name, heap) or_else ""), path = (strings.clone(path, heap) or_else "")}
-		app_task_submit(app, &app.thumb_pool, icon_key_run, job, {urgent = true})
+		// Keep pending names through eviction so an old reply cannot fill a new request.
+		if app.icon_keys.count > ICON_KEYS_KEPT { icon_keys_free(app, keep_pending = true) }
+		job := memory.new(Icon_Key_Job, heap) or { return "" }
+		job^ = {.app, reply = app_reply_reserve(app)}
+		if job.reply == nil { icon_key_job_free(job); return "" }
+		job.name   = strings.clone(name, heap) or { icon_key_job_free(job); return "" }
+		job.path   = strings.clone(path, heap) or { icon_key_job_free(job); return "" }
+		cache_key := strings.clone(name, heap) or { icon_key_job_free(job); return "" }
+		if collections.set(&app.icon_keys, cache_key, "") != nil {
+			memory.free(cache_key, heap)
+			icon_key_job_free(job)
+			return ""
+		}
+		if !app_task_submit(app, &app.thumb_pool, icon_key_run, job, { urgent = true }, drop = icon_key_job_free) {
+			collections.remove(&app.icon_keys, cache_key)
+			memory.free(cache_key, heap)
+			icon_key_job_free(job)
+		}
 		return ""
 	}
 	if key == "" do return ""
@@ -71,22 +84,27 @@ icon_key :: proc(app: ^App, path: string, folder: bool, px: int) -> string {
 
 @(private = "file")
 Icon_Key_Job :: struct {
-	app:  ^App,
-	name: string, // owned
-	path: string, // owned
-	key:  string, // owned: the toolkit's answer
+	app:   ^App,
+	reply: ^ui.Task_Reply,
+	name:  string, // owned
+	path:  string, // owned
+	key:   string, // owned: the toolkit's answer
 }
 
 @(private = "file")
 icon_key_run :: proc(data: rawptr) {
-	job    := (^Icon_Key_Job)(data)
-	job.key = desktop.file_icon_key(job.path, false, os.heap_allocator())
-	if !ui.post(&job.app.main.state, icon_key_done, job) { icon_key_job_free(job) }
+	job      := (^Icon_Key_Job)(data)
+	job.key   = desktop.file_icon_key(job.path, false, os.heap_allocator())
+	reply    := job.reply
+	job.reply = nil
+	_         = ui.task_reply_post(reply, icon_key_done, job, icon_key_job_free)
 }
 
 @(private = "file")
-icon_key_job_free :: proc(job: ^Icon_Key_Job) {
+icon_key_job_free :: proc(data: rawptr) {
+	job  := (^Icon_Key_Job)(data)
 	heap := os.heap_allocator()
+	if job.reply != nil { ui.task_reply_release(job.reply) }
 	memory.free(job.name, heap)
 	memory.free(job.path, heap)
 	memory.free(job.key, heap)
@@ -98,27 +116,31 @@ icon_key_done :: proc(data: rawptr, _: u64) {
 	job := (^Icon_Key_Job)(data)
 	defer icon_key_job_free(job)
 	app := job.app
-	// (still asked: the keys may have been let go meanwhile)
 	if k := collections.get_ptr(&app.icon_keys, job.name); k != nil && k^ == "" {
-		k^      = job.key
-		job.key = ""
+		if job.key == "" {
+			cache_key, _, _ := collections.remove_kv(&app.icon_keys, job.name)
+			memory.free(cache_key, os.heap_allocator())
+		} else {
+			k^      = job.key
+			job.key = ""
+		}
 		app_frames(app)
 	}
 }
 
 ICON_KEYS_KEPT :: 20000
 
-icon_keys_free :: proc(app: ^App) {
+icon_keys_free :: proc(app: ^App, keep_pending := false) {
 	heap := os.heap_allocator()
 
 	for entry in app.icon_keys.entries {
-		if entry.state == .Occupied {
-			memory.free(entry.key, heap)
-			memory.free(entry.value, heap)
-		}
+		if entry.state != .Occupied || keep_pending && entry.value == "" do continue
+		if keep_pending { collections.remove(&app.icon_keys, entry.key) }
+		memory.free(entry.key, heap)
+		memory.free(entry.value, heap)
 	}
 
-	collections.clear(&app.icon_keys)
+	if !keep_pending { collections.clear(&app.icon_keys) }
 }
 
 // The sizes the pictures are made at: a size asked is the next one up, drawn smaller. A zoom that moves smoothly asks
@@ -141,26 +163,37 @@ sys_icon :: proc(app: ^App, path: string, folder: bool, px: int) -> (ic: ^Sys_Ic
 		c.used = app.frame
 		#if PATH_ICONS {
 			if !c.pending && c.refresh != app.icon_refresh {
-				c.refresh, c.pending = app.icon_refresh, true
-				icon_request(app, key, path, folder, made)
+				if icon_request(app, key, path, folder, made) { c.refresh, c.pending = app.icon_refresh, true }
 			}
 		}
 		if c.state == .Ready do return c, true, false
 		stand, other_failed := icon_stand_in(app, key, made)
 		return stand, false, c.state == .Failed || other_failed
 	}
-	_ = collections.set(&app.icons_cache, (strings.clone(key, os.heap_allocator()) or_else ""), Sys_Icon {state = .Asked, used = app.frame, refresh = app.icon_refresh, pending = true})
-	icon_request(app, key, path, folder, made)
+	heap := os.heap_allocator()
+	if cache_key := strings.clone(key, heap) or_else ""; cache_key != "" {
+		if collections.set(&app.icons_cache, cache_key, Sys_Icon { state = .Asked, used = app.frame, refresh = app.icon_refresh, pending = true }) != nil {
+			memory.free(cache_key, heap)
+		} else if !icon_request(app, key, path, folder, made) {
+			collections.remove(&app.icons_cache, cache_key)
+			memory.free(cache_key, heap)
+		}
+	}
 	stand, other_failed := icon_stand_in(app, key, made)
 	return stand, false, other_failed
 }
 
 @(private = "file")
-icon_request :: proc(app: ^App, key, path: string, folder: bool, made: int) {
+icon_request :: proc(app: ^App, key, path: string, folder: bool, made: int) -> bool {
 	heap := os.heap_allocator()
-	job  := (memory.new(Icon_Job, heap) or_else nil)
-	job^  = {.app, key = (strings.clone(key, heap) or_else ""), path = (strings.clone(path, heap) or_else ""), .folder, px = made}
-	app_task_submit(app, &app.thumb_pool, icon_run, job)
+	job  := memory.new(Icon_Job, heap) or { return false }
+	job^  = {.app, reply = app_reply_reserve(app), .folder, px = made}
+	if job.reply == nil { icon_free(job); return false }
+	job.key  = strings.clone(key, heap) or { icon_free(job); return false }
+	job.path = strings.clone(path, heap) or { icon_free(job); return false }
+	if app_task_submit(app, &app.thumb_pool, icon_run, job, drop = icon_free) do return true
+	icon_free(job)
+	return false
 }
 
 // The picture of the same icon at the nearest size made already (nil: none).
@@ -194,12 +227,16 @@ icon_run :: proc(data: rawptr) {
 		job.icon, job.ok = desktop.trash_icon(job.px, heap)
 	}
 	if !job.ok { job.icon, job.ok = desktop.file_icon(job.path, job.folder, job.px, 0, heap) }
-	if !ui.post(&job.app.main.state, icon_done, job) { icon_free(job) }
+	reply    := job.reply
+	job.reply = nil
+	_         = ui.task_reply_post(reply, icon_done, job, icon_free)
 }
 
 @(private = "file")
-icon_free :: proc(job: ^Icon_Job) {
+icon_free :: proc(data: rawptr) {
+	job  := (^Icon_Job)(data)
 	heap := os.heap_allocator()
+	if job.reply != nil { ui.task_reply_release(job.reply) }
 	memory.free(job.key, heap)
 	memory.free(job.path, heap)
 	desktop.file_icon_destroy(&job.icon, heap)
@@ -214,8 +251,12 @@ icon_done :: proc(data: rawptr, _: u64) {
 	ic  := collections.get_ptr(&app.icons_cache, job.key)
 	if ic == nil do return
 	ic.pending = false
+	#if PATH_ICONS {
+		if ic.refresh != app.icon_refresh { app_frames(app); return }
+	}
 	if !job.ok || job.icon.size.x <= 0 {
 		if ic.state != .Ready { ic.state = .Failed }
+		app_frames(app)
 		return
 	}
 	r := &app.shared.r

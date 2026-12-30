@@ -43,7 +43,7 @@ test_band_from_a_row :: proc(t: ^testing.T) {
 					testing.expect(t, app.band.pending, "waits")
 					session.move(s, to)
 					session.frames(s, 2)
-					testing.expectf(t, app.band.active && tab.folder.selected.count > 2, "zoom {}, {:f}: a rectangle", zoom, scroll)
+					testing.expectf(t, app.band.active && folder_selection_count(&tab.folder) > 2, "zoom {}, {:f}: a rectangle", zoom, scroll)
 					testing.expect(t, !app.file_drag && app.drag_paths.count == 0, "no file dragged")
 					if b := session.find(s, fmt.temp("band{}", tab.id)); testing.expect(t, b != nil, "its box") {
 						testing.expectf(t, b.rect == ui.Rect {{to.x, from.y}, {from.x, to.y}}, "zoom {}, {:f}: ({:.1f},{:.1f})-({:.1f},{:.1f})", zoom, scroll, b.rect.min.x, b.rect.min.y, b.rect.max.x, b.rect.max.y)
@@ -52,7 +52,7 @@ test_band_from_a_row :: proc(t: ^testing.T) {
 					session.advance(s, session.SEPARATE_CLICK_MS)
 					session.click_at(s, from)
 					session.frames(s, 2)
-					testing.expectf(t, tab.folder.selected.count == 1, "zoom {}, {:f}: a click picks one", zoom, scroll)
+					testing.expectf(t, folder_selection_count(&tab.folder) == 1, "zoom {}, {:f}: a click picks one", zoom, scroll)
 					session.advance(s, session.SEPARATE_CLICK_MS)
 				}
 

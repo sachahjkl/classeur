@@ -20,10 +20,11 @@ fs :: #import "fs"
 CONFLICT_WIDTH_EM :: 38 // its four choices on one line
 
 Confirm :: struct {
-	paths:   collections.Array(string), // owned: what Delete for good deletes
-	names:   collections.Array(string), // owned: each one as the question names it
-	trash:   bool, // they are every item of the trash: emptied
-	records: bool, // they are items of the trash: each one's record goes with it
+	paths:     collections.Array(string), // owned: what Delete for good deletes
+	selection: Folder_Selection_Read,
+	names:     collections.Array(string), // owned: each one as the question names it
+	trash:     bool, // they are every item of the trash: emptied
+	records:   bool, // they are items of the trash: each one's record goes with it
 }
 
 confirm_free :: proc(c: ^Confirm) {
@@ -36,6 +37,7 @@ confirm_free :: proc(c: ^Confirm) {
 	for n in collections.to_slice(&c.names) { memory.free(n, heap) }
 
 	collections.destroy(&c.names)
+	folder_selection_read_destroy(&c.selection)
 	c^ = {}
 }
 
@@ -44,6 +46,7 @@ confirm_free :: proc(c: ^Confirm) {
 confirm_delete :: proc(app: ^App, paths: []string, trash := false, names: []string = nil, records := false) {
 	heap := os.heap_allocator()
 	c    := &app.confirm
+	folder_selection_read_destroy(&c.selection)
 	if c.paths.allocator.procedure == nil { c.paths = collections.array_make(string, 0, heap) }
 	if c.names.allocator.procedure == nil { c.names = collections.array_make(string, 0, heap) }
 
@@ -61,21 +64,29 @@ confirm_delete :: proc(app: ^App, paths: []string, trash := false, names: []stri
 	}
 
 	c.trash, c.records = trash, trash || records
-	n := c.paths.count
+	confirm_delete_show(c.paths.count, collections.to_slice(&c.names), c.trash)
+}
+
+confirm_delete_selection :: proc(app: ^App, selection: ^Folder_Selection_Read, names: []string, trash, records: bool) {
+	c := &app.confirm
+	confirm_free(c)
+	c.selection, selection^ = selection^, {}
+	c.trash, c.records      = trash, trash || records
+	confirm_delete_show(c.selection.snapshot.count, names, trash)
+}
+
+@(private = "file")
+confirm_delete_show :: proc(n: int, shown: []string, trash: bool) {
 	if n == 0 do return
-	// the toolkit's question: what is deleted named, Enter cancels
-	shown := collections.to_slice(&c.names)
-	title := n == 1 ?fmt.temp(i18n.tr("Delete {} for good?"), shown[0]): fmt.temp(i18n.tr(n, "Delete {} item for good?", "Delete {} items for good?"), n)
+	title := n == 1 && len(shown) > 0 ?fmt.temp(i18n.tr("Delete {} for good?"), shown[0]): fmt.temp(i18n.tr(n, "Delete {} item for good?", "Delete {} items for good?"), n)
 	note  := n == 1 ?i18n.tr("It does not go to the trash: this cannot be undone."): i18n.tr("They do not go to the trash: this cannot be undone.")
 	act   := i18n.tr("Delete")
-	if c.trash {
+	if trash {
 		title, act = i18n.tr("Empty the trash?"), i18n.tr("Empty the trash")
 		note       = n == 1 ?i18n.tr("Its item is deleted for good: this cannot be undone."): fmt.temp(i18n.tr(n, "Its {} item is deleted for good: this cannot be undone.", "Its {} items are deleted for good: this cannot be undone."), n)
 	}
 	ui.confirm_open(CONFIRM_DELETE_VIEW, {.title, .note, lines = shown, .act})
 }
-
-confirm_empty_trash :: proc(app: ^App, paths: []string, names: []string = nil) { confirm_delete(app, paths, trash = true, names = names) }
 
 // Each frame: the questions' answers, and the question of a name taken opened or closed as a job asks it.
 dialogs_build :: proc(app: ^App) {
@@ -122,18 +133,17 @@ about_build :: proc(app: ^App) {
 @(private = "file")
 confirm_follow :: proc(app: ^App) {
 	c := &app.confirm
-	if ui.confirm_answer(CONFIRM_DELETE_VIEW) == .Confirmed && c.paths.count > 0 {
-		job_add(app, .Delete, collections.to_slice(&c.paths))
-		// (then their records, by a job after it: the jobs run one after the other; a record's path is made from the
-		// item's, with no disk read)
-		if c.records {
-			records := collections.array_make(string, 0, context.temp_allocator)
-
-			for p in collections.to_slice(&c.paths) { if r := fs.trash_record(p); r != "" { _ = collections.append(&records, r) } }
-
-			if records.count > 0 { job_add(app, .Delete, collections.to_slice(&records)) }
+	switch ui.confirm_answer(CONFIRM_DELETE_VIEW) {
+	case .None: return
+	case .Cancelled:
+	case .Confirmed:
+		if c.selection.generation != nil {
+			_ = job_add(app, .Delete, nil, selection = &c.selection, delete_records = c.records)
+		} else if c.paths.count > 0 {
+			_ = job_add(app, .Delete, collections.to_slice(&c.paths), delete_records = c.records)
 		}
 	}
+	confirm_free(c)
 }
 
 // The question of a name taken, as shown: the job it is of.

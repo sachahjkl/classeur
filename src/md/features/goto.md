@@ -1,4 +1,4 @@
-# GoTo and the path field: the deep search
+# GoTo and the path field
 
 GoTo (Ctrl+G) and the path field of a panel (Ctrl+L, or a click on the empty part of the crumbs) answer one question:
 "where do I want to go?". Both give the same rows, from `goto_rows`. GoTo is a dialog; the path field shows its rows in a
@@ -17,6 +17,21 @@ list that drops down under it, in the panel's toolbar. A click on the toolbar ne
 
 Enter goes to the row chosen; a file's row opens its folder with the file at the cursor (`tab_go`). Opening a file also
 records it in the shared frecency store (`ui.palette_files_opened`).
+
+## Absolute-path completion
+
+The read pool lists and ranks the entries. It also checks for an exact name before it filters hidden entries.
+Keep one directory warm on the workers while the person edits its last component. Reopening either field invalidates it.
+While a read or match for that directory is pending, the field asks for the latest text after the reply.
+A different directory can start its own read so a slow share does not hold up local completion.
+
+The interface indexes the ranked rows directly. It shows a reply only for the current directory, suffix and
+hidden-file setting. A refused request never sets the pending state. An edit resets row selection, and Enter
+uses the current text if no matching reply is ready. Keep directory and result disposal on workers, including
+the shutdown worker after it joins the read pool and discards its closed replies.
+
+Both fields process edits before selection, Tab and Enter. A single event poll can deliver new text and a key.
+If the new query has no reply yet, Tab must not complete it from a previous row.
 
 ## Why `trame:filesearch`, and where the index lives
 

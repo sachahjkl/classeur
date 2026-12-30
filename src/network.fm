@@ -13,6 +13,7 @@ fs :: #import "fs"
 @(private = "file")
 Devices_Found :: struct {
 	app:     ^App,
+	reply:   ^ui.Task_Reply,
 	serial:  u64,
 	offline: bool, // the tests: the network is not asked
 	devices: []fs.Network_Device,
@@ -20,18 +21,27 @@ Devices_Found :: struct {
 
 // Asks a worker to search the network again.
 network_find :: proc(app: ^App) {
-	heap := os.heap_allocator()
-	app.devices_asked    += 1
+	heap   := os.heap_allocator()
+	r      := memory.new(Devices_Found, heap) or { return }
+	serial := app.devices_asked + 1
+	r^      = {.app, .serial, offline = app.headless, reply = app_reply_reserve(app)}
+	if r.reply == nil || !app_task_submit(app, &app.pool, network_run, r, drop = devices_found_free) {
+		devices_found_free(r)
+		return
+	}
+	app.devices_asked     = serial
 	app.devices_searching = true
 	app.answers_due      += 1
-	r := (memory.new(Devices_Found, heap) or_else nil)
-	r^ = {.app, serial = app.devices_asked, offline = app.headless}
-	app_task_submit(app, &app.pool, proc(data: rawptr) {
-			r := (^Devices_Found)(data)
-			if !r.offline { r.devices = fs.network_devices(os.heap_allocator(), cancel = &r.app.network_cancel) }
-			if !ui.post(&r.app.main.state, devices_found, r) { devices_found_free(r) }
-		}, r)
 	app_frames(app)
+}
+
+@(private = "file")
+network_run :: proc(data: rawptr) {
+	r := (^Devices_Found)(data)
+	if !r.offline { r.devices = fs.network_devices(os.heap_allocator(), cancel = &r.app.network_cancel) }
+	reply  := r.reply
+	r.reply = nil
+	_       = ui.task_reply_post(reply, devices_found, r, devices_found_free)
 }
 
 @(private = "file")
@@ -47,7 +57,9 @@ devices_found :: proc(data: rawptr, _: u64) {
 }
 
 @(private = "file")
-devices_found_free :: proc(r: ^Devices_Found) {
+devices_found_free :: proc(data: rawptr) {
+	r := (^Devices_Found)(data)
+	if r.reply != nil { ui.task_reply_release(r.reply) }
 	heap := os.heap_allocator()
 	if r.devices != nil { fs.devices_destroy(r.devices, heap) }
 	memory.free(r, heap)

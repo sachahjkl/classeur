@@ -1,0 +1,93 @@
+#module classeur
+
+#import "base:intrinsics"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+time :: #import "std:temporal"
+#import "std:testing"
+tasks :: #import "trame:tasks"
+unwatched :: #import "trame:testkit/unwatched"
+ui :: #import "trame:ui"
+fs :: #import "fs"
+
+@(test)
+test_visual_admission_refusal_and_discard :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			ctx := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			dir := make_fixture(t, {"Child/"})
+			write_pictures(dir, {"sample.png"})
+			path := fs.join(dir, "sample.png")
+			defer memory.free(path, context.allocator)
+			child := fs.join(dir, "Child")
+			defer memory.free(child, context.allocator)
+			tab := Tab {id = 1, path = dir}
+			tab.folder.loaded = true
+			tab.folder.listing.entries = collections.array_make(fs.Entry, 0, context.allocator)
+			defer collections.destroy(&tab.folder.listing.entries)
+			_ = collections.append(&tab.folder.listing.entries, fs.Entry {name = "Child", kind = .Directory})
+			tab.folder.shown = collections.array_make(u32, 0, context.allocator)
+			defer collections.destroy(&tab.folder.shown)
+			_ = collections.append(&tab.folder.shown, u32(0))
+
+			app := memory.new(App, context.allocator) or { testing.expect(t, false, "allocate the test app"); return }
+			defer memory.free(app, context.allocator)
+			app^   = {}
+			state := &app.main.state
+			POST_CAPACITY :: 2 // The minimum ring size.
+			ui.post_configure(state, capacity = POST_CAPACITY, overflow = .Fail)
+			defer ui.destroy(state)
+			defer icons_free(app)
+			defer { type_names_free(app); collections.destroy(&app.type_names) }
+			defer measures_free(app)
+			defer thumbs_free(app)
+			// The zero-initialized pools refuse work even though the window can reserve replies.
+			ICON_SIDE :: 16 // The smallest cached icon size.
+			_, _, _ = sys_icon(app, child, true, ICON_SIDE)
+			_, _, _ = sys_icon(app, path, false, ICON_SIDE)
+			_       = type_name(app, "png")
+			_       = ui.thumb_cache_get(&app.thumbs, "refused thumbnail", path)
+			thumbs_frame(app)
+			testing.expect(t, !measure_tab(app, &tab))
+			testing.expect_value(t, app.icons_cache.count, 0)
+			testing.expect_value(t, app.icon_keys.count, 0)
+			testing.expect_value(t, app.type_names.count, 0)
+			testing.expect_value(t, app.thumbs.by_ticket.count, 0)
+			testing.expect_value(t, app.measures.count, 0)
+			testing.expect_value(t, app.measure_asks.count, 0)
+			if !testing.expect(t, state.task_box != nil) do return
+			testing.expect_value(t, intrinsics.atomic_load(&state.task_box.refs), 1)
+
+			// All requests fit while the test waits for workers without drawing a frame.
+			WORKER_BOUND :: 5 * time.Second
+			tasks.start(&app.thumb_pool, {threads = 1, submission_capacity = TASK_SUBMISSION_CAPACITY})
+			tasks.start(&app.measure_pool, {threads = 1, submission_capacity = TASK_SUBMISSION_CAPACITY})
+			defer tasks.stop(&app.measure_pool, bound = WORKER_BOUND)
+			defer tasks.stop(&app.thumb_pool, bound = WORKER_BOUND)
+			_, _, _ = sys_icon(app, child, true, ICON_SIDE)
+			_, _, _ = sys_icon(app, path, false, ICON_SIDE)
+			_       = type_name(app, "png")
+			_       = ui.thumb_cache_get(&app.thumbs, "accepted thumbnail", path)
+			thumbs_frame(app)
+			if !testing.expect(t, measure_tab(app, &tab)) do return
+			if !testing.expect(t, tasks.wait_rest(&app.thumb_pool, WORKER_BOUND)) do return
+			if !testing.expect(t, tasks.wait_rest(&app.measure_pool, WORKER_BOUND)) do return
+			ask := collections.get(&app.measure_asks, tab.id) or_else nil
+			if !testing.expect(t, ask != nil) do return
+			REPLIES :: 5 // Two icon requests, one type name, one thumbnail and one measure.
+			testing.expect_value(t, intrinsics.atomic_load(&state.task_box.refs), 1 + REPLIES)
+			testing.expect_value(t, intrinsics.atomic_load(&ask.refs), 2)
+			testing.expect(t, ui.posts_pending(state))
+			testing.expect(t, ui.post_stats(state).spilled > 0)
+
+			ui.post_close(state)
+			testing.expect(t, ui.post_discard_closed(state))
+			testing.expect(t, !ui.posts_pending(state))
+			testing.expect_value(t, intrinsics.atomic_load(&state.task_box.refs), 1)
+			testing.expect_value(t, intrinsics.atomic_load(&ask.refs), 1)
+			value, _ := collections.get(&app.measures, child)
+			testing.expect(t, !value.done, "a discarded reply does not change the cache")
+		})
+}
