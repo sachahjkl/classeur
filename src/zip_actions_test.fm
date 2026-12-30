@@ -145,9 +145,10 @@ test_zip_open_actions :: proc(t: ^testing.T) {
 			_ = session.wait_text(s, "Extract all…")
 			#if SHOTS { session.save_png(s, "zip_toolbar.png") }
 			session.click_text(s, "Extract all…")
-			_ = session.wait_box(s, "fb_act")
+			_         = session.wait_box(s, "fb_act")
+			previous := app.jobs.next_id
 			session.click(s, "fb_act")
-			wait_jobs(s)
+			wait_new_job(s, previous, .Extract)
 			testing.expect(t, fs.exists(fs.join(dir, "root.txt", context.temp_allocator)))
 			testing.expect(t, fs.exists(fs.join(dir, "pages/second.txt", context.temp_allocator)))
 			session.click_text(s, "first.txt", .Right)
@@ -158,8 +159,9 @@ test_zip_open_actions :: proc(t: ^testing.T) {
 			tab_go(app, tab, dir)
 			wait_read(s)
 			session.click_at(s, session.center(session.acts_on(zip_picker_target(s))))
+			previous = app.jobs.next_id
 			session.click(s, "fb_act")
-			wait_jobs(s)
+			wait_new_job(s, previous, .Extract)
 			testing.expect(t, fs.exists(fs.join(dir, "ChosenTarget/first.txt", context.temp_allocator)))
 			testing.expect(t, !fs.exists(fs.join(dir, "ChosenTarget/second.txt", context.temp_allocator)))
 			testing.expect(t, !fs.exists(fs.join(dir, "ChosenTarget/root.txt", context.temp_allocator)))
@@ -180,6 +182,7 @@ test_zip_compress_menu :: proc(t: ^testing.T) {
 			_ = session.wait_box(s, "zip_name_field")
 			testing.expect_value(t, ui.line_edit_string(&app.zip.name), "notes.zip")
 			session.click(s, "zip_cancel")
+			wait_view_answered(t, s, ZIP_NAME_VIEW)
 			testing.expect_value(t, app.jobs.next_id, n)
 
 			point_at(t, tab, "Docs")
@@ -192,7 +195,7 @@ test_zip_compress_menu :: proc(t: ^testing.T) {
 			session.type_text(s, "bundle")
 			testing.expect_value(t, ui.line_edit_string(&app.zip.name), "bundle")
 			session.click(s, "zip_create")
-			wait_jobs(s)
+			wait_new_job(s, n, .Compress)
 			testing.expect_value(t, app.jobs.next_id, n + 1)
 			path := fs.join(dir, "bundle.zip", context.temp_allocator)
 			if testing.expect(t, app.jobs.list.count > 0) {
@@ -203,12 +206,26 @@ test_zip_compress_menu :: proc(t: ^testing.T) {
 			testing.expect(t, fs.exists(fs.join(path, "notes.txt", context.temp_allocator)), "the archive has the selected file")
 			testing.expect(t, !fs.exists(fs.join(path, "unselected.txt", context.temp_allocator)), "later selections do not change the job")
 
+			// Reproduce a late folder change report. Its listing replaces the one that holds the simulated flag.
+			rows_before_refresh := tab.folder.ids_version
+			watcher_refresh(app, tab)
+			wait_read(s)
+			if !testing.expect(t, tab.folder.ids_version > rows_before_refresh, "the refresh published its listing") do return
+
 			point_at(t, tab, "Docs")
 			if !testing.expect(t, folder_cursor_to_name(&tab.folder, "notes.txt")) do return
 			folder_pick(&tab.folder, tab.folder.sel, {.Ctrl})
 			folder_cursor_entry(&tab.folder).flags += {.Link}
+			testing.expect_value(t, folder_selection_count(&tab.folder), 2)
 			testing.expect(t, can_zip_compress(app), "command state does not inspect a multiple selection")
+			LINK_REFUSAL :: "notes.txt cannot be compressed: permission denied."
+			testing.expect(t, app.status != LINK_REFUSAL, "the refusal is new")
 			zip_menu_click(s, "notes.txt", "Add to archive…")
+			session.wait_until(s, LINK_REFUSAL, proc(s: ^session.Session, refusal: string) -> bool {
+					app := (^App)(s.user)
+					return app.status == refusal || ui.view_is_open(&app.views, ZIP_NAME_VIEW)
+				}, "the link refusal or the compression dialog")
+			testing.expect_value(t, app.status, LINK_REFUSAL)
 			testing.expect(t, !ui.view_is_open(&app.views, ZIP_NAME_VIEW), "compression rejects the link before opening a dialog")
 			testing.expect_value(t, app.jobs.next_id, n + 1)
 		})
@@ -283,8 +300,9 @@ test_zip_multi_menu :: proc(t: ^testing.T) {
 			_ = session.wait_text(s, "Test archives")
 			testing.expect_value(t, folder_selection_count(&tab.folder), 2)
 			testing.expect(t, session.find_text(s, "Open archive") == nil)
+			previous := app.jobs.next_id
 			session.click_text(s, "Test archives")
-			wait_jobs(s)
+			wait_new_job(s, previous, .Test_Archive)
 			testing.expect_value(t, app.jobs.next_id, u64(2))
 
 			for i in 0..<app.jobs.list.count {
@@ -294,15 +312,17 @@ test_zip_multi_menu :: proc(t: ^testing.T) {
 			}
 
 			zip_select_pair(t, tab, "a/alpha.ZIP", "b/beta.zip")
+			previous = app.jobs.next_id
 			zip_menu_click(s, "beta.zip", "Extract here")
-			wait_jobs(s)
+			wait_new_job(s, previous, .Extract)
 			testing.expect(t, fs.exists(fs.join(dir, "a/alpha.txt", context.temp_allocator)))
 			testing.expect(t, fs.exists(fs.join(dir, "b/beta.txt", context.temp_allocator)))
 			testing.expect(t, !fs.exists(fs.join(dir, "alpha.txt", context.temp_allocator)))
 
 			zip_select_pair(t, tab, "a/alpha.ZIP", "b/beta.zip")
+			previous = app.jobs.next_id
 			zip_menu_click(s, "alpha.ZIP", "Extract to */")
-			wait_jobs(s)
+			wait_new_job(s, previous, .Extract)
 			testing.expect(t, fs.exists(fs.join(dir, "a/alpha/alpha.txt", context.temp_allocator)))
 			testing.expect(t, fs.exists(fs.join(dir, "b/beta/beta.txt", context.temp_allocator)))
 
@@ -416,11 +436,13 @@ test_zip_quick_add_menu :: proc(t: ^testing.T) {
 			context       = ctx
 			tab := current_tab(app)
 
+			previous := app.jobs.next_id
 			zip_menu_click(s, "notes.txt", "Add to “notes.zip”")
-			wait_jobs(s)
+			wait_new_job(s, previous, .Compress)
 			testing.expect(t, fs.exists(fs.join(dir, "notes.zip/notes.txt", context.temp_allocator)))
+			previous = app.jobs.next_id
 			zip_menu_click(s, "Batch.zip", "Add to “Batch 2.zip”")
-			wait_jobs(s)
+			wait_new_job(s, previous, .Compress)
 			testing.expect(t, fs.exists(fs.join(dir, "Batch 2.zip/Batch.zip", context.temp_allocator)))
 
 			zip_select_pair(t, tab, "Batch.zip", "notes.txt")

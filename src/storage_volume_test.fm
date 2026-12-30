@@ -51,6 +51,10 @@ test_storage_volume_identity_and_shares :: proc(t: ^testing.T) {
 test_storage_volume_screen :: proc(t: ^testing.T) {
 	startup_name :: "Studio System" // A user-chosen Finder name, unrelated to the mount path.
 	extra\ _name :: "Édition" // A localized name which differs from the mount point's last component.
+	mount_parent :: "/Volumes" // A home above the share would usually shorten its path.
+	mount_path :: mount_parent + "/Share" // This mount has no URI stored on the tab.
+	share_name :: "Share on server"
+	fixture_home :: "/Users/Fixture" // Keep the startup disk distinct from Home.
 	font_size :: f32(15) // Match the offscreen session's base font size.
 	sidebar_width :: f32(240) // Leave room for both the sidebar and the Network page.
 	root := fs.SEPARATOR_STRING == "\\" ?"C:\\": "/"
@@ -59,7 +63,7 @@ test_storage_volume_screen :: proc(t: ^testing.T) {
 		{path = "/Volumes/First", label = extra_name, device = "/dev/disk9s1", filesystem = "apfs"},
 	}
 	heap := os.heap_allocator()
-	app  := App {.volumes, headless = true, no_dialog = true, keys_at = .List}
+	app  := App {.volumes, home = fixture_home, headless = true, no_dialog = true, keys_at = .List}
 	app.storage.index = storage_index(volumes, context.temp_allocator)
 	app.volume_space  = collections.array_make(fs.Space, len(volumes), context.temp_allocator)
 
@@ -119,23 +123,43 @@ test_storage_volume_screen :: proc(t: ^testing.T) {
 	testing.expect_value(t, app.drop_zones.data[0].path, root)
 	testing.expect(t, app.drop_zones.data[0].mount_generation == nil, "the root breadcrumb is a folder")
 
+	// A missing home, a home at the file system root and a home above the share all keep the exact path.
+	child_path :: mount_path + "/Child"
+	share_tab := Tab {share_root = mount_path, share_label = share_name}
+
+	for home in ["", "/", mount_parent] {
+		app.home       = home
+		share_tab.path = mount_path
+		testing.expect_value(t, tab_detail(&app, &share_tab), mount_path)
+		testing.expect_value(t, tab_display_path(&share_tab), mount_path)
+		share_tab.path = child_path
+		testing.expect_value(t, tab_detail(&app, &share_tab), child_path)
+	}
+
+	// A folder that only shares the mount path's prefix still uses home shorthand.
+	app.home       = mount_parent
+	share_tab.path = mount_path + "holder"
+	testing.expect_value(t, tab_detail(&app, &share_tab), "~/Shareholder")
+
+	app.home = ""
+	testing.expect_value(t, tab_detail(&app, &share_tab), share_tab.path)
+
+	app.home = fixture_home
 	#if MOUNT_POINT_VOLUMES {
-		share_path :: "/Volumes/Share"
-		share_name :: "Share on server"
-		tab.path, tab.share_root, tab.share_label = share_path, share_path, share_name
+		tab.path, tab.share_root, tab.share_label = mount_path, mount_path, share_name
 		session.wait_idle(s)
 		testing.expect_value(t, session.get(s, "pb_part_0").text, share_name)
 		testing.expect_value(t, tab_title(&app, &tab), share_name)
-		testing.expect_value(t, tab_display_path(&tab), share_path)
+		testing.expect_value(t, tab_display_path(&tab), mount_path)
 		if !testing.expect(t, app.drop_zones.count > 0) do return
-		testing.expect_value(t, app.drop_zones.data[0].path, share_path)
+		testing.expect_value(t, app.drop_zones.data[0].path, mount_path)
 
 		// A refused label must never expose an account, even in a tooltip.
 		tab.share_label = "smb://account@server/Share"
 		session.wait_idle(s)
 		testing.expect_value(t, session.get(s, "pb_part_0").text, "Network volume")
 		testing.expect_value(t, tab_title(&app, &tab), "Network volume")
-		testing.expect_value(t, tab_detail(&app, &tab), share_path)
+		testing.expect_value(t, tab_detail(&app, &tab), mount_path)
 		testing.expect(t, session.find_text(s, tab.share_label) == nil)
 	}
 

@@ -402,6 +402,11 @@ tab_icon :: proc(app: ^App, tab: ^Tab, width: f32) {
 
 tab_detail :: proc(app: ^App, tab: ^Tab) -> string {
 	if tab.kind == .Settings || MOUNT_POINT_VOLUMES && tab.path == "/" do return tab_title(app, tab)
+	if tab.share_root != "" && tab.share_uri == "" {
+		// Share metadata can still describe the previous folder while a read is pending.
+		rest := strings.trim_prefix(tab.path, tab.share_root)
+		if len(rest) < len(tab.path) && (rest == "" || fs.is_separator(rest[0])) do return tab.path
+	}
 	return home_path(app, tab.path)
 }
 
@@ -558,6 +563,7 @@ gesture_escape :: proc(app: ^App) {
 // The path with "~" for the home folder.
 home_path :: proc(app: ^App, path: string) -> string {
 	if is_group_page(path) do return group_page_title(app, path)
+	if app.home == "" do return path
 	if path == app.home do return "~"
 	if strings.has_prefix(path, app.home) && fs.is_separator(path[len(app.home)]) { return fmt.temp("~{}", path[len(app.home):]) }
 	return path

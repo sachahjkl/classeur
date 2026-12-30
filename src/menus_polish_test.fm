@@ -42,11 +42,22 @@ test_menu_rename_several :: proc(t: ^testing.T) {
 			folder_pick(&tab.folder, 4, {.Ctrl})
 			testing.expect_value(t, folder_selection_count(&tab.folder), 3)
 			entry_menu_open(app, tab, {300, 200})
-			session.frames(s, 3)
-			testing.expect(t, session.find_text(s, "Rename 3 items…") != nil, "titled with the count")
-			session.click_text(s, "Rename 3 items")
-			session.frames(s, 2)
-			testing.expect(t, ui.view_is_open(&app.views, BATCH_VIEW), "the batch rename opens")
+			session.wait_idle(s)
+			{
+				// A click can finish before the interface receives the batch snapshot.
+				NO_POST_DELIVERY :: 0
+				post_budget        := s.state.post_budget
+				s.state.post_budget = NO_POST_DELIVERY
+				defer s.state.post_budget = post_budget
+
+				session.click_text(s, "Rename 3 items…")
+				testing.expect(t, app.batch_open_pending != nil, "the menu requested a batch snapshot")
+				testing.expect(t, !ui.view_is_open(&app.views, BATCH_VIEW), "the dialog waits for the reply")
+			}
+			session.wait_until(s, proc(s: ^session.Session) -> bool {
+					return ui.view_is_open(&(^App)(s.user).views, BATCH_VIEW)
+				}, "the batch rename opens")
+			testing.expect_value(t, app.batch.names.count, 3)
 			session.key(s, .Escape)
 		})
 }
