@@ -2250,7 +2250,7 @@ test_column_filters :: proc(t: ^testing.T) {
 			testing.expect_value(t, tab.folder.shown.count, 0)
 			session.key(s, .Escape)
 			session.frames(s, 2)
-			testing.expect(t, session.find_text(s, "No row fits the filters") != nil, "said")
+			testing.expect(t, session.find_text(s, "No items match these filters") != nil, "the empty view explains the filters")
 			folder_all_ranks(&tab.folder, .Date, prepare = false)
 			tab_prepare_view(app, tab)
 			wait_read(s)
