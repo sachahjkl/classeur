@@ -621,19 +621,13 @@ fr Un clic du milieu l'ouvre dans un nouvel onglet
 en The folders above
 fr Dossiers parents
 
-en Delete {} for good?
+en Permanently delete {}?
 fr Supprimer définitivement « {} » ?
 
-en Delete {} item for good?
-en+ Delete {} items for good?
+en Permanently delete {} item?
+en+ Permanently delete {} items?
 fr Supprimer définitivement {} élément ?
 fr+ Supprimer définitivement {} éléments ?
-
-en It does not go to the trash: this cannot be undone.
-fr Il ne passe pas par la corbeille : cette action est irréversible.
-
-en They do not go to the trash: this cannot be undone.
-fr Ils ne passent pas par la corbeille : cette action est irréversible.
 
 en Delete
 fr Supprimer
@@ -644,13 +638,13 @@ fr Vider la corbeille ?
 en Empty the trash
 fr Vider la corbeille
 
-en If you empty the trash, you cannot restore {}.
-fr Si vous videz la corbeille, vous ne pourrez plus restaurer « {} ».
+en You cannot restore {} after deletion.
+fr Vous ne pourrez plus restaurer « {} ».
 
-en Its {} item is deleted for good: this cannot be undone.
-en+ Its {} items are deleted for good: this cannot be undone.
-fr {} élément sera supprimé définitivement : cette action est irréversible.
-fr+ {} éléments seront supprimés définitivement : cette action est irréversible.
+en Permanently deletes {} item.
+en+ Permanently deletes {} items.
+fr {} élément sera supprimé définitivement.
+fr+ {} éléments seront supprimés définitivement.
 
 en A name is taken
 fr Un nom est déjà utilisé
@@ -677,17 +671,14 @@ fr Nouvelle archive
 en Extracted
 fr Extrait
 
-en Replace it, keep both (the new one numbered), or skip it.
-fr Remplacez-le, conservez les deux (le nouveau sera numéroté) ou ignorez-le.
+en Keep both adds a number to the incoming name.
+fr « Conserver les deux » ajoute un numéro au nom de l’élément entrant.
 
-en Keep both (the restored item numbered), or skip it.
-fr Conservez les deux (l’élément restauré sera numéroté) ou ignorez-le.
+en Apply to remaining conflicts
+fr Appliquer aux conflits suivants
 
-en Do the same for the next ones
-fr Faire de même pour les conflits suivants
-
-en Cancel the job
-fr Annuler la tâche
+en Cancel operation
+fr Annuler l’opération
 
 en Skip
 fr Ignorer
@@ -919,14 +910,14 @@ fr Entrée ouvre cet emplacement.
 en Searching…
 fr Recherche…
 
-en Nothing there has these letters. Enter goes to the path typed.
-fr Rien ici ne contient ces lettres. Entrée ouvre le chemin saisi.
+en No matches. Press Enter to open this path.
+fr Aucun résultat. Appuyez sur Entrée pour ouvrir ce chemin.
 
 en Searching below this folder…
 fr Recherche sous ce dossier…
 
-en Nothing below this folder has these letters.
-fr Rien sous ce dossier ne contient ces lettres.
+en No matches below this folder.
+fr Aucun résultat dans ce dossier ni ses sous-dossiers.
 
 en Searching: {} item read
 en+ Searching: {} items read
@@ -1036,8 +1027,8 @@ en+ {} files
 fr {} fichier
 fr+ {} fichiers
 
-en The first {} are shown.
-fr Seuls les {} premiers sont affichés.
+en Showing the first {}
+fr Aperçu limité aux {} premiers
 
 en and {} more
 en+ and {} more
@@ -1047,8 +1038,8 @@ fr+ et {} autres
 en No thumbnailer installed for {}.
 fr Aucun générateur de miniatures installé pour {}.
 
-en No preview for this kind of file.
-fr Aucun aperçu disponible pour ce type de fichier.
+en No preview available
+fr Aucun aperçu disponible
 
 en {} folder
 en+ {} folders
@@ -1256,8 +1247,8 @@ fr Opérations
 en Hide
 fr Masquer
 
-en No job yet
-fr Aucune tâche
+en No operations yet
+fr Aucune opération pour l’instant
 
 en Latest {} of {}
 fr {} dernières opérations sur {}
@@ -1822,10 +1813,10 @@ fr Les dossiers s'ouvriront dans un nouvel onglet
 en Panel menu
 fr Menu du panneau
 
-en    and {} more: type a few more letters
-en+    and {} more: type a few more letters
-fr    et {} autre : tapez quelques lettres de plus
-fr+    et {} autres : tapez quelques lettres de plus
+en    {} more match. Keep typing.
+en+    {} more matches. Keep typing.
+fr    {} autre résultat. Continuez la saisie.
+fr+    {} autres résultats. Continuez la saisie.
 
 en Filter by {}
 fr Filtrer par {}
@@ -1839,20 +1830,14 @@ fr Ce dossier est vide
 en No name matches
 fr Aucun nom ne correspond
 
-en Nothing here has the letters {:q}.
-fr Rien ici ne contient les lettres {:q}.
-
-en Clear the filter
+en Clear filter
 fr Effacer le filtre
 
-en No row fits the filters
-fr Aucune ligne ne correspond aux filtres
+en No items match these filters
+fr Aucun élément ne correspond à ces filtres
 
-en The types or the columns' funnels leave every row out.
-fr Les types ou les filtres des colonnes excluent toutes les lignes.
-
-en Show every row
-fr Afficher toutes les lignes
+en Clear filters
+fr Effacer les filtres
 
 en All groups are folded
 fr Tous les groupes sont repliés

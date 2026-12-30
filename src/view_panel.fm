@@ -418,7 +418,7 @@ address_field :: proc(app: ^App, t: ^Tab, em: f32) {
 		if len(rows) > n {
 			if ui.tags("weak") {
 				ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 1.7)), font_size = em * 0.85})
-				more := fmt.temp(i18n.tr(len(rows) - n, "   and {} more: type a few more letters", "   and {} more: type a few more letters"), len(rows) - n)
+				more := fmt.temp(i18n.tr(len(rows) - n, "   {} more match. Keep typing.", "   {} more matches. Keep typing."), len(rows) - n)
 				ui.label(fmt.temp("{}###sugg_more", more))
 			}
 		}
@@ -682,8 +682,8 @@ empty_state :: proc(app: ^App, t: ^Tab, em: f32) -> bool {
 	case .Reading:
 	case .Error: e = {icon = lucide.ALERT_CIRCLE, title = i18n.tr(fs.ERROR_TEXT[f.listing.error]), actions = {{text = i18n.tr("Go up"), icon = lucide.ARROW_UP, intent = .Primary}, {text = i18n.tr("Try again"), icon = lucide.REFRESH_CW}}}
 	case .Empty: e = {icon = lucide.FOLDER_OPEN, title = i18n.tr("This folder is empty"), actions = {{text = i18n.tr("New folder"), icon = lucide.FOLDER_PLUS, intent = .Primary}, {text = i18n.tr("Paste"), icon = lucide.CLIPBOARD_PASTE}}}
-	case .Filter: e = {icon = lucide.FOLDER_SEARCH, title = i18n.tr("No name matches"), note = fmt.temp(i18n.tr("Nothing here has the letters {:q}."), f.filter), actions = {{text = i18n.tr("Clear the filter"), icon = lucide.X, intent = .Primary}}}
-	case .Funnels: e = {icon = lucide.FILTER, title = i18n.tr("No row fits the filters"), note = i18n.tr("The types or the columns' funnels leave every row out."), actions = {{text = i18n.tr("Show every row"), icon = lucide.FILTER, intent = .Primary}}}
+	case .Filter: e = {icon = lucide.FOLDER_SEARCH, title = i18n.tr("No name matches"), note = fmt.temp("{:q}", f.filter), actions = {{text = i18n.tr("Clear filter"), icon = lucide.X, intent = .Primary}}}
+	case .Funnels: e = {icon = lucide.FILTER, title = i18n.tr("No items match these filters"), actions = {{text = i18n.tr("Clear filters"), icon = lucide.FILTER, intent = .Primary}}}
 	case .Folded: e = {icon = lucide.LAYOUT_LIST, title = i18n.tr("All groups are folded"), actions = {{text = i18n.tr("Details view"), icon = lucide.LAYOUT_LIST, intent = .Primary}}}
 	case .Hidden: e = {icon = lucide.EYE_OFF, title = i18n.tr("Only hidden files are here"), actions = {{text = i18n.tr("Show hidden files"), icon = lucide.EYE, intent = .Primary}}}
 	}

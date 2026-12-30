@@ -394,10 +394,10 @@ goto_none_text :: proc(text: string, found: Goto_Rows) -> string {
 	switch {
 	case is_uri(text): return i18n.tr("Enter goes to this location.")
 	case fs.looks_like_path(text) && found.reading: return i18n.tr("Searching…")
-	case fs.looks_like_path(text): return i18n.tr("Nothing there has these letters. Enter goes to the path typed.")
+	case fs.looks_like_path(text): return i18n.tr("No matches. Press Enter to open this path.")
 	case found.reading: return i18n.tr("Searching below this folder…")
 	}
-	return i18n.tr("Nothing below this folder has these letters.")
+	return i18n.tr("No matches below this folder.")
 }
 
 // While the deep search reads: how far it went.

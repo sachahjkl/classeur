@@ -467,7 +467,7 @@ inspector_build :: proc(app: ^App, t: ^Tab, em: f32) {
 				if insp.cut {
 					if ui.tags("weak") {
 						ui.next({width = ui.fill(), height = ui.px(em * 3), text_align = .Center, font_size = em * 0.86})
-						ui.label(fmt.temp("{}###insp_cut", fmt.temp(i18n.tr("The first {} are shown."), timefmt.size(INSPECTOR_TEXT_BYTES))))
+						ui.label(fmt.temp("{}###insp_cut", fmt.temp(i18n.tr("Showing the first {}"), timefmt.size(INSPECTOR_TEXT_BYTES))))
 					}
 				}
 			}
@@ -519,7 +519,7 @@ inspector_build :: proc(app: ^App, t: ^Tab, em: f32) {
 					message := fmt.temp(i18n.tr("No thumbnailer installed for {}."), insp.result.missing_mime)
 					ui.paragraph(fmt.temp("{}###insp_none", message), selectable = false)
 				} else {
-					ui.label(fmt.temp("{}###insp_none", i18n.tr("No preview for this kind of file.")))
+					ui.label(fmt.temp("{}###insp_none", i18n.tr("No preview available")))
 				}
 			}
 		}

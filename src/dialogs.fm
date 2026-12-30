@@ -78,15 +78,15 @@ confirm_delete_selection :: proc(app: ^App, selection: ^Folder_Selection_Read, n
 @(private = "file")
 confirm_delete_show :: proc(n: int, shown: []string, trash: bool) {
 	if n == 0 do return
-	title := n == 1 && len(shown) > 0 ?fmt.temp(i18n.tr("Delete {} for good?"), shown[0]): fmt.temp(i18n.tr(n, "Delete {} item for good?", "Delete {} items for good?"), n)
-	note  := n == 1 ?i18n.tr("It does not go to the trash: this cannot be undone."): i18n.tr("They do not go to the trash: this cannot be undone.")
+	title := n == 1 && len(shown) > 0 ?fmt.temp(i18n.tr("Permanently delete {}?"), shown[0]): fmt.temp(i18n.tr(n, "Permanently delete {} item?", "Permanently delete {} items?"), n)
+	note  := ""
 	act   := i18n.tr("Delete")
 	if trash {
 		title, act = i18n.tr("Empty the trash?"), i18n.tr("Empty the trash")
 		if n == 1 && len(shown) > 0 {
-			note = fmt.temp(i18n.tr("If you empty the trash, you cannot restore {}."), shown[0])
+			note = fmt.temp(i18n.tr("You cannot restore {} after deletion."), shown[0])
 		} else {
-			note = fmt.temp(i18n.tr(n, "Its {} item is deleted for good: this cannot be undone.", "Its {} items are deleted for good: this cannot be undone."), n)
+			note = fmt.temp(i18n.tr(n, "Permanently deletes {} item.", "Permanently deletes {} items."), n)
 		}
 	}
 	ui.confirm_open(CONFIRM_DELETE_VIEW, {.title, .note, lines = shown, .act})
@@ -208,19 +208,17 @@ conflict_view :: proc(view: ^ui.View, app: ^App) {
 		ui.space(ui.LINE_GAP)
 		if ui.tags("weak") {
 			ui.next({width = ui.fill()})
-			message := replace_allowed ?i18n.tr("Replace it, keep both (the new one numbered), or skip it."):
-			i18n.tr("Keep both (the restored item numbered), or skip it.")
-			ui.paragraph(fmt.temp("{}###text", message))
+			ui.paragraph(fmt.temp("{}###text", i18n.tr("Keep both adds a number to the incoming name.")))
 		}
 		ui.space(ui.LINE_GAP)
 		ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.0))})
-		if ui.row(.Center) { ui.checkbox("###all", i18n.tr("Do the same for the next ones"), &v.all) }
+		if ui.row(.Center) { ui.checkbox("###all", i18n.tr("Apply to remaining conflicts"), &v.all) }
 	}
 	cancel := false
 	if ui.dialog_buttons("buttons") {
 		bw :: proc(em: f32) { ui.next({ width = ui.text_size(em * 1.2), height = ui.px(ui.dense(em * 2.2)) }) }
 		bw(em)
-		if ui.button("cancel", i18n.tr("Cancel the job")).clicked { cancel = true }
+		if ui.button("cancel", i18n.tr("Cancel operation")).clicked { cancel = true }
 		bw(em)
 		if ui.button("skip", i18n.tr("Skip")).clicked { answer = .Skip }
 		bw(em)

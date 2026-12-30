@@ -3652,7 +3652,7 @@ test_delete_dialog :: proc(t: ^testing.T) {
 			session.key(s, .Delete, {.Shift})
 			session.frames(s, 3)
 			testing.expect(t, ui.view_is_open(&app.views, CONFIRM_DELETE_VIEW), "the question")
-			testing.expect(t, session.find_text(s, "Delete 3 items for good?") != nil, "its title")
+			testing.expect(t, session.find_text(s, "Permanently delete 3 items?") != nil, "its title")
 			testing.expect(t, session.find(s, "confirm_line_2") != nil, "the three named")
 			testing.expect(t, session.find_text(s, "Cancel (Enter)") != nil, "Enter cancels")
 			session.key(s, .Return)

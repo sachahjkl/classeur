@@ -239,7 +239,7 @@ jobs_view_build :: proc(app: ^App, em: f32) {
 		shown := min(n, JOBS_VIEW_ROWS)
 		if shown == 0 {
 			ui.next({width = ui.px(w), height = ui.px(head), fg = ui.color("weak text"), text_align = .Center})
-			ui.label(fmt.temp("{}###jobs_empty", i18n.tr("No job yet")))
+			ui.label(fmt.temp("{}###jobs_empty", i18n.tr("No operations yet")))
 			return
 		}
 		rows: [JOBS_VIEW_ROWS]Job_View_Row

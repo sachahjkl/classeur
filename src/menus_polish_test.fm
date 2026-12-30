@@ -133,7 +133,7 @@ test_trash_put_back_and_empty :: proc(t: ^testing.T) {
 				testing.expect(t, ui.view_is_open(&app.views, CONFIRM_DELETE_VIEW) && app.confirm.trash, "asked")
 				session.wait_box(s, "confirm_act")
 				testing.expect_value(t, app.confirm.selection.snapshot.count, 1)
-				testing.expect_value(t, ui.box_text(session.get(s, "confirm_note")), "If you empty the trash, you cannot restore archive.zip.")
+				testing.expect_value(t, ui.box_text(session.get(s, "confirm_note")), "You cannot restore archive.zip after deletion.")
 				previous := app.jobs.next_id
 				session.click(s, "confirm_act")
 				wait_new_job(s, previous, .Delete)
