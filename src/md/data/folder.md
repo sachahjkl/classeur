@@ -63,6 +63,9 @@ its cursor. It has no interface.
   original selection. A selection change or tab closure cannot retarget the operation. Worker summaries and facet
   counts feed the inspector, footer and filters. Commands whose UI or platform interface still processes every item
   are limited to a fixed number of targets.
+- **Emptying the trash.** Take display names from the retained listing. On Windows, the storage name does not identify
+  the file to the user. Trame lists multiple targets, but omits a list for a single target. Include that name in
+  the confirmation text. The delete job uses the same snapshot after confirmation.
 - **Edits in order.** The changes the interface makes itself (a rename, a new folder or file, a batch rename, their undo
   and redo) go to one worker of their own (`app.edit_pool`, one thread), so they are done in the order asked. The
   interface keeps what it shows until the answer: the rename's field stays open.

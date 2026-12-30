@@ -650,8 +650,8 @@ fr Vider la corbeille ?
 en Empty the trash
 fr Vider la corbeille
 
-en Its item is deleted for good: this cannot be undone.
-fr L'élément qu'elle contient sera supprimé définitivement : cette action est irréversible.
+en If you empty the trash, you cannot restore {}.
+fr Si vous videz la corbeille, vous ne pourrez plus restaurer « {} ».
 
 en Its {} item is deleted for good: this cannot be undone.
 en+ Its {} items are deleted for good: this cannot be undone.

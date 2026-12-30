@@ -121,8 +121,11 @@ test_trash_put_back_and_empty :: proc(t: ^testing.T) {
 				session.key(s, .Delete, {.Ctrl, .Shift})
 				testing.expect(t, ui.view_is_open(&app.views, CONFIRM_DELETE_VIEW) && app.confirm.trash, "asked")
 				session.wait_box(s, "confirm_act")
+				testing.expect_value(t, app.confirm.selection.snapshot.count, 1)
+				testing.expect_value(t, ui.box_text(session.get(s, "confirm_note")), "If you empty the trash, you cannot restore archive.zip.")
+				previous := app.jobs.next_id
 				session.click(s, "confirm_act")
-				wait_jobs(s)
+				wait_new_job(s, previous, .Delete)
 				testing.expect(t, !fs.exists(fs.join(files, "archive.zip", context.temp_allocator)), "emptied")
 				testing.expect(t, !fs.exists(fs.join(data, "Trash/info/archive.zip.trashinfo", context.temp_allocator)), "its record too")
 				testing.expect(t, fs.exists(files), "the trash stays")

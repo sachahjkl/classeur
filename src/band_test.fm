@@ -61,11 +61,11 @@ test_band_from_a_row :: proc(t: ^testing.T) {
 				at   := ui.Vec2 {name.min.x + 12, (name.min.y + name.max.y) * 0.5}
 				session.press(s, at)
 				session.move(s, at + {0, 40})
-				session.frames(s, 2)
+				wait_file_drag(s)
 				testing.expectf(t, app.file_drag && !app.band.active && !app.band.pending, "zoom {}: the name drags the file", zoom)
 				session.key(s, .Escape)
 				session.release(s, at + {0, 40})
-				session.frames(s, 2)
+				session.wait_until(s, proc(s: ^session.Session) -> bool { return (^App)(s.user).file_drag_ready == nil }, "the cancelled drag retired")
 			}
 		})
 }

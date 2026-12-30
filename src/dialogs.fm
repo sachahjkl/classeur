@@ -83,7 +83,11 @@ confirm_delete_show :: proc(n: int, shown: []string, trash: bool) {
 	act   := i18n.tr("Delete")
 	if trash {
 		title, act = i18n.tr("Empty the trash?"), i18n.tr("Empty the trash")
-		note       = n == 1 ?i18n.tr("Its item is deleted for good: this cannot be undone."): fmt.temp(i18n.tr(n, "Its {} item is deleted for good: this cannot be undone.", "Its {} items are deleted for good: this cannot be undone."), n)
+		if n == 1 && len(shown) > 0 {
+			note = fmt.temp(i18n.tr("If you empty the trash, you cannot restore {}."), shown[0])
+		} else {
+			note = fmt.temp(i18n.tr(n, "Its {} item is deleted for good: this cannot be undone.", "Its {} items are deleted for good: this cannot be undone."), n)
+		}
 	}
 	ui.confirm_open(CONFIRM_DELETE_VIEW, {.title, .note, lines = shown, .act})
 }

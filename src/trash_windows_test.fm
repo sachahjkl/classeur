@@ -30,18 +30,29 @@ test_recycle_bin_tab :: proc(t: ^testing.T) {
 						_    = os.make_directory_all(item)
 						item = fs.join(item, "inside.txt", context.temp_allocator)
 					}
-					_       = os.write_entire_file(item, transmute([]u8) text)
-					record := fs.recycle_record_bytes(from, i64(len(text)), 1_762_000_000_000_000_000)
+					_ = os.write_entire_file(item, transmute([]u8) text)
+					// Use a fixed Unix timestamp in nanoseconds for all fixture records.
+					DELETED_AT :: 1_762_000_000_000_000_000
+					record := fs.recycle_record_bytes(from, i64(len(text)), DELETED_AT)
 					_       = os.write_entire_file(fs.join(bin, strings.concatenate([]string {"$I", id}, context.temp_allocator) or_else "", context.temp_allocator), record)
 				}
 				lay(bin, "A1.txt", fs.join(dir, "notes.txt", context.temp_allocator), "first")
 				lay(bin, "B2.txt", fs.join(dir, "Documents\\notes.txt", context.temp_allocator), "second")
 				lay(bin, "C3", fs.join(dir, "Gone\\Old", context.temp_allocator), "old", folder = true)
+				// Trame shows the name list only when the confirmation covers multiple items.
+				lay(bin, "E5.txt", fs.join(dir, "spare.txt", context.temp_allocator), "spare")
 				// (a record whose item is gone: not listed)
-				_     = os.write_entire_file(fs.join(bin, "$ID4.txt", context.temp_allocator), fs.recycle_record_bytes(fs.join(dir, "lost.txt", context.temp_allocator), 1, 0))
-				bins := []string {(strings.clone(bin, os.heap_allocator()) or_else "")}
-				fs.recycle_bins_override = bins
-				defer { fs.recycle_bins_override = nil; memory.free(bins[0], os.heap_allocator()) }
+				_       = os.write_entire_file(fs.join(bin, "$ID4.txt", context.temp_allocator), fs.recycle_record_bytes(fs.join(dir, "lost.txt", context.temp_allocator), 1, 0))
+				bins   := memory.new([1]string, os.heap_allocator()) or { testing.fail_now(t); return }
+				bins[0] = strings.clone(bin, os.heap_allocator()) or_else ""
+				fs.recycle_bins_override = bins^[:]
+				// Keep the override until the application's workers stop, even when a wait fails.
+				testing.cleanup(t, proc(data: rawptr) {
+						bins := (^[1]string)(data)
+						fs.recycle_bins_override = nil
+						memory.free(bins[0], os.heap_allocator())
+						memory.free(bins, os.heap_allocator())
+					}, bins)
 
 				s, app := start(t, {dir}, size = {1200, 700})
 				ctx    := context
@@ -55,9 +66,9 @@ test_recycle_bin_tab :: proc(t: ^testing.T) {
 				testing.expect_value(t, tab_title(app, tab), "Recycle Bin")
 				names   := shown_names(tab)
 				entries := fs.entries_slice(&tab.folder.listing)
-				testing.expect_value(t, len(entries), 3)
+				testing.expect_value(t, len(entries), 4)
 
-				for n in ([]string { "notes.txt", "notes 2.txt", "Old" }) { testing.expectf(t, slice.contains(names, n), "{} listed by its original name", n) }
+				for n in ([]string { "notes.txt", "notes 2.txt", "Old", "spare.txt" }) { testing.expectf(t, slice.contains(names, n), "{} listed by its original name", n) }
 
 				old := folder_find_name(&tab.folder, "Old")
 				if old >= 0 {
@@ -99,14 +110,23 @@ test_recycle_bin_tab :: proc(t: ^testing.T) {
 
 				// Empty the trash: asked (the items by their names), then each item and its record deleted
 				session.key(s, .Delete, {.Ctrl, .Shift})
-				testing.expect(t, ui.view_is_open(&app.views, CONFIRM_DELETE_VIEW) && app.confirm.trash, "asked")
-				testing.expect(t, app.confirm.names.count == 1 && !strings.has_prefix(app.confirm.names.data[0], "$R"), "named by its original name")
 				session.wait_box(s, "confirm_act")
+				testing.expect(t, ui.view_is_open(&app.views, CONFIRM_DELETE_VIEW) && app.confirm.trash, "asked")
+				testing.expect_value(t, app.confirm.selection.snapshot.count, 2)
+				body := session.get(s, "confirm_body")
+				lines := []string {
+					ui.box_text(session.get(s, "confirm_line_0", within = body)),
+					ui.box_text(session.get(s, "confirm_line_1", within = body)),
+				}
+				testing.expect(t, slice.contains(lines, "notes.txt"), "notes.txt named by its original name")
+				testing.expect(t, slice.contains(lines, "spare.txt"), "spare.txt named by its original name")
+				previous := app.jobs.next_id
 				session.click(s, "confirm_act")
-				wait_jobs(s)
-				wait_read(s)
+				wait_new_job(s, previous, .Delete)
 				testing.expect(t, !fs.exists(fs.join(bin, "$RB2.txt", context.temp_allocator)), "emptied")
 				testing.expect(t, !fs.exists(fs.join(bin, "$IB2.txt", context.temp_allocator)), "its record too")
+				testing.expect(t, !fs.exists(fs.join(bin, "$RE5.txt", context.temp_allocator)), "emptied the other item")
+				testing.expect(t, !fs.exists(fs.join(bin, "$IE5.txt", context.temp_allocator)), "its record too")
 				testing.expect_value(t, tab.folder.listing.entries.count, 0)
 			})
 	}

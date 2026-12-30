@@ -57,10 +57,15 @@ test_hidden_empty_state :: proc(t: ^testing.T) {
 			ctx    := context
 			ctx.allocator = os.heap_allocator()
 			context       = ctx
+			tab := current_tab(app)
 			testing.expect(t, session.find_text(s, "Only hidden files are here") != nil, "said")
+			before := tab.folder.ids_version
 			session.click(s, "empty_action0")
-			session.frames(s, 2)
-			testing.expect_value(t, current_tab(app).folder.shown.count, 1)
+			session.wait_until(s, before, proc(s: ^session.Session, before: u64) -> bool {
+					tab := current_tab((^App)(s.user))
+					return tab.folder.show_hidden && !tab.loading && tab.folder.ids_version != before
+				}, "the new folder view with hidden files enabled")
+			testing.expect_value(t, tab.folder.shown.count, 1)
 		})
 }
 

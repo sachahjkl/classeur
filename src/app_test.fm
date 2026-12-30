@@ -661,6 +661,18 @@ test_shots :: proc(t: ^testing.T) {
 		})
 }
 
+// The gesture can still be preparing paths when the previous jobs have already ended.
+wait_new_job :: proc(s: ^session.Session, previous: u64, kind: Job_Kind, loc := #caller_location) {
+	Expected :: struct { previous: u64, kind: Job_Kind }
+	session.wait_until(s, Expected { .previous, .kind }, proc(s: ^session.Session, expected: Expected) -> bool {
+			jobs := collections.to_slice(&(^App)(s.user).jobs.list)
+			if len(jobs) == 0 do return false
+			last := jobs[len(jobs) - 1]
+			return last.attempt.id > expected.previous && last.kind == expected.kind
+		}, "the gesture queued the expected job", loc = loc)
+	wait_jobs(s, loc)
+}
+
 // Frames until every job has ended and its folders are read again.
 // (shared by the tests of the package: each file of tests uses it)
 wait_jobs :: proc(s: ^session.Session, loc := #caller_location) {
@@ -3116,11 +3128,15 @@ mouse_matrix :: proc(t: ^testing.T, zoom: int) {
 	session.press(s, from)
 	session.move(s, from + {0, -12})
 	session.move(s, into)
-	session.frames(s, 2)
+	photos := fs.join(dir, "Photos", context.temp_allocator)
+	session.wait_until(s, photos, proc(s: ^session.Session, photos: string) -> bool {
+			app := (^App)(s.user)
+			return app.file_drag && app.file_drag_ready != nil && app.file_drag_ready.gesture == app.file_gesture && app.drop_hover == photos
+		}, "the current file drag over Photos")
 	testing.expectf(t, strings.has_suffix(app.drop_hover, fs.SEPARATOR_STRING + "Photos"), "{}: Photos lit", mn)
+	previous := app.jobs.next_id
 	session.release(s, into)
-	session.frames(s, 2)
-	wait_jobs(s)
+	wait_new_job(s, previous, .Move)
 	testing.expectf(t, fs.exists(fs.join(dir, "Photos/notes.txt", context.temp_allocator)), "{}: notes.txt dragged into Photos", mn)
 }
 
