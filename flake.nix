@@ -11,7 +11,7 @@
     # The toolkit, at the submodule's commit: a flake fetched from GitHub is a tarball without submodules
     # (trame docs/toolbox.md, "The flake's toolkit"). Also supplies prebuilt formula and trame-native from the cache.
     trame = {
-      url = "github:sachahjkl/trame/0ca661e4410ba5e115ee0f387b49f2a9b59a190d";
+      url = "github:sachahjkl/trame/37db353d275e2cbb26bcf1e975e593b5d7b0f596";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.2611";
@@ -107,7 +107,7 @@
         for size in 16 32 64 128 256; do
           install -Dm644 assets/logo_$size.png "$out/share/icons/hicolor/''${size}x''${size}/apps/classeur.png"
         done
-        install -Dm644 -t $out/share/doc/classeur LICENSE README.md CHANGELOG.md
+        install -Dm644 -t $out/share/doc/classeur LICENSE README.md CHANGELOG.md THIRD-PARTY-NOTICES
         install -Dm644 $TRAME/src/lucide/LICENSE.txt $out/share/doc/classeur/LUCIDE-LICENSE.txt
         runHook postInstall
       '';
@@ -148,7 +148,7 @@
 
     devShells.${system}.default = pkgs.mkShell {
       # (sway: classeurtool shots; libwebp: site build)
-      packages = [formula] ++ (with pkgs; [clang lld libwebp sway]) ++ preCommitCheck.enabledPackages;
+      packages = [formula] ++ (with pkgs; [clang lld cargo rustc libwebp sway]) ++ preCommitCheck.enabledPackages;
       buildInputs = [pkgs.fontconfig];
       shellHook =
         preCommitCheck.shellHook

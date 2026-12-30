@@ -49,14 +49,16 @@ project :: proc() -> toolbox.Project {
 
 // What goes beside the program in a release's archive.
 #if target.OS == .Windows {
-	RELEASE_FILES := [5][2]string {
+	RELEASE_FILES := [6][2]string {
 		{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
+		{toolbox.NOTICES_FILE, toolbox.NOTICES_FILE},
 		{"ext/trame/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
 		{"build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"},
 	}
 } else {
-	RELEASE_FILES := [4][2]string {
+	RELEASE_FILES := [5][2]string {
 		{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
+		{toolbox.NOTICES_FILE, toolbox.NOTICES_FILE},
 		{"ext/trame/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
 	}
 }
@@ -78,15 +80,19 @@ LICENCE_TOOL :: toolbox.Licence_Tool {
 I18N_DIRS := ["src"]
 I18N      := toolbox.I18n_Catalogues {dirs = I18N_DIRS[:], folder = "i18n"}
 
+release_options :: proc(p: toolbox.Project) -> release.Release_Options {
+	return {
+		project = p, dist = "build/dist", files = RELEASE_FILES[:],
+		check  = proc() -> cli.Exit { return toolbox.ended(classeur_check()) },
+		update = classeur_update.PRODUCT,
+	}
+}
+
 // The commands (main_test checks them).
 commands :: proc() -> []toolbox.Command {
-	p := project()
-	b := classeur_build_commands()
-	r := release.commands({
-			project = p, dist = "build/dist", files = RELEASE_FILES[:],
-			check  = proc() -> cli.Exit { return toolbox.ended(classeur_check()) },
-			update = classeur_update.PRODUCT,
-		})
+	p         := project()
+	b         := classeur_build_commands()
+	r         := release.commands(release_options(p))
 	l         := toolbox.licence_commands(LICENCE_TOOL)
 	images    := tk_site.images_default()
 	images.dir = SHOTS_DIR

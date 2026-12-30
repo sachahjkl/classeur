@@ -50,6 +50,9 @@ jobs:
             ./build/classeurtool check
           '
 
+      - name: Check third-party notices
+        run: nix develop --command ./build/classeurtool notices --check
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:

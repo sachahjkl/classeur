@@ -85,6 +85,10 @@ and runs the smaller file system and tool suites. Release checks still run the e
 
 On a tag push, publication requires the master CI run for the same commit.
 Manual builds run their own checks. The Linux package uses Debian for its glibc baseline.
+Packages copy the checked-in license and third-party notices so they can use prebuilt dependencies offline.
+The archive test compares the packaged files with the source files. The macOS workflow checks the signed app's resources.
+Linux CI runs `classeurtool notices --check` separately. The development shell provides Cargo and the Formula license.
+The check uses Trame's native lockfile and target features even when the local build uses a prebuilt library.
 
 ## File Index
 

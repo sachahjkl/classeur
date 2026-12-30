@@ -144,8 +144,9 @@ jobs:
           resources="$root/resources"
           temporary="$root/tmp"
           mkdir -m 700 "$resources" "$temporary"
+          test -s LICENSE
           test -s THIRD-PARTY-NOTICES
-          cp THIRD-PARTY-NOTICES "$resources/"
+          cp LICENSE THIRD-PARTY-NOTICES "$resources/"
           printf 'resources=%s\ntemporary=%s\n' "$resources" "$temporary" >> "$GITHUB_OUTPUT"
       - uses: ./ext/trame/.github/actions/package-darwin
         timeout-minutes: 20
@@ -171,6 +172,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          cmp LICENSE "build/macos/Classeur.app/Contents/Resources/LICENSE"
           cmp THIRD-PARTY-NOTICES "build/macos/Classeur.app/Contents/Resources/THIRD-PARTY-NOTICES"
           test -s build/macos/Classeur.dmg
           test -s build/macos/finder.png

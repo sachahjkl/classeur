@@ -1,0 +1,54 @@
+#+build !darwin
+#module classeurtool
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:testing"
+#import "base:target"
+release :: #import "trame:release"
+testkit :: #import "trame:testkit"
+toolbox :: #import "trame:toolbox"
+
+@(test)
+package_preserves_license_files :: proc(t: ^testing.T) {
+	directory      := testkit.temp_folder(t, "package")
+	options        := release_options(project())
+	options.dist    = fmt.temp("{}/dist", directory)
+	options.program = os.args[0]
+	// The archive can be tested without signing an update or building the application.
+	options.update = {}
+
+	#if target.OS == .Windows {
+		program, read_error := os.read_entire_file(os.args[0], context.temp_allocator)
+		if !testing.expect(t, read_error == .None, "read the test executable") do return
+		options.program = fmt.temp("{}/classeur.exe", directory)
+		if !testing.expect(t, os.write_entire_file(options.program, program) == .None, "write the fixture executable") do return
+		if !testing.expect(t, os.write_entire_file(toolbox.launcher_path(options.project), program) == .None, "write the fixture launcher") do return
+		platform  := "windows-x64"
+		extension := ".zip"
+	} else {
+		platform  := "linux-x64"
+		extension := ".tar.gz"
+	}
+
+	if !testing.expect(t, release.package_archive(options, nil) == .Done, "build the archive") do return
+	name    := fmt.temp("classeur-{}-{}", toolbox.project_version(options.project), platform)
+	archive := fmt.temp("{}/{}{}", options.dist, name, extension)
+	if !testing.expect(t, toolbox.run({ "tar", "-xf", archive, "-C", directory }), "extract the archive") do return
+
+	extracted := fmt.temp("{}/{}", directory, name)
+	expect_archived_file(t, extracted, "LICENSE", "LICENSE")
+	expect_archived_file(t, extracted, "THIRD-PARTY-NOTICES", "THIRD-PARTY-NOTICES")
+	expect_archived_file(t, extracted, "ext/trame/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt")
+	#if target.OS == .Windows {
+		expect_archived_file(t, extracted, "build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt")
+	}
+}
+
+@(private = "file")
+expect_archived_file :: proc(t: ^testing.T, directory, source_path, name: string) {
+	source, source_error := os.read_entire_file(source_path, context.temp_allocator)
+	if !testing.expectf(t, source_error == .None && len(source) > 0, "read {}", source_path) do return
+	packaged, package_error := os.read_entire_file(fmt.temp("{}/{}", directory, name), context.temp_allocator)
+	testing.expectf(t, package_error == .None && string(packaged) == string(source), "package the exact contents of {}", name)
+}
