@@ -25,7 +25,7 @@ shop :: proc() -> tk_site.Shop {
 		repository   = REPOSITORY,
 		seller       = tk_site.SELLER_FROMENT,
 		code_licence = "MIT License",
-		platform     = "Linux, x64, and Windows 10 or 11, x64.",
+		platform     = "Linux and Windows 10 or 11 on x64. macOS 13 or later on Apple Silicon.",
 		network      = tk_site.NETWORK_UPDATES_ONLY,
 		stylesheet   = "../style.css",
 		home         = "../",

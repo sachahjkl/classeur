@@ -5,8 +5,14 @@
 <p align="center"><b>File manager</b></p>
 
 classeur shows your folders in tabs and panels, and does everything from the keyboard: a command palette, a filter as
-you type, the path typed or clicked. The stable releases run on Linux and Windows.
-For Apple Silicon with macOS 13 or later, see [development builds](docs/development.md#apple-silicon).
+you type, the path typed or clicked.
+
+**Mac (Apple Silicon, macOS 13 or later):** Download the DMG and its `.sha256` file from the [latest release](https://github.com/sachahjkl/classeur/releases/latest).
+In Terminal, run `shasum -a 256` followed by the DMG path. Compare the result with the hash in the `.sha256` file.
+If the checksum matches, open the DMG and drag Classeur to Applications. To update, replace the existing app.
+The app has an ad hoc signature. Apple has not notarized it. macOS can block the first launch.
+See [Finder integration](docs/development.md#apple-silicon).
+
 Classeur uses [Formula](https://github.com/sachahjkl/formula) on
 [Trame](https://github.com/sachahjkl/trame), and its model is [File Pilot](https://filepilot.tech).
 

@@ -35,16 +35,17 @@ The version command prints `classeur x.y.z` without opening a window. The tests 
 
 CI opens a folder at launch and reveals a file in another folder in the same debug bundle.
 Trame then builds the optimized executable and tests installation from `build/macos/Classeur.dmg`.
-The [Apple Silicon workflow](https://github.com/sachahjkl/classeur/actions/workflows/darwin.yml) supplies this development disk image.
-The app has an ad hoc signature for testing and has no notarization. Stable releases cover Linux and Windows.
-Open the disk image in Finder and drag `Classeur.app` to Applications.
+The [Apple Silicon workflow](https://github.com/sachahjkl/classeur/actions/workflows/darwin.yml) uploads the test image.
+**Mac (Apple Silicon, macOS 13 or later):** Download the DMG and its `.sha256` file from the [latest release](https://github.com/sachahjkl/classeur/releases/latest).
+In Terminal, run `shasum -a 256` followed by the DMG path. Compare the result with the hash in the `.sha256` file.
+If the checksum matches, open the DMG and drag Classeur to Applications. To update, replace the existing app.
+The app has an ad hoc signature. Apple has not notarized it. macOS can block the first launch.
 Use Finder's **Open With** menu to open folders and volumes in Classeur tabs.
 If macOS sends Classeur a file, Classeur reveals it in its parent folder.
 
 External file drops into Classeur copy the files. Classeur can browse, test, create, update and extract ZIP archives.
 ZIP replacement requires the destination volume to support exchanging two entries.
 Trash undo only knows the paths of items Classeur moved to the Trash during the current run.
-To update Classeur, replace the app in Finder with a newer development build.
 
 ## classeurtool
 
