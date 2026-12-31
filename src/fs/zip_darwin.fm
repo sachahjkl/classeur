@@ -42,6 +42,13 @@ zip_native_root :: proc(path: string) -> (os.File, Error) {
 }
 
 zip_native_open :: proc(child: Zip_Child, directory: bool) -> (os.File, Error) {
+	// System temporary paths use these root links. Keep O_NOFOLLOW_ANY on the fixed targets and all descendants.
+	if directory && child.parent.path == "/" {
+		switch child.name {
+		case "tmp": return zip_darwin_open(child.parent.file.descriptor, "private/tmp", true)
+		case "var": return zip_darwin_open(child.parent.file.descriptor, "private/var", true)
+		}
+	}
 	return zip_darwin_open(child.parent.file.descriptor, child.name, directory)
 }
 

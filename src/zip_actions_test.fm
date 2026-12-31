@@ -1,11 +1,14 @@
 #module classeur
 
+#import "base:target"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
+#import "std:strings"
 #import "std:testing"
 archive :: #import "trame:archive"
+platform :: #import "trame:platform"
 session :: #import "trame:testkit/session"
 testkit :: #import "trame:testkit"
 unwatched :: #import "trame:testkit/unwatched"
@@ -53,6 +56,49 @@ zip_expect_extraction :: proc(t: ^testing.T, s: ^session.Session, previous: u64,
 	testing.expect_value(t, job.dest, destination, loc = loc)
 	testing.expectf(t, job.state == .Done && job.errors.count == 0,
 		"extraction to {} ended as {}: {}", destination, job.state, collections.to_slice(&job.errors), loc = loc)
+}
+
+@(test)
+test_zip_extract_folder_reply :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			dir := make_fixture(t, {"ChosenTarget/"})
+			#if target.OS == .Darwin {
+				physical := os.canonical_path(dir, context.temp_allocator) or { testing.expect(t, false); return }
+				if strings.has_prefix(physical, "/private/var/") || strings.has_prefix(physical, "/private/tmp/") {
+					dir = physical[len("/private"):]
+				}
+			}
+			path := fs.join(dir, "Project.zip", context.temp_allocator)
+			zip_menu_fixture_archive(t, path, "inside.txt", false)
+			s, app := start(t, {dir})
+			ctx    := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			point_at(t, current_tab(app), "Project.zip")
+			previous := app.jobs.next_id
+			saved    := platform.dialog_test_hook
+			defer platform.dialog_test_hook = saved
+			platform.dialog_test_hook = proc(kind: int, d: platform.File_Dialog, allocator: Allocator) -> platform.Dialog_Result {
+				if kind != platform.DIALOG_FOLDER do return {}
+				paths   := memory.make_slice(string, 1, allocator) or { return {} }
+				paths[0] = fs.join(d.start_dir, "ChosenTarget/..", allocator)
+				return {status = .Chosen, .paths}
+			}
+			act_zip_extract_to(app)
+			answered :: proc(s: ^session.Session) -> bool { return (^App)(s.user).zip.dialog == .None }
+			session.wait_until(s, answered, "the rejected folder")
+			if !testing.expect_value(t, app.jobs.next_id, previous) do return
+			platform.dialog_test_hook = proc(kind: int, d: platform.File_Dialog, allocator: Allocator) -> platform.Dialog_Result {
+				if kind != platform.DIALOG_FOLDER do return {}
+				paths   := memory.make_slice(string, 1, allocator) or { return {} }
+				paths[0] = fs.join(d.start_dir, "ChosenTarget", allocator)
+				return {status = .Chosen, .paths}
+			}
+			act_zip_extract_to(app)
+			dest := fs.join(dir, "ChosenTarget", context.temp_allocator)
+			zip_expect_extraction(t, s, previous, path, dest)
+			zip_menu_expect_entry(t, dest, "inside.txt", "inside.txt")
+		})
 }
 
 @(test)

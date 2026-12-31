@@ -35,4 +35,9 @@ Result paths record the actual names for refresh, selection and undo.
 
 On macOS, the native target advertises Copy only. The local drag inside a window can still move files. Trame supplies the
 AppKit drag icon for a native batch; the local drag keeps Classeur's preview. Archive members must be extracted
-before a file transfer can offer them to the system.
+before a file transfer can offer them to the system. Only a drag can request this preparation.
+The worker expands the selection into a private folder for this gesture. The native offer contains
+only complete, real paths. Offer Copy alone so a drop can never move an archive member.
+Classeur windows in the same process copy from the retained selection. Other processes can read
+the temporary files after the native drag returns, so keep accepted exports until archive cleanup
+at shutdown. Retire cancelled and rejected exports on a worker.

@@ -3,7 +3,11 @@
 #import "base:intrinsics"
 #import "std:collections"
 fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
 #import "std:testing"
+archive :: #import "trame:archive"
 fs :: #import "fs"
 platform :: #import "trame:platform"
 testkit :: #import "trame:testkit"
@@ -12,6 +16,94 @@ unwatched :: #import "trame:testkit/unwatched"
 
 // Exceed the inline limit and the 1,200-file transfer case.
 TRANSFER_FIXTURE_FILES :: 1201
+
+@(test)
+test_archive_drag_export :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			root   := make_fixture(t, {"exports/", "target/"})
+			target := fs.join(root, "target", context.temp_allocator)
+			path   := fs.join(root, "items.zip", context.temp_allocator)
+			w: archive.Zip_Writer
+			if !testing.expect_value(t, archive.zip_begin(&w, path), .None) do return
+			testing.expect_value(t, archive.zip_add(&w, "view/file 0.txt", []u8 {'a'}), .None)
+			testing.expect_value(t, archive.zip_add(&w, "view/tree/item", []u8 {'b'}), .None)
+			testing.expect_value(t, archive.zip_add(&w, "other", []u8 {'c'}), .None)
+			if !testing.expect_value(t, archive.zip_end(&w), .None) do return
+			old := fs.take_out_root
+			fs.take_out_root = os.canonical_path(fs.join(root, "exports", context.temp_allocator), context.temp_allocator) or_else ""
+			if !testing.expect(t, fs.take_out_root != "") do return
+			defer fs.take_out_root = old
+			s, app := start(t, {target}, home = root)
+			tab_open(app, current_panel(app), root)
+			wait_read(s)
+			tab := current_tab(app)
+			tab_go(app, tab, fs.join(path, "view", context.temp_allocator))
+			wait_read(s)
+			if !testing.expect(t, tab.in_archive) do return
+			from := transfer_row_press(t, s, app, true)
+			testing.expect(t, file_transfer_capture(app, tab, .Copy) == nil)
+			testing.expect(t, file_transfer_capture(app, tab, .Cut) == nil)
+			Probe :: struct { test: ^testing.T, drops: int, folder: string }
+			probe := Probe {test = t}
+			defer memory.free(probe.folder, os.heap_allocator())
+			previous, user := platform.drop_sync_get(app.main.win)
+			defer platform.drop_sync_set(app.main.win, previous, user)
+			platform.drop_sync_set(app.main.win, proc(user: rawptr, win: ^platform.Window, event: platform.Event) -> Maybe(platform.Drop_Effect) {
+					p := (^Probe)(user)
+					testing.expect(p.test, event.drop_allowed == {.Copy})
+					if event.kind == .Drop {
+						defer platform.drop_data_release(win, event.drop_offer)
+						p.drops += 1
+						data    := platform.drop_data(win, event.drop_offer)
+						if !testing.expect(p.test, data != nil) do return nil
+						if !testing.expect_value(p.test, data.files.count, 2) do return nil
+						p.folder = strings.clone(fs.parent(data.files.data[0]), os.heap_allocator()) or_else ""
+						testing.expect_value(p.test, fs.parent(data.files.data[1]), p.folder)
+						testing.expect_value(p.test, fs.parent(p.folder), fs.take_out_root)
+					}
+					return .Copy
+				}, &probe)
+			// A local gesture crosses the window edge before the native session starts.
+			_ = platform.drag_script(app.main.win, {{from, {}}, {from, {}}})
+			_ = move_past_drag_threshold(s, app, from)
+			wait_file_drag(s)
+			to := [2]f32 {app.window_px.x - 1, from.y}
+			session.move(s, to)
+			session.release(s, to)
+			if !testing.expect_value(t, probe.drops, 1) do return
+			wait_jobs(s)
+			names := []string {"file 0.txt", "tree/item"}
+
+			for name, i in names {
+				data, err := os.read_entire_file(fs.join(probe.folder, name, context.temp_allocator), context.temp_allocator)
+				testing.expect_value(t, err, .None)
+				testing.expect_value(t, string(data), i == 0 ?"a": "b")
+			}
+
+			testing.expect(t, !fs.exists(fs.join(probe.folder, "other", context.temp_allocator)))
+
+			// A second drag to a tab on the same volume must still copy.
+			platform.drop_sync_set(app.main.win, previous, user)
+			from = transfer_row_press(t, s, app, true)
+			_    = move_past_drag_threshold(s, app, from)
+			wait_file_drag(s)
+			at: [2]f32
+
+			for zone in collections.to_slice(&app.drop_zones_last) {
+				if zone.path == target { at = (zone.rect.min + zone.rect.max) * 0.5 }
+			}
+
+			if !testing.expect(t, at != {}) do return
+			session.move(s, at)
+			session.release(s, at)
+			wait_jobs(s)
+			if !testing.expect_value(t, app.jobs.list.count, 1) do return
+			testing.expect_value(t, app.jobs.list.data[0].kind, Job_Kind.Copy)
+			testing.expect_value(t, app.jobs.list.data[0].done.count, 2)
+			testing.expect(t, fs.exists(fs.join(target, "tree/item", context.temp_allocator)))
+			testing.expect(t, fs.exists(fs.join(target, "file 0.txt", context.temp_allocator)))
+		})
+}
 
 transfer_fixture :: proc(t: ^testing.T) -> string {
 	names := collections.array_make(string, TRANSFER_FIXTURE_FILES + 2, context.temp_allocator)

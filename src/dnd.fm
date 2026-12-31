@@ -493,6 +493,11 @@ file_drag_effect :: proc(app, source: ^App, dir: string, allowed: platform.Drop_
 	transfer := source.file_drag_ready
 	if source.closing || transfer == nil || transfer.read.generation == nil || dir == "" ||
 	dir == transfer.parent || is_group_page(dir) do return nil
+	if transfer.archive_len > 0 {
+		archive := transfer.read.generation.source.listing.path[:transfer.archive_len]
+		if .Copy not_in allowed || .Alt in mods || under_or_at(dir, archive) do return nil
+		return .Copy
+	}
 
 	for ancestor := dir; ancestor != ""; ancestor = fs.parent(ancestor) {
 		if collections.has(&transfer.paths, ancestor) do return nil
@@ -753,7 +758,11 @@ drag_run :: proc(app: ^App) {
 	carry := platform.Drag_Carry {user = app, frame = file_drag_carry_frame, local_drop_frame = file_drag_carry_frame}
 	image: Maybe(platform.Drag_Image)
 	if platform.drag_image_valid(app.drag_preview.image) { image = app.drag_preview.image }
-	_, started  := platform.drag_start_prepared(app.main.win, &batch.drag, {.Copy, .Move, .Link}, image, carry)
+	allowed := platform.Drop_Effects {.Copy, .Move, .Link}
+	if batch.archive_len > 0 { allowed = { .Copy } }
+	effect, started := platform.drag_start_prepared(app.main.win, &batch.drag, allowed, image, carry)
+	// Another process can still be reading the files when the native loop returns.
+	batch.export_accepted = effect == .Copy && batch.read.generation != nil
 	app.dragging = nil
 	if app.hub != nil {
 		app.hub.file_drag_source = nil

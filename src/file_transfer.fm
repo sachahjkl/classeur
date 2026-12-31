@@ -44,11 +44,14 @@ File_Transfer :: struct {
 	window:     ^platform.Window,
 	window_id:  u64,
 	tab, navigation, serial, request: u64,
-	gesture:      u64,
-	press:        ui.Key,
-	preview_path: string,
-	preview:      File_Drag_Preview,
-	clipboard:    platform.Prepared_Clipboard,
+	gesture:       u64,
+	press:         ui.Key,
+	preview_path:  string,
+	archive_len:   int,
+	export_folder: string,
+	export_accepted: bool,
+	preview:         File_Drag_Preview,
+	clipboard:       platform.Prepared_Clipboard,
 	clipboard_sequence: u32,
 	cut:    ^Clipboard_Cut,
 	drag:   platform.Prepared_Drag,
@@ -65,7 +68,8 @@ Transfer_Stream :: struct {
 }
 
 file_transfer_capture :: proc(app: ^App, tab: ^Tab, kind: File_Transfer_Kind) -> ^File_Transfer {
-	if app.closing || app.jobs.thread == nil || tab.in_archive || is_group_page(tab.path) ||
+	if tab.in_archive && (kind != .Drag || tab.archive_len <= 0 || tab.archive_len > len(tab.path)) do return nil
+	if app.closing || app.jobs.thread == nil || is_group_page(tab.path) ||
 	tab.path != tab.folder.listing.path do return nil
 	heap     := os.heap_allocator()
 	transfer := memory.new(File_Transfer, heap) or { return nil }
@@ -82,6 +86,7 @@ file_transfer_capture :: proc(app: ^App, tab: ^Tab, kind: File_Transfer_Kind) ->
 	}
 	transfer^ = {.kind, .read, .delivery,
 		window = app.main.win, window_id = app.window_id, tab = tab.id, navigation = tab.navigation, serial = tab.serial}
+	if tab.in_archive { transfer.archive_len = tab.archive_len }
 	return transfer
 }
 
@@ -109,6 +114,10 @@ file_transfer_free :: proc(data: rawptr) {
 	platform.clipboard_prepared_destroy(&transfer.clipboard)
 	collections.destroy(&transfer.paths)
 	platform.drag_prepared_destroy(&transfer.drag)
+	if transfer.export_folder != "" {
+		if !transfer.export_accepted { _ = os.remove_all(transfer.export_folder) }
+		memory.free(transfer.export_folder, os.heap_allocator())
+	}
 	memory.free(transfer.preview_path, os.heap_allocator())
 	memory.free(transfer, os.heap_allocator())
 }
@@ -170,6 +179,7 @@ file_transfer_prepare :: proc(transfer: ^File_Transfer) {
 	paths, ok := folder_selection_read_paths(&transfer.read, context.temp_allocator)
 	if !ok || len(paths) == 0 do return
 	if transfer.kind == .Drag {
+		if transfer.archive_len > 0 && !archive_drag_export(transfer, paths) do return
 		transfer.ready = file_drag_prepare(transfer, paths)
 		return
 	}

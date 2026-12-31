@@ -201,7 +201,6 @@ archive_copy :: proc(file, inner, to: string) -> Error {
 // set it to a folder of theirs.
 take_out_root: string
 
-@(private = "file")
 take_out_folder :: proc() -> string {
 	if take_out_root != "" do return take_out_root
 	return join(platform.user_dir(.Runtime, "", context.temp_allocator), "classeur-archives", context.temp_allocator)

@@ -2,6 +2,10 @@
 
 A ZIP is a folder for navigation and a file for the job queue. Its virtual children are never local sources.
 Capture the archive path and member names before opening a picker. The job owns the snapshot, including on retry.
+Validate the chosen folder with the worker's path rules before queuing extraction. The callback only inspects text.
+On macOS, the picker and the temporary directory can use `/var` or `/tmp`. Open their fixed targets under
+`/private` from the root descriptor. Keep the chosen spelling for feedback. Never resolve arbitrary links:
+an entry below the chosen folder can change while the job waits.
 For a batch, each attempt retains the shared archive paths. A retry retains them while its previous attempt is live.
 The serial worker can release a sibling at the same time. Only the last atomic release frees the batch.
 The alias index remains private to the serial worker.

@@ -14,6 +14,20 @@ test_zip_darwin_directory_handle :: proc(t: ^testing.T) {
 
 @(private = "file")
 zip_darwin_directory_handle :: proc(t: ^testing.T) {
+	// A runner can set TMPDIR outside either alias. Check both without creating any entries there.
+	for alias in ["/var", "/tmp"] {
+		parent: Zip_Path
+		defer zip_path_close(&parent)
+		if !testing.expect_value(t, zip_path_open(&parent, alias), .None) do return
+		physical := os.canonical_path(alias, context.temp_allocator) or { testing.expect(t, false); return }
+		real: Zip_Path
+		defer zip_path_close(&real)
+		if !testing.expect_value(t, zip_path_open(&real, physical), .None) do return
+		a := fs.zip_file_info(parent.folder.file) or { testing.expect(t, false); return }
+		b := fs.zip_file_info(real.folder.file) or { testing.expect(t, false); return }
+		testing.expect_value(t, a.identity, b.identity)
+	}
+
 	fixture := make_fixture(t, {"open/", "open/original.txt"})
 	// The system's temporary path can itself start with a symbolic link.
 	root, err := os.canonical_path(fixture, context.temp_allocator)

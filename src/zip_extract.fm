@@ -141,6 +141,65 @@ zip_select_entries :: proc(job: ^Job, entries: []archive.Entry) -> (selected: []
 	return collections.to_slice(&kept), len(prefix), true
 }
 
+// A native drag needs real files before the destination is known. Keep the private stage
+// instead of publishing its contents into a user folder.
+archive_drag_export :: proc(transfer: ^File_Transfer, paths: []string) -> bool {
+	folder := transfer.read.generation.source.listing.path
+	file   := folder[:transfer.archive_len]
+	kind   := archive.kind_of(file) or_return
+	idx    := archive.open_as(file, kind, strict = true) or { return false }
+	defer archive.index_destroy(&idx)
+	job := Job {kind = .Extract}
+	defer {
+		memory.free(job.current, context.allocator)
+
+		for e in collections.to_slice(&job.errors) { memory.free(e, context.allocator) }
+
+		collections.destroy(&job.errors)
+	}
+	if len(folder) > len(file) {
+		job.zip.base = strings.replace_all(folder[len(file) + 1:], "\\", "/", context.temp_allocator) or { return false }
+	}
+	job.zip.members = memory.make_slice(string, len(paths), context.temp_allocator) or { return false }
+
+	for path, i in paths {
+		if fs.parent(path) != folder do return false
+		job.zip.members[i] = strings.replace_all(path[len(file) + 1:], "\\", "/", context.temp_allocator) or { return false }
+	}
+
+	entries, offset := zip_select_entries(&job, collections.to_slice(&idx.entries)) or_return
+
+	for entry in entries {
+		if !zip_member_name(entry.name) do return false
+	}
+
+	root := fs.take_out_folder()
+	if root == "" do return false
+	_         = os.make_directory_all(root)
+	physical := os.canonical_path(root, context.temp_allocator) or { return false }
+	parent: Zip_Path
+	defer zip_path_close(&parent)
+	if zip_path_open(&parent, physical) != .None do return false
+	stage := zip_stage_open(parent.folder) or { return false }
+	defer zip_stage_close(&stage)
+	if !zip_read_entries(&job, &idx, entries, &stage, offset) do return false
+	heap := os.heap_allocator()
+
+	for path, i in paths {
+		out := fs.join(stage.folder.path, fs.base(path), context.temp_allocator)
+		if out == "" do return false
+		if path == transfer.preview_path {
+			memory.free(transfer.preview_path, heap)
+			transfer.preview_path = strings.clone(out, heap) or_else ""
+		}
+		paths[i] = out
+	}
+
+	transfer.export_folder = strings.clone(stage.folder.path, heap) or { return false }
+	stage.retain = true
+	return true
+}
+
 zip_read_job :: proc(job: ^Job) {
 	if len(job.sources) != 1 {
 		zip_archive_error(job, "", .Not_An_Archive)

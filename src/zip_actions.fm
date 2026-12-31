@@ -263,7 +263,7 @@ act_zip_extract_to :: proc(app: ^App) {
 	zip_pick_destination(app, zip_targets(app, current_tab(app), true), {})
 }
 
-@(private = "file")
+@(private = "file", nonblocking)
 zip_pick_destination :: proc(app: ^App, sources: []string, options: Zip_Options) {
 	if len(sources) == 0 do return
 	z := &app.zip
@@ -274,14 +274,14 @@ zip_pick_destination :: proc(app: ^App, sources: []string, options: Zip_Options)
 		}, zip_folder_chosen, app)
 }
 
-@(private = "file")
+@(private = "file", nonblocking)
 zip_folder_chosen :: proc(result: platform.Dialog_Result, user: rawptr) {
 	app := (^App)(user)
 	z   := &app.zip
 	if z.dialog != .Extract do return
 	defer zip_dialog_clear(z)
 	if result.status == .Cancelled do return
-	if result.status != .Chosen || len(result.paths) != 1 || !zip_local_folder(z, result.paths[0]) {
+	if result.status != .Chosen || len(result.paths) != 1 || !zip_local_folder(z, result.paths[0]) || !zip_absolute(result.paths[0]) {
 		say(app, i18n.tr("Choose a folder for extraction."))
 		return
 	}
