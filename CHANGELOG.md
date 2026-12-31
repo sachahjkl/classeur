@@ -3,6 +3,49 @@
 All notable changes to classeur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.70.0] - 2026-12-31 04:43
+
+### Added
+- **Finder volumes on macOS.** Storage shows mounted disks by their Finder names. You can unmount a local volume after Classeur verifies its identity.
+- **SMB and NFS shares on macOS.** Enter a network address to connect through Finder. A refused connection keeps the folder and its history.
+- **Live folder updates.** Classeur refreshes open folders when another program changes them. This includes background tabs and both panes of a split view.
+- **macOS window menus**: Use the menu bar for file, tab, navigation and view commands. The unified title bar keeps the native window controls on the left.
+- **ZIP operations on macOS**: create, update and extract ZIP archives from Classeur.
+If another document takes the destination name during replacement, Classeur preserves it and reports where to recover it if it cannot restore it.
+- **Classeur on macOS**: Development builds run on Apple Silicon with macOS 13 or later.
+Open folders from Finder and reveal files in their parent folders.
+Drag files from Finder into Classeur to copy them to the folder under the pointer. The originals stay in place.
+
+### Changed
+- **Clearer interface text**: Classeur uses shorter labels and shows only the information you need to choose an action.
+- **File browsing on Apple Silicon.** Metal draws file lists and tabs as you scroll or change folders.
+Classeur can process input while it waits for the next drawing surface.
+- **Rysana Mono is the default monospace font.** If you selected another font, the application keeps your choice.
+- **Classeur website.** The home page groups the downloads and shows keyboard shortcuts below the screenshots.
+
+### Fixed
+- **Distribution license files.** Classeur packages include its license and the third-party notices.
+- **Exact paths in tab details.** Classeur shows the full local path of mounted shares on macOS.
+If the home directory is unknown, paths no longer start with a spurious `~`.
+- **Put back from the Trash on macOS.** Classeur checks the item before restoring it. If the name is taken, keep both items or skip the restore.
+- **Native menu input order**: macOS menu commands now follow earlier input in their own window. Copy keeps the selection from the copy gesture.
+- **Hide unsupported settings on macOS.** Settings and the command palette no longer offer application menu shortcuts or automatic startup at login.
+- **Confirm the last item in the trash.** If the trash holds one item, Classeur shows its name before you delete it permanently.
+- **Closing file manager windows.** Closing one window keeps the others open. Classeur finishes accepted file changes before it releases the profile.
+- **Copy and paste across windows.** Copy keeps the selection you made. Paste waits for the clipboard to confirm the copy, even in another window.
+- **Address completion**: Go to and the address field search large folders in the background. If you type and press Enter together, Classeur uses the new path.
+- **File drops**: Each drop uses the files from its own drag, even if a new drag enters the window before the next frame.
+- **Finder opens**: Classeur opens large batches in steps so the window stays responsive.
+- **macOS launch arguments**: Classeur no longer treats a leading LaunchServices process serial number as a folder.
+Use `--` to open paths whose names look like options.
+- **Keep symbolic links in Finder paths**: Opening a file on Mac reuses the tab for its folder and selects the link by its stored name.
+- **Home and Trash paths**: Open another window and refresh the Trash after file operations without looking up these paths on the interface thread.
+- **Reveal names with accents on Mac**: Classeur selects the file you opened from Finder even when the folder lists its accents differently.
+- **Build Classeur on Apple Silicon**: The Mac build now links the character conversion functions that Git uses for file names.
+- **French messages on Mac**: Classeur reports failed document opens and unavailable ZIP operations in French.
+- **Updated screenshots.** The website and README now show the current Classeur interface, including the Settings tab.
+- **Windows downloads.** The website keeps the Windows version numbers with the Windows link, even when the stylesheet is unavailable.
+
 ## [0.69.0] - 2026-12-18 14:41
 
 ### Added
@@ -1003,6 +1046,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   window per person: a second `classeur <folder>` opens a tab in it.
 - Options (Ctrl+,): the theme, the font size, hidden files, extensions, folders first, single click, the measures.
 
+[0.70.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.70.0
 [0.69.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.69.0
 [0.68.3]: https://github.com/sachahjkl/classeur/releases/tag/v0.68.3
 [0.68.2]: https://github.com/sachahjkl/classeur/releases/tag/v0.68.2
