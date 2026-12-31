@@ -5,7 +5,9 @@
 <p align="center"><b>File manager</b></p>
 
 classeur shows your folders in tabs and panels, and does everything from the keyboard: a command palette, a filter as
-you type, the path typed or clicked. It runs on Linux and Windows as one native program, written in [Formula](https://github.com/sachahjkl/formula) on
+you type, the path typed or clicked. The stable releases run on Linux and Windows.
+For Apple Silicon with macOS 13 or later, see [development builds](docs/development.md#apple-silicon).
+Classeur uses [Formula](https://github.com/sachahjkl/formula) on
 [Trame](https://github.com/sachahjkl/trame), and its model is [File Pilot](https://filepilot.tech).
 
 ![classeur's window](site/screenshots/main.png)

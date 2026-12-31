@@ -34,8 +34,9 @@ clang -arch arm64 -mmacosx-version-min=13.0 build/classeurtool.o -framework AppK
 The version command prints `classeur x.y.z` without opening a window. The tests run headless.
 
 CI opens a folder at launch and reveals a file in another folder in the same debug bundle.
-Trame then builds the release executable and tests installation from `build/macos/Classeur.dmg`.
-The app has an ad hoc signature for testing and has no notarization.
+Trame then builds the optimized executable and tests installation from `build/macos/Classeur.dmg`.
+The [Apple Silicon workflow](https://github.com/sachahjkl/classeur/actions/workflows/darwin.yml) supplies this development disk image.
+The app has an ad hoc signature for testing and has no notarization. Stable releases cover Linux and Windows.
 Open the disk image in Finder and drag `Classeur.app` to Applications.
 Use Finder's **Open With** menu to open folders and volumes in Classeur tabs.
 If macOS sends Classeur a file, Classeur reveals it in its parent folder.
@@ -43,7 +44,7 @@ If macOS sends Classeur a file, Classeur reveals it in its parent folder.
 External file drops into Classeur copy the files. Classeur can browse, test, create, update and extract ZIP archives.
 ZIP replacement requires the destination volume to support exchanging two entries.
 Trash undo only knows the paths of items Classeur moved to the Trash during the current run.
-Use a new disk image to update the app; in-app installation and updates are disabled.
+To update Classeur, replace the app in Finder with a newer development build.
 
 ## classeurtool
 
