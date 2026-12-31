@@ -111,7 +111,7 @@ commands :: proc() -> []toolbox.Command {
 			toolbox.i18n_command(I18N),
 			toolbox.notices_command(p),
 			l[0], l[1],
-			tk_site.command({meta = site_meta(), pages = {version_mark = VERSION_MARK, downloads = SITE_DOWNLOADS[:]}, extra = site_downloads, .images}),
+			tk_site.command({meta = site_meta(), pages = {version_mark = VERSION_MARK, downloads = SITE_DOWNLOADS[:]}, .images}),
 			toolbox.Command {name = "timed", usage = ": the tests that measure time (opt-in: a loaded machine fails them for nothing)", run = run_timed},
 			toolbox.Command {name = "shots", usage = SHOTS_USAGE + ": captures for the site and README (default: " + SHOTS_OUT + ")", run = run_shots},
 		})

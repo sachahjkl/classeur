@@ -92,6 +92,8 @@ The check uses Trame's native lockfile and target features even when the local b
 
 The site takes its download version from the changelog. Packaging can still be in progress when master changes.
 Keep the current site until Trame verifies all three downloads. Only Linux and Windows use signed update manifests.
+Pass the same three files to Trame for generation and browser checks. A separate check for two filename suffixes
+omitted macOS and accepted links to older versions.
 On macOS, the release DMG and its SHA-256 file must agree with the release metadata.
 The app has a local signature. Explain the first launch warning before users install it.
 After a release, rebuild from the current master so a delayed notification cannot restore an older page.

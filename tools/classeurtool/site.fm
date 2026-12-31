@@ -1,8 +1,7 @@
 #module classeurtool
 
 // The site, made when it is deployed (.github/workflows/pages.yml) so that it cannot be behind a release. The command is
-// the toolkit's (site.command: build, check, card); this file says what this site is: its address, names and colours,
-// and its own check of the downloads.
+// the toolkit's (site.command: build, check, card); the project supplies its metadata and downloads.
 // {{version}} in the home page is the last version: its download link names the file of that release.
 
 tk_site :: #import "trame:site"
@@ -28,13 +27,9 @@ site_meta :: proc() -> tk_site.Meta {
 	return m
 }
 
-// The systems classeur is published for: the home page's button is the reader's (Linux when it is not known).
+// Use the full release URLs so the checks cover the repository and version.
 SITE_DOWNLOADS := [3]tk_site.Download {
 	{os = "linux", label = "Linux", href = "https://github.com/sachahjkl/classeur/releases/download/v{{version}}/classeur-{{version}}-linux-x64.tar.gz", detail = "v{{version}} · x64 · .tar.gz"},
 	{os = "windows", label = "Windows 10/11", href = "https://github.com/sachahjkl/classeur/releases/download/v{{version}}/classeur-{{version}}-windows-x64.zip", detail = "v{{version}} · x64 · .zip"},
 	{os = "macos", label = "macOS", href = "https://github.com/sachahjkl/classeur/releases/download/v{{version}}/classeur-{{version}}-macos-arm64.dmg", detail = "v{{version}} · Apple Silicon · .dmg"},
-}
-
-site_downloads :: proc(s: ^tk_site.Check) {
-	tk_site.check_downloads(s, .Linux, "-windows-x64.zip", "-linux-x64.tar.gz")
 }
