@@ -5,7 +5,6 @@
 #import "std:strings"
 time :: #import "std:temporal"
 #import "std:testing"
-store :: #import "trame:store"
 tasks :: #import "trame:tasks"
 testkit :: #import "trame:testkit"
 session :: #import "trame:testkit/session"
@@ -43,8 +42,8 @@ test_session_read_refusal_preserves_files :: proc(t: ^testing.T) {
 			if !testing.expect(t, app != nil, "the window opened") do return
 			if search_admission_stop_reads(t, app) {
 				app.session_path = strings.clone(path, context.allocator) or_else ""
-				store.writer_open(&app.session_writer, path)
-				store.writer_open(&app.layouts_writer, layout_path)
+				persistence_open(&app.session_snapshot, &app.session_writer, path, .Session)
+				persistence_open(&app.layout_snapshot, &app.layouts_writer, layout_path, .Layouts)
 				answers := app.answers_due
 				start_read_ask(app, {dir})
 				// A refused read must not leave the window waiting or enable the writers.
@@ -52,7 +51,7 @@ test_session_read_refusal_preserves_files :: proc(t: ^testing.T) {
 				testing.expect_value(t, app.answers_due, answers)
 				testing.expect_value(t, app.start_panels, "")
 				testing.expect_value(t, app.start_folders.count, 0)
-				app.layouts.write_due = true
+				layout_save(app, "Refused")
 			}
 			app_close(app)
 			data, ok := testkit.try_read_fixture(t, path, context.temp_allocator)

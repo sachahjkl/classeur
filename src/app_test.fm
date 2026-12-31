@@ -1003,7 +1003,7 @@ test_session_late :: proc(t: ^testing.T) {
 			for _ in 0..<3 { app_frame(app) }
 
 			// a save now, waited for, writes nothing: the last session stays as it was
-			session_save(app)
+			session_autosave(app, 1)
 			on_disk, ok := testkit.try_read_fixture(t, file, context.temp_allocator)
 			testing.expect(t, ok && string(on_disk) == before, "the last session untouched before its read")
 			sync.sema_post(&gate)
@@ -1021,7 +1021,7 @@ test_session_late :: proc(t: ^testing.T) {
 				testing.expect_value(t, bms[1], documents)
 			}
 			// written once it came: the person's tabs and both bookmarks
-			session_save(app)
+			if !testing.expect(t, save_test_settle(app, 1) && store.writer_drain(&app.session_writer)) do return
 			after, _ := testkit.try_read_fixture(t, file, context.temp_allocator)
 			testing.expect(t, strings.contains(string(after), fmt.temp(" {}\n", projects)), "the person's tab written")
 			testing.expect(t, strings.contains(string(after), fmt.temp("bookmark {}\n", photos)), "the file's bookmark kept")
@@ -1458,6 +1458,7 @@ test_layouts :: proc(t: ^testing.T) {
 			testing.expect_value(t, app.panels.count, 2)
 			testing.expect_value(t, panel_tab(collections.to_slice(&app.panels)[1]).path, fs.join(dir, "Documents", context.temp_allocator))
 			// read again from its file, once its writer has written it (on a worker)
+			if !testing.expect(t, save_test_settle(app, 1)) do return
 			store.writer_flush(&app.layouts_writer)
 			layouts_free(&app.layouts)
 			text, ok := testkit.try_read_fixture(t, layouts_file(app), context.temp_allocator)
@@ -3281,12 +3282,14 @@ test_session_writes_in_order :: proc(t: ^testing.T) {
 			testing.expect(t, app != nil)
 			if app == nil do return
 			defer app_close(app)
-			// (nothing is written before the start's read came: session_save)
+			// Wait for the startup reader to admit writes.
 			testing.expect(t, wait_start_read(app), "the start's read")
 
 			for i in 0..<200 {
-				_ = collections.append(&app.bookmarks, fmt.to_string("/mark/{}", i, allocator = context.allocator))
-				session_save(app, later = true)
+				bookmark_toggle(app, fmt.temp("/mark/{}", i))
+				if i % 20 == 0 || i == 199 {
+					if !testing.expect(t, save_test_settle(app, 1 + f64(i * SESSION_SETTLE_MS))) do return
+				}
 			}
 
 			// (the writer done: what was put last is on the disk)

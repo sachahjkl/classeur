@@ -5,28 +5,96 @@
 // or app bundle. The new version runs the next time Classeur starts. A copy from the Nix store is left to Nix.
 
 #import "std:collections"
+config :: #import "trame:config"
 platform :: #import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
+ui :: #import "trame:ui"
 update :: #import "trame:update"
 classeur_update :: #import "update"
 
 updates_start :: proc(app: ^App) {
 	if app.headless do return
-	install: ^prefs_page.Install
-	#if INTEGRATED_INSTALL { install = &app.install }
-	prefs_page.updates_start(&app.updates, {
+	hub := app.hub
+	updates_bind(hub, app)
+	prefs_page.updates_start(&hub.updates, {
 			product = classeur_update.PRODUCT, repository = "sachahjkl/classeur", version = APP_VERSION,
-			prefs = &app.prefs, .install, state = &app.main.state, window = app.main.win,
+			prefs = &app.prefs, install = hub.updates.options.install,
+			news = updates_wake, user = hub,
 		})
 }
 
-updates_stop :: proc(app: ^App) { prefs_page.updates_stop(&app.updates) }
+// The updater serializes news under its mutex. Take the counted link while using it.
+@(private)
+updates_wake :: proc(data: rawptr) {
+	hub  := (^App_Hub)(data)
+	link := hub.update_wake.exchange(nil, .Acq_Rel)
+	if link == nil do return
+	ui.task_link_wake(link)
+	if _, restored := hub.update_wake.compare_exchange(nil, link, .Release, .Relaxed); !restored { ui.task_link_release(link) }
+}
+
+updates_bind :: proc(hub: ^App_Hub, app: ^App) {
+	hub.update_owner = app
+	o := &hub.updates.options
+	o.prefs, o.install = nil, nil
+	if app == nil do return
+	o.prefs = &app.prefs
+	#if INTEGRATED_INSTALL {
+		hub.update_install.options = app.install.options
+		o.install = &hub.update_install
+	}
+	if app.main.win == nil do return
+	link := ui.task_link(&app.main.state)
+	hub.poll_updates = link == nil
+	if link != nil { ui.task_link_release(hub.update_wake.exchange(link, .Acq_Rel)) }
+}
+
+updates_transfer :: proc(hub: ^App_Hub, previous: ^App, next: ^App) {
+	if hub.update_owner != previous do return
+	if next != nil {
+		name := prefs_page.UPDATE_AUTO_PREF
+		if ref := config.ref_of(&previous.prefs, name); ref != config.NO_REF {
+			source := config.entry(&previous.prefs, ref).source
+			if source > .User { _ = config.set_bool(&next.prefs, name, config.bool_of(&previous.prefs, name), source) }
+		}
+		#if INTEGRATED_INSTALL {
+			updates_install_facts(hub, previous)
+			if !next.headless && !next.install.known {
+				prefs_page.install_offer(&next.install, &next.main.state, offer = false)
+			}
+		}
+		app_frames(next)
+	}
+	updates_bind(hub, next)
+}
+
+updates_stop :: proc(hub: ^App_Hub) {
+	// Stop waits for news in progress and prevents later calls with the hub as data.
+	prefs_page.updates_stop(&hub.updates)
+	ui.task_link_release(hub.update_wake.exchange(nil, .Acq_Rel))
+}
+
+app_updater :: proc(app: ^App) -> ^update.Updater {
+	return app.hub.updates.updater if app.hub != nil else nil
+}
+
+@(private = "file", nonblocking)
+updates_install_facts :: proc(hub: ^App_Hub, app: ^App) {
+	if app.install.known {
+		hub.update_install.known, hub.update_install.running_it = true, app.install.running_it
+	}
+}
 
 // Each frame: what changed is said once. The head bar's badge shows the phase (a version on offer, its download, a
 // restart); the status line says only what the badge cannot (update.notice).
+@(nonblocking)
 updates_follow :: proc(app: ^App) {
-	if changed, st := prefs_page.updates_follow(&app.updates); changed {
-		app_frames(app) // (the badge shows the new phase)
+	hub := app.hub
+	if hub == nil || hub.update_owner != app do return
+	#if INTEGRATED_INSTALL { updates_install_facts(hub, app) }
+	if changed, st := prefs_page.updates_follow(&hub.updates); changed {
+		for window in collections.to_slice(&hub.windows) { app_frames(window) }
+
 		if words, _ := update.notice(st); words != "" { say(app, "{}", words) }
 	}
 }
@@ -34,12 +102,14 @@ updates_follow :: proc(app: ^App) {
 // The new program takes over: started once this one has ended (it holds the single instance until then).
 updates_restart :: proc(app: ^App) {
 	app.restart = true
-	#if !INTEGRATED_INSTALL {
-		if app.hub != nil {
-			for window in collections.to_slice(&app.hub.windows) { platform.request_close(window.main.win) }
+	app_request_process_close(app)
+}
 
-			return
-		}
+app_request_process_close :: proc(app: ^App) {
+	if app.hub != nil {
+		for window in collections.to_slice(&app.hub.windows) { platform.request_close(window.main.win) }
+
+		return
 	}
 	platform.request_close(app.main.win)
 }

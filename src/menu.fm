@@ -353,7 +353,7 @@ tab_menu_build :: proc(app: ^App, _: f32) {
 			menu_command(app, "bookmark")
 		}
 		if choice, all, changed := ui.tab_edge_menu(t.edge, p.edge); changed {
-			panel_tab_edge_set(p, choice, all)
+			panel_tab_edge_set(app, p, choice, all)
 			app_frames(app)
 		}
 		ui.menu_separator()
@@ -382,7 +382,7 @@ tabs_menu_build :: proc(app: ^App, em: f32) {
 				row := ui.menu_item(fmt.temp("{}###tl{}", ui.text_shown(tab_title(app, t)), t.id), checked = t == active)
 				if row.hovering { hover_tip(row, tab_detail(app, t)) }
 				if row.clicked {
-					app.focus = pi
+					panel_focus_set(app, pi)
 					tab_activate(app, p, i)
 				}
 			}
@@ -417,7 +417,7 @@ history_menu_build :: proc(app: ^App, em: f32) {
 		// the last folder first
 		#reverse for v, i in collections.to_slice(&t.back) {
 			if ui.menu_item(fmt.temp("{}###h{}", ui.text_shown(home_path(app, v.path)), i)).clicked {
-				for t.back.count > i + 1 { tab_back_quiet(t) }
+				for t.back.count > i + 1 { tab_back_quiet(app, t) }
 
 				tab_back(app, t)
 			}

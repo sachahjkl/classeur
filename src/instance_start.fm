@@ -12,6 +12,7 @@ devtools :: #import "trame:devtools"
 host :: #import "trame:host"
 instance :: #import "trame:instance"
 platform :: #import "trame:platform"
+render :: #import "trame:render"
 setup :: #import "trame:setup"
 ui :: #import "trame:ui"
 fs :: #import "fs"
@@ -115,35 +116,52 @@ instance_start_plan :: proc(start: ^Instance_Start, launch: instance.Launch) -> 
 	return false
 }
 
-// Once hidden, keep these callers alive until the profile writes and listener finalization finish.
-// If the deadline expires, process exit releases the name without freeing another thread's memory early.
 INSTANCE_CLOSE_LIMIT :: 5 * time.Second
-// Trame's stop flag cannot wake AppKit. A short event wait checks it without busy polling.
+// Check retiring workers and the listener when they have no native wake for this loop.
 INSTANCE_CLOSE_POLL_MS :: 16
+// Match Trame and the timeout command when expiry occurs between shutdown waits.
+INSTANCE_CLOSE_TIMEOUT_EXIT :: 124
+
+Shutdown_Run :: #type proc(work: proc(data: rawptr), data: rawptr, bound: time.Duration) -> bool
+
+shutdown_deadline :: proc() -> time.Monotonic_Instant {
+	return time.monotonic_advance(time.monotonic_now(), INSTANCE_CLOSE_LIMIT)
+}
+
+shutdown_remaining :: proc(deadline: time.Monotonic_Instant) -> time.Duration {
+	left := time.monotonic_diff(time.monotonic_now(), deadline)
+	if left <= 0 { os.exit(INSTANCE_CLOSE_TIMEOUT_EXIT) }
+	return left
+}
+
+shutdown_phase :: proc(deadline: time.Monotonic_Instant, work: proc(rawptr), data: rawptr, run: Shutdown_Run = platform.run_shutdown) -> bool {
+	if !run(work, data, shutdown_remaining(deadline)) do return false
+	_ = shutdown_remaining(deadline)
+	return true
+}
 
 instance_closing_begin :: proc(queue: ^Instance_Queue, server: ^instance.Server) {
 	queue.closing.store(true, .Release)
 	instance.serve_closing_begin(server)
 }
 
-instance_closing_drain :: proc(hub: ^App_Hub, server: ^instance.Server) {
+instance_closing_drain :: proc(hub: ^App_Hub, server: ^instance.Server, deadline: time.Monotonic_Instant) {
 	if hub.launches.closing.load(.Acquire) do return
 	instance_closing_begin(&hub.launches, server)
 	app    := hub.windows.data[0]
 	window := app.main.win
 	had_launches := instance_queue_pending(&hub.launches)
-	deadline     := time.monotonic_advance(time.monotonic_now(), INSTANCE_CLOSE_LIMIT)
 
 	for closing in collections.to_slice(&hub.windows) { closing.main.win.on_frame = nil }
 
 	for !instance.serve_closing_done(server) || instance_queue_pending(&hub.launches) {
+		left := shutdown_remaining(deadline)
 		if instance_queue_pending(&hub.launches) {
 			had_launches = true
 			instance_queue_dispatch(hub)
 			_ = platform.poll_events(window, wait = false)
 		} else {
-			if time.monotonic_diff(time.monotonic_now(), deadline) <= 0 { os.exit(1) }
-			_ = platform.poll_events(window, wait = true, timeout_ms = INSTANCE_CLOSE_POLL_MS)
+			_ = platform.poll_events(window, wait = true, timeout_ms = min(INSTANCE_CLOSE_POLL_MS, max(1, int(left / time.Millisecond))))
 		}
 	}
 
@@ -154,8 +172,9 @@ instance_closing_drain :: proc(hub: ^App_Hub, server: ^instance.Server) {
 	ui.use(&app.main.state)
 
 	for app.start_read == .Reading && time.monotonic_diff(time.monotonic_now(), until) > 0 {
+		left := shutdown_remaining(deadline)
 		if ui.drain_posts(&app.main.state) == 0 {
-			_ = platform.poll_events(window, wait = true, timeout_ms = INSTANCE_CLOSE_POLL_MS)
+			_ = platform.poll_events(window, wait = true, timeout_ms = min(INSTANCE_CLOSE_POLL_MS, max(1, int(left / time.Millisecond))))
 		}
 	}
 }
@@ -163,27 +182,38 @@ instance_closing_drain :: proc(hub: ^App_Hub, server: ^instance.Server) {
 Instance_End :: struct {
 	program:    ^host.Program_Start,
 	unattached: ^devtools.Server,
-	queue:      ^Instance_Queue,
+	hub:        ^App_Hub,
 	server:     ^instance.Server,
-	install_launch:      string,
-	private_root:        string,
-	standalone, restart: bool,
-	workers_abandoned:   bool,
+	standalone, release_preload: bool,
 }
 
 instance_end_work :: proc(data: rawptr) {
 	finish := (^Instance_End)(data)
+	hub    := finish.hub
+	if finish.release_preload { render.release_preloaded_device() }
 	devtools.stop_finish(finish.unattached)
+	ui.storage_close_finish(&hub.unopened_storage)
+	if !prefs_profile_stop(hub.unopened_profile) { hub.persistence_failed = true }
+	hub.unopened_profile = nil
 	// A stalled worker can still own the log or a file in the private profile.
-	if finish.workers_abandoned || !ui.chores_stop() { os.exit(1) }
+	if !ui.chores_stop(bound = 0) { os.exit(1) }
 	if !finish.standalone { fs.archive_take_out_clear() }
-	executable := finish.restart ?strings.clone(finish.program.executable, context.temp_allocator) or_else "": ""
+	executable := hub.restart ?strings.clone(finish.program.executable, context.temp_allocator) or_else "": ""
 	host.program_end(finish.program)
-	if finish.private_root != "" { _ = os.remove_all(finish.private_root) }
-	if finish.server != nil { instance.serve_stop(finish.server) } else { instance_queue_cleanup(finish.queue) }
-	if finish.install_launch != "" { _ = setup.launch(finish.install_launch) }
-	if !finish.restart do return
-	if !restart_launch(executable) {
+	if hub.private_root != "" { _ = os.remove_all(hub.private_root) }
+	if finish.server != nil { instance.serve_stop(finish.server) } else { instance_queue_cleanup(&hub.launches) }
+	instance_relaunch(hub, executable)
+}
+
+instance_relaunch :: proc(hub: ^App_Hub, executable: string, restart: proc(string) -> bool = restart_launch,
+	install: proc(string) -> bool = proc(path: string) -> bool { return setup.launch(path) }) {
+	if hub.persistence_failed && (hub.restart || hub.install_launch != "") {
+		_ = os.write_standard_error("Classeur: cannot restart because the final preferences, session or layouts could not be saved.\n")
+		return
+	}
+	if hub.install_launch != "" { _ = install(hub.install_launch) }
+	if !hub.restart do return
+	if !restart(executable) {
 		_ = os.write_standard_error(fmt.temp("Classeur: cannot restart {}.\n", executable))
 	}
 }

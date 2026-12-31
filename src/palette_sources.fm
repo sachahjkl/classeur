@@ -111,7 +111,7 @@ palette_tab_chosen :: proc(app: ^App, id: string) {
 	for panel, pi in collections.to_slice(&app.panels) {
 		for t, i in collections.to_slice(&panel.tabs) {
 			if t.id != n do continue
-			app.focus = pi
+			panel_focus_set(app, pi)
 			tab_activate(app, panel, i)
 			return
 		}

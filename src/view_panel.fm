@@ -163,14 +163,14 @@ panel_build :: proc(app: ^App, p: ^Panel, index: int, em: f32) -> ui.Rect {
 		// a press anywhere in the panel makes it the one the keyboard works in; the keyboard goes back to the list unless
 		// the press was on a text field (a button, a column, a crumb keep no keyboard of their own)
 		if (ui.mouse_pressed() || ui.mouse_pressed(.Right)) && ui.hot_within(box.key) {
-			app.focus = index
-			t        := panel_tab(p)
+			panel_focus_set(app, index)
+			t := panel_tab(p)
 			if t != nil && t.focus_due == .None && !slice.contains(collections.to_slice(&app.text_keys_before), ui.hot_key()) { t.focus_due = .List }
 		}
 		// the mouse's side buttons: back and forward in the panel under it
 		if ui.hot_within(box.key) {
-			if ui.mouse_pressed(.Back) { app.focus = index; command_find("back").run(app) }
-			if ui.mouse_pressed(.Forward) { app.focus = index; command_find("forward").run(app) }
+			if ui.mouse_pressed(.Back) { panel_focus_set(app, index); command_find("back").run(app) }
+			if ui.mouse_pressed(.Forward) { panel_focus_set(app, index); command_find("forward").run(app) }
 		}
 		if index >= app.panels.count || app.panels.data[index] != p do return box.rect
 		room := box.rect.max.x - box.rect.min.x
@@ -249,13 +249,13 @@ toolbar :: proc(app: ^App, _: ^Panel, t: ^Tab, index: int, em: f32) {
 			if icon_action(app, "up", lucide.ARROW_UP, "", em, tab_can_up(t), command = "up", focused = focused, detail = up) { tab_up(app, t) }
 			history := icon_button(app, "history", lucide.CHEVRON_DOWN, i18n.tr("Folder history"), em, t.back.count > 0)
 			if history.clicked {
-				app.focus = index
+				panel_focus_set(app, index)
 				app.panel_menus.history_tab = t.id
 				toolbar_menu_toggle(HISTORY_MENU, history)
 			}
 			vrule(em)
 			lock := t.locked ?i18n.tr("Unlock tab"): ""
-			if icon_action(app, "lock", lucide.LOCK, lock, em, on = t.locked, command = "lock", focused = focused, detail = t.locked ?i18n.tr("Folders open in this tab"): i18n.tr("Folders open in a new tab")) { t.locked = !t.locked }
+			if icon_action(app, "lock", lucide.LOCK, lock, em, on = t.locked, command = "lock", focused = focused, detail = t.locked ?i18n.tr("Folders open in this tab"): i18n.tr("Folders open in a new tab")) { tab_lock_toggle(app, t) }
 			if !is_group_page(t.path) {
 				marked := slice.contains(collections.to_slice(&app.bookmarks), t.path)
 				title  := marked ?i18n.tr("Remove the bookmark"): ""
@@ -273,7 +273,7 @@ toolbar :: proc(app: ^App, _: ^Panel, t: ^Tab, index: int, em: f32) {
 		if ui.tags("weak") {
 			panel := icon_button(app, fmt.temp("panelmenu{}", index), lucide.ELLIPSIS_VERTICAL, i18n.tr("Panel menu"), em)
 			if panel.clicked {
-				app.focus = index
+				panel_focus_set(app, index)
 				toolbar_menu_toggle(PANEL_MENU, panel, .End)
 			}
 		}

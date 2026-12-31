@@ -55,12 +55,12 @@ debug_tabs :: proc(app: ^App) {
 		watch_val("reload due", t.reload_due)
 	}
 	if debug.section("View") {
-		debug.number("zoom", &t.zoom, lo = 0, hi = f64(len(ZOOMS) - 1))
+		if debug.number("zoom", &t.zoom, lo = 0, hi = f64(len(ZOOMS) - 1)) { session_changed(app) }
 		watch_val("mode", tab_mode(t))
 		debug.toggle("flat", &t.flat)
 		debug.toggle("tree", &t.tree)
 		if debug.choice("group", &t.group) { tab_load(app, t) } // (the folder takes the tab's grouping at its read)
-		debug.toggle("locked", &t.locked)
+		if debug.toggle("locked", &t.locked) { session_changed(app) }
 	}
 	if debug.act("Read again") { tab_load(app, t) }
 	if debug.act("Read every tab") { act_app_reload_all(app) }
@@ -181,7 +181,7 @@ debug_jobs :: proc(app: ^App) {
 // The updater (none headless, nor in a window torn off): its phase and what it found.
 @(private = "file")
 debug_updates :: proc(app: ^App) {
-	u := app.updates.updater
+	u := app_updater(app)
 	if u == nil { debug.note("no updater in this window"); return }
 	st := update.status(u)
 	watch_val("phase", st.phase)

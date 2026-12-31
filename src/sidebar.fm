@@ -254,7 +254,13 @@ side_bookmarks :: proc(app: ^App, query, here: string, em: f32) {
 	}
 	app.bm_dragging = false
 	to := slot > app.bm_drag ?slot - 1: slot
-	ui.list_move(collections.to_slice(&app.bookmarks), app.bm_drag, to, 0)
+	bookmark_move(app, app.bm_drag, to)
+}
+
+bookmark_move :: proc(app: ^App, from, to: int) {
+	if from == to do return
+	ui.list_move(collections.to_slice(&app.bookmarks), from, to, 0)
+	session_changed(app)
 }
 
 // Where a dragged bookmark lands: a line of the accent, placed on the screen (out of the scrolled list).

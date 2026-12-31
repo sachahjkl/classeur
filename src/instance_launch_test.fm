@@ -147,7 +147,7 @@ test_instance_last_window_drains_and_saves :: proc(t: ^testing.T) {
 			platform.request_close(app.main.win)
 			_ = platform.poll_events(app.main.win, wait = false)
 			if !testing.expect(t, platform.is_closed(app.main.win), "native close before dispatch") do return
-			instance_closing_drain(&hub, nil)
+			instance_closing_drain(&hub, nil, shutdown_deadline())
 			testing.expect(t, !instance_message_checked(&hub.launches, launch))
 			testing.expect(t, !instance_queue_pending(&hub.launches))
 			close := Window_Close {app = hub_remove_window(&hub, 0)}
@@ -157,7 +157,7 @@ test_instance_last_window_drains_and_saves :: proc(t: ^testing.T) {
 				_ = platform.poll_events(close.app.main.win, wait = true, timeout_ms = INSTANCE_CLOSE_POLL_MS)
 			}
 
-			window_close_finish(&close)
+			window_close_fixture_finish(&close)
 			bytes := testkit.read_fixture(t, session_path)
 			defer memory.free(bytes, os.heap_allocator())
 			testing.expect(t, strings.contains(string(bytes), destination), "the final session includes the acknowledged folder")

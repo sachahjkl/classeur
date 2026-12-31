@@ -100,7 +100,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 			app.setup_due = false
 			prefs_page.install_open(&app.install)
 		}
-		if prefs_page.install_frame(&app.install) == .Launched { platform.request_close(app.main.win) }
+		if prefs_page.install_frame(&app.install) == .Launched { app_request_process_close(app) }
 	}
 	zoom_slider_build(app, em)
 	columns_menu_build(app, em)
@@ -263,9 +263,9 @@ build_top :: proc(app: ^App, em: f32) {
 			}
 
 			// (an update to install, coming, or in place: a button before the window's own; nothing otherwise)
-			if app.updates.updater != nil {
+			if updater := app_updater(app); updater != nil {
 				ui.next({height = ui.px(ui.dense(em * 1.9))})
-				if prefs_page.update_badge(app.updates.updater, proc(user: rawptr) { updates_restart((^App)(user)) }, app) != nil { ui.space(ui.CONTROL_GAP) }
+				if prefs_page.update_badge(updater, proc(user: rawptr) { updates_restart((^App)(user)) }, app) != nil { ui.space(ui.CONTROL_GAP) }
 			}
 			tabs := icon_button(app, "window_tabs", lucide.CHEVRON_DOWN, i18n.tr("Open tabs"), em)
 			if tabs.clicked { toolbar_menu_toggle(TABS_MENU, tabs, align = .End) }
@@ -347,7 +347,7 @@ tab_region :: proc(app: ^App, p: ^Panel, index: int, width: ui.Size, room: f32, 
 							ui.space(ui.SPACE_2)
 						}
 					}
-					if sig.pressed && (!on || !focused) { app.focus = index; tab_activate(app, p, i) }
+					if sig.pressed && (!on || !focused) { panel_focus_set(app, index); tab_activate(app, p, i) }
 					// Nudges affect the painted rect, never the midpoint used for a drop.
 					base_rect := tab.rect
 					if i == 0 { start = tab.rel_pos.x }
@@ -369,7 +369,7 @@ tab_region :: proc(app: ^App, p: ^Panel, index: int, width: ui.Size, room: f32, 
 					}
 					if sig.middle_clicked { close = i }
 					if sig.right_clicked {
-						app.focus = index
+						panel_focus_set(app, index)
 						if !on || !focused { tab_activate(app, p, i) }
 						tab_menu_open(app)
 					}
@@ -384,7 +384,7 @@ tab_region :: proc(app: ^App, p: ^Panel, index: int, width: ui.Size, room: f32, 
 			ui.space(ui.TOOL_GAP)
 			// (New tab acts on the panel with the keyboard: its button is that panel's)
 			if icon_action(app, fmt.temp("newtab{}", index), lucide.PLUS, "", em, command = "tab_new", focused = focused) {
-				app.focus = index
+				panel_focus_set(app, index)
 				act_tab_new(app)
 			}
 			if close >= 0 { tab_close(app, p, close) }

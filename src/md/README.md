@@ -124,6 +124,7 @@ After a release, rebuild from the current master so a delayed notification canno
 - [features/groups.md](features/groups.md): sidebar groups, their identities and folder shortcuts.
 - [features/folder-watch.md](features/folder-watch.md): watched locations, activation refresh and window ownership.
 - [features/instance-admission.md](features/instance-admission.md): launch order, profile ownership and shutdown.
+- [features/frame-persistence.md](features/frame-persistence.md): session and layout snapshots, refused saves and final writes.
 - [features/prepared-file-transfers.md](features/prepared-file-transfers.md): selection snapshots, clipboard changes and drag ownership.
 - [features/drop-ownership.md](features/drop-ownership.md): offer identity and the transfer of dropped files to a job.
 - [features/session.md](features/session.md): the session and the layouts read on a worker at the start, the state

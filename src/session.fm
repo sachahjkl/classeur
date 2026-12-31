@@ -42,94 +42,164 @@ session_file :: proc(app: ^App, allocator: Allocator = context.temp_allocator) -
 	return fs.join(app.files.config_dir, "session", allocator)
 }
 
-// `later`: written by its writer's thread (the session changed while the window runs); else now, waited for (the window
-// closes: whatever was pending is superseded by this one). Nothing while the start's read has not come: the start's
-// state written then would replace the last session before it is read.
-session_save :: proc(app: ^App, later: bool = false) {
-	if app.start_read == .Reading || app.start_read == .Unavailable do return
-	path := session_file(app)
-	if path == "" do return
-	b := strings.builder_make(0, context.temp_allocator)
-	session_rest(app, &b)
-	store.writer_put(&app.session_writer, transmute([]u8) strings.to_string(&b))
-	if !later { store.writer_flush(&app.session_writer) }
+// The last admissible session is written on the shutdown worker, after its window has stopped.
+session_save_final :: proc(app: ^App) -> bool {
+	builder := strings.builder_make(0, context.temp_allocator)
+	if !panels_text(app, &builder) do return false
+
+	for path in collections.to_slice(&app.bookmarks) {
+		if !session_path_text(&builder, "bookmark", path) do return false
+	}
+
+	for path in collections.to_slice(&app.recents) {
+		if !session_path_text(&builder, "recent", path) do return false
+	}
+
+	return store.writer_put_final(&app.session_writer, builder.buffer[:builder.length])
 }
 
-// What the session holds but the window's place.
-@(private = "file")
-session_rest :: proc(app: ^App, b: ^strings.Builder) {
-	panels_text(app, b)
-
-	for p in collections.to_slice(&app.bookmarks) { _, _ = fmt.writeln(b, "bookmark {}", p) }
-
-	for p in collections.to_slice(&app.recents) { _, _ = fmt.writeln(b, "recent {}", p) }
-}
-
-// After a frame: the session written again when what it holds changed and stayed so SESSION_SETTLE_MS (the window's
-// place alone waits for the next write: a window moved or resized changes it every frame). Not while a press is held:
-// a press that moves something changes it every frame; once let go and settled it is written once.
 SESSION_SETTLE_MS :: 400
 
-session_autosave :: proc(app: ^App) {
-	// (before the start's read came, session_written would note a text never written: session_save)
-	if app.start_read == .Reading || app.start_read == .Unavailable || session_file(app) == "" || ui.active_key() != 0 { return }
-	b := strings.builder_make(0, context.temp_allocator)
-	session_rest(app, &b)
-	text := strings.to_string(&b)
-	if text == app.session_written {
-		app.session_changed_ms = 0
-		return
-	}
-	// (changed: written once it has not changed for a while; the loop is woken then, the window may be idle)
-	now := ui.now_ms()
-	if text != app.session_seen {
-		memory.free(app.session_seen, context.allocator)
-		app.session_seen       = (strings.clone(text, context.allocator) or_else "")
-		app.session_changed_ms = now
+@(nonblocking)
+session_autosave :: proc(app: ^App, now: f64) {
+	p := &app.session_snapshot
+	if !persistence_allowed(app) || app.session_writer.saver.thread == nil || p.published == p.revision || ui.active_key() != 0 do return
+	if app.session_seen_revision != p.revision {
+		app.session_seen_revision = p.revision
+		app.session_changed_ms    = now
 	}
 	if left := SESSION_SETTLE_MS - (now - app.session_changed_ms); left > 0 {
-		ui.wake_within(&app.main.state, int(left) + 1) // (the loop sleeps: woken when it is due)
+		ui.wake_within(&app.main.state, int(left) + 1)
 		return
 	}
-	memory.free(app.session_written, context.allocator)
-	app.session_written = (strings.clone(text, context.allocator) or_else "")
-	session_save(app, later = true)
+	persistence_offer(app, p)
 }
 
-// The panels and their tabs as lines (the session's, a layout's).
-panels_text :: proc(app: ^App, b: ^strings.Builder) {
-	focus, kept := 0, 0
+session_snapshot_text :: proc(p: ^Persistence, builder: ^strings.Builder) -> bool {
+	panels := Panel_Text_Iterator {saved = p}
+	if !panels_text_from(&panels, p.focus, builder) do return false
 
-	for panel, index in collections.to_slice(&app.panels) {
-		if panel_location_index(panel) < 0 do continue
-		if index <= app.focus { focus = kept }
+	for i in panels.offset..<p.records.count {
+		kind := i - panels.offset < p.bookmark_count ?"bookmark": "recent"
+		if !session_path_text(builder, kind, saved_string(p, p.records.data[i].first)) do return false
+	}
+
+	return true
+}
+
+@(private = "file")
+session_path_text :: proc(builder: ^strings.Builder, kind, path: string) -> bool {
+	_, error := fmt.writeln(builder, "{} {}", kind, path)
+	return error == .None
+}
+
+// The same text encoder serves the live layout capture, shutdown, and the saver snapshot.
+Panel_Text_Iterator :: struct {
+	live:   ^App,
+	saved:  ^Persistence,
+	index:  int,
+	offset: int,
+}
+
+Panel_Text_View :: struct {
+	live:  ^Panel,
+	tabs:  []Save_Record,
+	saved: ^Persistence,
+	panel: Save_Panel,
+}
+
+@(private = "file")
+panel_text_next :: proc(iterator: ^Panel_Text_Iterator) -> Panel_Text_View {
+	index := iterator.index
+	iterator.index += 1
+	if iterator.live != nil {
+		panel := iterator.live.panels.data[index]
+		return {live = panel, panel = save_panel(panel)}
+	}
+	saved  := iterator.saved
+	header := iterator.offset
+	panel  := saved.records.data[header].panel
+	iterator.offset += 1 + panel.count
+	return {.saved, tabs = saved.records.data[header + 1:iterator.offset], .panel}
+}
+
+@(private = "file")
+panel_text_tab :: proc(view: Panel_Text_View, index: int) -> (tab: Save_Tab, path: string) {
+	if view.live != nil {
+		live := view.live.tabs.data[index]
+		return save_tab(live), live.path
+	}
+	record := view.tabs[index]
+	return record.tab, saved_string(view.saved, record.first)
+}
+
+panel_saved_location :: proc(view: Panel_Text_View) -> int {
+	p := view.panel
+	if p.count == 0 do return -1
+	tab, _ := panel_text_tab(view, clamp(p.active, 0, p.count - 1))
+	if tab.location do return p.active
+
+	for i in 0..<p.count {
+		candidate, _ := panel_text_tab(view, i)
+		if candidate.id == tab.return_tab do return i
+	}
+
+	if p.count == 1 do return -1
+	return p.active > 0 ?p.active - 1: 1
+}
+
+panels_text :: proc(app: ^App, builder: ^strings.Builder) -> bool {
+	source := Panel_Text_Iterator {live = app}
+	return panels_text_from(&source, app.focus, builder)
+}
+
+@(private = "file")
+panels_text_from :: proc(source: ^Panel_Text_Iterator, focused: int, b: ^strings.Builder) -> bool {
+	count       := source.live != nil ?source.live.panels.count: source.saved.panel_count
+	focus, kept := 0, 0
+	iterator    := source^
+
+	for index in 0..<count {
+		panel := panel_text_next(&iterator)
+		if panel_saved_location(panel) < 0 do continue
+		if index <= focused { focus = kept }
 		kept += 1
 	}
 
-	_, _ = fmt.writeln(b, "focus {}", focus)
+	if _, error := fmt.writeln(b, "focus {}", focus); error != .None do return false
 
 	column_kept := false
 
-	for p in collections.to_slice(&app.panels) {
+	for _ in 0..<count {
+		view := panel_text_next(source)
+		p    := view.panel
 		if !p.below { column_kept = false }
-		active := panel_location_index(p)
+		active := panel_saved_location(view)
 		if active < 0 do continue
 		saved_active := active
 
-		for tab in collections.to_slice(&p.tabs)[:active] {
-			if tab.kind == .Settings { saved_active -= 1 }
+		for i in 0..<active {
+			t, _ := panel_text_tab(view, i)
+			if !t.location { saved_active -= 1 }
 		}
 
-		_, _ = fmt.writeln(b, "panel {}{}", saved_active, p.below && column_kept ?" below": "")
-		if p.edge != .Inherit { _, _ = fmt.writeln(b, "panel-edge {}", int(p.edge)) }
+		if _, error := fmt.writeln(b, "panel {}{}", saved_active, p.below && column_kept ?" below": ""); error != .None do return false
+		if p.edge != .Inherit {
+			if _, error := fmt.writeln(b, "panel-edge {}", int(p.edge)); error != .None do return false
+		}
 		column_kept = true
 
-		for t in collections.to_slice(&p.tabs) {
-			if t.kind == .Settings do continue
-			_, _ = fmt.writeln(b, "tab {} {} {} {} {}", t.zoom, t.locked ?1: 0, int(t.folder.sort.key), t.folder.sort.descending ?1: 0, t.path)
-			if t.edge != .Inherit { _, _ = fmt.writeln(b, "tab-edge {}", int(t.edge)) }
+		for i in 0..<p.count {
+			t, path := panel_text_tab(view, i)
+			if !t.location do continue
+			if _, error := fmt.writeln(b, "tab {} {} {} {} {}", t.zoom, t.locked ?1: 0, int(t.sort.key), t.sort.descending ?1: 0, path); error != .None do return false
+			if t.edge != .Inherit {
+				if _, error := fmt.writeln(b, "tab-edge {}", int(t.edge)); error != .None do return false
+			}
 		}
 	}
+
+	return true
 }
 
 // Opens the panels and tabs that `text`'s focus, panel and tab lines say, after the panels there are (none: the caller
@@ -200,7 +270,7 @@ panels_open :: proc(app: ^App, text: string) -> bool {
 // The start's read of the session and the layouts (src/md/features/session.md). Reading is the zero value: a new App
 // writes neither file until the answer has come.
 Start_Read :: enum {
-	Reading, // a worker reads the files: nothing of them is written (session_save, layouts_flush)
+	Reading, // a worker reads the files: neither file can be written
 	Applied, // the answer was applied: the session's panels, if it had any, in place of the start's
 	Dropped, // the answer came after the person acted: its panels dropped, the person's kept
 	Unavailable, // no read was admitted: neither file can be replaced
@@ -321,6 +391,7 @@ start_read_done :: proc(data: rawptr, _: u64) {
 	}
 
 	collections.clear(&r.recents)
+	session_changed(app)
 	layouts_merge(app, &r.layouts) // (after the state: it may write the layouts now)
 	start_read_forget(app)
 	app_frames(app)

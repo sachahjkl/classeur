@@ -211,15 +211,18 @@ tab_move :: proc(app: ^App, from, index, to, at: int, split: Split) {
 	if index < 0 || index >= src.tabs.count do return
 	t := src.tabs.data[index]
 	if split == .None && from == to {
-		dest := at > index ?at - 1: at
-		collections.ordered_remove(&src.tabs, index)
-		dest = clamp(dest, 0, src.tabs.count)
-		_    = collections.insert(&src.tabs, dest, t)
-		src.active = dest
-		app.focus  = from
+		dest := clamp(at > index ?at - 1: at, 0, src.tabs.count - 1)
+		if dest != index {
+			collections.ordered_remove(&src.tabs, index)
+			_ = collections.insert(&src.tabs, dest, t)
+			session_changed(app)
+		}
+		panel_active_set(app, src, dest)
+		panel_focus_set(app, from)
 		return
 	}
 	if split != .None && src.tabs.count == 1 && from == to do return // (the panel's one tab beside itself: nothing)
+	session_changed(app)
 	if src.active == index && t.kind == .Settings { src.active = panel_location_index(src) }
 	collections.ordered_remove(&src.tabs, index)
 	target: ^Panel
@@ -591,7 +594,7 @@ tab_drop :: proc(app: ^App, data: ^platform.Drag_Data, event: platform.Event) ->
 	} else {
 		tab_open(app, p, path, insert_at)
 	}
-	app.focus = panel
+	panel_focus_set(app, panel)
 	platform.raise_window(app.main.win)
 	return .Move, true
 }

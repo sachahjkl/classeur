@@ -22,9 +22,8 @@ Layout :: struct {
 }
 
 Layouts :: struct {
-	list:      collections.Array(Layout),
-	field:     ui.Line_Edit, // the name of the layout shown, in the question that saves it (LAYOUT_NAME_VIEW)
-	write_due: bool,
+	list:  collections.Array(Layout),
+	field: ui.Line_Edit, // the name of the layout shown, in the question that saves it (LAYOUT_NAME_VIEW)
 }
 
 layouts_free :: proc(l: ^Layouts) {
@@ -104,18 +103,38 @@ layouts_merge :: proc(app: ^App, read: ^collections.Array(Layout)) {
 // writes it then).
 @(private = "file")
 layouts_save :: proc(app: ^App) {
-	app.layouts.write_due = true
+	app.layout_snapshot.revision += 1
 }
 
+@(nonblocking)
 layouts_flush :: proc(app: ^App) {
-	if app.start_read == .Reading || app.start_read == .Unavailable do return
-	if !app.layouts.write_due do return
-	app.layouts.write_due = false
-	b := strings.builder_make(0, context.temp_allocator)
+	p := &app.layout_snapshot
+	if !persistence_allowed(app) || p.published == p.revision || app.layouts_writer.saver.thread == nil do return
+	persistence_offer(app, p)
+}
 
-	for x in collections.to_slice(&app.layouts.list) { _, _ = fmt.write(&b, "layout {}\n{}", x.name, x.text) }
+layouts_save_final :: proc(app: ^App) -> bool {
+	builder := strings.builder_make(0, context.temp_allocator)
 
-	store.writer_put(&app.layouts_writer, transmute([]u8) strings.to_string(&b))
+	for layout in collections.to_slice(&app.layouts.list) {
+		if !layout_text(&builder, layout.name, layout.text) do return false
+	}
+
+	return store.writer_put_final(&app.layouts_writer, builder.buffer[:builder.length])
+}
+
+layouts_snapshot_text :: proc(p: ^Persistence, builder: ^strings.Builder) -> bool {
+	for record in collections.to_slice(&p.records) {
+		if !layout_text(builder, saved_string(p, record.first), saved_string(p, record.second)) do return false
+	}
+
+	return true
+}
+
+@(private = "file")
+layout_text :: proc(builder: ^strings.Builder, name, text: string) -> bool {
+	_, error := fmt.write(builder, "layout {}\n{}", name, text)
+	return error == .None
 }
 
 // Saves the panels shown as the layout `name` (a layout of that name is replaced).
@@ -124,19 +143,29 @@ layout_save :: proc(app: ^App, name: string) {
 	l    := &app.layouts
 	if l.list.allocator.procedure == nil { l.list = collections.array_make(Layout, 0, heap) }
 	b := strings.builder_make(0, context.temp_allocator)
-	panels_text(app, &b)
+	if !panels_text(app, &b) do return
+	text := strings.to_string(&b)
 
 	for &x in collections.to_slice(&l.list) {
 		if x.name == name {
-			memory.free(x.text, heap)
-			x.text = (strings.clone(strings.to_string(&b), heap) or_else "")
-			layouts_save(app)
+			if x.text != text {
+				replacement := strings.clone(text, heap) or { return }
+				memory.free(x.text, heap)
+				x.text = replacement
+				layouts_save(app)
+			}
 			announce(app, .Good, i18n.tr("Layout {} saved again."), name)
 			return
 		}
 	}
 
-	_ = collections.append(&l.list, Layout {(strings.clone(name, heap) or_else ""), (strings.clone(strings.to_string(&b), heap) or_else "")})
+	saved_name := strings.clone(name, heap) or { return }
+	saved_text := strings.clone(text, heap) or { memory.free(saved_name, heap); return }
+	if collections.append(&l.list, Layout { saved_name, saved_text }) != .None {
+		memory.free(saved_name, heap)
+		memory.free(saved_text, heap)
+		return
+	}
 	slice.sort_by(collections.to_slice(&l.list), proc(a, b: Layout) -> bool { return a.name < b.name })
 	layouts_save(app)
 	announce(app, .Good, i18n.tr("Layout {} saved."), name)

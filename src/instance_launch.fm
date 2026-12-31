@@ -252,8 +252,8 @@ instance_reveal :: proc(app: ^App, target: ^Instance_Target) {
 
 	for candidate, index in collections.to_slice(&p.tabs) {
 		if candidate.path != target.path || candidate.filter_open || candidate.flat do continue
-		p.active = index
-		tab      = candidate
+		panel_active_set(app, p, index)
+		tab = candidate
 		break
 	}
 

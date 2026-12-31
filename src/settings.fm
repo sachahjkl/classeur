@@ -112,12 +112,13 @@ prefs_detach :: proc(app: ^App) -> ^Preference_Profile {
 	return profile if profile.windows == 0 else nil
 }
 
-prefs_profile_stop :: proc(profile: ^Preference_Profile) {
-	if profile == nil do return
-	_ = config.user_writer_stop(&profile.writer, &profile.user)
+prefs_profile_stop :: proc(profile: ^Preference_Profile) -> bool {
+	if profile == nil do return true
+	saved := config.user_writer_stop(&profile.writer, &profile.user)
 	config.prefs_destroy(&profile.user)
 	memory.destroy(&profile.words)
 	memory.free(profile, os.heap_allocator())
+	return saved
 }
 
 // Ordinary changes arrive here in edit order, regardless of which window draws or closes next.

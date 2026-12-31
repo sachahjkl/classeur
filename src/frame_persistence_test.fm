@@ -1,0 +1,319 @@
+#module classeur
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
+fs :: #import "fs"
+store :: #import "trame:store"
+testkit :: #import "trame:testkit"
+unwatched :: #import "trame:testkit/unwatched"
+ui :: #import "trame:ui"
+
+// Bound worker admission and release a regressed caller even when it waits for the saver mutex.
+@(private = "file") SAVE_TEST_LIMIT :: 5 * time.Second
+// Start the fake clock above zero, as required by the UI clock.
+@(private = "file") SAVE_CLOCK_START :: 1.0
+// Step past the boundary so rounding a fractional UI timestamp cannot leave the fixture unsettled.
+@(private = "file") SAVE_TEST_SETTLED_MS :: SESSION_SETTLE_MS + 1
+
+@(private = "file")
+save_test_open :: proc(t: ^testing.T, directory, path: string) -> ^App {
+	app := app_open({folders = {directory}, session = path, headless = true})
+	if !testing.expect(t, app != nil, "the headless window opened") do return nil
+	if !testing.expect(t, wait_start_read(app), "the startup read resolved") {
+		app_close(app)
+		return nil
+	}
+	return app
+}
+
+@(private = "file")
+Save_Mutex_Gate :: struct {
+	mutex:         ^sync.Mutex,
+	held, release: sync.Sema,
+	released_by_caller: bool,
+}
+
+@(private = "file")
+save_test_with_held_mutex :: proc(t: ^testing.T, app: ^App, writer: ^store.Writer, run: proc(app: ^App)) {
+	gate := Save_Mutex_Gate {mutex = &writer.saver.mutex}
+	worker := thread.create_and_start_with_data(&gate, proc(data: rawptr) {
+			gate := (^Save_Mutex_Gate)(data)
+			sync.mutex_lock(gate.mutex)
+			sync.sema_post(&gate.held)
+			gate.released_by_caller = sync.sema_wait_with_timeout(&gate.release, SAVE_TEST_LIMIT)
+			sync.mutex_unlock(gate.mutex)
+		})
+	if !testing.expect(t, worker != nil, "the saver mutex fixture started") do return
+	if testing.expect(t, sync.sema_wait_with_timeout(&gate.held, SAVE_TEST_LIMIT), "the saver mutex is held") {
+		unexpected := Allocator { procedure = transmute(rawptr) proc(_: rawptr, _: memory.Allocator_Mode, _: int, _: int,
+				_: rawptr, _: int, _: Source_Place) -> ([]byte, memory.Allocator_Error) {
+				panic("a publication used the caller's allocator")
+			}}
+		push_context (allocator = unexpected, temp_allocator = unexpected) { run(app) }
+	}
+	sync.sema_post(&gate.release)
+	_ = thread.destroy(worker)
+	testing.expect(t, gate.released_by_caller, "publication returned while the saver mutex was held")
+}
+
+@(test)
+test_frame_persistence_with_saver_mutex_held :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			directory := testkit.temp_folder(t, "classeur-frame-save")
+			path      := fs.join(directory, "session", os.heap_allocator())
+			defer memory.free(path, os.heap_allocator())
+			app := save_test_open(t, directory, path)
+			if app == nil do return
+			defer app_close(app)
+			ui.use(&app.main.state)
+			layout_save(app, "Before")
+			if !testing.expect(t, save_test_settle(app, SAVE_CLOCK_START), "reserve the snapshot storage") do return
+			if !testing.expect(t, store.writer_drain(&app.session_writer) && store.writer_drain(&app.layouts_writer)) do return
+
+			layout_save(app, "While locked")
+			save_test_with_held_mutex(t, app, &app.layouts_writer, layouts_flush)
+			testing.expect_value(t, app.layout_snapshot.published, app.layout_snapshot.revision)
+
+			bookmark_toggle(app, "/while-locked")
+			session_autosave(app, app.session_changed_ms + SAVE_TEST_SETTLED_MS)
+			save_test_with_held_mutex(t, app, &app.session_writer, proc(app: ^App) {
+					session_autosave(app, app.session_changed_ms + SAVE_TEST_SETTLED_MS)
+				})
+			testing.expect_value(t, app.session_snapshot.published, app.session_snapshot.revision)
+		})
+}
+
+@(test)
+test_frame_persistence_retries_refused_publications :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			directory := testkit.temp_folder(t, "classeur-frame-retry")
+			heap      := os.heap_allocator()
+			path      := fs.join(directory, "session", heap)
+			defer memory.free(path, heap)
+			app := save_test_open(t, directory, path)
+			if app == nil do return
+			defer app_close(app)
+			ui.use(&app.main.state)
+			OVERSIZE_FIELD_BYTES :: 64 * 1024 // Require several copies and further growth after the first batch.
+			field := strings.repeat("x", OVERSIZE_FIELD_BYTES, heap) or { testing.fail_now(t, "allocate the oversized field"); return }
+			defer memory.free(field, heap)
+			bookmark_toggle(app, field)
+			layout_save(app, field)
+			save_test_with_held_mutex(t, app, &app.layouts_writer, proc(app: ^App) {
+					app.main.state.wake_ms = 0
+					layouts_flush(app)
+				})
+			testing.expect(t, app.layout_snapshot.published != app.layout_snapshot.revision)
+			testing.expect_value(t, app.main.state.wake_ms, SAVE_RETRY_MS)
+			session_autosave(app, SAVE_CLOCK_START)
+			save_test_with_held_mutex(t, app, &app.session_writer, proc(app: ^App) {
+					app.main.state.wake_ms = 0
+					session_autosave(app, SAVE_CLOCK_START + SAVE_TEST_SETTLED_MS)
+				})
+			testing.expect(t, app.session_snapshot.published != app.session_snapshot.revision)
+			testing.expect_value(t, app.main.state.wake_ms, SAVE_RETRY_MS)
+
+			if !testing.expect(t, save_test_settle(app, SAVE_CLOCK_START), "publish snapshots after worker growth") do return
+			if !testing.expect(t, store.writer_drain(&app.layouts_writer) && store.writer_drain(&app.session_writer)) do return
+			session, read_session := testkit.try_read_fixture(t, path, context.temp_allocator)
+			layouts, read_layouts := testkit.try_read_fixture(t, layouts_file(app), context.temp_allocator)
+			bookmark_line         := strings.concatenate({"bookmark ", field, "\n"}, context.temp_allocator) or_else ""
+			layout_line := strings.concatenate({"layout ", field, "\n"}, context.temp_allocator) or_else ""
+			testing.expect(t, read_session && strings.contains(string(session), bookmark_line), "the whole bookmark was written")
+			testing.expect(t, read_layouts && strings.has_prefix(string(layouts), layout_line), "the whole layout name was written")
+		})
+}
+
+@(test)
+test_frame_persistence_saves_final_state_without_frame :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			directory := testkit.temp_folder(t, "classeur-frame-final")
+			path      := fs.join(directory, "session", os.heap_allocator())
+			defer memory.free(path, os.heap_allocator())
+			app := save_test_open(t, directory, path)
+			if app == nil do return
+			defer if app != nil { app_close(app) }
+			ui.use(&app.main.state)
+			bookmark_toggle(app, "First bookmark")
+			layout_save(app, "First layout")
+			if !testing.expect(t, save_test_settle(app, SAVE_CLOCK_START), "the first snapshots were admitted") do return
+			if !testing.expect(t, store.writer_drain(&app.session_writer)) do return
+			before, read := testkit.try_read_fixture(t, path, context.temp_allocator)
+			if !testing.expect(t, read && strings.contains(string(before), "bookmark First bookmark\n")) do return
+
+			bookmark_toggle(app, "Final bookmark")
+			// Even a revision already marked as published must be written at close.
+			app.session_snapshot.published = app.session_snapshot.revision
+			layout_save(app, "Final layout")
+			app_close(app)
+			app = nil
+
+			reopened := save_test_open(t, directory, path)
+			if reopened == nil do return
+			defer app_close(reopened)
+			testing.expect(t, reopened.bookmarks.count == 2 && reopened.bookmarks.data[1] == "Final bookmark")
+			testing.expect(t, reopened.layouts.list.count == 2 && reopened.layouts.list.data[0].name == "Final layout")
+		})
+}
+
+@(test)
+test_frame_persistence_failed_final_write_blocks_restart :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			directory := testkit.temp_folder(t, "classeur-frame-failed-close")
+			heap      := os.heap_allocator()
+
+			for failed in [Persistence_Kind.Session, .Layouts] {
+				path := strings.concatenate({ directory, failed == .Session ?"/session-failure": "/layout-failure" }, heap) or { testing.fail_now(t, "allocate path"); return }
+				defer memory.free(path, heap)
+				blocked := strings.concatenate({path, failed == .Session ?"": ".layouts"}, context.temp_allocator) or_else ""
+				if !testing.expect_value(t, os.make_directory(blocked), os.Error.None) do return
+				hub: App_Hub
+				defer hub_destroy(&hub)
+				app := hub_open_window(&hub, {folders = {directory}, session = path, headless = true}, show = false)
+				if !testing.expect(t, app != nil && wait_start_read(app)) do return
+				ui.use(&app.main.state)
+				layout_save(app, "Changed")
+				updates_restart(app)
+				hub_close_window(&hub, 0)
+				testing.expect(t, hub.restart && hub.persistence_failed, "the failed writer vetoes the requested restart after joining")
+				instance_relaunch(&hub, "fixture", proc(_: string) -> bool {
+						panic("a failed final write permitted a restart")
+					})
+			}
+		})
+}
+
+@(test)
+test_frame_persistence_skips_unchanged_large_profile :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			directory := testkit.temp_folder(t, "classeur-frame-large")
+			heap      := os.heap_allocator()
+			path      := fs.join(directory, "session", heap)
+			defer memory.free(path, heap)
+			app := save_test_open(t, directory, path)
+			if app == nil do return
+			defer app_close(app)
+			ui.use(&app.main.state)
+
+			panel := current_panel(app)
+
+			PROFILE_TAB_COUNT :: 180 // The tab list alone spans several capture batches.
+
+			for _ in 0..<PROFILE_TAB_COUNT {
+				tab     := memory.new(Tab, heap) or { testing.fail_now(t, "allocate fixture tab"); return }
+				tab.path = strings.clone(directory, heap) or_else ""
+				app.next_tab_id += 1
+				tab.id = app.next_tab_id
+				_      = collections.append(&panel.tabs, tab)
+			}
+
+			PROFILE_BOOKMARK_COUNT :: 220 // Exercise several batches after capture leaves the tab list.
+
+			for _ in 0..<PROFILE_BOOKMARK_COUNT {
+				_ = collections.append(&app.bookmarks, strings.clone("/a-fixture-bookmark", heap) or_else "")
+			}
+
+			recent_add(app, directory)
+			session_changed(app) // The fixture filled the lists without opening or reading each tab.
+			if !testing.expect(t, save_test_settle(app, SAVE_CLOCK_START), "publish a large session") do return
+			store.writer_flush(&app.session_writer)
+			first := app.session_snapshots
+
+			UNCHANGED_FRAME_COUNT :: 8 // Repeated frames must not start another capture.
+
+			for _ in 0..<UNCHANGED_FRAME_COUNT { app_frame(app) }
+
+			testing.expect_value(t, app.session_snapshots, first)
+
+			clock := max(app.session_changed_ms, SAVE_CLOCK_START) + SAVE_TEST_SETTLED_MS
+			bookmark_toggle(app, "/an-abandoned-fixture-bookmark")
+			session_autosave(app, clock)
+			session_autosave(app, clock + SAVE_TEST_SETTLED_MS)
+			testing.expect(t, app.session_snapshot.published != app.session_snapshot.revision, "one frame cannot capture the large profile")
+			bookmark_toggle(app, "/an-abandoned-fixture-bookmark")
+			bookmark_toggle(app, "/a-new-fixture-bookmark")
+			if !testing.expect(t, save_test_settle(app, clock + SAVE_TEST_SETTLED_MS), "publish the changed session") do return
+			store.writer_flush(&app.session_writer)
+			bytes, read := testkit.try_read_fixture(t, path, context.temp_allocator)
+			testing.expect(t, read && strings.contains(string(bytes), "bookmark /a-new-fixture-bookmark\n"))
+			testing.expect(t, !strings.contains(string(bytes), "bookmark /an-abandoned-fixture-bookmark\n"))
+			testing.expect(t, app.session_snapshots > first)
+		})
+}
+
+save_test_settle :: proc(app: ^App, now: f64) -> bool {
+	Attempt :: struct { app: ^App, now: f64 }
+	attempt := Attempt {app, now = max(now, app.session_changed_ms)}
+	return testkit.await(&attempt, proc(attempt: ^Attempt) -> bool {
+			session_autosave(attempt.app, attempt.now)
+			session_autosave(attempt.app, attempt.now + SAVE_TEST_SETTLED_MS)
+			layouts_flush(attempt.app)
+			return attempt.app.session_snapshot.revision == attempt.app.session_snapshot.published &&
+			attempt.app.layout_snapshot.revision == attempt.app.layout_snapshot.published
+		}, SAVE_TEST_LIMIT)
+}
+
+@(test)
+test_frame_persistence_tracks_saved_mutations :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			directory := testkit.temp_folder(t, "classeur-frame-mutations")
+			path      := fs.join(directory, "session", os.heap_allocator())
+			defer memory.free(path, os.heap_allocator())
+			app := save_test_open(t, directory, path)
+			if app == nil do return
+			defer app_close(app)
+			ui.use(&app.main.state)
+			Mutation :: struct { name: string, apply: proc(^App) }
+			mutations := []Mutation {
+				{ "split", proc(app: ^App) { panel_open(app, "group://recents", below = true) } },
+				{ "tab open", proc(app: ^App) { tab_open(app, current_panel(app), "group://bookmarks") } },
+				{ "tab order", proc(app: ^App) { tab_move(app, 1, 1, 1, 0, .None) } },
+				{ "active tab", proc(app: ^App) { tab_activate(app, current_panel(app), 1) } },
+				{ "panel focus", proc(app: ^App) { panel_focus_set(app, 0) } },
+				{ "location", proc(app: ^App) { tab_go(app, current_tab(app), "group://bookmarks") } },
+				{ "zoom", proc(app: ^App) { tab_set_zoom(app, current_tab(app), 2) } },
+				{ "sort", proc(app: ^App) { tab_sort_set(app, current_tab(app), { key = .Size, descending = true }) } },
+				{ "lock", proc(app: ^App) { tab_lock_toggle(app, current_tab(app)) } },
+				{ "tab edge", proc(app: ^App) { panel_tab_edge_set(app, current_panel(app), .Straight, false) } },
+				{ "bookmarks", proc(app: ^App) { bookmark_toggle(app, "/first"); bookmark_toggle(app, "/second") } },
+				{ "bookmark order", proc(app: ^App) { bookmark_move(app, 1, 0) } },
+			}
+
+			for mutation in mutations {
+				before := app.session_snapshot.revision
+				mutation.apply(app)
+				testing.expectf(t, app.session_snapshot.revision > before, "{} changes the session revision", mutation.name)
+			}
+
+			act_recents_clear(app)
+			recent_add(app, "/latest")
+			before := app.session_snapshot.revision
+			recent_add(app, "/latest")
+			panel_focus_set(app, app.focus)
+			testing.expect_value(t, app.session_snapshot.revision, before)
+			layout_save(app, "Expected")
+			layout_before := app.layout_snapshot.revision
+			layout_save(app, "Expected")
+			testing.expect_value(t, app.layout_snapshot.revision, layout_before)
+			layout_save(app, "Removed")
+			layout_delete(app, "Removed")
+
+			if !testing.expect(t, save_test_settle(app, SAVE_CLOCK_START)) do return
+			if !testing.expect(t, store.writer_drain(&app.session_writer) && store.writer_drain(&app.layouts_writer)) do return
+			data, read := testkit.try_read_fixture(t, path, context.temp_allocator)
+			layouts, layouts_read := testkit.try_read_fixture(t, layouts_file(app), context.temp_allocator)
+			expected := strings.builder_make(0, context.temp_allocator)
+			if !testing.expect(t, panels_text(app, &expected)) do return
+			panels  := strings.to_string(&expected)
+			session := strings.concatenate({panels, "bookmark /second\nbookmark /first\nrecent /latest\n"}, context.temp_allocator) or_else ""
+			layout  := strings.concatenate({"layout Expected\n", panels}, context.temp_allocator) or_else ""
+			testing.expect(t, read && string(data) == session, "the worker wrote the current panels and paths in order")
+			testing.expect(t, layouts_read && string(layouts) == layout, "the worker wrote the current layout list")
+		})
+}

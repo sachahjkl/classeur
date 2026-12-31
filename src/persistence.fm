@@ -1,0 +1,223 @@
+#module classeur
+
+#import "std:collections"
+#import "std:os"
+#import "std:strings"
+store :: #import "trame:store"
+ui :: #import "trame:ui"
+fs :: #import "fs"
+
+SAVE_RETRY_MS :: 50 // Match the saver poll when the interface cannot take back the snapshot.
+SAVE_RECORDS_PER_FRAME :: 64 // Bound metadata visits even when records contain no text.
+SAVE_BYTES_PER\ _FRAME :: 16 * 1024 // Bound copying when one field is larger than a batch.
+
+Persistence_Kind :: enum { Session, Layouts }
+
+// The interface owns the cursor and revisions. The lease transfers the two arrays and the
+// growth request to the saver. Records refer to byte offsets, including across worker growth.
+Persistence :: struct {
+	enabled: bool,
+	kind:    Persistence_Kind,
+	revision, published: u64,
+	capturing: u64,
+	cursor:    Save_Cursor,
+	lease:     Atomic(Save_Lease),
+	records:   collections.Array(Save_Record),
+	bytes:     collections.Array(byte),
+	focus:     int,
+	panel_count, bookmark_count:    int,
+	record_capacity, byte_capacity: int,
+}
+
+Save_Lease :: enum { Interface, Grow, Ready }
+Save_Part :: enum { Panels, Bookmarks, Recents, Layouts, End }
+
+Save_Cursor :: struct {
+	part:   Save_Part,
+	index:  int,
+	tab:    int, // -1 for a panel header
+	copied: int,
+}
+
+Save_Panel :: struct {
+	count, active: int,
+	below:         bool,
+	edge: ui.Tab_Edge,
+}
+
+Save_Tab :: struct {
+	location:       bool,
+	locked:         bool,
+	id, return_tab: u64,
+	zoom: int,
+	sort: fs.Sort,
+	edge: ui.Tab_Edge,
+}
+
+Save_Record :: struct {
+	panel: Save_Panel,
+	tab:   Save_Tab,
+	first, second: [2]int, // offset and length in bytes
+}
+
+persistence_open :: proc(p: ^Persistence, writer: ^store.Writer, path: string, kind: Persistence_Kind) {
+	if path == "" do return
+	p.enabled, p.kind = true, kind
+	heap     := os.heap_allocator()
+	p.records = collections.array_make(Save_Record, 0, heap)
+	p.bytes   = collections.array_make(byte, 0, heap)
+	store.writer_open(writer, path, user = p, allocator = heap, source = {pending = persistence_pending, take = persistence_take})
+}
+
+// Trame polls pending under the saver mutex. Growth is service work and does not request a file write.
+@(private = "file")
+persistence_pending :: proc(user: rawptr) -> bool {
+	p := (^Persistence)(user)
+	switch p.lease.load(.Acquire) {
+	case .Ready: return true
+	case .Grow:
+		_ = collections.array_reserve(&p.records, p.record_capacity)
+		_ = collections.array_reserve(&p.bytes, p.byte_capacity)
+		p.lease.store(.Interface, .Release)
+	case .Interface:
+	}
+	return false
+}
+
+@(private = "file")
+persistence_take :: proc(user: rawptr, output: ^strings.Builder) -> bool {
+	p := (^Persistence)(user)
+	defer p.lease.store(.Interface, .Release)
+	return p.kind == .Session ?session_snapshot_text(p, output): layouts_snapshot_text(p, output)
+}
+
+persistence_destroy :: proc(p: ^Persistence) {
+	collections.destroy(&p.records)
+	collections.destroy(&p.bytes)
+}
+
+persistence_allowed :: proc(app: ^App) -> bool { return app.start_read == .Applied || app.start_read == .Dropped }
+
+session_changed :: proc(app: ^App) { app.session_snapshot.revision += 1 }
+
+@(nonblocking)
+persistence_offer :: proc(app: ^App, p: ^Persistence) {
+	if p.lease.load(.Acquire) != .Interface {
+		ui.wake_within(&app.main.state, SAVE_RETRY_MS)
+		return
+	}
+	if p.capturing != p.revision {
+		p.capturing = p.revision
+		p.cursor    = {part = p.kind == .Session ? .Panels: .Layouts, tab = -1}
+		p.focus     = app.focus
+		p.panel_count, p.bookmark_count = app.panels.count, app.bookmarks.count
+		collections.clear(&p.records)
+		collections.clear(&p.bytes)
+		if p.kind == .Session { app.session_snapshots += 1 }
+	}
+
+	bytes_left := SAVE_BYTES_PER_FRAME
+
+	for _ in 0..<SAVE_RECORDS_PER_FRAME {
+		record, first, second := persistence_read(app, &p.cursor)
+		if p.cursor.part == .End {
+			p.published = p.capturing
+			p.lease.store(.Ready, .Release)
+			return
+		}
+		total  := len(first) + len(second)
+		at     := p.bytes.count - p.cursor.copied
+		count  := min(total - p.cursor.copied, bytes_left)
+		needed := p.bytes.count + count
+		if p.records.count == p.records.capacity || needed > p.bytes.capacity {
+			GROWTH_FACTOR :: 2 // Reuse storage across batches without growing on each batch.
+			p.record_capacity = max(p.records.count + 1, GROWTH_FACTOR * p.records.capacity, SAVE_RECORDS_PER_FRAME)
+			p.byte_capacity   = max(needed, GROWTH_FACTOR * p.bytes.capacity, SAVE_BYTES_PER_FRAME)
+			// A full record needs no more byte storage. A full byte array needs no more records.
+			if p.records.count < p.records.capacity { p.record_capacity = p.records.capacity }
+			if needed <= p.bytes.capacity { p.byte_capacity = p.bytes.capacity }
+			p.lease.store(.Grow, .Release)
+			ui.wake_within(&app.main.state, SAVE_RETRY_MS)
+			return
+		}
+
+		// Copy only this round's bytes. Re-read the same record on the next round if it was large.
+		start      := p.cursor.copied
+		from_first := min(count, max(0, len(first) - start))
+		copy(p.bytes.data[p.bytes.count:p.bytes.count + from_first], first[min(start, len(first)):][:from_first])
+		start_second := max(0, start - len(first))
+		copy(p.bytes.data[p.bytes.count + from_first:needed], second[start_second:][:count - from_first])
+		p.bytes.count    = needed
+		p.cursor.copied += count
+		bytes_left      -= count
+		if p.cursor.copied != total do break
+
+		record.first, record.second     = {at, len(first)}, {at + len(first), len(second)}
+		p.records.data[p.records.count] = record
+		p.records.count += 1
+		p.cursor.copied  = 0
+		persistence_advance(app, &p.cursor)
+	}
+
+	CAPTURE_WAKE_MS :: 1 // Continue on the next pump without waiting for a saver poll.
+	ui.wake_within(&app.main.state, CAPTURE_WAKE_MS)
+}
+
+@(private = "file")
+persistence_read :: proc(app: ^App, cursor: ^Save_Cursor) -> (record: Save_Record, first, second: string) {
+	if cursor.part == .Panels && cursor.index == app.panels.count { cursor.part, cursor.index = .Bookmarks, 0 }
+	if cursor.part == .Bookmarks && cursor.index == app.bookmarks.count { cursor.part, cursor.index = .Recents, 0 }
+	if cursor.part == .Recents && cursor.index == app.recents.count || cursor.part == .Layouts && cursor.index == app.layouts.list.count {
+		cursor.part = .End
+	}
+	switch cursor.part {
+	case .Panels:
+		panel := app.panels.data[cursor.index]
+		if cursor.tab == -1 { record.panel = save_panel(panel); return }
+		tab       := panel.tabs.data[cursor.tab]
+		record.tab = save_tab(tab)
+		first      = tab.path
+	case .Bookmarks: first = app.bookmarks.data[cursor.index]
+	case .Recents: first = app.recents.data[cursor.index]
+	case .Layouts:
+		layout       := app.layouts.list.data[cursor.index]
+		first, second = layout.name, layout.text
+	case .End:
+	}
+	return
+}
+
+@(private = "file")
+persistence_advance :: proc(app: ^App, cursor: ^Save_Cursor) {
+	if cursor.part == .Panels {
+		cursor.tab += 1
+		if cursor.tab < app.panels.data[cursor.index].tabs.count do return
+		cursor.tab = -1
+	}
+	cursor.index += 1
+}
+
+save_panel :: proc(p: ^Panel) -> Save_Panel {
+	return {p.tabs.count, p.active, p.below, p.edge}
+}
+
+save_tab :: proc(t: ^Tab) -> Save_Tab {
+	return {t.kind == .Location, t.locked, t.id, t.return_tab, t.zoom, t.folder.sort, t.edge}
+}
+
+saved_string :: proc(p: ^Persistence, span: [2]int) -> string {
+	return transmute(string) p.bytes.data[span[0]:span[0] + span[1]]
+}
+
+persistence_close :: proc(app: ^App) -> bool {
+	allowed := persistence_allowed(app)
+	session_required := allowed && app.session_snapshot.enabled
+	layouts_required := allowed && app.layout_snapshot.enabled && app.layout_snapshot.revision != 0
+	session_put      := !session_required || session_save_final(app)
+	session_ok       := store.writer_close(&app.session_writer)
+	layouts_put      := !layouts_required || layouts_save_final(app)
+	layouts_ok       := store.writer_close(&app.layouts_writer)
+	persistence_destroy(&app.session_snapshot)
+	persistence_destroy(&app.layout_snapshot)
+	return (!session_required || session_put && session_ok) && (!layouts_required || layouts_put && layouts_ok)
+}

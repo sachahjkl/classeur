@@ -608,7 +608,7 @@ spring :: proc(app: ^App, m: [2]f32, dir: string) {
 	if into != nil {
 		tab_go(app, into, dir)
 	} else {
-		app.panels.data[tab_at.panel].active = tab_at.index
+		panel_active_set(app, app.panels.data[tab_at.panel], tab_at.index)
 	}
 	app_frames(app)
 }

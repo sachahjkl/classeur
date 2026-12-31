@@ -20,14 +20,17 @@ A full queue refuses a launch. A queued Quit refuses later launches and follows 
 in the queue. Closing the last window also ends admission; the hub keeps its last window state
 until every accepted request reaches the interface. Read results can still fail or be cancelled.
 The transport can wait for an endpoint before sending. It does not resend a rejected launch.
-Keep ownership of the profile through the final writes. On macOS, close admission before retiring
-the last window. Hide the window and detach its views on the interface thread. Join its workers and
-flush its files on a shutdown worker before destroying the native host. Release the listener and
-its allocations on the worker after the last handler returns.
-Keep the AppKit event loop alive during both joins. Each phase has a five-second limit, even if a native callback stalls.
-When the final window closes with other windows still retiring, keep the earliest outstanding window deadline.
-On the other systems, the last window pumps events until its worker finishes. After the last host closes, a semaphore
-reports the end of the listener and profile work without a polling loop.
+Keep ownership of the profile through the final writes. Close admission before retiring the last window.
+The hub owns the updater's installation target through the final placement. Only the preferences and
+the counted wake link move when the active window changes. Recording a version never borrows a window.
+Hide the window and detach its views on the interface thread. Drain workers, writes and font borrows before
+destroying native hosts. Keep the shared renderer alive until every retiring host and detached view releases its borrows.
+Release the listener and its allocations after the last handler returns.
+Start one five-second monotonic budget when the last window closes, before draining accepted launches
+or preparing close workers. If the first window fails to open, start the budget before closing admission.
+Give each Trame shutdown wait the remaining budget. This includes worker preparation and all drains
+on Linux, Windows and macOS. Exit with the standard timeout status, 124, if the budget expires.
+Launch a requested replacement only after releasing the profile and instance claim.
 
 On macOS, a failed handoff returns a failure to the launcher. It does not open a second writer.
 An explicit `--window` still opens a separate window without joining the instance queue or session.

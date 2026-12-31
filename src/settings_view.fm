@@ -64,9 +64,10 @@ options_open :: proc(app: ^App) {
 options_insert :: proc(app: ^App, panel: ^Panel, tab: ^Tab) {
 	at := panel.active + 1
 	_   = collections.insert(&panel.tabs, at, tab)
+	session_changed(app)
 
 	for candidate, index in collections.to_slice(&app.panels) {
-		if candidate == panel { app.focus = index; break }
+		if candidate == panel { panel_focus_set(app, index); break }
 	}
 
 	tab_activate(app, panel, at)
@@ -140,7 +141,7 @@ options_page :: proc(app: ^App) -> prefs_page.Page_Options {
 			}
 			app_frames(app)
 		},
-		updater = app.updates.updater,
+		updater = app_updater(app),
 		restart = proc(user: rawptr) { updates_restart((^App)(user)) },
 		themes = themes(app), themes_light = app.theme_shown.light, themes_file = &app.themes_file,
 		changelog = &app.changelog, licence = &app.licence, install = &app.install if INTEGRATED_INSTALL && !app.private_profile else nil,

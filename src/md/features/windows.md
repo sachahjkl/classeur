@@ -57,8 +57,8 @@ through the system handoff. The shadow margin belongs to the capture, not the vi
 - On systems with a built-in installer, keep an explicit Setup request on its window until the next build.
   Opening the dialog needs that window's active UI state. A launch or a test can run outside any build.
 - `app_run` drives every open window in one loop (`host.hosts_wait` and `app_frame`). When the first window closes while another stays open, `host.host_close` hands the renderer to the remaining window (`trame`'s `first-window.md`).
-- During shutdown, a retiring window bounds the wait for every other window. Let Trame classify the wait
-  for each window. A pending Metal drawable or Wayland frame callback keeps its animation clock active.
+- Let Trame classify the wait for each live window. A pending Metal drawable or Wayland frame callback
+  keeps its animation clock active while another window retires.
 - A system drop can run inside the source's drag call or after it returns. While the call runs, the hub
   identifies the source window and the one tab it offers. The target can take that live tab immediately.
   After the call, the target can claim the detached tab from the hub for a bounded number of rounds.
@@ -173,8 +173,12 @@ A clean exit then left a live session marker. The next launch reported a crash d
 
 - When the primary window closes, `app_run` records its placement while it still exists. Hide each window before waiting for its workers or files.
 - Retire closed windows independently. A blocked window must not delay the final writes of another window.
-  Windows that remain open continue to handle input. Keep the renderer owner alive while another hidden host retires.
-  Offscreen tests also run the blocking phase on a worker and pump the window until it completes.
+  Windows that remain open continue to handle input. Retain the close record if a worker fails to start.
+  Retry without waiting on the interface thread. The final shutdown worker can drain an unstarted close.
+  Begin host retirement after detaching views and closing application admission. Check host readiness between survivor
+  frames, after direct post producers stop. A detached view can still hold a font borrow after its window disappears.
+  Keep the app and renderer alive until Trame releases those borrows. Keep the renderer owner until a surviving host
+  can take it or the remaining hosts have retired.
 - Close admission before retiring the last window. Drain accepted launches, then hold the profile claim until the final writes finish.
   A private window has its own files and cannot offer or launch an installation.
 - Detach walks and selection requests before closing their reply queues. Apply partial listings only for visible tabs between builds.
@@ -188,14 +192,21 @@ A clean exit then left a live session marker. The next launch reported a crash d
   The outer window deadline still bounds both passes. A late read keeps its resources until it returns or the process exits.
 - Close native panels and detach Setup before destroying views. The setup worker holds the address of the dialog.
   Keep the installation at that address through the final join. Release the profile before launching an installed copy.
-- Keep AppKit processing events while the last window and the instance finish. Run each phase under Trame's independent deadline.
-  If a phase cannot start or expires, terminate the process before any borrowed storage can go out of scope.
-  Do not start a new build on the retiring host.
+- After the last close, use Trame's native shutdown pump for the window workers and the instance cleanup.
+  Both waits use the remaining time from one deadline. No retiring host starts another build.
+  The final worker waits for the remaining host and detached view borrows after the application workers stop.
+  The interface does not reap hosts during that wait. Destroy native hosts on the interface thread after it returns.
+  If Trame refuses a worker, the caller still owns the shutdown data. Exit with failure before unwinding the process.
 - `fs.network_devices` takes an atomic `cancel: ^bool` and polls its UDP sockets with a short timeout (20 ms).
   Cancelling it avoids waiting for the full multicast query.
 
 ## Subtleties
 
-- Only the primary window (`!standalone`) owns the session file, the views file, the palette memory file, and the updater. Secondary windows opened by tab tear-off or `Ctrl+N` run with `standalone = true`.
+- Only the primary window (`!standalone`) owns the session file, the views file and the palette memory file.
+  Secondary windows opened by tab tear-off or `Ctrl+N` run with `standalone = true`.
+- The hub owns the updater. Bind its preferences, install facts and counted wake link to a surviving window
+  before detaching the old window. Keep the command-line update choice for the process.
+- Follow updates on the interface thread without taking the updater's mutex. Trame publishes the automatic update choice
+  and returns a status snapshot. The worker borrows only the hub's wake route. Free it after stopping news on the final worker.
 - `instance.MESSAGE_QUIT` (`--quit`) closes every open window in `hub.windows` so an installer or update can exit the whole process cleanly.
 - If a window was hidden with `host.host_hide` before `app_close`, `app_close` skips `placement_keep` so the hidden window does not overwrite the saved placement.

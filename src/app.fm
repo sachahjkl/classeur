@@ -43,9 +43,17 @@ App_Hub :: struct {
 	mono:        font.Font_Id, // monospace font, loaded once into shared.fonts
 	launches:    Instance_Queue,
 	wake_window: u64,
-	poll_launches:     bool, // a window could not allocate its counted wake link
+	poll_launches:  bool, // a window could not allocate its counted wake link
+	updates:        prefs_page.Updates,
+	update_install: prefs_page.Install, // only the facts and options that Updates reads
+	update_owner:   ^App,
+	update_wake:    Atomic(^ui.Task_Box),
+	poll_updates:   bool,
+	retiring:       ^Window_Close,
+	shutdown_deadline: time.Monotonic_Instant,
+	unopened_profile:  ^Preference_Profile,
+	unopened_storage:  ui.Storage_Close,
 	private_root:      string, // borrowed for an explicit --window process
-	workers_abandoned: bool,
 	windows: collections.Array(^App),
 	hosts:   collections.Array(^host.Host), // the wait set changes only when a window joins or leaves
 	next_window_id:   u64,
@@ -54,12 +62,13 @@ App_Hub :: struct {
 	file_drag_source: ^App, // owns the paths during a native file drag
 	clipboard_serial: u64,
 	clipboard_writer, clipboard_publisher, clipboard_cut_owner: ^App,
-	handoff:        ^Tab, // detached tab from a same-process drag to another window, claimed by tab_drop
-	handoff_id:     u64,
-	handoff_from:   u64,
-	handoff_ttl:    int, // loop rounds left before an unclaimed handoff (e.g. dropped on another process) is freed
-	restart:        bool, // a window asked Restart after an update: program_end starts classeur again
-	install_launch: string, // owned until the instance releases the profile
+	handoff:      ^Tab, // detached tab from a same-process drag to another window, claimed by tab_drop
+	handoff_id:   u64,
+	handoff_from: u64,
+	handoff_ttl:  int, // loop rounds left before an unclaimed handoff (e.g. dropped on another process) is freed
+	restart:      bool, // a window asked Restart after an update: program_end starts classeur again
+	persistence_failed: bool, // a required final write failed in a retired window
+	install_launch:     string, // owned until the instance releases the profile
 }
 
 App :: struct {
@@ -229,7 +238,6 @@ App :: struct {
 	changelog: prefs_page.Changelog, // What's new: CHANGELOG.md on a page of the settings, said once after an update
 	check_ms:  f32, // how long a row's tick is drawn (CHECK_ANIM_MS; the Look debug panel tunes it)
 	restart:   bool, // Restart after an update: classeur starts again once this one has ended (host.restart_after_exit)
-	updates:   prefs_page.Updates, // checks, downloads and puts in place a new classeur (its updater nil headless)
 	measures_sorted_at: f64, // when measures_resort last sorted (ui.now_ms)
 	headless:      bool, // the tests: no window of the system, no program started (open_system)
 	announcer:     ui.Announcer, // where a finished act is said (announce): general.messages
@@ -253,28 +261,29 @@ App :: struct {
 	private_profile: bool, // an explicit --window process never writes the shared profile
 	placement:       prefs_page.Placement_Keeper, // the window's place, the toolkit's window.placement
 	layouts_writer:  store.Writer,
-	prefs_words:     memory.Growing_Arena, // the standard preferences' descriptions (the registry keeps them: the settings module)
-	crash_bar:       crash_bar.Bar, // the report of the last session, which did not end cleanly: a bar at the top
-	mounting:        collections.Array(Share_Pending), // location requests awaiting a worker result
+	session_snapshot, layout_snapshot: Persistence,
+	prefs_words:   memory.Growing_Arena, // the standard preferences' descriptions (the registry keeps them: the settings module)
+	crash_bar:     crash_bar.Bar, // the report of the last session, which did not end cleanly: a bar at the top
+	mounting:      collections.Array(Share_Pending), // location requests awaiting a worker result
 	shares:        []location.Share, // the shares of the network mounted now (the sidebar's Network section)
 	devices:       []fs.Network_Device, // the devices of the network that share files, as last found
 	devices_asked: u64, // the last search asked (an older answer is dropped)
-	devices_searching:  bool, // a search runs
-	devices_seen_open:  bool, // the Network section was open at the last build (opened again: a new search)
-	network_cancel:     bool, // atomic: cancels in-flight mDNS discovery when the window closes
-	side_device_uris:   collections.Array(string), // owned: their URIs
-	session_seen:       string, // owned: the session's text at its last change (session_autosave waits for it to settle)
-	session_changed_ms: f64, // when it changed
-	session_written:    string, // owned: the session (but the window's place) as last written (session_autosave)
-	start_read:         Start_Read, // the start's read of the session and the layouts (the session module start read request)
-	start_panels:       string, // owned: the start's panels as text, while Reading (changed: the session is dropped)
-	start_folders:      collections.Array(string), // owned: the command line's folders, while Reading (beside a restored session)
-	start_acted:        bool, // a key or a press came while Reading (the session's panels are dropped)
-	start_gate:         ^sync.Sema, // the tests: the start's read waits for it (a late answer made certain)
-	tab_image:    platform.Drag_Image, // owned: the dragged tab's picture, read back from the renderer (tab_drag_poll)
-	opened:       collections.Array(string), // headless: what open_system would have opened (owned)
-	launched_on:  int, // atomic: the thread that last started a program (launch: a worker, never this one)
-	window_fails: bool, // the tests: a tab's window of its own fails to start (tab_window)
+	devices_searching:     bool, // a search runs
+	devices_seen_open:     bool, // the Network section was open at the last build (opened again: a new search)
+	network_cancel:        bool, // atomic: cancels in-flight mDNS discovery when the window closes
+	side_device_uris:      collections.Array(string), // owned: their URIs
+	session_seen_revision: u64,
+	session_snapshots:     u64, // captures started by frame persistence
+	session_changed_ms:    f64, // when it changed
+	start_read:    Start_Read, // the start's read of the session and the layouts (the session module start read request)
+	start_panels:  string, // owned: the start's panels as text, while Reading (changed: the session is dropped)
+	start_folders: collections.Array(string), // owned: the command line's folders, while Reading (beside a restored session)
+	start_acted:   bool, // a key or a press came while Reading (the session's panels are dropped)
+	start_gate:    ^sync.Sema, // the tests: the start's read waits for it (a late answer made certain)
+	tab_image:     platform.Drag_Image, // owned: the dragged tab's picture, read back from the renderer (tab_drag_poll)
+	opened:        collections.Array(string), // headless: what open_system would have opened (owned)
+	launched_on:   int, // atomic: the thread that last started a program (launch: a worker, never this one)
+	window_fails:  bool, // the tests: a tab's window of its own fails to start (tab_window)
 }
 
 WINDOW_SIZE :: [1180, 720]
@@ -319,13 +328,19 @@ hub_open_window :: proc(hub: ^App_Hub, o: Open_Options, show := true) -> ^App {
 // A production hub changes its wake destination before the old window is destroyed.
 hub_remove_window :: proc(hub: ^App_Hub, index: int) -> ^App {
 	w := hub.windows.data[index]
-	if w.window_id == hub.wake_window {
-		hub.wake_window = 0
+	if w == hub.update_owner || w.window_id == hub.wake_window {
+		next: ^App
 
 		for other in collections.to_slice(&hub.windows) {
 			if other == w || platform.is_closed(other.main.win) do continue
-			hub_instance_wake_on(hub, other)
+			next = other
 			break
+		}
+
+		updates_transfer(hub, w, next)
+		if w.window_id == hub.wake_window {
+			hub.wake_window = 0
+			if next != nil { hub_instance_wake_on(hub, next) }
 		}
 	}
 	w.main.win.on_frame = nil
@@ -344,9 +359,18 @@ hub_instance_wake_on :: proc(hub: ^App_Hub, app: ^App) {
 	hub.poll_launches = !instance_queue_wake_on(&hub.launches, &app.main.state)
 }
 
+// Fixtures can check the app worker's effects immediately. A surviving host can still pin the renderer owner.
 hub_close_window :: proc(hub: ^App_Hub, index: int) {
-	w := hub_remove_window(hub, index)
-	app_close(w)
+	hub_retire_window(hub, index, proc(_: ^Window_Close) -> bool { return false })
+	if hub.windows.count == 0 {
+		hub_finish_windows_fixture(hub)
+		return
+	}
+	close := hub.retiring
+	window_close_fixture_run(close.app, shutdown_deadline(), window_close_work, close)
+	close.started = true
+	close.done.store(1, .Release)
+	hub_reap_windows(hub)
 }
 
 // Discards an unclaimed detached tab parked during a cross-window drag (e.g. dropped on another process).
@@ -368,7 +392,9 @@ hub_destroy :: proc(hub: ^App_Hub) {
 	hub_handoff_clear(hub)
 	hub.wake_window = 0
 
-	for hub.windows.count > 0 { hub_close_window(hub, hub.windows.count - 1) }
+	for hub.windows.count > 0 { hub_retire_window(hub, hub.windows.count - 1) }
+
+	if hub.retiring != nil { hub_finish_windows_fixture(hub) }
 
 	collections.destroy(&hub.windows)
 	collections.destroy(&hub.hosts)
@@ -376,7 +402,7 @@ hub_destroy :: proc(hub: ^App_Hub) {
 	hub^ = {}
 }
 
-@(private = "file")
+@(private)
 App_Start :: struct {
 	instance: Instance_Start,
 	program:  host.Program_Start,
@@ -437,22 +463,20 @@ app_run :: proc(folders: []string, setup_asked := false, standalone := false, pr
 	context        = ctx
 	program_logger = {}
 	devtools.stop_begin(launch.devtools)
-	finish := Instance_End {program = &launch.program, queue = &hub.launches, server = start.server, .standalone,
-		unattached = launch.devtools,
-		restart = hub.restart, install_launch = hub.install_launch, private_root = hub.private_root,
-		workers_abandoned = hub.workers_abandoned}
-	instance_finish(&finish)
+	finish := Instance_End {program = &launch.program, hub = &hub, server = start.server, .standalone,
+		unattached = launch.devtools, release_preload = result == .Failed}
+	if !shutdown_phase(hub.shutdown_deadline, instance_end_work, &finish) { os.exit(1) }
 	if start.archive_root != "" { fs.take_out_root = "" }
 	return result
 }
 
-@(private = "file")
+@(private)
 run_windows :: proc(hub: ^App_Hub, launch: ^App_Start, options: Open_Options, setup_asked: bool) -> cli.Exit {
 	server := launch.instance.server
 	app: ^App
 	if launch.ready { app = hub_open_window(hub, options, show = false) }
 	if app == nil {
-		render.release_preloaded_device()
+		hub.shutdown_deadline = shutdown_deadline()
 		instance_closing_begin(&hub.launches, server)
 		return .Failed
 	}
@@ -478,35 +502,13 @@ run_windows :: proc(hub: ^App_Hub, launch: ^App_Start, options: Open_Options, se
 	#if INTEGRATED_INSTALL {
 		app.setup_due = setup_asked && !app.headless && !app.private_profile
 	}
-	if !options.standalone { updates_start(app) } // (one updater: the main window's; secondary windows leave the file alone)
+	if !options.standalone { updates_start(app) }
 
-	retiring: ^Window_Close
-
-	for hub.windows.count > 0 || retiring != nil {
-		for link := &retiring; link^ != nil; {
-			close := link^
-			ready := window_close_ready(close)
-			// A hidden host has no surface to inherit the renderer, but its final cleanup can still use it.
-			owns_renderer  := close.app.shared.main == &close.app.main
-			other_retiring := close != retiring || close.next != nil
-			if ready && !(owns_renderer && other_retiring) {
-				link^ = close.next
-				hub.workers_abandoned = hub.workers_abandoned || !close.workers_ended
-				window_close_finish(close)
-				memory.free(close, os.heap_allocator())
-			} else {
-				link = &close.next
-			}
-		}
-
-		if hub.windows.count == 0 {
-			if retiring != nil {
-				_ = platform.poll_events(retiring.app.main.win, wait = true, timeout_ms = INSTANCE_CLOSE_POLL_MS)
-			}
-			continue
-		}
+	for hub.windows.count > 0 {
+		hub_reap_windows(hub)
 		if !instance_queue_ready(hub) {
-			hub_wait(collections.to_slice(&hub.hosts), hub.poll_launches || retiring != nil || instance_queue_pending(&hub.launches))
+			hub_wait(collections.to_slice(&hub.hosts),
+				hub.poll_launches || hub.poll_updates || hub.retiring != nil || instance_queue_pending(&hub.launches))
 		}
 
 		for i := 0; i < hub.windows.count; i += 1 {
@@ -522,7 +524,8 @@ run_windows :: proc(hub: ^App_Hub, launch: ^App_Start, options: Open_Options, se
 		}
 
 		if !open {
-			instance_closing_drain(hub, server)
+			hub.shutdown_deadline = shutdown_deadline()
+			instance_closing_drain(hub, server, hub.shutdown_deadline)
 		} else {
 			instance_queue_dispatch(hub)
 		}
@@ -531,13 +534,11 @@ run_windows :: proc(hub: ^App_Hub, launch: ^App_Start, options: Open_Options, se
 		for i := 0; i < hub.windows.count; {
 			w := hub.windows.data[i]
 			if !platform.is_closed(w.main.win) { i += 1; continue }
-			close    := memory.new(Window_Close, os.heap_allocator()) or { os.exit(1) }
-			close.app = hub_remove_window(hub, i)
-			window_close_start(close, final = !open && hub.windows.count == 0, retiring = retiring)
-			close.next, retiring = retiring, close
+			hub_retire_window(hub, i)
 		}
 	}
 
+	if !hub_finish_windows(hub, hub.shutdown_deadline) { os.exit(1) }
 	return .Done
 }
 
@@ -696,8 +697,15 @@ app_open :: proc(o: Open_Options) -> ^App {
 	if !prepared || !host.host_open(&app.main, app.shared, { title = APP_TITLE, .size, integrated_title = !o.headless, headless = o.headless }, view_build, app) {
 		if prepared {
 			log.error("classeur: no window")
-			ui.views_destroy(&app.views)
-			prefs_profile_stop(prefs_detach(app))
+			profile := prefs_detach(app)
+			if app.hub != nil && app.hub.windows.count == 0 && !app.headless {
+				// The initial host failed. Finish the detached writes under the instance deadline.
+				ui.views_destroy_begin(&app.views, &app.hub.unopened_storage)
+				app.hub.unopened_profile = profile
+			} else {
+				ui.views_destroy(&app.views)
+				prefs_profile_stop(profile)
+			}
 			prefs_discard(app)
 		}
 		prefs_page.program_files_destroy(&app.files)
@@ -798,8 +806,8 @@ app_open :: proc(o: Open_Options) -> ^App {
 	jobs_start(app)
 	places_load(app)
 	// (the files written as the window runs: their paths known now, a test's included)
-	if path := session_file(app); path != "" { store.writer_open(&app.session_writer, path) }
-	if path := layouts_file(app); path != "" { store.writer_open(&app.layouts_writer, path) }
+	persistence_open(&app.session_snapshot, &app.session_writer, session_file(app), .Session)
+	persistence_open(&app.layout_snapshot, &app.layouts_writer, layouts_file(app), .Layouts)
 	// (the window where it was: the toolkit's window.placement; secondary windows let the compositor place them)
 	if !app.headless && !app.standalone { prefs_page.placement_restore(&app.placement, &app.prefs, app.main.win) }
 	// The start's tabs at once: the session's come back when a worker has read them (start_read_done), so a settings'
@@ -852,8 +860,8 @@ folders_show :: proc(app: ^App, folders: []string, literal := false, intent: Loc
 			if !found {
 				for candidate, i in collections.to_slice(&p.tabs) {
 					if candidate.path == parent && !candidate.filter_open && !candidate.flat {
-						p.active = i
-						t        = candidate
+						panel_active_set(app, p, i)
+						t = candidate
 						break
 					}
 				}
@@ -882,7 +890,7 @@ folders_show :: proc(app: ^App, folders: []string, literal := false, intent: Loc
 
 		for t, i in collections.to_slice(&p.tabs) {
 			if t.path == want {
-				p.active = i
+				panel_active_set(app, p, i)
 				continue next
 			}
 		}
@@ -921,7 +929,7 @@ app_frame :: proc(app: ^App) {
 	jobs_submit(app)
 	app_tasks_flush(app)
 	if app.crumb_menu.anchor != 0 && app.crumb_menu.seen != app.frame { crumb_close(app) }
-	session_autosave(app)
+	session_autosave(app, ui.now_ms())
 	prefs_tidy(app) // (each round, a frame drawn or not: a change made with no frame is written too)
 	drag_run(app) // (between frames: it blocks until the drop)
 	tab_out_run(app)
@@ -1078,56 +1086,179 @@ app_tasks_stop :: proc(app: ^App, until: time.Monotonic_Instant) -> Read_Pools_J
 }
 
 Window_Close :: struct {
-	app:      ^App,
-	profile:  ^Preference_Profile,
-	storage:  ui.Storage_Close,
-	done:     Atomic(bool),
-	deadline: time.Monotonic_Instant,
-	workers_ended: bool,
+	app:     ^App,
+	profile: ^Preference_Profile,
+	storage: ui.Storage_Close,
+	done:    sync.Futex,
+	owners:  Atomic(int), // zero for caller-owned records
+	started: bool,
+	workers_ended:      bool,
+	persistence_failed: bool,
 	next: ^Window_Close,
 }
 
-window_close_start :: proc(close: ^Window_Close, final := false, retiring: ^Window_Close = nil) {
+window_close_start :: proc(close: ^Window_Close, start: proc(^Window_Close) -> bool = window_close_async) {
 	window_close_prepare(close)
-	now := time.monotonic_now()
-	close.deadline = time.monotonic_advance(now, INSTANCE_CLOSE_LIMIT)
-	if final {
-		// AppKit pumps the final join separately. It cannot extend a pending window's deadline.
-		for earlier := retiring; earlier != nil; earlier = earlier.next {
-			if !earlier.done.load(.Acquire) && time.monotonic_diff(earlier.deadline, close.deadline) > 0 {
-				close.deadline = earlier.deadline
-			}
-		}
-
-		window_close_final(close)
-		return
-	}
-	window_close_async(close)
+	close.started = start(close)
 }
 
-window_close_async :: proc(close: ^Window_Close) {
+window_close_async :: proc(close: ^Window_Close) -> bool {
 	worker_context := context
 	worker_context.allocator = os.heap_allocator()
-	if thread.create_and_start_with_data(close, window_close_work, worker_context, self_cleanup = true) == nil {
-		os.exit(1)
-	}
-}
-
-window_close_ready :: proc(close: ^Window_Close) -> bool {
-	if close.done.load(.Acquire) do return true
-	if time.monotonic_diff(time.monotonic_now(), close.deadline) <= 0 { os.exit(1) }
+	owned := close.owners.load(.Relaxed) != 0
+	if owned { _ = close.owners.add(1, .Relaxed) }
+	if thread.create_and_start_with_data(close, window_close_worker, worker_context, self_cleanup = true) != nil do return true
+	if owned { window_close_release(close) }
 	return false
 }
 
-app_close :: proc(app: ^App) {
-	close := Window_Close {.app}
-	window_close_start(&close)
+window_close_ready :: proc(close: ^Window_Close) -> bool { return close.done.load(.Acquire) != 0 }
 
-	for !window_close_ready(&close) {
-		_ = platform.poll_events(app.main.win, wait = true, timeout_ms = INSTANCE_CLOSE_POLL_MS)
+@(private = "file")
+window_close_release :: proc(close: ^Window_Close) {
+	if close.owners.sub(1, .Acq_Rel) == 1 { memory.free(close, os.heap_allocator()) }
+}
+
+@(private = "file")
+window_close_worker :: proc(data: rawptr) {
+	close := (^Window_Close)(data)
+	owned := close.owners.load(.Relaxed) != 0
+	window_close_work(close)
+	close.done.store(1, .Release)
+	if owned {
+		// The worker still owns the completion word after publishing the last access to the App.
+		sync.futex_signal(&close.done)
+		window_close_release(close)
+	}
+}
+
+hub_retire_window :: proc(hub: ^App_Hub, index: int, start: proc(^Window_Close) -> bool = window_close_async) {
+	close := memory.new(Window_Close, os.heap_allocator()) or { os.exit(1) }
+	close.app, close.next = hub_remove_window(hub, index), hub.retiring
+	close.owners.store(1, .Relaxed)
+	hub.retiring = close
+	window_close_start(close, start)
+}
+
+@(private)
+hub_reap_windows :: proc(hub: ^App_Hub) {
+	for link := &hub.retiring; link^ != nil; {
+		close := link^
+		if !close.started { close.started = window_close_async(close) }
+		if !window_close_ready(close) || !close.workers_ended || !host.host_close_ready(&close.app.main) {
+			link = &close.next
+			continue
+		}
+		link^ = close.next
+		window_close_finish(close)
+		window_close_release(close)
+	}
+}
+
+@(private = "file")
+hub_drain_windows :: proc(data: rawptr) {
+	hub := (^App_Hub)(data)
+
+	for close := hub.retiring; close != nil; close = close.next {
+		if close.started {
+			for !window_close_ready(close) { sync.futex_wait(&close.done, 0) }
+		} else {
+			window_close_work(close)
+			close.started = true
+			close.done.store(1, .Release)
+		}
+		if !close.workers_ended { os.exit(1) }
 	}
 
-	window_close_finish(&close)
+	// All direct post producers have stopped. The interface does not reap this Shared during the wait.
+	for close := hub.retiring; close != nil; close = close.next {
+		host.host_close_wait(&close.app.main)
+	}
+
+	updates_stop(hub)
+}
+
+hub_finish_windows :: proc(hub: ^App_Hub, deadline: time.Monotonic_Instant, run: Shutdown_Run = platform.run_shutdown) -> bool {
+	assert(hub.windows.count == 0, "last-window shutdown requires no live windows")
+	if !shutdown_phase(deadline, hub_drain_windows, hub, run) do return false
+	hub_release_windows(hub)
+	return true
+}
+
+@(private = "file")
+hub_release_windows :: proc(hub: ^App_Hub) {
+	retiring    := hub.retiring
+	hub.retiring = nil
+	renderer_owner: ^Window_Close
+
+	for close := retiring; close != nil; {
+		next := close.next
+		if hub.shared.main == &close.app.main {
+			renderer_owner = close
+		} else {
+			window_close_finish_after_wait(close)
+			window_close_release(close)
+		}
+		close = next
+	}
+
+	// Destroy the shared renderer only after all other hosts release their surfaces.
+	if renderer_owner != nil {
+		window_close_finish_after_wait(renderer_owner)
+		window_close_release(renderer_owner)
+	}
+}
+
+@(private = "file")
+hub_finish_windows_fixture :: proc(hub: ^App_Hub) {
+	window_close_fixture_run(hub.retiring.app, shutdown_deadline(), hub_drain_windows, hub)
+	hub_release_windows(hub)
+}
+
+app_close :: proc(app: ^App) {
+	close    := Window_Close {.app}
+	deadline := shutdown_deadline()
+	window_close_prepare(&close)
+	window_close_fixture_run(app, deadline, proc(data: rawptr) {
+			window_close_work(data)
+			window_close_wait_host(data)
+		}, &close)
+	window_close_finish_after_wait(&close)
+}
+
+// Fixtures that start a close themselves can join its host after checking the app worker's results.
+window_close_fixture_finish :: proc(close: ^Window_Close) {
+	window_close_fixture_run(close.app, shutdown_deadline(), window_close_wait_host, close)
+	window_close_finish_after_wait(close)
+}
+
+@(private = "file")
+window_close_fixture_run :: proc(app: ^App, deadline: time.Monotonic_Instant, work: proc(rawptr), data: rawptr) {
+	if platform.is_main_thread() {
+		if !shutdown_phase(deadline, work, data) { os.exit(1) }
+		return
+	}
+	// Windows unwatched tests have no native window to pump. Polling would also run the Shared's reaper.
+	assert(app.headless)
+	Fixture_Work :: struct { data: rawptr, work: proc(rawptr), done: sync.Sema }
+	fixture := Fixture_Work {data, work, {}}
+	run :: proc(data: rawptr) {
+		fixture := (^Fixture_Work)(data)
+		fixture.work(fixture.data)
+		sync.sema_post(&fixture.done)
+	}
+	worker := thread.create_and_start_with_data(&fixture, run, Context {allocator = os.heap_allocator()})
+	if worker == nil { os.exit(1) }
+	if !sync.sema_wait_with_timeout(&fixture.done, shutdown_remaining(deadline)) { os.exit(INSTANCE_CLOSE_TIMEOUT_EXIT) }
+	// Join before releasing the semaphore's storage.
+	if !thread.destroy(worker) { os.exit(1) }
+}
+
+@(private = "file")
+window_close_wait_host :: proc(data: rawptr) {
+	close := (^Window_Close)(data)
+	if !close.workers_ended { os.exit(1) }
+	host.host_close_wait(&close.app.main)
 }
 
 @(private = "file")
@@ -1174,6 +1305,7 @@ window_close_prepare :: proc(close: ^Window_Close) {
 	ui.file_pickers_destroy_begin(&app.main.state, &close.storage)
 	ui.palette_destroy_begin(&app.palette.pal, &close.storage)
 	ui.views_destroy_begin(&app.views, &close.storage)
+	host.host_close_begin(&app.main)
 }
 
 @(private)
@@ -1181,19 +1313,15 @@ window_close_work :: proc(data: rawptr) {
 	close := (^Window_Close)(data)
 	app   := close.app
 
-	defer close.done.store(true, .Release)
 	jobs_stop_begin(app)
 	// Refuse queued reads now, then wait for the in-flight reads after edits and final writes.
 	joined := app_tasks_stop(app, time.monotonic_now())
-	session_save(app)
-	layouts_flush(app)
-	store.writer_flush(&app.layouts_writer)
+	close.persistence_failed = !persistence_close(app)
 	if profile := close.profile; profile != nil {
 		config.user_writer_save(&profile.writer, &profile.user)
 		store.writer_flush(&profile.writer.file)
 	}
 
-	updates_stop(app)
 	prefs_page.install_end_finish(&app.install)
 	devtools.stop_finish(app.devtools)
 	app.devtools = nil
@@ -1212,16 +1340,21 @@ window_close_work :: proc(data: rawptr) {
 	collections.destroy(&app.mounting)
 	goto_close_work(app)
 	crumb_menu_free(app, true)
-	store.writer_close(&app.layouts_writer)
-	store.writer_close(&app.session_writer)
 	ui.storage_close_finish(&close.storage)
-	prefs_profile_stop(close.profile)
+	if !prefs_profile_stop(close.profile) { close.persistence_failed = true }
 	close.workers_ended = true
 }
 
+@(private = "file")
+window_close_finish_after_wait :: proc(close: ^Window_Close) {
+	if !host.host_close_ready(&close.app.main) { os.exit(1) }
+	window_close_finish(close)
+}
+
+@(private = "file")
 window_close_finish :: proc(close: ^Window_Close) {
-	if !close.workers_ended do return
 	app := close.app
+	if close.persistence_failed && app.hub != nil { app.hub.persistence_failed = true }
 	ui.use(&app.main.state)
 	thumbs_free(app)
 	icons_free(app)
@@ -1234,7 +1367,7 @@ window_close_finish :: proc(close: ^Window_Close) {
 	}
 	prefs_page.changelog_destroy(&app.changelog)
 	crash_bar.destroy(&app.crash_bar)
-	host.host_close(&app.main)
+	host.host_close_finish(&app.main)
 	app_free(app)
 	memory.free(app, os.heap_allocator())
 }
@@ -1291,8 +1424,6 @@ app_free :: proc(app: ^App) {
 	dnd_free(app)
 	memory.free(app.vol_from, heap)
 	memory.free(app.vol_to, heap)
-	memory.free(app.session_written, heap)
-	memory.free(app.session_seen, heap)
 	start_read_forget(app) // (a window closed before the start's read came)
 	prefs_page.placement_keeper_destroy(&app.placement)
 

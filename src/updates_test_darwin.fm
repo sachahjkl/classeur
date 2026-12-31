@@ -1,16 +1,21 @@
 #module classeur
 
 #import "std:memory"
+#import "std:sync"
 #import "std:testing"
 config :: #import "trame:config"
+font :: #import "trame:font"
 platform :: #import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
+ui :: #import "trame:ui"
 update :: #import "trame:update"
 
 @(test)
 macos_updates_use_the_bundle_worker_and_preference :: proc(test: ^testing.T) {
 	app := memory.new(App) or { testing.fail_now(test, "cannot allocate Classeur"); return }
 	defer memory.free(app, context.allocator)
+	hub: App_Hub
+	app.hub = &hub
 	prefs_read(app, nil)
 	defer {
 		prefs_profile_stop(prefs_detach(app))
@@ -24,12 +29,12 @@ macos_updates_use_the_bundle_worker_and_preference :: proc(test: ^testing.T) {
 	testing.expect_value(test, config.set_from_string(&app.prefs, prefs_page.UPDATE_AUTO_PREF, "false", .User), config.Set_Error.None)
 
 	updates_start(app)
-	defer updates_stop(app)
+	defer updates_stop(&hub)
 	if !testing.expect(test, has_updater(app)) do return
 	testing.expect_value(test, update.PLATFORM, update.PLATFORM_MACOS_ARM64)
-	testing.expect_value(test, app.updates.folder, update.latest_release_folder("sachahjkl/classeur", context.temp_allocator))
-	testing.expect_value(test, app.updates.mode, update.Auto_Mode.Off)
-	testing.expect(test, app.updates.options.install == nil, "the bundle does not use a setup record")
+	testing.expect_value(test, hub.updates.folder, update.latest_release_folder("sachahjkl/classeur", context.temp_allocator))
+	testing.expect_value(test, hub.updates.mode, update.Auto_Mode.Off)
+	testing.expect(test, hub.updates.options.install == nil, "the bundle does not use a setup record")
 }
 
 @(test)
@@ -45,4 +50,67 @@ macos_updates_restart_closes_the_whole_app :: proc(test: ^testing.T) {
 	_ = platform.poll_events(second.main.win, wait = false)
 	testing.expect(test, first.restart)
 	testing.expect(test, platform.is_closed(first.main.win) && platform.is_closed(second.main.win))
+}
+
+@(private = "file", nonblocking)
+follow_update_frame :: proc(app: ^App) {
+	updates_follow(app)
+}
+
+@(test)
+macos_updates_follow_in_a_nonblocking_frame :: proc(test: ^testing.T) {
+	app := memory.new(App) or { testing.fail_now(test, "cannot allocate Classeur"); return }
+	defer memory.free(app, context.allocator)
+	hub: App_Hub
+	app.hub      = &hub
+	app.headless = true
+	defer status_keep(app, "")
+	prefs_read(app, nil)
+	defer {
+		prefs_profile_stop(prefs_detach(app))
+		prefs_discard(app)
+	}
+	loaded :: config.USER_MAGIC + "\n" + prefs_page.UPDATE_AUTO_PREF + "\tfalse\n"
+	applied, _ := config.load_text(&app.prefs, loaded, .User)
+	if !testing.expect_value(test, applied, 1) do return
+
+	// A store path selects the managed phase without creating an updater thread or contacting a server.
+	managed_executable :: "/nix/store/classeur-update-frame-test"
+	updater := update.updater_start({exe = managed_executable})
+	if !testing.expect(test, updater != nil) do return
+	hub.update_owner = app
+	hub.updates      = {.updater, options = {prefs = &app.prefs}}
+	defer updates_stop(&hub)
+	pool := ui.chores()
+	if !testing.expect(test, pool != nil) do return
+	update.updater_policy_tasks(updater, pool)
+	if !testing.expect_value(test, update.status(updater).phase, update.Phase.Managed) do return
+	update.check_now(updater)
+	status    := update.status(updater)
+	notice, _ := update.notice(status)
+	if !testing.expect(test, status.asked && notice != "") do return
+
+	fonts: font.State
+	font.init(&fonts)
+	defer font.destroy(&fonts)
+	ui.init(&app.main.state, &fonts, nil)
+	defer ui.destroy(&app.main.state)
+	// Give the offscreen build a layout without creating a native window.
+	FRAME_SIDE :: 200
+	params := ui.Build_Params {window_size = {FRAME_SIDE, FRAME_SIDE}}
+	// Exercise initial publication and a changed choice even when the frame cannot acquire the updater lock.
+	sync.mutex_lock(&updater.mutex)
+	defer sync.mutex_unlock(&updater.mutex)
+	ui.build_frame(&app.main.state, params, app, follow_update_frame)
+	testing.expect(test, hub.updates.mode_set)
+	testing.expect_value(test, hub.updates.mode, update.Auto_Mode.Off)
+	testing.expect_value(test, hub.updates.serial, status.serial)
+	testing.expect_value(test, app.status, notice)
+
+	status_keep(app, "")
+	if !testing.expect_value(test, config.set_bool(&app.prefs, prefs_page.UPDATE_AUTO_PREF, true), config.Set_Error.None) do return
+	ui.build_frame(&app.main.state, params, app, follow_update_frame)
+	testing.expect_value(test, hub.updates.mode, update.Auto_Mode.Install)
+	testing.expect_value(test, hub.updates.serial, status.serial)
+	testing.expect_value(test, app.status, "")
 }

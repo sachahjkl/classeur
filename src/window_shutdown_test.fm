@@ -1,0 +1,299 @@
+#module classeur
+
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+time :: #import "std:temporal"
+config :: #import "trame:config"
+font :: #import "trame:font"
+platform :: #import "trame:platform"
+prefs_page :: #import "trame:prefs_page"
+render :: #import "trame:render"
+testkit :: #import "trame:testkit"
+ui :: #import "trame:ui"
+update :: #import "trame:update"
+fs :: #import "fs"
+
+// Bound a broken UI close that waits for the fixture before it can release the borrow.
+@(private = "file") SHUTDOWN_FONT_HOLD_LIMIT :: 10 * time.Second
+
+@(private = "file")
+Shutdown_Font_Probe :: struct {
+	family:    ui.Family_Face,
+	started:   Atomic(bool),
+	released:  sync.Futex,
+	timed_out: Atomic(bool),
+}
+
+@(private = "file")
+shutdown_font_start :: proc(test: ^testing.T, app: ^App, probe: ^Shutdown_Font_Probe) -> bool {
+	if !testing.expect(test, ui.chores() != nil) do return false
+	if !ui.view_is_open(&app.views, INSPECTOR_VIEW) {
+		ui.view_open(&app.views, INSPECTOR_VIEW, app, owner = &app.main.state)
+	}
+	ui.view_present(&app.views, INSPECTOR_VIEW, .External)
+	app_frames(app)
+	if !testing.expect(test, testkit.await(app, proc(app: ^App) -> bool {
+				app_frame(app)
+				return ui.view_window_state(&app.views, INSPECTOR_VIEW) != nil
+			}), "the inspector opened in its own offscreen host") do return false
+	state := ui.view_window_state(&app.views, INSPECTOR_VIEW)
+	if !testing.expect(test, state != &app.main.state && platform.is_offscreen(state.window)) do return false
+	source := ui.Font_Source { user = probe, face = proc(data: rawptr, _: string) -> font.Font_Id {
+			probe    := (^Shutdown_Font_Probe)(data)
+			deadline := time.monotonic_advance(time.monotonic_now(), SHUTDOWN_FONT_HOLD_LIMIT)
+			probe.started.store(true, .Release)
+
+			for probe.released.load(.Acquire) == 0 {
+				left := time.monotonic_diff(time.monotonic_now(), deadline)
+				if left <= 0 {
+					probe.timed_out.store(true, .Release)
+					break
+				}
+				_ = sync.futex_wait_with_timeout(&probe.released, 0, left)
+			}
+
+			return 0
+		}}
+	ui.family_face_set(state, &probe.family, "Shutdown fixture font", source)
+	return testing.expect(test, testkit.await(probe, proc(p: ^Shutdown_Font_Probe) -> bool {
+				return p.started.load(.Acquire)
+			}), "a worker borrowed the detached view's fonts")
+}
+
+@(private = "file")
+shutdown_font_release :: proc(probe: ^Shutdown_Font_Probe) {
+	probe.released.store(1, .Release)
+	sync.futex_signal(&probe.released)
+}
+
+@(test)
+test_window_shutdown_keeps_the_renderer_during_a_detached_font_borrow :: proc(test: ^testing.T) {
+	push_context (allocator = os.heap_allocator()) {
+		// Frames reset the temporary allocator before the next window uses this path.
+		directory := strings.clone(make_fixture(test, { "example.txt" }), context.allocator) or {
+			testing.fail_now(test, "cannot keep the fixture path across frames")
+			return
+		}
+		defer memory.free(directory, context.allocator)
+		hub: App_Hub
+		probe: Shutdown_Font_Probe
+		defer {
+			shutdown_font_release(&probe)
+
+			for hub.windows.count > 0 { hub_retire_window(&hub, hub.windows.count - 1) }
+
+			if hub.retiring != nil && !hub_finish_windows(&hub, shutdown_deadline()) { os.exit(1) }
+			ui.family_face_destroy(&probe.family)
+			hub_destroy(&hub)
+		}
+		first := hub_open_window(&hub, {folders = {directory}, headless = true}, show = false)
+		if !testing.expect(test, first != nil) do return
+		app_frame(first)
+		second := hub_open_window(&hub, {folders = {directory}, headless = true, profile_source = first}, show = false)
+		if !testing.expect(test, second != nil) do return
+		if !shutdown_font_start(test, second, &probe) do return
+
+		hub_retire_window(&hub, 1)
+		close := hub.retiring
+		if !testing.expect(test, testkit.await(close, window_close_ready), "application workers end before the font borrow") do return
+		hub_reap_windows(&hub)
+		if !testing.expect(test, hub.retiring == close && !probe.timed_out.load(.Acquire), "the detached view still pins its app") do return
+		if !testing.expect(test, hub.shared.main == &first.main && render.is_offscreen(&hub.shared.r)) do return
+		frame := first.frame
+		app_frames(first)
+		app_frame(first)
+		testing.expect(test, first.frame > frame, "the surviving window builds while the font is borrowed")
+
+		shutdown_font_release(&probe)
+		testing.expect(test, testkit.await(&hub, proc(hub: ^App_Hub) -> bool {
+					app_frame(hub.windows.data[0])
+					hub_reap_windows(hub)
+					return hub.retiring == nil
+				}), "reap the app after the detached view returns its borrow")
+		testing.expect(test, hub.shared.main == &first.main && render.is_offscreen(&hub.shared.r))
+	}
+}
+
+@(test)
+test_window_shutdown_final_deadline_covers_a_detached_font_borrow :: proc(test: ^testing.T) {
+	child_arg :: "--classeur-font-shutdown-child"
+	child_env :: "CLASSEUR_FONT_SHUTDOWN_CHILD"
+	child_limit :: 15 * time.Second
+	font_shutdown_bound :: 2 * time.Second
+	if len(os.args) == 3 && os.args[1] == child_arg && os.get_env(child_env, context.temp_allocator) == "1" {
+		defer os.exit(1)
+		push_context (allocator = os.heap_allocator()) {
+			directory := os.args[2]
+			hub: App_Hub
+			probe: Shutdown_Font_Probe
+			app := hub_open_window(&hub, {folders = {directory}, headless = true}, show = false)
+			if !testing.expect(test, app != nil) || !shutdown_font_start(test, app, &probe) do return
+			hub_retire_window(&hub, 0)
+			if !testing.expect(test, testkit.await(hub.retiring, window_close_ready) &&
+				hub.retiring.workers_ended && !probe.timed_out.load(.Acquire)) do return
+			// Leave only the font job running and let the final worker encounter the held borrow.
+			deadline := time.monotonic_advance(time.monotonic_now(), font_shutdown_bound)
+			_         = hub_finish_windows(&hub, deadline)
+		}
+		return
+	}
+	executable, path_error := os.executable_path(context.temp_allocator)
+	if !testing.expect_value(test, path_error, os.Error.None) do return
+	directory := make_fixture(test, {"example.txt"})
+	child, start_error := os.process_start({command = {executable, child_arg, directory},
+			env = {format.temp("{}={}", testing.TEST_FILTER_VARIABLE, test.name), child_env + "=1"}})
+	if !testing.expect_value(test, start_error, os.Error.None) do return
+	defer _ = os.process_close(&child)
+	result, wait_error := os.process_wait(&child, child_limit)
+	if wait_error == .Timeout {
+		_    = os.process_kill(&child)
+		_, _ = os.process_wait(&child, child_limit)
+	}
+	if !testing.expect_value(test, wait_error, os.Error.None) do return
+	testing.expect_value(test, result.exit_code, INSTANCE_CLOSE_TIMEOUT_EXIT)
+}
+
+@(private = "file")
+shutdown_test_updater :: proc(hub: ^App_Hub, app: ^App) -> ^update.Updater {
+	// A store path exercises updater publication without starting a network worker.
+	updates_bind(hub, app)
+	hub.updates.updater = update.updater_start({
+			exe  = "/nix/store/classeur-window-shutdown-test",
+			news = updates_wake,
+			user = hub,
+		})
+	if hub.updates.updater != nil { update.updater_policy_tasks(hub.updates.updater, ui.chores()) }
+	return hub.updates.updater
+}
+
+@(test)
+test_window_shutdown_keeps_the_updater_with_a_survivor :: proc(test: ^testing.T) {
+	push_context (allocator = os.heap_allocator()) {
+		directory := strings.clone(make_fixture(test, { "example.txt" }), context.allocator) or {
+			testing.fail_now(test, "cannot keep the fixture path across frames")
+			return
+		}
+		defer memory.free(directory, context.allocator)
+		hub: App_Hub
+		defer hub_destroy(&hub)
+		first := hub_open_window(&hub, {folders = {directory}, headless = true}, show = false)
+		if !testing.expect(test, first != nil) do return
+		second := hub_open_window(&hub, {folders = {directory}, headless = true, profile_source = first}, show = false)
+		if !testing.expect(test, second != nil) do return
+		updater := shutdown_test_updater(&hub, first)
+		defer {
+			for hub.windows.count > 0 { hub_retire_window(&hub, hub.windows.count - 1) }
+
+			_ = hub_finish_windows(&hub, shutdown_deadline())
+		}
+		if !testing.expect(test, updater != nil) do return
+		testing.expect_value(test, config.set_bool(&first.prefs, prefs_page.UPDATE_AUTO_PREF, false, .Command_Line), config.Set_Error.None)
+
+		{
+			// A per-window updater stop would wait for this lock before publishing the close.
+			sync.mutex_lock(&updater.mutex)
+			defer sync.mutex_unlock(&updater.mutex)
+			platform.request_close(first.main.win)
+			_ = platform.poll_events(first.main.win, wait = false)
+			if !testing.expect(test, platform.is_closed(first.main.win)) do return
+			hub_retire_window(&hub, 0)
+			if !testing.expect(test, testkit.await(hub.retiring, window_close_ready), "the first close drains while the updater is locked") do return
+			testing.expect(test, hub.update_owner == second && app_updater(second) == updater)
+			pref_set_bool(second, "files.show_hidden", true)
+			app_frame(second)
+			testing.expect(test, second.show_hidden && !platform.is_closed(second.main.win))
+		}
+		third := hub_open_window(&hub, {folders = {directory}, headless = true, profile_source = second}, show = false)
+		if !testing.expect(test, third != nil) do return
+		renderer_owner := hub.retiring
+		hub_retire_window(&hub, 0)
+		if !testing.expect(test, testkit.await(&hub, proc(hub: ^App_Hub) -> bool {
+					app_frame(hub.windows.data[0])
+					hub_reap_windows(hub)
+					return hub.retiring == nil || hub.retiring.next == nil
+				}), "the second window retires while the third keeps building") do return
+		// The second window has been destroyed. The offscreen renderer still needs the first host.
+		testing.expect(test, hub.retiring == renderer_owner && hub.update_owner == third)
+		testing.expect(test, hub.shared.main == &first.main && render.is_offscreen(&hub.shared.r))
+		link := ui.task_link(&third.main.state)
+		defer ui.task_link_release(link)
+		testing.expect(test, link != nil && hub.update_wake.load(.Acquire) == link)
+		testing.expect(test, hub.updates.options.prefs == &third.prefs)
+		auto := config.ref_of(&third.prefs, prefs_page.UPDATE_AUTO_PREF)
+		if !testing.expect(test, auto != config.NO_REF) do return
+		testing.expect_value(test, config.entry(&third.prefs, auto).source, config.Source.Command_Line)
+		testing.expect(test, !config.bool_of(&third.prefs, prefs_page.UPDATE_AUTO_PREF))
+		testing.expect(test, hub.updates.mode_set && hub.updates.mode == .Off)
+		// Some replies need an active build. Let a frame clear earlier wakes before sending news.
+		if !testing.expect(test, testkit.await(third, proc(app: ^App) -> bool {
+					had_posts := ui.posts_pending(&app.main.state)
+					app_frames(app)
+					app_frame(app)
+					return !had_posts && !ui.posts_pending(&app.main.state)
+				}), "the third window drains its earlier posts") do return
+		before := ui.post_stats(&third.main.state)
+		serial := hub.updates.serial
+		update.check_now(updater)
+		after := ui.post_stats(&third.main.state)
+		testing.expect(test, after.posted > before.posted && after.wakes > before.wakes,
+			"the updater wakes the third window through its post queue")
+		app_frame(third)
+		testing.expect(test, hub.updates.serial > serial)
+		testing.expect_value(test, hub.updates.serial, update.status(updater).serial)
+	}
+}
+
+@(test)
+test_window_shutdown_drains_after_worker_start_refusal :: proc(test: ^testing.T) {
+	push_context (allocator = os.heap_allocator()) {
+		directory    := make_fixture(test, {"example.txt"})
+		session_path := fs.join(directory, "session", context.temp_allocator)
+		hub: App_Hub
+		defer hub_destroy(&hub)
+		app := hub_open_window(&hub, {folders = {directory}, session = session_path, headless = true}, show = false)
+		if !testing.expect(test, app != nil) do return
+		updater := shutdown_test_updater(&hub, app)
+		testing.expect(test, updater != nil)
+		pref_set_bool(app, "files.show_hidden", true)
+		deadline := shutdown_deadline()
+		platform.request_close(app.main.win)
+		_ = platform.poll_events(app.main.win, wait = false)
+		instance_closing_drain(&hub, nil, deadline)
+		hub_retire_window(&hub, 0, proc(_: ^Window_Close) -> bool { return false })
+		defer if hub.retiring != nil { _ = hub_finish_windows(&hub, deadline) }
+
+		close := hub.retiring
+		testing.expect(test, !close.started && !window_close_ready(close))
+		testing.expect(test, hub.update_owner == nil && hub.updates.options.prefs == nil && hub.updates.options.install == nil)
+		refuse :: proc(_: proc(rawptr), _: rawptr, _: time.Duration) -> bool { return false }
+		testing.expect(test, !hub_finish_windows(&hub, deadline, refuse))
+		testing.expect(test, hub.retiring == close && close.app == app && hub.updates.updater == updater)
+		if !testing.expect(test, hub_finish_windows(&hub, deadline)) do return
+		testing.expect(test, hub.retiring == nil && hub.updates.updater == nil && hub.update_wake.load(.Acquire) == nil)
+		testing.expect(test, hub.shared.main == nil)
+		prefs_path := strings.concatenate({session_path, ".prefs"}, context.temp_allocator) or_else ""
+		text, read := testkit.try_read_fixture(test, prefs_path, os.heap_allocator())
+		defer memory.free(text, os.heap_allocator())
+		testing.expect(test, read && strings.contains(string(text), "files.show_hidden\ttrue"))
+		instance_queue_cleanup(&hub.launches)
+	}
+}
+
+@(test)
+test_window_shutdown_releases_the_profile_without_a_first_window :: proc(test: ^testing.T) {
+	push_context (allocator = os.heap_allocator()) {
+		root := testkit.temp_folder(test, "classeur-failed-start")
+		hub  := App_Hub {private_root = root}
+		defer hub_destroy(&hub)
+		launch: App_Start
+		result := run_windows(&hub, &launch, {headless = true}, setup_asked = false)
+		if !testing.expect(test, result == .Failed && hub.windows.count == 0 && hub.launches.closing.load(.Acquire)) do return
+		finish := Instance_End {program = &launch.program, hub = &hub, standalone = true, release_preload = true}
+		if !testing.expect(test, shutdown_phase(hub.shutdown_deadline, instance_end_work, &finish)) do return
+		testing.expect(test, !os.exists(root))
+	}
+}

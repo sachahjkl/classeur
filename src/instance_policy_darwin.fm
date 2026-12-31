@@ -1,8 +1,6 @@
 #+build darwin
 #module classeur
 
-#import "std:os"
-time :: #import "std:temporal"
 host :: #import "trame:host"
 platform :: #import "trame:platform"
 
@@ -21,13 +19,4 @@ instance_window_ready :: proc(app: ^App) -> bool {
 	if tab == nil || tab.kind != .Location || tab.loading || !tab.folder.loaded do return false
 	listing := &tab.folder.listing
 	return listing.error == .None && listing.path != "" && listing.path == tab.path
-}
-
-window_close_final :: proc(close: ^Window_Close) {
-	left := time.monotonic_diff(time.monotonic_now(), close.deadline)
-	if left <= 0 || !platform.run_shutdown(window_close_work, close, left) { os.exit(1) }
-}
-
-instance_finish :: proc(finish: ^Instance_End) {
-	if !platform.run_shutdown(instance_end_work, finish, INSTANCE_CLOSE_LIMIT) { os.exit(1) }
 }

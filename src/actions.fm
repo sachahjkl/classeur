@@ -86,7 +86,7 @@ act_open_new_tab :: proc(app: ^App) {
 		tab_open(app, p, fs.join(t.path, e.name, context.temp_allocator), at)
 	}
 
-	p.active = clamp(p.active, 0, p.tabs.count - 1)
+	panel_active_set(app, p, clamp(p.active, 0, p.tabs.count - 1))
 }
 
 act_open_other_panel :: proc(app: ^App) {
@@ -106,7 +106,7 @@ open_other_panel_at :: proc(app: ^App, path: string) {
 	}
 	other := app.panels.data[(app.focus + 1) % app.panels.count]
 	panel_go(app, other, path)
-	app.focus = (app.focus + 1) % app.panels.count
+	panel_focus_set(app, (app.focus + 1) % app.panels.count)
 }
 
 act_open_system :: proc(app: ^App) {
@@ -418,7 +418,7 @@ keys_step :: proc(app: ^App, by: int) {
 	case side && to == 0: keys_to(app, .Sidebar)
 	case insp && to == n - 1: keys_to(app, .Inspector)
 	case:
-		app.focus = to - first
+		panel_focus_set(app, to - first)
 		keys_to(app, .List)
 	}
 }
@@ -1339,11 +1339,13 @@ bookmark_toggle :: proc(app: ^App, path: string) {
 		if p == path {
 			memory.free(p, heap)
 			collections.ordered_remove(&app.bookmarks, i)
+			session_changed(app)
 			return
 		}
 	}
 
 	_ = collections.append(&app.bookmarks, (strings.clone(path, heap) or_else ""))
+	session_changed(app)
 }
 
 act_bookmark :: proc(app: ^App) { if t := current_tab(app); t != nil { bookmark_toggle(app, t.path) } }
@@ -1364,11 +1366,13 @@ bookmarked :: proc(app: ^App, path: string) -> bool {
 }
 
 act_recents_clear :: proc(app: ^App) {
+	if app.recents.count == 0 do return
 	heap := os.heap_allocator()
 
 	for p in collections.to_slice(&app.recents) { memory.free(p, heap) }
 
 	collections.clear(&app.recents)
+	session_changed(app)
 }
 
 // `path` on the clipboard, as text (a place of the sidebar).
@@ -1379,7 +1383,7 @@ path_to_clipboard :: proc(app: ^App, path: string) {
 	announce(app, .Good, i18n.tr("The path is copied."))
 }
 
-act_lock :: proc(app: ^App) { if t := current_tab(app); t != nil { t.locked = !t.locked } }
+act_lock :: proc(app: ^App) { if t := current_tab(app); t != nil { tab_lock_toggle(app, t) } }
 
 act_view_details :: proc(app: ^App) { if t := current_tab(app); t != nil { tab_set_zoom(app, t, 0) } }
 

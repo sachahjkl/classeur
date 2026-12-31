@@ -204,7 +204,11 @@ tab_set_zoom :: proc(app: ^App, t: ^Tab, zoom: int) {
 	if t.path == THIS_PC do return
 	previous := tab_mode(t)
 	key      := previous == .Columns ?t.cols_key: t.vl.key
-	t.zoom    = clamp(zoom, 0, len(ZOOMS) - 1)
+	next     := clamp(zoom, 0, len(ZOOMS) - 1)
+	if t.zoom != next {
+		t.zoom = next
+		session_changed(app)
+	}
 	app.default_zoom = t.zoom
 	if is_group_page(t.path) { t.storage_scroll = true; return }
 	if previous != tab_mode(t) && key != 0 && key == ui.focus_key() { t.focus_due = .List }
@@ -228,14 +232,23 @@ panel_tab_flush :: proc(panel: ^Panel) -> bool {
 	return ui.tab_edge_flush(tab != nil ?tab.edge: .Inherit, panel.edge, .Rounded)
 }
 
-panel_tab_edge_set :: proc(panel: ^Panel, choice: ui.Tab_Edge, all: bool) {
+panel_tab_edge_set :: proc(app: ^App, panel: ^Panel, choice: ui.Tab_Edge, all: bool) {
 	if !all {
-		if tab := panel_active_tab(panel); tab != nil { tab.edge = choice }
+		if tab := panel_active_tab(panel); tab != nil && tab.edge != choice {
+			tab.edge = choice
+			session_changed(app)
+		}
 		return
 	}
+	changed   := panel.edge != choice
 	panel.edge = choice
 
-	for tab in collections.to_slice(&panel.tabs) { tab.edge = .Inherit }
+	for tab in collections.to_slice(&panel.tabs) {
+		changed  = changed || tab.edge != .Inherit
+		tab.edge = .Inherit
+	}
+
+	if changed { session_changed(app) }
 }
 
 tab_path :: proc(app: ^App, path: string) -> string {
@@ -356,7 +369,8 @@ tab_go_path :: proc(app: ^App, t: ^Tab, path: string, history: bool, literal := 
 	t.reveal_scroll = nil
 	old := history ?t.back.data[t.back.count - 1].path: ""
 	if old != "" && !is_group_page(old) && fs.parent(old) == clean { t.reveal_name = (strings.clone(fs.base(old), context.allocator) or_else "") }
-	t.path       = clean
+	t.path = clean
+	session_changed(app)
 	t.reload_due = false
 	watcher_invalidate(app)
 	t.flat = false
@@ -751,6 +765,7 @@ tab_prepare_view :: proc(app: ^App, t: ^Tab) {
 tab_sort_set :: proc(app: ^App, t: ^Tab, sort: fs.Sort) {
 	if t.folder.sort == sort do return
 	t.folder.sort = sort
+	session_changed(app)
 	tab_prepare_view(app, t)
 }
 
@@ -1135,6 +1150,7 @@ load_done :: proc(data: rawptr, _: u64) {
 			old := t.path
 			tab_select_forget(job.app, t)
 			t.path = (strings.clone(up, context.allocator) or_else "")
+			session_changed(job.app)
 			memory.free(old, context.allocator)
 			t.reload_due = false
 			watcher_invalidate(job.app)
@@ -1299,16 +1315,25 @@ panel_tab :: proc(p: ^Panel) -> ^Tab {
 
 // The location to return to when Settings goes away, or -1 if the panel has no location.
 panel_location_index :: proc(p: ^Panel) -> int {
-	t := panel_active_tab(p)
-	if t == nil do return -1
-	if t.kind == .Location do return p.active
+	if p == nil do return -1
+	return panel_saved_location({live = p, panel = save_panel(p)})
+}
 
-	for candidate, i in collections.to_slice(&p.tabs) {
-		if candidate.id == t.return_tab do return i
-	}
+panel_focus_set :: proc(app: ^App, index: int) {
+	if app.focus == index do return
+	app.focus = index
+	session_changed(app)
+}
 
-	if p.tabs.count == 1 do return -1
-	return p.active > 0 ?p.active - 1: 1
+panel_active_set :: proc(app: ^App, panel: ^Panel, index: int) {
+	if panel.active == index do return
+	panel.active = index
+	session_changed(app)
+}
+
+tab_lock_toggle :: proc(app: ^App, tab: ^Tab) {
+	tab.locked = !tab.locked
+	session_changed(app)
 }
 
 tab_activate :: proc(app: ^App, p: ^Panel, index: int) {
@@ -1316,7 +1341,7 @@ tab_activate :: proc(app: ^App, p: ^Panel, index: int) {
 	if t.kind == .Settings {
 		if previous := panel_tab(p); previous != nil { t.return_tab = previous.id }
 	}
-	p.active = index
+	panel_active_set(app, p, index)
 	keys_to(app, .List)
 }
 
@@ -1352,6 +1377,7 @@ tab_open :: proc(app: ^App, p: ^Panel, path: string, at: int = -1, literal := fa
 	i       := at < 0 ?p.tabs.count: min(at, p.tabs.count)
 	_        = collections.insert(&p.tabs, i, t)
 	p.active = i
+	session_changed(app)
 	if uri { tab_go(app, t, path, history = false, intent = intent) }
 	if watcher_folder(t) { watcher_invalidate(app) }
 }
@@ -1384,6 +1410,7 @@ tab_adopt :: proc(app: ^App, p: ^Panel, t: ^Tab, at: int = -1) {
 	i       := at < 0 ?p.tabs.count: min(at, p.tabs.count)
 	_        = collections.insert(&p.tabs, i, t)
 	p.active = i
+	session_changed(app)
 	watcher_reattach(app, t)
 	// A tab can keep showing its loaded rows while the destination refreshes them.
 	if !t.folder.loaded || t.loading || t.reload_due { tab_load(app, t) }
@@ -1406,6 +1433,7 @@ tab_detach :: proc(app: ^App, p: ^Panel, i: int) -> ^Tab {
 	t.selection_summary_version, t.selection_summary_rows = 0, 0
 	if t.kind == .Settings && p.active == i { p.active = panel_location_index(p) }
 	collections.ordered_remove(&p.tabs, i)
+	session_changed(app)
 	if watcher_folder(t) { watcher_invalidate(app) }
 	if p.active > i { p.active -= 1 }
 	if p.active >= p.tabs.count { p.active = p.tabs.count - 1 }
@@ -1450,6 +1478,7 @@ panel_close :: proc(app: ^App, p: ^Panel) {
 		// (the panel under it, the top of its column now)
 		if !p.below && i + 1 < app.panels.count && app.panels.data[i + 1].below { app.panels.data[i + 1].below = false }
 		collections.ordered_remove(&app.panels, i)
+		session_changed(app)
 		panel_destroy(p, app)
 		if app.focus >= app.panels.count { app.focus = app.panels.count - 1 }
 		return
@@ -1462,24 +1491,28 @@ RECENTS_MAX :: 12
 recent_add :: proc(app: ^App, path: string) {
 	for p, i in collections.to_slice(&app.recents) {
 		if p == path {
+			if i == 0 do return
 			collections.ordered_remove(&app.recents, i)
 			_ = collections.insert(&app.recents, 0, p)
+			session_changed(app)
 			return
 		}
 	}
 
 	_ = collections.insert(&app.recents, 0, (strings.clone(path, context.allocator) or_else ""))
+	session_changed(app)
 	if app.recents.count > RECENTS_MAX {
 		if old_recent, ok := collections.pop(&app.recents); ok { memory.free(old_recent, context.allocator) }
 	}
 }
 
 // One step back with no read (several steps of the history menu: the last one reads).
-tab_back_quiet :: proc(t: ^Tab) {
+tab_back_quiet :: proc(app: ^App, t: ^Tab) {
 	if t.back.count == 0 do return
 	to, _ := collections.pop(&t.back)
 	_      = collections.append(&t.forward, tab_visit(t))
 	t.path = to.path
+	session_changed(app)
 	memory.free(to.name, context.allocator)
 }
 

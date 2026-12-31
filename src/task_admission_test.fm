@@ -251,7 +251,7 @@ test_shutdown_admission_saves_after_late_thumbnail :: proc(t: ^testing.T) {
 			testing.expect(t, close.workers_ended, "the late read is joined before cleanup")
 			if close.workers_ended { testing.expect(t, thumbnail.decoded) }
 			else { _ = tasks.stop(&app.thumb_pool, bound = SHUTDOWN_GATE_BOUND) }
-			window_close_finish(&close)
+			window_close_fixture_finish(&close)
 			bytes, saved := testkit.try_read_fixture(t, session_path, heap)
 			defer memory.free(bytes, heap)
 			testing.expect(t, saved && strings.contains(string(bytes), late_tab), "the final session includes the new tab")
@@ -323,7 +323,7 @@ test_shutdown_admission_runs_deferred_rename_before_job_joins :: proc(t: ^testin
 				primary_close.app = hub_remove_window(&hub, 0)
 				window_close_start(&primary_close)
 				if testing.expect(t, testkit.await(&primary_close, window_close_ready)) {
-					testing.expect(t, primary_close.workers_ended && !close.done.load(.Acquire))
+					testing.expect(t, primary_close.workers_ended && !window_close_ready(&close))
 					prefs_path   := strings.concatenate({session_path, ".prefs"}, context.temp_allocator) or_else ""
 					prefs, saved := testkit.try_read_fixture(t, prefs_path, heap)
 					defer memory.free(prefs, heap)
@@ -333,7 +333,7 @@ test_shutdown_admission_runs_deferred_rename_before_job_joins :: proc(t: ^testin
 			sync.sema_post(&move.release)
 			if !testing.expect(t, testkit.await(&close, window_close_ready)) do return
 			testing.expect(t, close.workers_ended)
-			window_close_finish(&close)
-			if primary_close.app != nil { window_close_finish(&primary_close) }
+			window_close_fixture_finish(&close)
+			if primary_close.app != nil { window_close_fixture_finish(&primary_close) }
 		})
 }

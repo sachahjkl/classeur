@@ -2,11 +2,14 @@
 
 #import "std:memory"
 #import "std:os"
+#import "std:strings"
 #import "std:testing"
 config :: #import "trame:config"
 testkit :: #import "trame:testkit"
 unwatched :: #import "trame:testkit/unwatched"
 fs :: #import "fs"
+store :: #import "trame:store"
+ui :: #import "trame:ui"
 
 @(test)
 test_session_profile_close_orders :: proc(t: ^testing.T) {
@@ -38,14 +41,12 @@ test_session_profile_close_orders :: proc(t: ^testing.T) {
 				prefs_tidy(first)
 				_ = config.set_string(&second.prefs, "files.date_format", "day month year")
 				testing.expect_value(t, config.string_of(&first.prefs, "files.date_format"), "day month year")
-				ordered_first := hub_remove_window(&hub, primary_closes_first ?0: 1)
-				retiring      := Window_Close {app = ordered_first}
-				window_close_start(&retiring)
+				hub_retire_window(&hub, primary_closes_first ?0: 1)
 				remaining := hub.windows.data[0]
 				pref_set_bool(remaining, "files.folders_first", false)
 				prefs_tidy(remaining)
-				if !testing.expect(t, testkit.await(&retiring, window_close_ready), "the first close finishes") do return
-				window_close_finish(&retiring)
+				if !testing.expect(t, testkit.await(hub.retiring, window_close_ready), "the first window's workers finish") do return
+				hub_reap_windows(&hub)
 				hub_close_window(&hub, 0)
 
 				reopened := app_open(options)
@@ -106,4 +107,88 @@ test_session_profile_private_window :: proc(t: ^testing.T) {
 			defer app_close(reopened)
 			testing.expect(t, reopened.show_hidden && reopened.settings.show_extensions, "the ordinary profile is unchanged")
 		})
+}
+
+@(test)
+test_session_profile_failed_final_write_blocks_relaunch :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) { profile_relaunch_case(t, retry_succeeds = false) })
+}
+
+@(test)
+test_session_profile_successful_retry_allows_relaunch :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) { profile_relaunch_case(t, retry_succeeds = true) })
+}
+
+@(private = "file")
+profile_relaunch_case :: proc(t: ^testing.T, retry_succeeds: bool) {
+	heap         := os.heap_allocator()
+	directory    := testkit.temp_folder(t, "classeur-profile-relaunch")
+	session_path := fs.join(directory, "session", heap)
+	defer memory.free(session_path, heap)
+	prefs_path := fs.join(directory, "session.prefs", heap)
+	defer memory.free(prefs_path, heap)
+	restart_marker := fs.join(directory, "restart-requested", heap)
+	defer memory.free(restart_marker, heap)
+	install_marker := fs.join(directory, "install-launch-requested", heap)
+	defer memory.free(install_marker, heap)
+
+	hub: App_Hub
+	defer hub_destroy(&hub)
+	options := Open_Options {folders = {directory}, headless = true, session = session_path}
+	first   := hub_open_window(&hub, options, show = false)
+	if !testing.expect(t, first != nil && wait_start_read(first)) do return
+	last := hub_open_window(&hub, {folders = {directory}, headless = true, standalone = true, profile_source = first}, show = false)
+	if !testing.expect(t, last != nil) do return
+	profile := first.profile
+	if !testing.expect(t, last.profile == profile && profile.writer.file.saver.thread != nil) do return
+
+	removed := os.remove(prefs_path)
+	if !testing.expect(t, removed == .None || removed == .Not_Found) do return
+	if !testing.expect_value(t, os.make_directory(prefs_path), os.Error.None) do return
+	ui.use(&first.main.state)
+	pref_set_bool(first, "files.show_hidden", true)
+	if !testing.expect(t, testkit.await(profile, proc(p: ^Preference_Profile) -> bool {
+				config.user_writer_save(&p.writer, &p.user)
+				return p.writer.version == p.user.user_version
+			}), "admit the first preferences edit") do return
+	if !testing.expect(t, !store.writer_drain(&profile.writer.file) && profile.writer.failed.load(.Acquire), "the file writer reports a real write failure") do return
+	if !retry_succeeds {
+		prefs_tidy(first)
+		testing.expect(t, !profile.writer.failed.load(.Acquire), "the UI consumed the failure notification")
+	}
+
+	hub_close_window(&hub, 0)
+	if !testing.expect(t, !hub.persistence_failed && last.profile == profile && profile.windows == 1, "closing the first window keeps the shared writer") do return
+	if retry_succeeds {
+		testing.expect(t, profile.writer.failed.load(.Acquire), "the old notification can outlive a successful retry")
+		if !testing.expect_value(t, os.remove(prefs_path), os.Error.None) do return
+	}
+	ui.use(&last.main.state)
+	pref_set_bool(last, "files.show_extensions", false)
+	testing.expect(t, profile.writer.version != profile.user.user_version, "close must save the new edit")
+	last.install.launch = strings.clone(install_marker, heap) or { testing.fail_now(t, "allocate the installed launch path"); return }
+	updates_restart(last)
+	hub_close_window(&hub, 0)
+
+	testing.expect_value(t, hub.persistence_failed, !retry_succeeds)
+	testing.expect(t, hub.restart && hub.install_launch == install_marker, "both window requests reached the hub")
+	install_path      := hub.install_launch
+	hub.install_launch = ""
+	instance_relaunch(&hub, restart_marker, profile_record_launch, profile_record_launch)
+	hub.install_launch, hub.restart = install_path, false
+	instance_relaunch(&hub, restart_marker, profile_record_launch, profile_record_launch)
+	testing.expect(t, os.is_file(restart_marker) == retry_succeeds, "the final write controls normal restart")
+	testing.expect(t, os.is_file(install_marker) == retry_succeeds, "the final write controls launch of the installed copy")
+
+	if retry_succeeds {
+		reopened := app_open(options)
+		if !testing.expect(t, reopened != nil) do return
+		defer app_close(reopened)
+		testing.expect(t, reopened.show_hidden && !reopened.settings.show_extensions, "both windows' edits reached disk after retry")
+	}
+}
+
+@(private = "file")
+profile_record_launch :: proc(path: string) -> bool {
+	return os.write_entire_file(path, transmute([]u8) string("launched")) == .None
 }
