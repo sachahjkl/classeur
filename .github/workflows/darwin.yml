@@ -102,7 +102,7 @@ jobs:
           otool -L build/classeur | grep -F '/NetFS.framework/'
           run_tests drop_offer_ 4 ./build/classeurtool test src
           run_tests finder_ 7 check_finder
-          run_tests zip_ 44
+          run_tests zip_ 45
           run_tests zip_darwin_ 12
           run_tests macos_menu_ 6
           run_tests test_controls_follow_the_rounding 1
@@ -131,6 +131,7 @@ jobs:
           run_tests test_watch 7
           run_tests test_prepared_file_transfers_release_busy_window 1
           run_tests test_prepared_file_drag_ 2
+          run_tests test_archive_drag_export 1
           run_tests test_prepared_clipboard_ 11
           run_tests test_paste_ 5
       - name: Prepare disk image resources
