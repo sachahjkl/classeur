@@ -554,9 +554,7 @@ hub_wait :: proc(hosts: []^host.Host, bounded: bool) {
 	for h in hosts {
 		if platform.is_closed(h.win) do continue
 		platform.wait_event(h.win, limit)
-
-		for window in hosts { window.slept = !window.word_due }
-
+		host.hosts_waited(hosts)
 		return
 	}
 }

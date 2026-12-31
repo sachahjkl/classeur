@@ -57,6 +57,8 @@ through the system handoff. The shadow margin belongs to the capture, not the vi
 - On systems with a built-in installer, keep an explicit Setup request on its window until the next build.
   Opening the dialog needs that window's active UI state. A launch or a test can run outside any build.
 - `app_run` drives every open window in one loop (`host.hosts_wait` and `app_frame`). When the first window closes while another stays open, `host.host_close` hands the renderer to the remaining window (`trame`'s `first-window.md`).
+- During shutdown, a retiring window bounds the wait for every other window. Let Trame classify the wait
+  for each window. A pending Metal drawable or Wayland frame callback keeps its animation clock active.
 - A system drop can run inside the source's drag call or after it returns. While the call runs, the hub
   identifies the source window and the one tab it offers. The target can take that live tab immediately.
   After the call, the target can claim the detached tab from the hub for a bounded number of rounds.
