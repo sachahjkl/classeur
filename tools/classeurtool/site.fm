@@ -29,7 +29,7 @@ site_meta :: proc() -> tk_site.Meta {
 
 // Use the full release URLs so the checks cover the repository and version.
 SITE_DOWNLOADS := [3]tk_site.Download {
-	{os = "linux", label = "Linux", href = "https://github.com/sachahjkl/classeur/releases/download/v{{version}}/classeur-{{version}}-linux-x64.tar.gz", detail = "v{{version}} · x64 · .tar.gz"},
-	{os = "windows", label = "Windows 10/11", href = "https://github.com/sachahjkl/classeur/releases/download/v{{version}}/classeur-{{version}}-windows-x64.zip", detail = "v{{version}} · x64 · .zip"},
-	{os = "macos", label = "macOS", href = "https://github.com/sachahjkl/classeur/releases/download/v{{version}}/classeur-{{version}}-macos-arm64.dmg", detail = "v{{version}} · Apple Silicon · .dmg"},
+	{os = "macos", label = "Mac", href = "https://github.com/sachahjkl/classeur/releases/download/v{{version}}/classeur-{{version}}-macos-arm64.dmg", detail = "Apple Silicon · .dmg"},
+	{os = "linux", label = "Linux", href = "https://github.com/sachahjkl/classeur/releases/download/v{{version}}/classeur-{{version}}-linux-x64.tar.gz", detail = "x64 · .tar.gz"},
+	{os = "windows", label = "Windows", href = "https://github.com/sachahjkl/classeur/releases/download/v{{version}}/classeur-{{version}}-windows-x64.zip", detail = "x64 · .zip"},
 }
