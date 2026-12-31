@@ -68,6 +68,20 @@ Every step is a command of `tools/classeurtool`, a list of the toolkit's `toolbo
 | `shots [--out folder]` | Capture the site and README screenshots in `site/screenshots/`. Use `--out` to preview them in a separate folder. |
 | `timed` | the tests that measure time (`CLASSEUR_TIMED=true`): opt-in, a loaded machine fails them for nothing |
 
+## Publish a release
+
+1. Start on a clean `master`. Configure Git to sign commits and tags in this clone (`commit.gpgSign` and `tag.gpgSign`).
+2. Run `./build/classeurtool ship patch`. This prepares the signed release commit and annotated tag locally.
+   Verify both signatures with `git verify-commit HEAD` and `git verify-tag vX.Y.Z`.
+3. Push only the branch: `git -c push.followTags=false push origin master`.
+4. Wait for CI, Apple Silicon, Formula formatting and Pages to succeed for that exact commit on `master`.
+   Pages can defer deployment until the downloads exist.
+5. Use the version printed by `classeurtool ship`. Push only the verified tag:
+   `git -c push.followTags=false push origin refs/tags/vX.Y.Z`.
+
+The release job publishes the tested Apple Silicon DMG and its checksum with `update-macos-arm64.json` and
+`update-macos-arm64.json.sig`. It publishes them with the Linux and Windows files in one release.
+
 ## Tests
 
 A test of the program opens it headless and drives it as a person would (`src/app_test.fm`). Its folders are made with

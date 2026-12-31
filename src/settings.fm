@@ -67,10 +67,9 @@ Settings :: struct {
 
 @(private = "file")
 prefs_register :: proc(prefs: ^config.Prefs, words: ^memory.Growing_Arena, files: prefs_page.Program_Files = {}) {
-	words^    = memory.growing_arena_make(os.page_allocator())
-	defs     := [1][]config.Def {PREF_DEFS[:]}
-	standard := prefs_page.STANDARD_ALL + {.Rows}
-	#if !INTEGRATED_INSTALL { standard -= { .Update } }
+	words^       = memory.growing_arena_make(os.page_allocator())
+	defs        := [1][]config.Def {PREF_DEFS[:]}
+	standard    := prefs_page.STANDARD_ALL + {.Rows}
 	_, problems := prefs_page.prefs_open(prefs, files, standard, standard_defaults(), defs, nil, memory.allocator(words))
 
 	for problem in collections.to_slice(&problems) { log.warn(problem) }

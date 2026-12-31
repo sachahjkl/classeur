@@ -83,18 +83,24 @@ the Windows runtime beside the tests. A writable copy can hide accidental writes
 Trame checks each consumer on every push. Its fast check builds the application tests to catch API changes
 and runs the smaller file system and tool suites. Release checks still run the entire application suite.
 
-On a tag push, publication requires the master CI run for the same commit.
-Manual builds run their own checks. The Linux package uses Debian for its glibc baseline.
+Keep the release commit and annotated tag local until the commit passes the master checks.
+The tag starts publication only when GitHub verifies its signature and it points to the build commit.
+Use the tested Apple Silicon image from that exact master push, so the public DMG is the one CI installed.
+Build the signing tool from the verified release commit and its Trame submodule before giving the signing action the key.
+Publish all three platforms and their signed update manifests together. An existing release or draft stops publication for that tag.
+Manual builds on master run their own checks without publishing. The Linux package uses Debian for its glibc baseline.
 Packages copy the checked-in license and third-party notices so they can use prebuilt dependencies offline.
 The archive test compares the packaged files with the source files. The macOS workflow checks the signed app's resources.
 Linux CI runs `classeurtool notices --check` separately. The development shell provides Cargo and the Formula license.
 The check uses Trame's native lockfile and target features even when the local build uses a prebuilt library.
 
 The site takes its download version from the changelog. Packaging can still be in progress when master changes.
-Keep the current site until Trame verifies all three downloads. Only Linux and Windows use signed update manifests.
+Keep the current site until Trame verifies all three downloads.
 Pass the same three files to Trame for generation and browser checks. A separate check for two filename suffixes
 omitted macOS and accepted links to older versions.
 On macOS, the release DMG and its SHA-256 file must agree with the release metadata.
+Use Trame's update worker to replace the installed app bundle. Keep the current process until the person chooses to restart.
+Close all windows through the existing shutdown path. Launch the installed bundle after releasing the instance.
 The app has a local signature. Explain the first launch warning before users install it.
 Keep the download links in the HTML. A desktop hint can add a shortcut, but every file must remain reachable
 without JavaScript. Let mobile and unknown browsers choose instead of guessing their operating system.

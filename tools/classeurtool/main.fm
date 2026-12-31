@@ -83,8 +83,9 @@ I18N      := toolbox.I18n_Catalogues {dirs = I18N_DIRS[:], folder = "i18n"}
 release_options :: proc(p: toolbox.Project) -> release.Release_Options {
 	return {
 		project = p, dist = "build/dist", files = RELEASE_FILES[:],
-		check  = proc() -> cli.Exit { return toolbox.ended(classeur_check()) },
-		update = classeur_update.PRODUCT,
+		check        = proc() -> cli.Exit { return toolbox.ended(classeur_check()) },
+		prepare_only = true,
+		update       = classeur_update.PRODUCT,
 	}
 }
 
@@ -106,7 +107,12 @@ commands :: proc() -> []toolbox.Command {
 			toolbox.finder_command("Classeur", prepare_finder, validate_finder),
 			toolbox.logo_command(logo()),
 			r[0], r[1], r[2],
-			toolbox.Command { name = "update", usage = "keygen <file> | pubkey | manifest <program> <version> - <out> | verify <manifest> -: classeur's update key and manifests", run = proc(args: []string) -> cli.Exit { return toolbox.update_command(classeur_update.PRODUCT, args) } },
+			toolbox.Command {
+				name  = "update",
+				usage = "keygen <file> | pubkey | manifest <program> <version> - <out> | verify <manifest> - | " +
+				"manifest-dmg <dmg> <version> <channel|-> <out> | verify-dmg <manifest> <dmg> <version> <channel|->",
+				run = proc(args: []string) -> cli.Exit { return toolbox.update_command(classeur_update.PRODUCT, args) },
+			},
 			changelog.command(p),
 			toolbox.i18n_command(I18N),
 			toolbox.notices_command(p),

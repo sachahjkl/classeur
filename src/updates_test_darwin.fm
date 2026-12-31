@@ -1,0 +1,48 @@
+#module classeur
+
+#import "std:memory"
+#import "std:testing"
+config :: #import "trame:config"
+platform :: #import "trame:platform"
+prefs_page :: #import "trame:prefs_page"
+update :: #import "trame:update"
+
+@(test)
+macos_updates_use_the_bundle_worker_and_preference :: proc(test: ^testing.T) {
+	app := memory.new(App) or { testing.fail_now(test, "cannot allocate Classeur"); return }
+	defer memory.free(app, context.allocator)
+	prefs_read(app, nil)
+	defer {
+		prefs_profile_stop(prefs_detach(app))
+		config.prefs_destroy(&app.prefs)
+		memory.destroy(&app.prefs_words)
+	}
+
+	ref := config.ref_of(&app.prefs, prefs_page.UPDATE_AUTO_PREF)
+	if !testing.expect(test, ref != config.NO_REF) do return
+	testing.expect(test, !config.entry(&app.prefs, ref).def.hidden)
+	testing.expect_value(test, config.set_from_string(&app.prefs, prefs_page.UPDATE_AUTO_PREF, "false", .User), config.Set_Error.None)
+
+	updates_start(app)
+	defer updates_stop(app)
+	if !testing.expect(test, has_updater(app)) do return
+	testing.expect_value(test, update.PLATFORM, update.PLATFORM_MACOS_ARM64)
+	testing.expect_value(test, app.updates.folder, update.latest_release_folder("sachahjkl/classeur", context.temp_allocator))
+	testing.expect_value(test, app.updates.mode, update.Auto_Mode.Off)
+	testing.expect(test, app.updates.options.install == nil, "the bundle does not use a setup record")
+}
+
+@(test)
+macos_updates_restart_closes_the_whole_app :: proc(test: ^testing.T) {
+	dir      := make_fixture(test, {"example.txt"})
+	_, first := start(test, {dir}, home = dir)
+	second   := hub_open_window(first.hub, {folders = {dir}, headless = true, standalone = true, profile_source = first}, show = false)
+	if !testing.expect(test, second != nil) do return
+
+	options := options_page(first)
+	options.restart(options.user)
+	_ = platform.poll_events(first.main.win, wait = false)
+	_ = platform.poll_events(second.main.win, wait = false)
+	testing.expect(test, first.restart)
+	testing.expect(test, platform.is_closed(first.main.win) && platform.is_closed(second.main.win))
+}

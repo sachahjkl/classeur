@@ -4,6 +4,7 @@
 fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
+filepath :: #import "std:path"
 #import "std:strings"
 time :: #import "std:temporal"
 cli :: #import "trame:cli"
@@ -181,7 +182,18 @@ instance_end_work :: proc(data: rawptr) {
 	if finish.private_root != "" { _ = os.remove_all(finish.private_root) }
 	if finish.server != nil { instance.serve_stop(finish.server) } else { instance_queue_cleanup(finish.queue) }
 	if finish.install_launch != "" { _ = setup.launch(finish.install_launch) }
-	if executable != "" && !setup.launch(executable) {
+	if !finish.restart do return
+	if !restart_launch(executable) {
 		_ = os.write_standard_error(fmt.temp("Classeur: cannot restart {}.\n", executable))
 	}
+}
+
+@(private = "file")
+restart_launch :: proc(executable: string) -> bool {
+	if executable == "" do return false
+	#if !INTEGRATED_INSTALL {
+		bundle := platform.application_bundle_path(context.temp_allocator)
+		if bundle == "" || filepath.parent(executable) != fmt.temp("{}/Contents/MacOS", bundle) do return false
+	}
+	return setup.launch(executable)
 }
