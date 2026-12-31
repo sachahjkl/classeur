@@ -3,6 +3,22 @@
 All notable changes to classeur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.70.1] - 2026-12-31 18:25
+
+### Added
+- **Updates on Apple Silicon**: Check for updates in the app. After an update installs, restart the app when you are ready.
+- **Download Classeur for Mac.** The site offers a DMG and its SHA-256 checksum for Apple Silicon on macOS 13 or later.
+Apple has not notarized the app. macOS can block the first launch.
+
+### Changed
+- **Choose a download on the home page.** On a desktop, the button downloads the file for your system.
+Use the arrow to choose another file. On mobile, the button opens the full list.
+
+### Fixed
+- **Apple Silicon downloads**: New releases include the tested Mac disk image and its SHA-256 checksum alongside the Linux and Windows downloads.
+- **Extract ZIP archives in macOS temporary folders.** Classeur accepts paths under `/tmp` and `/var` and rejects invalid folder choices before starting extraction.
+- **Drag files out of archives.** Drop selected files and folders into another tab, window or file manager to copy them.
+
 ## [0.70.0] - 2026-12-31 04:43
 
 ### Added
@@ -1046,6 +1062,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   window per person: a second `classeur <folder>` opens a tab in it.
 - Options (Ctrl+,): the theme, the font size, hidden files, extensions, folders first, single click, the measures.
 
+[0.70.1]: https://github.com/sachahjkl/classeur/releases/tag/v0.70.1
 [0.70.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.70.0
 [0.69.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.69.0
 [0.68.3]: https://github.com/sachahjkl/classeur/releases/tag/v0.68.3
