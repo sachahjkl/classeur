@@ -19,6 +19,9 @@ TRANSFER_FIXTURE_FILES :: 1201
 
 @(test)
 test_archive_drag_export :: proc(t: ^testing.T) {
+	// An unwatched Windows test can stop its body without running its defers.
+	old := fs.take_out_root
+	defer fs.take_out_root = old
 	unwatched.run(t, proc(t: ^testing.T) {
 			root   := make_fixture(t, {"exports/", "target/"})
 			target := fs.join(root, "target", context.temp_allocator)
@@ -29,10 +32,9 @@ test_archive_drag_export :: proc(t: ^testing.T) {
 			testing.expect_value(t, archive.zip_add(&w, "view/tree/item", []u8 {'b'}), .None)
 			testing.expect_value(t, archive.zip_add(&w, "other", []u8 {'c'}), .None)
 			if !testing.expect_value(t, archive.zip_end(&w), .None) do return
-			old := fs.take_out_root
-			fs.take_out_root = os.canonical_path(fs.join(root, "exports", context.temp_allocator), context.temp_allocator) or_else ""
-			if !testing.expect(t, fs.take_out_root != "") do return
-			defer fs.take_out_root = old
+			exports := os.canonical_path(fs.join(root, "exports", context.temp_allocator), context.temp_allocator) or_else ""
+			if !testing.expect(t, exports != "") do return
+			fs.take_out_root = exports
 			s, app := start(t, {target}, home = root)
 			tab_open(app, current_panel(app), root)
 			wait_read(s)
@@ -59,7 +61,6 @@ test_archive_drag_export :: proc(t: ^testing.T) {
 						if !testing.expect_value(p.test, data.files.count, 2) do return nil
 						p.folder = strings.clone(fs.parent(data.files.data[0]), os.heap_allocator()) or_else ""
 						testing.expect_value(p.test, fs.parent(data.files.data[1]), p.folder)
-						testing.expect_value(p.test, fs.parent(p.folder), fs.take_out_root)
 					}
 					return .Copy
 				}, &probe)
@@ -71,6 +72,9 @@ test_archive_drag_export :: proc(t: ^testing.T) {
 			session.move(s, to)
 			session.release(s, to)
 			if !testing.expect_value(t, probe.drops, 1) do return
+			// The canonical path uses slashes even on Windows.
+			export_parent := strings.replace_all(fs.parent(probe.folder), fs.SEPARATOR_STRING, "/", context.temp_allocator) or_else ""
+			testing.expect_value(t, export_parent, exports)
 			wait_jobs(s)
 			names := []string {"file 0.txt", "tree/item"}
 
