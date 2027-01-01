@@ -346,6 +346,8 @@ test_session_profile_private_window :: proc(t: ^testing.T) {
 			options  := Open_Options {folders = {directory}, headless = true, session = profile}
 			ordinary := app_open(options)
 			if !testing.expect(t, ordinary != nil) do return
+			testing.expect(t, ordinary.licence.options.store.memory && ordinary.licence.options.trial.days == 7)
+			ordinary.licence.trial = {ready = true, status = {state = .Expired}}
 			pref_set_bool(ordinary, "files.show_hidden", true)
 			app_close(ordinary)
 			before, read := testkit.try_read_fixture(t, prefs_path, allocator)
@@ -358,6 +360,7 @@ test_session_profile_private_window :: proc(t: ^testing.T) {
 			private_options.standalone = true
 			isolated := hub_open_window(&hub, private_options, show = false)
 			if !testing.expect(t, isolated != nil) do return
+			testing.expect(t, isolated.private_profile && isolated.licence.options.store.memory && isolated.licence.trial.run == nil)
 			testing.expect(t, isolated.show_hidden, "the private process reads the profile at startup")
 			testing.expect(t, isolated.files.prefs == "" && isolated.session_path == "" && isolated.layouts_path == "", "no shared persistence")
 			testing.expect(t, isolated.profile.writer.file.saver.thread == nil &&

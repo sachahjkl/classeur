@@ -114,6 +114,11 @@ After a release, rebuild from the current master so a delayed notification canno
 Keep the folder tabs in the Classeur repository. The image contains the product name and installation text.
 Trame supplies the Finder layout. Keep the artwork outside the signed application.
 
+## Trial
+
+Classeur uses its application folder for Trame’s seven-day trial. Private windows and offscreen runs keep the licence in memory.
+Expiry only changes the Licence page. Session writes and window closure stay independent of the trial.
+
 ## File Index
 
 - [features/crumbs.md](features/crumbs.md): separate targets for folders and their subfolders.
