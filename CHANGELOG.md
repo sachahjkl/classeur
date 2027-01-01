@@ -3,6 +3,11 @@
 All notable changes to classeur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.70.4] - 2027-01-01 14:20
+
+### Changed
+- **Release downloads.** Version 0.70.4 includes the seven-day trial, Mac installation artwork and text field fixes from the unpublished version 0.70.3.
+
 ## [0.70.3] - 2027-01-01 12:48
 
 ### Added
@@ -1097,6 +1102,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   window per person: a second `classeur <folder>` opens a tab in it.
 - Options (Ctrl+,): the theme, the font size, hidden files, extensions, folders first, single click, the measures.
 
+[0.70.4]: https://github.com/sachahjkl/classeur/releases/tag/v0.70.4
 [0.70.3]: https://github.com/sachahjkl/classeur/releases/tag/v0.70.3
 [0.70.2]: https://github.com/sachahjkl/classeur/releases/tag/v0.70.2
 [0.70.1]: https://github.com/sachahjkl/classeur/releases/tag/v0.70.1
