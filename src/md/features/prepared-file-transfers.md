@@ -7,6 +7,10 @@ Cut and drag also require the original navigation, rows and selection. A newer c
 
 Each window keeps separate preparation slots for the clipboard and the drag. A slot has one worker request in flight and keeps only the newest waiting request. Closing the window takes any results that the workers have already posted. A worker that finishes later disposes of its own result. The file job worker retires discarded batches and cut markers.
 
+Joining the window's workers releases the transfer snapshots and the list's reference to the rows.
+The tab's folder keeps its own reference until Trame allows the host to be destroyed.
+The busy-close test checks both points separately. One reaper pass does not guarantee that the host is ready.
+
 The drag must still belong to the same press when its payload arrives. After it starts, spring-open can change tabs without changing the files. A path index built with the payload validates each destination without scanning the selection. A local drop offers the retained selection to the file job. The drag keeps its prepared paths alive until the native loop returns.
 
 A paste waits for an earlier file clipboard write. A paste queued behind a superseded or rejected write is discarded.

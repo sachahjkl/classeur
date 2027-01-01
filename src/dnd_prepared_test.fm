@@ -266,8 +266,19 @@ test_prepared_file_transfers_release_busy_window :: proc(t: ^testing.T) {
 			file_transfer_stage(other, &other.drag_transfer, drag)
 			_ = file_transfer_submit(other, &other.drag_transfer)
 			testing.expect(t, other.clipboard_transfer.busy && other.clipboard_transfer.pending != nil && other.drag_transfer.busy)
-			hub_close_window(app.hub, app.hub.windows.count - 1)
-			testing.expect(t, app.hub.clipboard_writer == nil && app.hub.clipboard_publisher == nil)
+			hub := app.hub
+			hub_retire_window(hub, hub.windows.count - 1)
+			close    := hub.retiring
+			deadline := shutdown_deadline()
+			if !testing.expect(t, close.started && testkit.await(close, window_close_ready, shutdown_remaining(deadline)) && close.workers_ended,
+				"the retiring window drains its workers") do return
+			testing.expect(t, hub.clipboard_writer == nil && hub.clipboard_publisher == nil)
+			// The retiring tab still owns the folder. No transfer or worker can retain its rows now.
+			testing.expect_value(t, intrinsics.atomic_load(&rows.references), 2)
+			if !testing.expect(t, testkit.await(hub, proc(hub: ^App_Hub) -> bool {
+						hub_reap_windows(hub)
+						return hub.retiring == nil
+					}, shutdown_remaining(deadline)), "the host and tab are destroyed") do return
 			testing.expect_value(t, intrinsics.atomic_load(&rows.references), 1)
 		})
 }
