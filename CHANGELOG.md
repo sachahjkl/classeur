@@ -3,30 +3,6 @@
 All notable changes to classeur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
-## [0.70.2] - 2027-01-01 04:32
-
-### Fixed
-- **Protect incomplete sidebar groups**: If Classeur cannot load all groups at startup, it leaves the profile unchanged and stops before opening a window.
-- **Finish accepted launches on exit**: Classeur waits for pending launches without polling a closed window or bringing it forward.
-- **Stop pending imports on exit**: Closing the last window cancels pending settings imports before processing a late session reply.
-- **Keep window settings consistent**: Theme and animation changes also apply during a drag. A minimized window saves the final placement of a window that closes.
-- **Keep current preferences when opening windows**: Refuse to open a window if its profile cannot be prepared. A later request can use the corrected profile.
-- **Keep sidebar groups when loading fails**: Keep the last complete list and retry after a temporary failure. Incomplete settings never replace the list.
-- **Protect unread state**: Keep the session or saved layouts when a startup read fails. Changes to the other file can still be saved.
-- **Tab tear-off**: If a new window cannot open, the tab stays in its original panel with its focus and file selection. You can try again.
-- **Keep edits when leaving Settings**: commit edits in fields and stop unapplied import rows when Settings is no longer visible. Moving Settings between panels keeps its import running. A surviving window also reports preference write failures.
-- **Save large preference changes while idle**: the saver wakes Classeur when it can retry an edit, without waiting for input. A surviving window continues saving after the first window closes.
-- **Keep tabs when quitting or restarting**: pending tabs stay in their source window, and sidebar groups update when their background work finishes.
-- **Keep pending window requests consistent**: closing a source cancels its requests. A second tab stays in place and shows a message if the first is still waiting. New windows inherit the latest settings, and sidebar groups update in the background.
-- **Keep window opening responsive**: prepare preferences and sidebar groups in the background. A tab stays in its current window until the new window is ready.
-- **Application shutdown**: Apply the five-second shutdown limit to native window destruction as well as final saves and worker cleanup.
-- **Window startup**: Prepare the preference, session and layout writers before opening the first window. If the window fails to open, leave the saved files intact.
-Open windows share preference edits immediately, including edits masked by a command-line override.
-- **Keep the window responsive during saves**: Capture session and layout changes in small batches and format them on the file writer. If the final preferences, session or layouts cannot be saved, Classeur cancels the requested restart.
-- **Keep updates running after closing the first window.** Other windows stay usable while the closed window saves and finishes its work. Closing the last window drains pending work within one shutdown budget.
-- **Keep detached views safe during window closure.** Other windows stay responsive while a detached view finishes loading a font.
-- **App updates**: Keep Classeur responsive while the updater is busy or when you change the automatic update setting.
-
 ## [0.70.1] - 2026-12-31 18:25
 
 ### Added
@@ -1086,7 +1062,6 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   window per person: a second `classeur <folder>` opens a tab in it.
 - Options (Ctrl+,): the theme, the font size, hidden files, extensions, folders first, single click, the measures.
 
-[0.70.2]: https://github.com/sachahjkl/classeur/releases/tag/v0.70.2
 [0.70.1]: https://github.com/sachahjkl/classeur/releases/tag/v0.70.1
 [0.70.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.70.0
 [0.69.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.69.0
