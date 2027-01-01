@@ -1,11 +1,11 @@
 #module classeur
 
-#import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 filepath :: #import "std:path"
 #import "std:strings"
+#import "std:sync"
 time :: #import "std:temporal"
 cli :: #import "trame:cli"
 devtools :: #import "trame:devtools"
@@ -116,8 +116,9 @@ instance_start_plan :: proc(start: ^Instance_Start, launch: instance.Launch) -> 
 	return false
 }
 
+// Bound the whole exit, including the native teardown between worker waits.
 INSTANCE_CLOSE_LIMIT :: 5 * time.Second
-// Check retiring workers and the listener when they have no native wake for this loop.
+// Bound idle polling to about one frame when a background producer has no wake target.
 INSTANCE_CLOSE_POLL_MS :: 16
 // Match Trame and the timeout command when expiry occurs between shutdown waits.
 INSTANCE_CLOSE_TIMEOUT_EXIT :: 124
@@ -134,9 +135,11 @@ shutdown_remaining :: proc(deadline: time.Monotonic_Instant) -> time.Duration {
 	return left
 }
 
-shutdown_phase :: proc(deadline: time.Monotonic_Instant, work: proc(rawptr), data: rawptr, run: Shutdown_Run = platform.run_shutdown) -> bool {
-	if !run(work, data, shutdown_remaining(deadline)) do return false
-	_ = shutdown_remaining(deadline)
+shutdown_phase :: proc(deadline: Maybe(time.Monotonic_Instant), work: proc(rawptr), data: rawptr, run: Shutdown_Run = platform.run_shutdown) -> bool {
+	until, explicit := deadline.?
+	bound := shutdown_remaining(until) if explicit else time.Duration(0)
+	if !run(work, data, bound) do return false
+	if explicit { _ = shutdown_remaining(until) }
 	return true
 }
 
@@ -145,37 +148,49 @@ instance_closing_begin :: proc(queue: ^Instance_Queue, server: ^instance.Server)
 	instance.serve_closing_begin(server)
 }
 
+@(private = "file")
+Restore_Wait :: struct {
+	posted: ^sync.Futex,
+	until:  time.Monotonic_Instant,
+}
+
+@(private = "file")
+instance_restore_wait :: proc(data: rawptr) {
+	wait := (^Restore_Wait)(data)
+
+	for wait.posted.load(.Acquire) == 0 {
+		left := time.monotonic_diff(time.monotonic_now(), wait.until)
+		if left <= 0 do return
+		_ = sync.futex_wait_with_timeout(wait.posted, 0, left)
+	}
+}
+
 instance_closing_drain :: proc(hub: ^App_Hub, server: ^instance.Server, deadline: time.Monotonic_Instant) {
-	if hub.launches.closing.load(.Acquire) do return
 	instance_closing_begin(&hub.launches, server)
-	app    := hub.windows.data[0]
-	window := app.main.win
-	had_launches := instance_queue_pending(&hub.launches)
+	// The handler publishes to the queue without waiting for the interface.
+	if server != nil && !shutdown_phase(deadline, proc(data: rawptr) {
+			instance.serve_closing_wait((^instance.Server)(data))
+		}, server) {os.exit(1)}
+	if hub.windows.count == 0 || !instance_queue_pending(&hub.launches) do return
 
-	for closing in collections.to_slice(&hub.windows) { closing.main.win.on_frame = nil }
-
-	for !instance.serve_closing_done(server) || instance_queue_pending(&hub.launches) {
-		left := shutdown_remaining(deadline)
-		if instance_queue_pending(&hub.launches) {
-			had_launches = true
-			instance_queue_dispatch(hub)
-			_ = platform.poll_events(window, wait = false)
-		} else {
-			_ = platform.poll_events(window, wait = true, timeout_ms = min(INSTANCE_CLOSE_POLL_MS, max(1, int(left / time.Millisecond))))
-		}
+	for instance_queue_pending(&hub.launches) {
+		_ = shutdown_remaining(deadline)
+		instance_queue_dispatch(hub)
 	}
 
-	// A posted start read can finish after the final close event. Allow a final save without
-	// replacing the old session if its read is still blocked.
-	if !had_launches || app.start_read != .Reading do return
-	until := time.monotonic_advance(time.monotonic_now(), INSTANCE_RESTORE_GRACE)
+	app := hub.windows.data[0]
+	if app.start_read != .Reading do return
+	if app.start_read_posted.load(.Acquire) == 0 {
+		grace := min(INSTANCE_RESTORE_GRACE, shutdown_remaining(deadline))
+		wait  := Restore_Wait {&app.start_read_posted, time.monotonic_advance(time.monotonic_now(), grace)}
+		if !shutdown_phase(deadline, instance_restore_wait, &wait) { os.exit(1) }
+	}
+	if app.start_read_posted.load(.Acquire) == 0 do return
 	ui.use(&app.main.state)
 
-	for app.start_read == .Reading && time.monotonic_diff(time.monotonic_now(), until) > 0 {
-		left := shutdown_remaining(deadline)
-		if ui.drain_posts(&app.main.state) == 0 {
-			_ = platform.poll_events(window, wait = true, timeout_ms = min(INSTANCE_CLOSE_POLL_MS, max(1, int(left / time.Millisecond))))
-		}
+	for app.start_read == .Reading {
+		_ = shutdown_remaining(deadline)
+		if ui.drain_posts(&app.main.state) == 0 do break
 	}
 }
 
@@ -192,9 +207,10 @@ instance_end_work :: proc(data: rawptr) {
 	hub    := finish.hub
 	if finish.release_preload { render.release_preloaded_device() }
 	devtools.stop_finish(finish.unattached)
-	ui.storage_close_finish(&hub.unopened_storage)
-	if !prefs_profile_stop(hub.unopened_profile) { hub.persistence_failed = true }
-	hub.unopened_profile = nil
+	if hub.unopened != nil {
+		window_unopened_finish(hub.unopened)
+		hub.unopened = nil
+	}
 	// A stalled worker can still own the log or a file in the private profile.
 	if !ui.chores_stop(bound = 0) { os.exit(1) }
 	if !finish.standalone { fs.archive_take_out_clear() }

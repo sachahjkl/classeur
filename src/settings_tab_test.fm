@@ -1,10 +1,15 @@
 #module classeur
 
 fmt :: #import "std:format"
+#import "std:collections"
 #import "std:memory"
+#import "std:os"
 #import "std:strings"
 #import "std:testing"
+config :: #import "trame:config"
+prefs_page :: #import "trame:prefs_page"
 session :: #import "trame:testkit/session"
+testkit :: #import "trame:testkit"
 unwatched :: #import "trame:testkit/unwatched"
 ui :: #import "trame:ui"
 fs :: #import "fs"
@@ -87,6 +92,101 @@ test_settings_tab_close_after_reorder :: proc(t: ^testing.T) {
 			testing.expect_value(t, current_tab(app), last_folder)
 			testing.expect_value(t, last_folder.folder.sel, selection)
 			testing.expect_value(t, folder_selection_count(&last_folder.folder), 1)
+		})
+}
+
+@(test)
+test_settings_tab_leaves_after_the_last_visible_panel :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			Import_Fixture :: struct { path, text: string, written: bool }
+			// Keep the import active across the frames used to move the tab and close a panel.
+			IMPORT_ROWS :: 640
+			// Both panels must fit so the settings tab can remain visible during the move.
+			SPLIT_SIZE :: [2]int {1200, 800}
+
+			for close in [false, true] {
+				dir := testkit.temp_folder(t, "classeur-settings-import")
+				fixture := Import_Fixture {
+					path = fs.join(dir, "import.txt", os.heap_allocator()),
+					text = fmt.temp("{}\n{}test.import_last\tignored\n", config.USER_MAGIC,
+						strings.repeat("test.import_first\tkept\n", IMPORT_ROWS, context.temp_allocator) or_else ""),
+				}
+				defer memory.free(fixture.path, os.heap_allocator())
+				if !testkit.run_worker(t, proc(data: rawptr) {
+						fixture        := (^Import_Fixture)(data)
+						fixture.written = os.write_entire_file(fixture.path, transmute([]u8) fixture.text) == .None
+					}, &fixture) || !testing.expect(t, fixture.written) do return
+
+				s, app := start(t, {dir}, size = SPLIT_SIZE, home = dir)
+				left   := current_panel(app)
+				panel_open(app, dir, below = true)
+				right := current_panel(app)
+				panel_focus_set(app, 0)
+				options_show(app, "files")
+				session.wait_box(s, "prefs_body")
+				tab := panel_active_tab(left)
+				prefs_page.import_from(&app.options.page, fixture.path)
+				session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+						_, applied := config.user_text(&app.prefs, "test.import_first")
+						return applied
+					}, "the first import batch")
+				ticket := app.options.page.import_ticket
+				if !testing.expect(t, ticket != nil) do return
+				panel_focus_set(app, 1)
+				session.frame(s)
+				testing.expect(t, panel_active_tab(left) == tab && app.options.page.import_ticket == ticket)
+
+				options_open(app)
+				session.frame(s)
+				testing.expect(t, panel_active_tab(right) == tab && app.options.page.import_ticket == ticket,
+					"moving Settings between two panels keeps its import")
+				if close { session.key(s, .W, { .Ctrl }) }
+				else { session.key(s, .Page_Up, { .Ctrl }) }
+				testing.expect(t, !app.options.shown && app.options.page.import_ticket == nil,
+					"leaving the last visible Settings panel cancels the import")
+				first, present := config.user_text(&app.prefs, "test.import_first")
+				_, last        := config.user_text(&app.prefs, "test.import_last")
+				testing.expect(t, present && first == "kept" && !last)
+			}
+		})
+}
+
+@(test)
+test_settings_tab_commits_a_field_when_hidden :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			// Show the emoji font field without scrolling or collapsing the sidebar.
+			EDITOR_SIZE :: [2]int {1200, 800}
+
+			for close_window in [false, true] {
+				dir  := testkit.temp_folder(t, "classeur-settings-field")
+				file := fs.join(dir, "session", os.heap_allocator())
+				defer memory.free(file, os.heap_allocator())
+				s, app := start(t, {dir}, size = EDITOR_SIZE, home = dir, session_at = file)
+				name :: prefs_page.EMOJI_FONT_PREF
+				options_show(app, name)
+				row   := session.wait_box(s, "set_" + name)
+				field := session.find(s, "field", within = row)
+				if !testing.expect(t, field != nil) do return
+				session.click_at(s, session.center(field))
+				session.type_text(s, "/edited-emoji.ttf")
+				draft, found := collections.get(&app.options.page.fields, name)
+				if !testing.expect(t, found && draft.dirty && ui.line_edit_string(&draft.text) == "/edited-emoji.ttf",
+					"the live field still holds the uncommitted text") do return
+				testing.expect_value(t, config.string_of(&app.prefs, name), "")
+				if close_window {
+					hub_retire_window(app.hub, 0)
+					if !testing.expect(t, testkit.await(app.hub.retiring, window_close_ready)) do return
+					prefs_file := strings.concatenate({file, ".prefs"}, context.temp_allocator) or_else ""
+					text, read := testkit.try_read_fixture(t, prefs_file, os.heap_allocator())
+					defer memory.free(text, os.heap_allocator())
+					testing.expect(t, read && strings.contains(string(text), name + "\t/edited-emoji.ttf\n"))
+				} else {
+					act_tab_close(app)
+					session.frame(s)
+					testing.expect(t, !app.options.shown)
+					testing.expect_value(t, config.string_of(&app.prefs, name), "/edited-emoji.ttf")
+				}
+			}
 		})
 }
 

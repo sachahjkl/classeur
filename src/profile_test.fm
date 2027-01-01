@@ -3,13 +3,41 @@
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
+#import "std:sync"
 #import "std:testing"
+time :: #import "std:temporal"
 config :: #import "trame:config"
+prefs_page :: #import "trame:prefs_page"
 testkit :: #import "trame:testkit"
 unwatched :: #import "trame:testkit/unwatched"
 fs :: #import "fs"
 store :: #import "trame:store"
+tasks :: #import "trame:tasks"
 ui :: #import "trame:ui"
+
+PROFILE_TEST_LARGE_BYTES :: 1024 // Exceed the journal's inline batch.
+
+@(test)
+test_session_profile_writers_ready_before_first_host :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			heap      := os.heap_allocator()
+			directory := testkit.temp_folder(t, "classeur-profile-writers")
+			session   := fs.join(directory, "session", heap)
+			defer memory.free(session, heap)
+			app := app_open({ headless = true, home = directory, .session, host_gate = proc(app: ^App) -> bool {
+						return app.profile.writer.file.saver.thread != nil &&
+						!app.profile.writer.wake_bound.load(.Acquire) && !app.profile.writer.save_called &&
+						app.session_writer.saver.thread != nil && app.layouts_writer.saver.thread != nil
+					}})
+			if !testing.expect(t, app != nil, "the writers are ready before the host opens") do return
+			defer app_close(app)
+			testing.expect(t, app.profile.writer_wake_window == app.window_id && !app.profile.writer.save_called,
+				"the opened host owns the wake target before the first save")
+			testing.expect_value(t, app.session_path, session)
+			testing.expect_value(t, app.session_writer.saver.path, app.session_path)
+			testing.expect_value(t, app.layouts_writer.saver.path, app.layouts_path)
+		})
+}
 
 @(test)
 test_session_profile_close_orders :: proc(t: ^testing.T) {
@@ -31,9 +59,17 @@ test_session_profile_close_orders :: proc(t: ^testing.T) {
 				first_options.pref_args = {"--pref", "open.single_click=true"}
 				first := hub_open_window(&hub, first_options, show = false)
 				if !testing.expect(t, first != nil) do return
+				writer_thread := first.profile.writer.file.saver.thread
+				wake_window   := first.window_id
+				wake_target   := first.profile.writer.wake_user
+				testing.expect(t, first.profile.writer_wake_window == wake_window && wake_target != nil)
+				pref_set_bool(first, "files.show_hidden", true)
+				testing.expect(t, first.profile.writer.version != first.profile.user.user_version, "the edit is still in memory")
 				second := hub_open_window(&hub, {folders = {directory}, headless = true, standalone = true, profile_source = first}, show = false)
 				if !testing.expect(t, second != nil) do return
-				pref_set_bool(first, "files.show_hidden", true)
+				testing.expect(t, second.show_hidden, "the new window sees the unsaved user layer")
+				testing.expect(t, second.profile == first.profile && second.profile.writer.file.saver.thread == writer_thread)
+				testing.expect(t, second.session_writer.saver.thread == nil && second.layouts_writer.saver.thread == nil)
 				pref_set_bool(second, "files.show_extensions", false)
 				_ = config.set_string(&first.prefs, "files.date_format", "relative")
 				testing.expect(t, first.settings.single_click && !second.settings.single_click, "the override stays with its window")
@@ -43,10 +79,28 @@ test_session_profile_close_orders :: proc(t: ^testing.T) {
 				testing.expect_value(t, config.string_of(&first.prefs, "files.date_format"), "day month year")
 				hub_retire_window(&hub, primary_closes_first ?0: 1)
 				remaining := hub.windows.data[0]
+				testing.expect(t, remaining.profile.writer_wake_window == remaining.window_id &&
+					remaining.profile.writer.wake_user == wake_target, "the writer keeps its original wake binding")
+				testing.expect(t, !prefs_retry_needs_poll(remaining), "the survivor has a wake target for the pending edit")
 				pref_set_bool(remaining, "files.folders_first", false)
 				prefs_tidy(remaining)
 				if !testing.expect(t, testkit.await(hub.retiring, window_close_ready), "the first window's workers finish") do return
 				hub_reap_windows(&hub)
+				if primary_closes_first {
+					payload := strings.repeat("x", PROFILE_TEST_LARGE_BYTES, allocator) or {
+						testing.fail_now(t, "allocate the replacement preference")
+						return
+					}
+					defer memory.free(payload, allocator)
+					_ = config.set_string(&remaining.prefs, "test.replacement_wake", payload)
+					prefs_tidy(remaining)
+					if !testing.expect(t, remaining.profile.writer.version != remaining.profile.user.user_version,
+						"the survivor's large publication needs another turn") do return
+					if !testing.expect(t, save_test_await_preference_wake(remaining, proc(app: ^App) -> bool {
+								return app.profile.writer.version == app.profile.user.user_version
+							}), "the survivor wakes to retry its publication") do return
+					testing.expect(t, config.user_writer_verify(&remaining.profile.writer))
+				}
 				hub_close_window(&hub, 0)
 
 				reopened := app_open(options)
@@ -59,6 +113,222 @@ test_session_profile_close_orders :: proc(t: ^testing.T) {
 				testing.expect_value(t, reopened.settings.date_format, Date_Format.Day_Month_Year)
 			}
 		})
+}
+
+@(test)
+test_session_profile_edits_follow_mutation_order :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			heap := os.heap_allocator()
+			overridden :: "open.single_click"
+			pending :: "profile_test.unregistered"
+
+			close_orders := []bool {true, false}
+
+			for primary_closes_first in close_orders {
+				directory := testkit.temp_folder(t, "classeur-profile-edit-order")
+				session   := fs.join(directory, "session", heap)
+				defer memory.free(session, heap)
+				hub: App_Hub
+				defer hub_destroy(&hub)
+				options       := Open_Options {headless = true, home = directory, .session}
+				with_override := options
+				with_override.pref_args = {"--pref", "open.single_click=true"}
+				first := hub_open_window(&hub, with_override, show = false)
+				if !testing.expect(t, first != nil) do return
+				second := hub_open_window(&hub, {headless = true, profile_source = first}, show = false)
+				if !testing.expect(t, second != nil) do return
+				testing.expect(t, !config.bool_of(&second.prefs, overridden))
+				_ = config.set_bool(&first.prefs, overridden, true)
+				testing.expect(t, config.bool_of(&second.prefs, overridden), "a hidden edit reaches the other window without a frame")
+				_ = config.reset(&first.prefs, overridden)
+				testing.expect(t, !config.bool_of(&second.prefs, overridden), "the reset reaches the other window without a frame")
+				testing.expect(t, config.bool_of(&first.prefs, overridden), "the command line still decides the first window")
+				_ = config.set_string(&first.prefs, pending, "first")
+				text, present := config.user_text(&second.prefs, pending)
+				testing.expect(t, present && text == "first", "the other window receives an unregistered name")
+				config.register(&first.prefs, {{name = pending, kind = .String}})
+				_ = config.reset(&first.prefs, pending)
+				_, present = config.user_text(&second.prefs, pending)
+				testing.expect(t, !present, "a reset also removes the value from a registry without that definition")
+				config.load_text(&first.prefs, config.USER_MAGIC + "\nfiles.date_format\tforeign\n", .User, change = true)
+				text, present = config.user_text(&second.prefs, "files.date_format")
+				testing.expect(t, present && text == "foreign", "an imported value survives even when this version refuses it")
+
+				_ = config.set_bool(&first.prefs, overridden, false)
+				_ = config.set_bool(&second.prefs, overridden, true)
+				_ = config.set_string(&second.prefs, pending, "second")
+				text, present = config.user_text(&first.prefs, overridden)
+				testing.expect(t, present && text == "true", "the later edit replaces the earlier hidden value")
+				testing.expect(t, first.profile.writer.version != first.profile.user.user_version, "no frame published the changes")
+				hub_close_window(&hub, 0 if primary_closes_first else 1)
+				hub_close_window(&hub, 0)
+
+				reopened := app_open(options)
+				if !testing.expect(t, reopened != nil) do return
+				defer app_close(reopened)
+				testing.expect(t, reopened.settings.single_click)
+				text, present = config.user_text(&reopened.prefs, pending)
+				testing.expect(t, present && text == "second", "the later unregistered value survived both closes")
+			}
+		})
+}
+
+@(test)
+test_session_profile_prepares_groups_before_open :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			directory := testkit.temp_folder(t, "classeur-prepared-groups")
+			hub: App_Hub
+			defer hub_destroy(&hub)
+			first := hub_open_window(&hub, {headless = true, home = directory}, show = false)
+			if !testing.expect(t, first != nil) do return
+			_ = config.set_string(&first.prefs, "side.groups", "1:1:4:Work0:")
+			if !testing.expect(t, preference_spare_wait_for_test(first)) do return
+			refused := hub_open_window(&hub, { headless = true, profile_source = first, host_gate = proc(_: ^App) -> bool {
+						return false
+					}}, show = false)
+			testing.expect(t, refused == nil && first.profile.windows == 1, "a refused host releases its spare")
+			if !testing.expect(t, preference_spare_wait_for_test(first)) do return
+			prepared_entries := first.profile.spare.ready.prefs.entries.data
+			prepared_groups  := first.profile.spare.ready.groups.list.data
+			second := hub_open_window(&hub, { headless = true, profile_source = first, host_gate = proc(app: ^App) -> bool {
+						return app.groups.list.count == 1
+					}}, show = false)
+			if !testing.expect(t, second != nil, "the spare already has parsed groups before the host opens") do return
+			testing.expect(t, second.prefs.entries.data == prepared_entries && second.groups.list.data == prepared_groups,
+				"opening transfers the prepared registry and groups")
+			if !testing.expect(t, preference_spare_wait_for_test(second)) do return
+			third := hub_open_window(&hub, {headless = true, profile_source = second}, show = false)
+			testing.expect(t, third != nil && first.profile.windows == 3)
+		})
+}
+
+preference_spare_wait_for_test :: proc(app: ^App) -> bool {
+	return testkit.await(app, proc(app: ^App) -> bool { return preference_admission(app) == .Ready })
+}
+
+@(test)
+test_secondary_window_preparation_survives_the_source_close :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			directory := testkit.temp_folder(t, "classeur-preparation-close")
+			heap      := os.heap_allocator()
+			session   := fs.join(directory, "session", heap)
+			defer memory.free(session, heap)
+			queue: tasks.Pool
+			tasks.start(&queue, {threads = 1, submission_capacity = 1})
+			defer tasks.stop(&queue)
+			hub: App_Hub
+			defer hub_destroy(&hub)
+			options       := Open_Options {headless = true, home = directory, .session}
+			first_options := options
+			first_options.pref_args = {"--pref", "open.single_click=true", "--pref", "files.date_format=relative"}
+			first := hub_open_window(&hub, first_options, show = false)
+			if !testing.expect(t, first != nil) do return
+			profile := first.profile
+			profile.spare.queue = &queue
+
+			Gate :: struct { entered, release: sync.Sema }
+			gate: Gate
+			bound :: 5 * time.Second
+			if !testing.expect(t, tasks.submit(&queue, proc(data: rawptr) {
+						gate := (^Gate)(data)
+						sync.sema_post(&gate.entered)
+						_ = sync.sema_wait_with_timeout(&gate.release, bound)
+					}, &gate)) do return
+			released := false
+			defer if !released {
+				sync.sema_post(&gate.release)
+				_ = tasks.wait_rest(&queue, bound)
+			}
+			if !testing.expect(t, sync.sema_wait_with_timeout(&gate.entered, bound)) do return
+
+			unregistered :: "profile_test.pending_long_value"
+			// The escaped profile exceeds one export batch while the worker is busy.
+			VALUE_REPETITIONS :: 4096
+			value := strings.repeat("long\tline\n", VALUE_REPETITIONS, heap) or_else ""
+			defer memory.free(value, heap)
+			_         = config.set_string(&first.prefs, unregistered, value)
+			_         = config.set_string(&first.prefs, "files.date_format", "relative")
+			_         = config.set_string(&first.prefs, prefs_page.PLACEMENT_PREF, "first placement")
+			separate := hub_open_window(&hub, {headless = true, profile_source = first}, show = false)
+			if !testing.expect(t, separate != nil && profile.windows == 2) do return
+			text, present := config.user_text(&separate.prefs, unregistered)
+			testing.expect(t, present && text == value, "the first spare contains the unsaved value")
+			testing.expect(t, !config.bool_of(&separate.prefs, "open.single_click"))
+			testing.expect(t, separate.settings.date_format == .Relative)
+
+			// Use the import's edit path while the spare is borrowed by the worker.
+			_ = config.reset(&separate.prefs, "files.date_format")
+			_ = config.load_text(&separate.prefs, config.USER_MAGIC + "\nwindow.placement\tsecondary placement\nside.groups\t1:1:4:Work0:\nopen.single_click\ttrue\nfiles.date_format\tforeign\n", .User, change = true)
+			_ = config.set_string(&separate.prefs, unregistered, "superseded")
+			_ = config.set_string(&separate.prefs, unregistered, value)
+			text, present = config.user_text(&profile.user, prefs_page.PLACEMENT_PREF)
+			testing.expect(t, present && text == "first placement")
+			text, present = config.user_text(&first.prefs, "files.date_format")
+			testing.expect(t, present && text == "foreign" && config.string_of(&first.prefs, "files.date_format") == "relative")
+
+			prefs_page.install_init(&first.install, &first.prefs, {})
+			prefs_page.install_init(&separate.install, &separate.prefs, {})
+			menu := config.ref_of(&separate.prefs, prefs_page.MENU_PREF)
+			config.entry(&separate.prefs, menu).def.hidden = false
+
+			panel := separate.panels.data[0]
+			tab_open(separate, panel, directory)
+			tab := panel_active_tab(panel)
+			id  := tab.id
+			tab_window(separate, tab)
+			testing.expect(t, separate.tab_window_due == id && find_tab(separate, id) == tab)
+			other_tab := panel.tabs.data[0]
+			tab_window(separate, other_tab)
+			testing.expect(t, separate.status == "Another tab is waiting for a window." && separate.tab_window_due == id && find_tab(separate, other_tab.id) == other_tab,
+				"a second tear-off must give a visible refusal and keep both tabs")
+			hub_close_window(&hub, 0)
+			testing.expect(t, hub.windows.count == 1 && profile.windows == 1 && profile.spare.busy)
+			testing.expect(t, !config.entry(&separate.prefs, menu).def.hidden)
+
+			released = true
+			sync.sema_post(&gate.release)
+			if !testing.expect(t, preference_spare_wait_for_test(separate)) do return
+			app_open_requested_window(separate)
+			if !testing.expect(t, hub.windows.count == 2) do return
+			third := hub.windows.data[1]
+			testing.expect(t, panel_active_tab(third.panels.data[0]) == tab && separate.tab_window_due == 0)
+			testing.expect(t, config.bool_of(&third.prefs, "open.single_click"))
+			text, present = config.user_text(&third.prefs, "files.date_format")
+			testing.expect(t, present && text == "foreign" && third.settings.date_format == .ISO,
+				"an invalid edit replaces a stale user value with the canonical layer")
+			testing.expect(t, third.groups.list.count == 1 && third.groups.list.data[0].name == "Work")
+			text, present = config.user_text(&third.prefs, unregistered)
+			testing.expect(t, present && text == value)
+			testing.expect(t, tasks.wait_rest(&queue, bound))
+			hub_close_window(&hub, 0)
+			hub_close_window(&hub, 0)
+
+			reopened := app_open(options)
+			if !testing.expect(t, reopened != nil) do return
+			defer app_close(reopened)
+			text, present = config.user_text(&reopened.prefs, prefs_page.PLACEMENT_PREF)
+			testing.expect(t, present && text == "first placement")
+			text, present = config.user_text(&reopened.prefs, unregistered)
+			testing.expect(t, present && text == value && reopened.groups.list.count == 1)
+		})
+}
+
+@(test)
+test_secondary_window_refusal_without_a_worker :: proc(t: ^testing.T) {
+	directory := testkit.temp_folder(t, "classeur-refusal-without-a-worker")
+	hub: App_Hub
+	defer hub_destroy(&hub)
+	first := hub_open_window(&hub, {headless = true, home = directory}, show = false)
+	if !testing.expect(t, first != nil) do return
+	first.profile.spare.queue = nil
+	refused := hub_open_window(&hub, { headless = true, profile_source = first, host_gate = proc(_: ^App) -> bool { return false } }, show = false)
+	testing.expect(t, refused == nil && first.profile.windows == 1)
+	testing.expect(t, first.profile.spare.rejected != nil && preference_admission(first) == .Refused)
+	act_app_new_window(first)
+	app_open_requested_window(first)
+	testing.expect(t, hub.windows.count == 1 && !first.open_window_due && first.status == "No window could be started.")
+	hub_close_window(&hub, 0)
+	testing.expect(t, hub.windows.count == 0 && !hub.persistence_failed)
 }
 
 @(test)
@@ -89,7 +359,10 @@ test_session_profile_private_window :: proc(t: ^testing.T) {
 			isolated := hub_open_window(&hub, private_options, show = false)
 			if !testing.expect(t, isolated != nil) do return
 			testing.expect(t, isolated.show_hidden, "the private process reads the profile at startup")
-			testing.expect(t, isolated.files.prefs == "" && session_file(isolated) == "" && layouts_file(isolated) == "", "no shared persistence")
+			testing.expect(t, isolated.files.prefs == "" && isolated.session_path == "" && isolated.layouts_path == "", "no shared persistence")
+			testing.expect(t, isolated.profile.writer.file.saver.thread == nil &&
+				isolated.session_writer.saver.thread == nil && isolated.layouts_writer.saver.thread == nil)
+			testing.expect(t, isolated.profile.writer_wake_window == 0 && !prefs_retry_needs_poll(isolated))
 			pref_set_bool(isolated, "files.show_hidden", false)
 			secondary := hub_open_window(&hub, {folders = {directory}, headless = true, profile_source = isolated}, show = false)
 			if !testing.expect(t, secondary != nil) do return
@@ -165,6 +438,9 @@ profile_relaunch_case :: proc(t: ^testing.T, retry_succeeds: bool) {
 	}
 	ui.use(&last.main.state)
 	pref_set_bool(last, "files.show_extensions", false)
+	payload := strings.repeat("x", PROFILE_TEST_LARGE_BYTES, heap) or { testing.fail_now(t, "allocate the final preference"); return }
+	defer memory.free(payload, heap)
+	_ = config.set_string(&last.prefs, "test.final_preference", payload)
 	testing.expect(t, profile.writer.version != profile.user.user_version, "close must save the new edit")
 	last.install.launch = strings.clone(install_marker, heap) or { testing.fail_now(t, "allocate the installed launch path"); return }
 	updates_restart(last)
@@ -185,6 +461,8 @@ profile_relaunch_case :: proc(t: ^testing.T, retry_succeeds: bool) {
 		if !testing.expect(t, reopened != nil) do return
 		defer app_close(reopened)
 		testing.expect(t, reopened.show_hidden && !reopened.settings.show_extensions, "both windows' edits reached disk after retry")
+		text, present := config.user_text(&reopened.prefs, "test.final_preference")
+		testing.expect(t, present && text == payload, "the final export saved the large edit without another frame")
 	}
 }
 

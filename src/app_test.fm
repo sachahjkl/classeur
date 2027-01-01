@@ -1461,7 +1461,7 @@ test_layouts :: proc(t: ^testing.T) {
 			if !testing.expect(t, save_test_settle(app, 1)) do return
 			store.writer_flush(&app.layouts_writer)
 			layouts_free(&app.layouts)
-			text, ok := testkit.try_read_fixture(t, layouts_file(app), context.temp_allocator)
+			text, ok := testkit.try_read_fixture(t, app.layouts_path, context.temp_allocator)
 			testing.expect(t, ok, "the layouts written")
 			app.layouts.list = layouts_parse(string(text))
 			testing.expect(t, layout_open(app, "work"))

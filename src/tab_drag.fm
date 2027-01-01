@@ -442,7 +442,7 @@ tab_out_run :: proc(app: ^App) {
 		if hub.drag_source == nil do return // A synchronous target already took the tab.
 		hub.drag_source, hub.drag_tab = nil, 0
 	}
-	if !started || app.tab_out_home do return
+	if !started || app.tab_out_home || window_requests_cancel_if_closing(app) do return
 	alone    := app.panels.count == 1 && app.panels.data[0].tabs.count == 1
 	_, moved := effect.?
 	if !moved {
@@ -470,7 +470,7 @@ tab_handoff :: proc(app: ^App, id: u64) {
 				tab_close(app, p, i)
 			}
 			if alone {
-				if !app.headless { platform.request_close(app.main.win) }
+				if !app.headless { act_app_quit(app) }
 			} else {
 				app_frames(app)
 			}
@@ -479,11 +479,17 @@ tab_handoff :: proc(app: ^App, id: u64) {
 	}
 }
 
-// Move the live tab into a new window that shares the graphics device and shows the existing listing at once.
-// On failure, restore the tab and show the error.
+// Keep the source slot until the new host accepts the tab.
 tab_window :: proc(app: ^App, t: ^Tab) {
+	if window_requests_cancel_if_closing(app) do return
 	if app.panels.count == 1 && app.panels.data[0].tabs.count == 1 do return
-	if app.window_fails {
+	if tab_window_pending(app, t.id) do return
+	admission := preference_admission(app)
+	if admission == .Deferred && !app.window_fails {
+		if app.tab_window_due == 0 { app.tab_window_due = t.id }
+		return
+	}
+	if app.window_fails || admission == .Refused {
 		say(app, i18n.tr("No window could be started."))
 		app_frames(app)
 		return
@@ -504,37 +510,34 @@ tab_window :: proc(app: ^App, t: ^Tab) {
 		app_frames(app)
 		return
 	}
-	below    := p.below
-	detached := tab_detach(app, p, ti)
-	if detached == nil do return
 	sz: [2]int
 	if app.window_px.x > 0 && app.window_px.y > 0 {
 		scale := max(app.main.win.dpi_scale, 0.5)
 		sz     = {int(app.window_px.x / scale + 0.5), int(app.window_px.y / scale + 0.5)}
 	}
-	w := hub_open_window(app.hub, {tab = detached, home = app.home, standalone = true, headless = app.headless, size = sz, profile_source = app})
+	w := hub_open_window(app.hub, {tab = t, home = app.home, standalone = true, headless = app.headless,
+			size = sz, profile_source = app}, show = false)
 	if w == nil {
-		// Restore the detached tab into its panel if the window could not open.
-		if pi >= app.panels.count {
-			restored      := (memory.new(Panel, context.allocator) or_else nil)
-			restored.below = below
-			_ = collections.append(&app.panels, restored)
-			_ = collections.append(&restored.tabs, detached)
-			restored.active = 0
-		} else {
-			dest := app.panels.data[pi]
-			at   := min(ti, dest.tabs.count)
-			_     = collections.insert(&dest.tabs, at, detached)
-			dest.active = at
-		}
-		watcher_reattach(app, detached)
-		if detached.loading || detached.reload_due { tab_load(app, detached) }
 		say(app, i18n.tr("No window could be started."))
 		app_frames(app)
 		return
 	}
-	if app.headless { _ = collections.append(&app.opened, strings.concatenate([]string { "window:", detached.path }, context.allocator) or_else "") }
+	// Opening the host adopted the tab and rebound its read. Only remove the old slot.
+	tab_unlink(app, p, ti)
+	if app.headless {
+		_ = collections.append(&app.opened, strings.concatenate([]string {"window:", t.path}, context.allocator) or_else "")
+	} else {
+		platform.show_window(w.main.win)
+		platform.raise_window(w.main.win)
+	}
 	app_frames(app)
+}
+
+@(private = "file")
+tab_window_pending :: proc(app: ^App, id: u64) -> bool {
+	if app.tab_window_due == 0 do return false
+	if app.tab_window_due != id { say(app, i18n.tr("Another tab is waiting for a window.")) }
+	return true
 }
 
 // A tab of a classeur window dropped here (Drop_* with TAB_MIME): it goes to the panel under the pointer. From this window
@@ -604,6 +607,7 @@ act_tab_window :: proc(app: ^App) {
 	p := current_panel(app)
 	t := current_tab(app)
 	if p == nil || t == nil || app.panels.count == 1 && p.tabs.count == 1 do return
+	if tab_window_pending(app, t.id) do return
 	app.tab_window_due = t.id
 	app_frames(app)
 }

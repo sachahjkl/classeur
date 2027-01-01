@@ -1,0 +1,83 @@
+#module classeur
+
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+config :: #import "trame:config"
+testkit :: #import "trame:testkit"
+
+@(test)
+test_preference_reserve_rejects_bad_groups_then_recovers :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "classeur-spare-groups")
+	hub: App_Hub
+	defer hub_destroy(&hub)
+	app := hub_open_window(&hub, {headless = true, home = dir}, show = false)
+	if !testing.expect(t, app != nil) do return
+	_ = config.set_string(&app.prefs, "side.groups", "1:1:4:Work0:")
+	if !testing.expect(t, preference_spare_wait_for_test(app)) do return
+	invalid :: "2:1:4:Home0:2:5:oops"
+	_ = config.set_string(&app.prefs, "side.groups", invalid)
+	if !testing.expect(t, testkit.await(app, proc(app: ^App) -> bool {
+				preference_spare_poll(&app.profile.spare)
+				return !app.profile.spare.busy
+			})) do return
+	testing.expect_value(t, preference_admission(app), Preference_Admission.Refused)
+	testing.expect_value(t, app.profile.spare.ready.groups.list.count, 1)
+	if app.profile.spare.ready.groups.list.count == 1 {
+		testing.expect_value(t, app.profile.spare.ready.groups.list.data[0].name, "Work")
+	}
+	testing.expect_value(t, config.string_of(&app.profile.user, "side.groups"), invalid)
+	_ = config.set_string(&app.prefs, "side.groups", "1:1:4:Home0:")
+	if !testing.expect(t, preference_spare_wait_for_test(app)) do return
+	window := hub_open_window(&hub, {headless = true, profile_source = app}, show = false)
+	if !testing.expect(t, window != nil) do return
+	testing.expect_value(t, custom_group_name(window, "group://custom/1"), "Home")
+}
+
+@(test)
+test_preference_reserve_recovers_an_edit_refused_by_its_allocator :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "classeur-spare-edit")
+	hub: App_Hub
+	defer hub_destroy(&hub)
+	app := hub_open_window(&hub, {headless = true, home = dir}, show = false)
+	if !testing.expect(t, app != nil) do return
+	spare   := &app.profile.spare
+	backing := spare.ready.prefs.allocator
+	spare.ready.prefs.allocator = { procedure = transmute(rawptr) proc(_: rawptr, _: memory.Allocator_Mode,
+			_, _: int, _: rawptr, _: int, _: Source_Place) -> ([]byte, memory.Allocator_Error) {
+			return nil, .Out_Of_Memory
+		}}
+	name :: "test.unregistered_reserve"
+	value :: "retain this value"
+	_ = config.set_string(&app.prefs, name, value)
+	spare.ready.prefs.allocator = backing
+	admission := preference_admission(app)
+	testing.expect(t, admission != .Ready, "the failed copy cannot publish the old reserve")
+	if !testing.expect(t, preference_spare_wait_for_test(app)) do return
+	window := hub_open_window(&hub, {headless = true, profile_source = app}, show = false)
+	if !testing.expect(t, window != nil) do return
+	actual, present := config.user_text(&window.prefs, name, os.heap_allocator())
+	defer memory.free(actual, os.heap_allocator())
+	testing.expect(t, present && actual == value)
+}
+
+@(test)
+test_preference_reserve_retries_after_worker_refusal :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "classeur-spare-worker")
+	hub: App_Hub
+	defer hub_destroy(&hub)
+	app := hub_open_window(&hub, {headless = true, home = dir}, show = false)
+	if !testing.expect(t, app != nil) do return
+	spare      := &app.profile.spare
+	queue      := spare.queue
+	spare.queue = nil
+	_ = config.set_string(&app.prefs, "side.groups", "1:1:4:Work0:")
+	testing.expect_value(t, preference_admission(app), Preference_Admission.Refused)
+	testing.expect(t, !spare.busy && !spare.done.load(.Acquire))
+	spare.queue = queue
+	testing.expect_value(t, preference_admission(app), Preference_Admission.Deferred)
+	if !testing.expect(t, preference_spare_wait_for_test(app)) do return
+	window := hub_open_window(&hub, {headless = true, profile_source = app}, show = false)
+	if !testing.expect(t, window != nil) do return
+	testing.expect_value(t, custom_group_name(window, "group://custom/1"), "Work")
+}

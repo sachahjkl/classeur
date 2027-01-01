@@ -16,6 +16,7 @@ GROUP_DELETE :: "group_delete"
 
 custom_sidebar :: proc(app: ^App, query, here: string, em: f32) {
 	for &g in collections.to_slice(&app.groups.list) {
+		folded := collections.has(&app.groups.folded, g.id)
 		active := here == g.path
 		cursor := side_next(app, g.path)
 		flags  := ui.Box_Flags {.Clickable, .Middle_Click, .Draw_Hot_Effects, .Hot_Within}
@@ -30,13 +31,19 @@ custom_sidebar :: proc(app: ^App, query, here: string, em: f32) {
 			ui.spacer(ui.px(em * SIDE_ICON_GAP_EM))
 			ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0})
 			ui.label(fmt.temp("{}###name", ui.text_shown(g.name)))
-			if icon_action(app, "fold", g.folded ?lucide.CHEVRON_RIGHT: lucide.CHEVRON_DOWN, g.folded ?i18n.tr("Open the section"): i18n.tr("Close the section"), em) { g.folded = !g.folded }
+			if icon_action(app, "fold", folded ?lucide.CHEVRON_RIGHT: lucide.CHEVRON_DOWN, folded ?i18n.tr("Open the section"): i18n.tr("Close the section"), em) {
+				folded = !folded
+				if folded {
+					if app.groups.folded.allocator.procedure == nil { app.groups.folded.allocator = os.heap_allocator() }
+					_ = collections.set(&app.groups.folded, g.id, true)
+				} else { _ = collections.remove(&app.groups.folded, g.id) }
+			}
 			ui.space(ui.SPACE_2)
 		}
 		if sig.clicked { panel_go(app, current_panel(app), g.path) }
 		if sig.middle_clicked { tab_open(app, current_panel(app), g.path, current_panel(app).active + 1) }
 		if sig.right_clicked { group_menu_open(app, g.id, "") }
-		if g.folded do continue
+		if folded do continue
 		filter := keeps(query, g.name) ?"": query
 
 		for p, i in collections.to_slice(&g.paths) {
@@ -77,11 +84,12 @@ group_menu :: proc(app: ^App) {
 			if side_item("group_add") { group_begin(app, g, .Add, t) }
 			if side_item("group_rename") { group_begin(app, g, .Rename, t) }
 		}
-		at   := folder ?group_path_index(g, path): group_at(app, g.id)
-		last := (folder ?g.paths.count: s.list.count) - 1
-		to   := at
-		if ui.menu_item(i18n.tr("Move up"), icon = lucide.CHEVRON_UP, disabled = at <= 0).clicked { to -= 1 }
-		if ui.menu_item(i18n.tr("Move down"), icon = lucide.CHEVRON_DOWN, disabled = at < 0 || at >= last).clicked { to += 1 }
+		at    := folder ?group_path_index(g, path): group_at(app, g.id)
+		last  := (folder ?g.paths.count: s.list.count) - 1
+		to    := at
+		stale := groups_stale(app)
+		if ui.menu_item(i18n.tr("Move up"), icon = lucide.CHEVRON_UP, disabled = stale || at <= 0).clicked { to -= 1 }
+		if ui.menu_item(i18n.tr("Move down"), icon = lucide.CHEVRON_DOWN, disabled = stale || at < 0 || at >= last).clicked { to += 1 }
 		if at != to {
 			if folder { ui.list_move(collections.to_slice(&g.paths), at, to, 0) } else { ui.list_move(collections.to_slice(&s.list), at, to, 0) }
 			groups_save(app)

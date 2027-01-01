@@ -95,8 +95,17 @@ options_follow :: proc(app: ^App) {
 		if tab := panel_active_tab(panel); tab != nil && tab.kind == .Settings { shown = true; break }
 	}
 
-	if !shown && app.options.shown { options_unpreview(app) }
+	if !shown && app.options.shown {
+		options_leave(app)
+		options_unpreview(app)
+	}
 	app.options.shown = shown
+}
+
+options_leave :: proc(app: ^App) {
+	if !app.options.shown do return
+	app.options.shown = false
+	prefs_page.leave(&app.options.page)
 }
 
 options_build :: proc(app: ^App, tab: ^Tab, focused: bool) {

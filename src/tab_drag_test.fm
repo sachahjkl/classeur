@@ -1,0 +1,202 @@
+#module classeur
+
+#import "std:collections"
+#import "std:os"
+#import "std:slice"
+#import "std:sync"
+#import "std:testing"
+session :: #import "trame:testkit/session"
+tasks :: #import "trame:tasks"
+testkit :: #import "trame:testkit"
+unwatched :: #import "trame:testkit/unwatched"
+fs :: #import "fs"
+
+@(test)
+test_tab_window_refusal_keeps_the_middle_panel :: proc(test: ^testing.T) {
+	unwatched.run(test, proc(test: ^testing.T) {
+			files     := FIXTURE
+			directory := make_fixture(test, files)
+			s, app    := start(test, {directory})
+			ctx       := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			left         := current_panel(app)
+			panel_open(app, fs.join(directory, "Documents", context.temp_allocator))
+			middle, middle_index := current_panel(app), app.focus
+			panel_open(app, fs.join(directory, "Photos", context.temp_allocator), below = true)
+			lower := current_panel(app)
+			wait_read(s)
+			panel_focus_set(app, middle_index)
+			tab := current_tab(app)
+			name :: "letter.odt"
+			point_at(test, tab, name)
+			id, serial := tab.id, tab.serial
+			profile    := app.profile
+			owner      := profile.spare.owner
+			app.watch.enabled = true
+			app.hub.withdrawn = true
+			defer app.hub.withdrawn = false
+
+			act_tab_window(app)
+			app_open_requested_window(app)
+
+			testing.expect_value(test, app.status, "No window could be started.")
+			testing.expect(test, app.hub.windows.count == 1 && app.profile == profile && profile.spare.owner == owner)
+			testing.expect(test, !app.watch.dirty && tab.id == id && tab.serial == serial, "the source read and watch stay current")
+			if !testing.expect_value(test, app.panels.count, 3) do return
+			testing.expect(test, app.panels.data[0] == left && app.panels.data[1] == middle && app.panels.data[2] == lower && lower.below)
+			testing.expect(test, current_panel(app) == middle && current_tab(app) == tab)
+			testing.expect(test, folder_entry_selected(&tab.folder, folder_find_name(&tab.folder, name)))
+
+			// Refuse after the candidate takes a prepared preference registry.
+			app.hub.withdrawn = false
+			watcher_refresh(app, tab)
+			pending := tab.selection_load
+			serial   = tab.serial
+			if !testing.expect(test, pending != nil && pending.refresh) do return
+			app.shared.withdrawn = true
+			tab_window(app, tab)
+			app.shared.withdrawn = false
+			testing.expect(test, app.profile == profile && profile.windows == 1 && profile.spare.owner == owner)
+			testing.expect(test, app.hub.windows.count == 1 && app.panels.count == 3 && current_panel(app) == middle && current_tab(app) == tab)
+			testing.expect(test, !app.watch.dirty && tab.serial == serial && tab.selection_load == pending)
+			wait_read(s)
+			testing.expect(test, folder_entry_selected(&tab.folder, folder_find_name(&tab.folder, name)))
+		})
+}
+
+@(test)
+test_tab_window_adoption_rebinds_the_middle_tab :: proc(test: ^testing.T) {
+	unwatched.run(test, proc(test: ^testing.T) {
+			files     := FIXTURE
+			directory := make_fixture(test, files)
+			s, app    := start(test, {directory})
+			ctx       := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			documents    := fs.join(directory, "Documents", context.temp_allocator)
+			panel_open(app, documents)
+			tab := current_tab(app)
+			panel_open(app, fs.join(directory, "Photos", context.temp_allocator), below = true)
+			focused := current_panel(app)
+			panel_open(app, fs.join(directory, "Projects", context.temp_allocator))
+			panel_focus_set(app, app.focus - 1)
+			wait_read(s)
+			name :: "letter.odt"
+			point_at(test, tab, name)
+			watcher_start(app)
+			watcher_update(app)
+			if !testing.expect(test, slice.contains(collections.to_slice(&app.watch.given), documents)) do return
+			watcher_refresh(app, tab)
+			id       := tab.id
+			old_read := tab.selection_load
+			if !testing.expect(test, old_read != nil && old_read.refresh) do return
+
+			tab_window(app, tab)
+
+			if !testing.expect_value(test, app.hub.windows.count, 2) do return
+			destination := app.hub.windows.data[1]
+			testing.expect(test, destination.profile == app.profile && app.profile.spare.owner == app)
+			testing.expect(test, app.panels.count == 3 && current_panel(app) == focused && !focused.below)
+			testing.expect(test, find_tab(app, id) == nil && current_tab(destination) == tab && tab.focus_due == .List)
+			testing.expect(test, tab.folder.loaded && tab.selection_load != nil && tab.selection_load != old_read && tab.selection_load.refresh)
+			testing.expect(test, tab.selection_load != nil && tab.selection_load.app == destination)
+			testing.expect(test, folder_entry_selected(&tab.folder, folder_find_name(&tab.folder, name)))
+
+			watcher_update(app)
+			watcher_start(destination)
+			watcher_update(destination)
+			testing.expect(test, !slice.contains(collections.to_slice(&app.watch.given), documents))
+			testing.expect(test, slice.contains(collections.to_slice(&destination.watch.given), documents))
+			wait_read(s)
+			session.wait_until(s, destination, proc(_: ^session.Session, app: ^App) -> bool {
+					app_frame(app)
+					return !current_tab(app).loading && app.answers_due == 0
+				}, "the destination's reads settle")
+			testing.expect(test, folder_entry_selected(&tab.folder, folder_find_name(&tab.folder, name)))
+		})
+}
+
+@(test)
+test_tab_window_refusal_ends_a_deferred_request :: proc(test: ^testing.T) {
+	unwatched.run(test, proc(test: ^testing.T) {
+			files     := FIXTURE
+			directory := make_fixture(test, files)
+			s, app    := start(test, {directory})
+			push_context (allocator = os.heap_allocator()) {
+				panel := current_panel(app)
+				tab_open(app, panel, fs.join(directory, "Documents", context.temp_allocator))
+				wait_read(s)
+				tab   := panel_active_tab(panel)
+				spare := &app.profile.spare
+				if !testing.expect(test, spare.valid && !spare.busy) do return
+				// The worker refused the preparation while the source was waiting for this tab.
+				spare.valid, spare.waiting, spare.failure_due = false, true, true
+				app.tab_window_due = tab.id
+				app_open_requested_window(app)
+				testing.expect_value(test, app.status, "No window could be started.")
+				testing.expect(test, app.tab_window_due == 0 && !spare.busy && !spare.failure_due)
+				testing.expect(test, app.hub.windows.count == 1 && find_tab(app, tab.id) == tab)
+				if app.tab_window_due != 0 || spare.busy do return
+				tab_window(app, tab)
+				if !testing.expect(test, preference_spare_wait_for_test(app)) do return
+				app_open_requested_window(app)
+				if !testing.expect_value(test, app.hub.windows.count, 2) do return
+				testing.expect(test, current_tab(app.hub.windows.data[1]) == tab)
+			}
+		})
+}
+
+@(test)
+test_tab_window_deferred_close_keeps_the_middle_tab :: proc(test: ^testing.T) {
+	unwatched.run(test, proc(test: ^testing.T) {
+			files     := FIXTURE
+			directory := make_fixture(test, files)
+			s, app    := start(test, {directory})
+			ctx       := context
+			ctx.allocator = os.heap_allocator()
+			context       = ctx
+			panel_open(app, fs.join(directory, "Documents", context.temp_allocator))
+			middle := current_panel(app)
+			tab    := current_tab(app)
+			panel_open(app, fs.join(directory, "Photos", context.temp_allocator), below = true)
+			wait_read(s)
+			name :: "letter.odt"
+			point_at(test, tab, name)
+
+			queue: tasks.Pool
+			gate_capacity :: 1 // Only the gate uses the ring. Preference preparation has a reservation.
+			tasks.start(&queue, {threads = 1, submission_capacity = gate_capacity})
+			spare := &app.profile.spare
+			previous_queue := spare.queue
+			spare.queue     = &queue
+			Gate :: struct { entered, release: sync.Sema }
+			gate: Gate
+			defer {
+				sync.sema_post(&gate.release)
+				_ = tasks.wait_rest(&queue, testkit.AWAIT_LIMIT)
+				preference_spare_poll(spare)
+				spare.queue = previous_queue
+				_ = tasks.stop(&queue)
+			}
+			if !testing.expect(test, tasks.submit(&queue, proc(data: rawptr) {
+						gate := (^Gate)(data)
+						sync.sema_post(&gate.entered)
+						_ = sync.sema_wait_with_timeout(&gate.release, testkit.AWAIT_LIMIT)
+					}, &gate)) do return
+			if !testing.expect(test, sync.sema_wait_with_timeout(&gate.entered, testkit.AWAIT_LIMIT)) do return
+			preference_spare_edit(spare, "side.groups", "", true)
+			if !testing.expect_value(test, preference_admission(app), Preference_Admission.Deferred) do return
+
+			id, serial := tab.id, tab.serial
+			focused    := current_panel(app)
+			tab_window(app, tab)
+			testing.expect(test, app.tab_window_due == id && app.hub.windows.count == 1)
+			testing.expect(test, app.panels.count == 3 && current_panel(app) == focused && panel_active_tab(middle) == tab)
+			act_app_quit(app)
+			app_open_requested_window(app)
+			testing.expect(test, app.tab_window_due == 0 && app.hub.windows.count == 1 && spare.owner == app)
+			testing.expect(test, app.panels.count == 3 && current_panel(app) == focused && panel_active_tab(middle) == tab && tab.serial == serial)
+			testing.expect(test, folder_entry_selected(&tab.folder, folder_find_name(&tab.folder, name)))
+		})
+}

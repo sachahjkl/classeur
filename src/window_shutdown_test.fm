@@ -9,13 +9,185 @@
 time :: #import "std:temporal"
 config :: #import "trame:config"
 font :: #import "trame:font"
+host :: #import "trame:host"
+instance :: #import "trame:instance"
 platform :: #import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
 render :: #import "trame:render"
 testkit :: #import "trame:testkit"
+tasks :: #import "trame:tasks"
 ui :: #import "trame:ui"
 update :: #import "trame:update"
 fs :: #import "fs"
+
+@(test)
+test_window_shutdown_projects_strings_before_native_frame :: proc(test: ^testing.T) {
+	push_context (allocator = os.heap_allocator()) {
+		root := testkit.temp_folder(test, "classeur-native-theme")
+		hub: App_Hub
+		defer hub_destroy(&hub)
+		first := hub_open_window(&hub, {headless = true, home = root}, show = false)
+		if !testing.expect(test, first != nil) do return
+		second := hub_open_window(&hub, {headless = true, standalone = true, profile_source = first}, show = false)
+		if !testing.expect(test, second != nil) do return
+		_ = config.set_string(&first.prefs, prefs_page.THEME_PREF, "Midnight")
+		_ = config.set_string(&first.prefs, "appearance.animations", "on")
+		app_frame(second)
+		_ = config.set_string(&first.prefs, prefs_page.THEME_PREF, "Graphite")
+		_ = config.set_string(&first.prefs, "appearance.animations", "off")
+		if !testing.expect(test, second.prefs_apply_due && second.settings.theme == "Graphite" &&
+			second.settings.animations == "off", "the direct host frame needs current strings") do return
+		host.host_frame(&second.main, inner = true)
+		testing.expect(test, second.prefs_apply_due)
+	}
+}
+
+@(test)
+test_window_shutdown_wakes_survivor_for_final_placement :: proc(test: ^testing.T) {
+	push_context (allocator = os.heap_allocator()) {
+		root := testkit.temp_folder(test, "classeur-placement-wake")
+		path := fs.join(root, "session", context.allocator)
+		defer memory.free(path, context.allocator)
+		hub: App_Hub
+		defer hub_destroy(&hub)
+		first := hub_open_window(&hub, {headless = true, home = root, session = path}, show = false)
+		if !testing.expect(test, first != nil) do return
+		second := hub_open_window(&hub, {headless = true, standalone = true, profile_source = first}, show = false)
+		if !testing.expect(test, second != nil) do return
+		profile := second.profile
+		prefs_tidy(first)
+		platform.minimize(second.main.win)
+		if !testing.expect(test, platform.is_minimized(second.main.win)) do return
+		prefs_writer_wake_on(profile, second)
+		if !testing.expect(test, profile.writer_wake_window == second.window_id && !profile.writer_wake_due) do return
+		_ = config.set_string(&first.prefs, prefs_page.PLACEMENT_PREF, "final placement")
+		testing.expect(test, profile.writer_wake_due && !prefs_retry_needs_poll(second), "one turn without a native event")
+		prefs_tidy(second)
+		testing.expect(test, !profile.writer_wake_due, "the retry consumes the request")
+		testing.expect(test, save_test_await_preference_wake(second, proc(app: ^App) -> bool {
+					return app.profile.writer.version == app.profile.user.user_version
+				}))
+		testing.expect(test, !profile.writer_wake_due)
+	}
+}
+
+@(test)
+test_window_shutdown_leaves_settings_before_posted_replies :: proc(test: ^testing.T) {
+	push_context (allocator = os.heap_allocator()) {
+		root := testkit.temp_folder(test, "classeur-close-posts")
+		path := fs.join(root, "session", context.allocator)
+		defer memory.free(path, context.allocator)
+		hub: App_Hub
+		defer hub_destroy(&hub)
+		gate: sync.Sema
+		app := hub_open_window(&hub, {headless = true, home = root, session = path, start_gate = &gate}, show = false)
+		if !testing.expect(test, app != nil) do return
+		released := false
+		defer if !released { sync.sema_post(&gate) }
+		options_show(app, "files")
+		app_frame(app)
+		if !testing.expect(test, app.options.shown && app.start_read == .Reading) do return
+		second := hub_open_window(&hub, {headless = true, standalone = true, profile_source = app}, show = false)
+		if !testing.expect(test, second != nil) do return
+		options_show(second, "files")
+		app_frame(second)
+		if !testing.expect(test, second.options.shown) do return
+		ui.use(&app.main.state)
+		export_path := fs.join(root, "export", context.allocator)
+		defer memory.free(export_path, context.allocator)
+		import_path := fs.join(root, "import", context.allocator)
+		defer memory.free(import_path, context.allocator)
+		Import :: struct { path: string, written: bool }
+		source := Import {path = import_path}
+		if !testkit.run_worker(test, proc(data: rawptr) {
+				source := (^Import)(data)
+				text :: config.USER_MAGIC + "\nfiles.show_hidden\ttrue\n"
+				source.written = os.write_entire_file(source.path, transmute([]u8) string(text)) == .None
+			}, &source) || !testing.expect(test, source.written) do return
+		Transfers :: struct { app: ^App, before: u64 }
+		transfers := Transfers {.app, before = ui.post_stats(&app.main.state).posted}
+		prefs_page.export_to(&app.options.page, export_path, .Own)
+		prefs_page.import_from(&app.options.page, import_path)
+		if !testing.expect(test, testkit.await(&transfers, proc(pending: ^Transfers) -> bool {
+					return ui.post_stats(&pending.app.main.state).posted >= pending.before + 2
+				}), "the export and import replies reach the post queue") do return
+		Probe :: struct { app, second: ^App, ran, left: bool }
+		probe := Probe {.app, .second}
+		if !testing.expect(test, ui.post(&app.main.state, proc(data: rawptr, _: u64) {
+					probe     := (^Probe)(data)
+					probe.ran  = true
+					probe.left = !probe.app.options.shown && !probe.second.options.shown && probe.app.options.page.import_ticket == nil &&
+					!config.bool_of(&probe.app.prefs, "files.show_hidden")
+				}, &probe)) do return
+		if !testing.expect(test, instance_message_checked(&hub.launches, instance.launch_encode({ args = { root } }))) do return
+		platform.request_close(app.main.win)
+		_ = platform.poll_events(app.main.win, wait = false)
+		sync.sema_post(&gate)
+		released = true
+		launch: App_Start
+		finish := Instance_End {program = &launch.program, hub = &hub, standalone = true}
+		if !testing.expect(test, app_shutdown(&finish, shutdown_deadline())) do return
+		testing.expect(test, probe.ran && probe.left, "Settings left before the final post drain")
+	}
+}
+
+@(test)
+test_window_shutdown_keeps_posts_queued_during_restore_grace :: proc(test: ^testing.T) {
+	push_context (allocator = os.heap_allocator()) {
+		root := testkit.temp_folder(test, "classeur-close-grace")
+		path := fs.join(root, "session", context.allocator)
+		defer memory.free(path, context.allocator)
+		hub: App_Hub
+		defer hub_destroy(&hub)
+		defer instance_queue_cleanup(&hub.launches)
+		gate: sync.Sema
+		defer sync.sema_post(&gate)
+		app := hub_open_window(&hub, {headless = true, home = root, session = path, start_gate = &gate}, show = false)
+		if !testing.expect(test, app != nil && app.start_read == .Reading) do return
+		ran := false
+		if !testing.expect(test, ui.post(&app.main.state, proc(data: rawptr, _: u64) { (^bool)(data)^ = true }, &ran)) do return
+		if !testing.expect(test, instance_message_checked(&hub.launches, instance.launch_encode({ args = { root } }))) do return
+		platform.request_close(app.main.win)
+		_         = platform.poll_events(app.main.win, wait = false)
+		deadline := shutdown_deadline()
+		if !testing.expect(test, platform.shutdown_begin(deadline)) do return
+		defer platform.shutdown_end()
+		instance_closing_drain(&hub, nil, deadline)
+		testing.expect(test, !ran && app.start_read == .Reading && app.start_read_posted.load(.Acquire) == 0,
+			"a blocked read does not pump posts during shutdown")
+		testing.expect(test, platform.is_closed(app.main.win) && app.start_acted && !instance_queue_pending(&hub.launches))
+	}
+}
+
+@(test)
+test_window_shutdown_rejects_an_incomplete_group_profile :: proc(test: ^testing.T) {
+	push_context (allocator = os.heap_allocator()) {
+		root    := testkit.temp_folder(test, "classeur-invalid-groups")
+		session := fs.join(root, "session", context.allocator)
+		defer memory.free(session, context.allocator)
+		path := fs.join(root, "session.prefs", context.allocator)
+		defer memory.free(path, context.allocator)
+		// The second group ends before its name. The first group must not escape.
+		text :: config.USER_MAGIC + "\nside.groups\t2:1:4:Work0:2:5:\nfiles.show_hidden\ttrue\n"
+		if !testing.expect_value(test, os.write_entire_file(path, transmute([]u8) string(text)), os.Error.None) do return
+		hub: App_Hub
+		defer hub_destroy(&hub)
+		options := Open_Options { headless = true, home = root, .session, host_gate = proc(_: ^App) -> bool { return false } }
+		testing.expect_value(test, hub_open_window(&hub, options, show = false), nil)
+		testing.expect(test, hub.unopened == nil && hub.windows.count == 0, "preparation failed before opening a host")
+		launch: App_Start
+		finish := Instance_End {program = &launch.program, hub = &hub, standalone = true}
+		if !testing.expect(test, app_shutdown(&finish, shutdown_deadline())) do return
+		after := testkit.read_fixture(test, path)
+		defer memory.free(after, os.heap_allocator())
+		testing.expect_value(test, string(after), string(text))
+		testing.expect(test, !os.exists(session))
+
+		for name in ["session.layouts", "session.views", "session.choices"] {
+			testing.expect(test, !os.exists(fs.join(root, name, context.temp_allocator)))
+		}
+	}
+}
 
 // Bound a broken UI close that waits for the fixture before it can release the borrow.
 @(private = "file") SHUTDOWN_FONT_HOLD_LIMIT :: 10 * time.Second
@@ -207,6 +379,7 @@ test_window_shutdown_keeps_the_updater_with_a_survivor :: proc(test: ^testing.T)
 			app_frame(second)
 			testing.expect(test, second.show_hidden && !platform.is_closed(second.main.win))
 		}
+		if !testing.expect(test, preference_spare_wait_for_test(second)) do return
 		third := hub_open_window(&hub, {folders = {directory}, headless = true, profile_source = second}, show = false)
 		if !testing.expect(test, third != nil) do return
 		renderer_owner := hub.retiring
@@ -260,19 +433,21 @@ test_window_shutdown_drains_after_worker_start_refusal :: proc(test: ^testing.T)
 		testing.expect(test, updater != nil)
 		pref_set_bool(app, "files.show_hidden", true)
 		deadline := shutdown_deadline()
+		if !testing.expect(test, platform.shutdown_begin(deadline)) do return
+		defer platform.shutdown_end()
 		platform.request_close(app.main.win)
 		_ = platform.poll_events(app.main.win, wait = false)
 		instance_closing_drain(&hub, nil, deadline)
 		hub_retire_window(&hub, 0, proc(_: ^Window_Close) -> bool { return false })
-		defer if hub.retiring != nil { _ = hub_finish_windows(&hub, deadline) }
+		defer if hub.retiring != nil { _ = hub_finish_windows(&hub) }
 
 		close := hub.retiring
 		testing.expect(test, !close.started && !window_close_ready(close))
 		testing.expect(test, hub.update_owner == nil && hub.updates.options.prefs == nil && hub.updates.options.install == nil)
 		refuse :: proc(_: proc(rawptr), _: rawptr, _: time.Duration) -> bool { return false }
-		testing.expect(test, !hub_finish_windows(&hub, deadline, refuse))
+		testing.expect(test, !hub_finish_windows(&hub, run = refuse))
 		testing.expect(test, hub.retiring == close && close.app == app && hub.updates.updater == updater)
-		if !testing.expect(test, hub_finish_windows(&hub, deadline)) do return
+		if !testing.expect(test, hub_finish_windows(&hub)) do return
 		testing.expect(test, hub.retiring == nil && hub.updates.updater == nil && hub.update_wake.load(.Acquire) == nil)
 		testing.expect(test, hub.shared.main == nil)
 		prefs_path := strings.concatenate({session_path, ".prefs"}, context.temp_allocator) or_else ""
@@ -291,9 +466,178 @@ test_window_shutdown_releases_the_profile_without_a_first_window :: proc(test: ^
 		defer hub_destroy(&hub)
 		launch: App_Start
 		result := run_windows(&hub, &launch, {headless = true}, setup_asked = false)
-		if !testing.expect(test, result == .Failed && hub.windows.count == 0 && hub.launches.closing.load(.Acquire)) do return
+		if !testing.expect(test, result == .Failed && hub.windows.count == 0) do return
 		finish := Instance_End {program = &launch.program, hub = &hub, standalone = true, release_preload = true}
-		if !testing.expect(test, shutdown_phase(hub.shutdown_deadline, instance_end_work, &finish)) do return
+		if !testing.expect(test, app_shutdown(&finish, shutdown_deadline())) do return
+		testing.expect(test, hub.launches.closing.load(.Acquire))
 		testing.expect(test, !os.exists(root))
+	}
+}
+
+@(test)
+test_window_shutdown_cancels_pending_window_requests :: proc(test: ^testing.T) {
+	root := testkit.temp_folder(test, "classeur-close-window-request")
+	hub: App_Hub
+	defer hub_destroy(&hub)
+	app := hub_open_window(&hub, {headless = true, home = root}, show = false)
+	if !testing.expect(test, app != nil) do return
+	panel := app.panels.data[0]
+	tab_open(app, panel, root)
+	tab := panel_active_tab(panel)
+	id  := tab.id
+	app.tab_window_due, app.open_window_due = id, true
+	platform.request_close(app.main.win)
+	_ = platform.poll_events(app.main.win, wait = false)
+	if !testing.expect(test, platform.is_closed(app.main.win)) do return
+	app_open_requested_window(app)
+	testing.expect(test, hub.windows.count == 1 && find_tab(app, id) == tab, "closing the source cannot open a window")
+	testing.expect(test, app.tab_window_due == 0 && !app.open_window_due)
+}
+
+@(test)
+test_window_shutdown_cancels_requests_before_the_next_poll :: proc(test: ^testing.T) {
+	root    := testkit.temp_folder(test, "classeur-queued-close")
+	choices := [false, true]
+
+	for restart in choices {
+		hub: App_Hub
+		defer hub_destroy(&hub)
+		app := hub_open_window(&hub, {headless = true, home = root}, show = false)
+		if !testing.expect(test, app != nil) do return
+		panel := app.panels.data[0]
+		tab_open(app, panel, root)
+		tab := panel_active_tab(panel)
+		id  := tab.id
+		app.tab_window_due, app.open_window_due = id, true
+		peer: ^App
+		if restart {
+			peer = hub_open_window(&hub, {headless = true, profile_source = app}, show = false)
+			if !testing.expect(test, peer != nil) do return
+			peer.open_window_due = true
+			app.main.after_frame = proc(h: ^host.Host) {
+				h.after_frame = nil
+				app := (^App)(h.user)
+				assert(tasks.wait_rest(app.profile.spare.queue, 5 * time.Second))
+				act_app_restart(app)
+			}
+		} else {
+			app.main.after_frame = proc(h: ^host.Host) {
+				h.after_frame = nil
+				act_app_quit((^App)(h.user))
+			}
+		}
+		app_frames(app)
+		app_frame(app)
+		testing.expect(test, app.main.after_frame == nil && !platform.is_closed(app.main.win),
+			"the command ran after the native poll and queued the close")
+		if peer != nil {
+			app_open_requested_window(peer)
+			testing.expect(test, !platform.is_closed(peer.main.win) && !peer.open_window_due)
+		}
+		expected_windows := 2 if restart else 1
+		testing.expect(test, hub.windows.count == expected_windows && find_tab(app, id) == tab,
+			"a queued close keeps the tab in its source window")
+		testing.expect(test, app.tab_window_due == 0 && !app.open_window_due)
+		_ = platform.poll_events(app.main.win, wait = false)
+		testing.expect(test, platform.is_closed(app.main.win) && app.restart == restart)
+		if peer != nil {
+			_ = platform.poll_events(peer.main.win, wait = false)
+			testing.expect(test, platform.is_closed(peer.main.win))
+		}
+	}
+}
+
+@(test)
+test_window_shutdown_preserves_files_when_the_first_host_refuses :: proc(test: ^testing.T) {
+	push_context (allocator = os.heap_allocator()) {
+		root    := testkit.temp_folder(test, "classeur-refused-host")
+		session := fs.join(root, "session", context.temp_allocator)
+		files := []struct { path, text: string } {
+			{session, "bookmark previous\n"},
+			{fs.join(root, "session.layouts", context.temp_allocator), "layout Previous\nfocus 0\n"},
+			{fs.join(root, "session.prefs", context.temp_allocator), config.USER_MAGIC + "\nfiles.show_hidden\ttrue\n"},
+			{fs.join(root, "session.views", context.temp_allocator), "sidebar\t1\n"},
+		}
+
+		for file in files {
+			if !testing.expect_value(test, os.write_entire_file(file.path, transmute([]u8) file.text), os.Error.None) do return
+		}
+
+		hub: App_Hub
+		defer hub_destroy(&hub)
+		launch  := App_Start {ready = true}
+		options := Open_Options { headless = true, home = root, .session, host_gate = proc(_: ^App) -> bool { return false } }
+		result  := run_windows(&hub, &launch, options, setup_asked = false)
+		testing.expect(test, result == .Failed && hub.windows.count == 0)
+		prepared := hub.unopened
+		if testing.expect(test, prepared != nil, "shutdown retains the prepared window") {
+			testing.expect(test, prepared.profile.writer.open && prepared.session_snapshot.enabled && prepared.layout_snapshot.enabled)
+			testing.expect(test, prepared.profile.writer_wake_window == 0 && !prepared.profile.writer.wake_bound.load(.Acquire))
+			testing.expect(test, config.bool_of(&prepared.prefs, "files.show_hidden"), "the prepared registry loaded the profile")
+			testing.expect(test, prepared.start_read == .Reading && prepared.answers_due == 0, "no startup read was admitted")
+			testing.expect_value(test, hub_open_window(&hub, options, show = false), nil)
+		}
+		finish := Instance_End {program = &launch.program, hub = &hub, standalone = true}
+		if !testing.expect(test, app_shutdown(&finish, shutdown_deadline())) do return
+		testing.expect(test, hub.launches.closing.load(.Acquire))
+		testing.expect(test, hub.unopened == nil && !hub.persistence_failed)
+
+		fixture: App_Hub
+		defer hub_destroy(&fixture)
+		testing.expect_value(test, hub_open_window(&fixture, options, show = false), nil)
+		if !testing.expect(test, fixture.unopened != nil) do return
+		hub_destroy(&fixture)
+
+		for file in files {
+			data, read := testkit.try_read_fixture(test, file.path, os.heap_allocator())
+			defer memory.free(data, os.heap_allocator())
+			testing.expect(test, read && string(data) == file.text, "the refused host preserves the saved file")
+		}
+	}
+}
+
+@(test)
+test_window_shutdown_watchdog_covers_native_release :: proc(test: ^testing.T) {
+	push_context (allocator = os.heap_allocator()) {
+		root := testkit.temp_folder(test, "classeur-shutdown-native")
+		hub: App_Hub
+		defer hub_destroy(&hub)
+		app := hub_open_window(&hub, {headless = true, home = root}, show = false)
+		if !testing.expect(test, app != nil) do return
+
+		Probe :: struct { destroyed, nested: bool }
+		probe: Probe
+		// The host has not built a frame. Its UI has not installed a post destruction hook.
+		_ = platform.window_on_destroy(app.main.win, proc(_: ^platform.Window, user: rawptr) {
+				probe := (^Probe)(user)
+				probe.destroyed = true
+				probe.nested    = platform.shutdown_begin(shutdown_deadline())
+				if probe.nested { platform.shutdown_end() }
+			}, &probe)
+		platform.request_close(app.main.win)
+		_ = platform.poll_events(app.main.win, wait = false)
+		if !testing.expect(test, platform.is_closed(app.main.win)) do return
+		launch: App_Start
+		finish := Instance_End {program = &launch.program, hub = &hub, standalone = true}
+		if !testing.expect(test, app_shutdown(&finish, shutdown_deadline())) do return
+		if !testing.expect(test, probe.destroyed && !probe.nested, "the native destructor still runs under the process watchdog") do return
+
+		// An unrelated scope can refuse admission without closing the instance queue.
+		retry_hub: App_Hub
+		defer hub_destroy(&retry_hub)
+		retry_app := hub_open_window(&retry_hub, {headless = true, home = root}, show = false)
+		if !testing.expect(test, retry_app != nil) do return
+		retry_launch: App_Start
+		retry    := Instance_End {program = &retry_launch.program, hub = &retry_hub, standalone = true}
+		deadline := shutdown_deadline()
+		if !testing.expect(test, platform.shutdown_begin(deadline), "app shutdown released its watchdog") do return
+		{
+			defer platform.shutdown_end()
+			testing.expect(test, !app_shutdown(&retry, deadline))
+			testing.expect(test, !retry_hub.launches.closing.load(.Acquire))
+			testing.expect(test, !retry_hub.withdrawn && retry_app.main.win.on_frame != nil)
+		}
+		testing.expect(test, app_shutdown(&retry, deadline), "retry uses the original deadline")
+		testing.expect(test, retry_hub.launches.closing.load(.Acquire))
 	}
 }

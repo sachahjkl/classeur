@@ -1,0 +1,148 @@
+#module classeur
+
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+config :: #import "trame:config"
+i18n :: #import "trame:i18n"
+tasks :: #import "trame:tasks"
+ui :: #import "trame:ui"
+
+// Give a refused allocation or submission one delayed retry without keeping a window active.
+@(private = "file") GROUP_PROJECTION_RETRY_MS :: 100
+
+Group_Projection :: struct {
+	requested, applied: u64,
+	busy, wake_missing: bool,
+	retry_at:         f64,
+	retried, invalid: bool,
+	submission:       tasks.Reserved_Submission,
+
+	// The edit worker owns these fields until it publishes done.
+	revision: u64,
+	text:     string,
+	text_allocator: Allocator,
+	result:         Group_List,
+	status:         Group_Parse_Result,
+	wake: ^ui.Task_Box,
+	done: Atomic(bool),
+}
+
+groups_loading :: proc(app: ^App) -> bool {
+	job := &app.groups.projection
+	return job.busy || job.retry_at != 0
+}
+
+groups_stale :: proc(app: ^App) -> bool {
+	return app.groups.projection.requested != app.groups.projection.applied
+}
+
+groups_edit_problem :: proc(app: ^App) -> string {
+	if !groups_stale(app) do return ""
+	if groups_loading(app) do return i18n.tr("The groups are still loading.")
+	job := &app.groups.projection
+	if !job.invalid && !app.closing {
+		job.retried = false
+		groups_retry(app, job)
+	}
+	return i18n.tr("The groups could not be loaded.")
+}
+
+groups_ask :: proc(app: ^App, value: string, allocator: Allocator = os.heap_allocator()) {
+	if app.closing do return
+	job := &app.groups.projection
+	job.retry_at, job.retried, job.invalid = 0, false, false
+	job.requested += 1
+	if !job.busy && !groups_submit(app, job, value, allocator) { groups_retry(app, job) }
+}
+
+@(private = "file")
+groups_submit :: proc(app: ^App, job: ^Group_Projection, value: string, allocator: Allocator = os.heap_allocator()) -> bool {
+	job.text = strings.clone(value, allocator) or { return false }
+	job.text_allocator = allocator
+	job.revision       = job.requested
+	job.wake         = ui.task_link(&app.main.state)
+	job.wake_missing = job.wake == nil
+	job.submission   = {work = groups_project_work, data = job}
+	job.busy         = tasks.submit_reserved(&app.edit_pool, &job.submission)
+	if !job.busy {
+		memory.free(job.text, allocator)
+		job.text = ""
+		ui.task_link_release(job.wake)
+		job.wake = nil
+	}
+	return job.busy
+}
+
+@(private = "file")
+groups_retry :: proc(app: ^App, job: ^Group_Projection) {
+	if job.retried {
+		say(app, i18n.tr("The groups could not be loaded."))
+		return
+	}
+	job.retry_at = ui.now_ms() + GROUP_PROJECTION_RETRY_MS
+	ui.wake_within(&app.main.state, GROUP_PROJECTION_RETRY_MS)
+}
+
+@(private = "file")
+groups_project_work :: proc(data: rawptr) {
+	job := (^Group_Projection)(data)
+	groups_clear(&job.result)
+	job.result, job.status = groups_parse_checked(job.text)
+	memory.free(job.text, job.text_allocator)
+	job.text = ""
+	wake    := job.wake
+	job.wake = nil
+	job.done.store(true, .Release)
+	ui.task_link_wake(wake)
+	ui.task_link_release(wake)
+}
+
+groups_follow :: proc(app: ^App, now := ui.now_ms()) {
+	job := &app.groups.projection
+	if app.closing do return
+	if job.retry_at != 0 {
+		left := job.retry_at - now
+		if left > 0 {
+			ui.wake_within(&app.main.state, int(left) + 1)
+			return
+		}
+		job.retry_at, job.retried = 0, true
+		groups_submit_latest(app, job)
+		return
+	}
+	if !job.busy do return
+	if !job.done.load(.Acquire) {
+		if job.wake_missing { ui.wake_within(&app.main.state, INSTANCE_CLOSE_POLL_MS) }
+		return
+	}
+	job.done.store(false, .Relaxed)
+	job.busy = false
+	if job.revision != job.requested {
+		groups_submit_latest(app, job)
+		return
+	}
+	if job.status != .Ready {
+		job.invalid = job.status == .Invalid
+		if job.invalid { say(app, i18n.tr("The groups could not be loaded.")) }
+		else { groups_retry(app, job) }
+		return
+	}
+	job.applied = job.revision
+	// Keep one retired list for the next projection or the shutdown worker.
+	app.groups.contents, job.result = job.result, app.groups.contents
+	app_frames(app)
+}
+
+@(private = "file")
+groups_submit_latest :: proc(app: ^App, job: ^Group_Projection) {
+	if !groups_submit(app, job, config.string_of(&app.prefs, "side.groups")) { groups_retry(app, job) }
+}
+
+groups_projection_destroy :: proc(groups: ^Groups) {
+	job := &groups.projection
+	ui.task_link_release(job.wake)
+	memory.free(job.text, job.text_allocator)
+	groups_clear(&job.result)
+	groups_clear(&groups.contents)
+}

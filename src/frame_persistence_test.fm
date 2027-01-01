@@ -9,6 +9,8 @@
 thread :: #import "std:threads"
 time :: #import "std:temporal"
 fs :: #import "fs"
+config :: #import "trame:config"
+platform :: #import "trame:platform"
 store :: #import "trame:store"
 testkit :: #import "trame:testkit"
 unwatched :: #import "trame:testkit/unwatched"
@@ -122,12 +124,99 @@ test_frame_persistence_retries_refused_publications :: proc(t: ^testing.T) {
 			if !testing.expect(t, save_test_settle(app, SAVE_CLOCK_START), "publish snapshots after worker growth") do return
 			if !testing.expect(t, store.writer_drain(&app.layouts_writer) && store.writer_drain(&app.session_writer)) do return
 			session, read_session := testkit.try_read_fixture(t, path, context.temp_allocator)
-			layouts, read_layouts := testkit.try_read_fixture(t, layouts_file(app), context.temp_allocator)
+			layouts, read_layouts := testkit.try_read_fixture(t, app.layouts_path, context.temp_allocator)
 			bookmark_line         := strings.concatenate({"bookmark ", field, "\n"}, context.temp_allocator) or_else ""
 			layout_line := strings.concatenate({"layout ", field, "\n"}, context.temp_allocator) or_else ""
 			testing.expect(t, read_session && strings.contains(string(session), bookmark_line), "the whole bookmark was written")
 			testing.expect(t, read_layouts && strings.has_prefix(string(layouts), layout_line), "the whole layout name was written")
 		})
+}
+
+@(test)
+test_frame_persistence_wakes_for_a_refused_preference_batch :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			directory := testkit.temp_folder(t, "classeur-preference-wake")
+			heap      := os.heap_allocator()
+			path      := fs.join(directory, "session", heap)
+			defer memory.free(path, heap)
+			app := save_test_open(t, directory, path)
+			if app == nil do return
+			defer app_close(app)
+			// Isolate the native saver wake from the startup tasks' posts.
+			ui.post_close(&app.main.state)
+			platform.wait_deadline_clear(app.shared)
+			window  := app.main.win
+			_        = platform.poll_events(window, wait = false)
+			_        = platform.take_paint_request(window)
+			_        = platform.take_wake(window)
+			payload := strings.repeat("x", PROFILE_TEST_LARGE_BYTES, heap) or { testing.fail_now(t, "allocate the preference"); return }
+			defer memory.free(payload, heap)
+			_        = config.set_string(&app.prefs, "test.large_preference", payload)
+			profile := app.profile
+			save_test_with_held_mutex(t, app, &profile.writer.file, prefs_tidy)
+			if !testing.expect(t, profile.writer.version != profile.user.user_version, "the first publication is refused") do return
+
+			if !testing.expect(t, save_test_await_preference_wake(app, proc(app: ^App) -> bool {
+						return app.profile.writer.version == app.profile.user.user_version
+					}), "the saver wakes the sleeping loop for a retry") do return
+			Verify :: struct { writer: ^config.User_Writer, ok: bool }
+			verify := Verify {writer = &profile.writer}
+			if testkit.run_worker(t, proc(data: rawptr) {
+					verify   := (^Verify)(data)
+					verify.ok = config.user_writer_verify(verify.writer)
+				}, &verify) {testing.expect(t, verify.ok)}
+		})
+}
+
+@(test)
+test_frame_persistence_wakes_the_survivor_for_an_admitted_failure :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			directory := testkit.temp_folder(t, "classeur-preference-wake-survivor")
+			heap      := os.heap_allocator()
+			path      := fs.join(directory, "session", heap)
+			defer memory.free(path, heap)
+			hub: App_Hub
+			defer hub_destroy(&hub)
+			first := hub_open_window(&hub, {folders = {directory}, headless = true, session = path}, show = false)
+			if !testing.expect(t, first != nil && wait_start_read(first)) do return
+			last := hub_open_window(&hub, {headless = true, profile_source = first}, show = false)
+			if !testing.expect(t, last != nil && wait_start_read(last)) do return
+			hub_close_window(&hub, 0)
+			if !testing.expect(t, preference_spare_wait_for_test(last)) do return
+			if !testing.expect_value(t, os.make_directory(last.files.prefs), os.Error.None) do return
+			platform.wait_deadline_clear(last.shared)
+			window := last.main.win
+			_       = platform.poll_events(window, wait = false)
+			_       = platform.take_paint_request(window)
+			_       = platform.take_wake(window)
+			pref_set_bool(last, "files.show_hidden", true)
+			prefs_tidy(last)
+			if !testing.expect(t, last.profile.writer.version == last.profile.user.user_version && !prefs_retry_needs_poll(last),
+				"the inline batch is accepted without scheduling a retry") do return
+			if !testing.expect(t, save_test_await_preference_wake(last, proc(app: ^App) -> bool {
+						return strings.has_prefix(app.status, "The settings cannot be written to ")
+					}), "a write failure wakes the surviving window") do return
+			hub_close_window(&hub, 0)
+			testing.expect(t, hub.persistence_failed)
+		})
+}
+
+save_test_await_preference_wake :: proc(app: ^App, done: proc(^App) -> bool) -> bool {
+	expired := false
+	platform.wait_deadline_set(int(SAVE_TEST_LIMIT / time.Millisecond), proc(data: rawptr) { (^bool)(data)^ = true }, &expired)
+	defer platform.wait_deadline_clear(&expired)
+	window := app.main.win
+
+	for !expired && !done(app) {
+		platform.wait_event(window)
+		if expired do break
+		_ = platform.poll_events(window, wait = false)
+		_ = platform.take_paint_request(window)
+		_ = platform.take_wake(window)
+		prefs_tidy(app)
+	}
+
+	return !expired && done(app)
 }
 
 @(test)
@@ -163,6 +252,62 @@ test_frame_persistence_saves_final_state_without_frame :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_profile_read_protects_files_independently :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			original :: "bookmark /held-session\n"
+
+			for failed in [Persistence_Kind.Session, .Layouts] {
+				directory := testkit.temp_folder(t, "classeur-protected-profile")
+				heap      := os.heap_allocator()
+				session   := fs.join(directory, "session", heap)
+				layouts   := strings.concatenate({session, ".layouts"}, heap) or_else ""
+				defer memory.free(layouts, heap)
+				defer memory.free(session, heap)
+				blocked  := session if failed == .Session else layouts
+				writable := layouts if failed == .Session else session
+				if !testkit.run_worker(t, proc(data: rawptr) {
+						assert(os.make_directory((^string)(data)^) == .None)
+					}, &blocked) do return
+				app := save_test_open(t, directory, session)
+				if app == nil do return
+				defer if app != nil { app_close(app) }
+				if !testkit.run_worker(t, proc(data: rawptr) {
+						path := (^string)(data)^
+						assert(os.remove(path) == .None)
+						assert(os.write_entire_file(path, transmute([]byte) original) == .None)
+					}, &blocked) do return
+				ui.use(&app.main.state)
+				bookmark_toggle(app, "/during-frames")
+				layout_save(app, "During frames")
+				Capture :: struct { app: ^App, writable: ^Persistence }
+				capture := Capture { app, &app.layout_snapshot if failed == .Session else &app.session_snapshot }
+				if !testing.expect(t, testkit.await(&capture, proc(capture: ^Capture) -> bool {
+							session_autosave(capture.app, SAVE_CLOCK_START)
+							session_autosave(capture.app, SAVE_CLOCK_START + SAVE_TEST_SETTLED_MS)
+							layouts_flush(capture.app)
+							return capture.writable.published == capture.writable.revision
+						}, SAVE_TEST_LIMIT), "the independent snapshot is published") do return
+				_ = store.writer_drain(&app.session_writer)
+				_ = store.writer_drain(&app.layouts_writer)
+				before, read := testkit.try_read_fixture(t, blocked, context.temp_allocator)
+				testing.expect(t, read && string(before) == original, "runtime writes must preserve the baseline of the unread file")
+				before, read    = testkit.try_read_fixture(t, writable, context.temp_allocator)
+				runtime_marker := "layout During frames\n" if failed == .Session else "bookmark /during-frames\n"
+				testing.expect(t, read && strings.contains(string(before), runtime_marker), "the other writer publishes during frames")
+				bookmark_toggle(app, "/at-close")
+				layout_save(app, "At close")
+				app_close(app)
+				app = nil
+				after, read := testkit.try_read_fixture(t, blocked, context.temp_allocator)
+				testing.expect(t, read && string(after) == original, "the final write must preserve the baseline of the unread file")
+				after, read   = testkit.try_read_fixture(t, writable, context.temp_allocator)
+				final_marker := "layout At close\n" if failed == .Session else "bookmark /at-close\n"
+				testing.expect(t, read && strings.contains(string(after), final_marker), "the other writer publishes the final state")
+			}
+		})
+}
+
+@(test)
 test_frame_persistence_failed_final_write_blocks_restart :: proc(t: ^testing.T) {
 	unwatched.run(t, proc(t: ^testing.T) {
 			directory := testkit.temp_folder(t, "classeur-frame-failed-close")
@@ -171,12 +316,15 @@ test_frame_persistence_failed_final_write_blocks_restart :: proc(t: ^testing.T) 
 			for failed in [Persistence_Kind.Session, .Layouts] {
 				path := strings.concatenate({ directory, failed == .Session ?"/session-failure": "/layout-failure" }, heap) or { testing.fail_now(t, "allocate path"); return }
 				defer memory.free(path, heap)
-				blocked := strings.concatenate({path, failed == .Session ?"": ".layouts"}, context.temp_allocator) or_else ""
-				if !testing.expect_value(t, os.make_directory(blocked), os.Error.None) do return
+				blocked := strings.concatenate({path, failed == .Session ?"": ".layouts"}, heap) or_else ""
+				defer memory.free(blocked, heap)
 				hub: App_Hub
 				defer hub_destroy(&hub)
 				app := hub_open_window(&hub, {folders = {directory}, session = path, headless = true}, show = false)
 				if !testing.expect(t, app != nil && wait_start_read(app)) do return
+				if !testkit.run_worker(t, proc(data: rawptr) {
+						assert(os.make_directory((^string)(data)^) == .None)
+					}, &blocked) do return
 				ui.use(&app.main.state)
 				layout_save(app, "Changed")
 				updates_restart(app)
@@ -307,7 +455,7 @@ test_frame_persistence_tracks_saved_mutations :: proc(t: ^testing.T) {
 			if !testing.expect(t, save_test_settle(app, SAVE_CLOCK_START)) do return
 			if !testing.expect(t, store.writer_drain(&app.session_writer) && store.writer_drain(&app.layouts_writer)) do return
 			data, read := testkit.try_read_fixture(t, path, context.temp_allocator)
-			layouts, layouts_read := testkit.try_read_fixture(t, layouts_file(app), context.temp_allocator)
+			layouts, layouts_read := testkit.try_read_fixture(t, app.layouts_path, context.temp_allocator)
 			expected := strings.builder_make(0, context.temp_allocator)
 			if !testing.expect(t, panels_text(app, &expected)) do return
 			panels  := strings.to_string(&expected)

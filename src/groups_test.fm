@@ -1,9 +1,16 @@
 #module classeur
 
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:memory"
 #import "std:os"
 #import "std:testing"
+time :: #import "std:temporal"
 config :: #import "trame:config"
+host :: #import "trame:host"
 session :: #import "trame:testkit/session"
+tasks :: #import "trame:tasks"
+testkit :: #import "trame:testkit"
 unwatched :: #import "trame:testkit/unwatched"
 fs :: #import "fs"
 
@@ -63,20 +70,171 @@ test_group_profile :: proc(t: ^testing.T) {
 			testing.expect_value(t, group_apply(app, .Add, 1, a), "")
 			testing.expect(t, group_apply(app, .Add, 1, fs.join(a, ".", context.temp_allocator)) != "")
 			testing.expect_value(t, group_apply(app, .Add, 1, b), "")
+			if !testing.expect(t, preference_spare_wait_for_test(app)) do return
 			other := hub_open_window(app.hub, {folders = []string {dir}, headless = true}, show = false)
 			if !testing.expect(t, other != nil) do return
 			paths := custom_group_paths(other, path)
 			if !testing.expect_value(t, len(paths), 2) do return
 			testing.expect_value(t, paths[0], a)
 			testing.expect_value(t, paths[1], b)
+			app.groups.folded = collections.map_make(int, bool, 1, os.heap_allocator())
+			_ = collections.set(&app.groups.folded, 1, true)
+			testing.expect_value(t, group_apply(other, .Rename, 1, "Intermediate"), "")
 			testing.expect_value(t, group_apply(other, .Rename, 1, "Été : 1"), "")
+			testing.expect_value(t, custom_group_name(app, path), "Work")
+			testing.expect(t, group_apply(app, .Rename, 1, "Stale edit") != "")
+			if !testing.expect(t, groups_wait_for_test(app)) do return
 			testing.expect_value(t, custom_group_name(app, path), "Été : 1")
+			testing.expect(t, collections.has(&app.groups.folded, 1) && !collections.has(&other.groups.folded, 1))
 			testing.expect_value(t, config.string_of(&app.prefs, "side.groups"), config.string_of(&other.prefs, "side.groups"))
 			testing.expect_value(t, group_apply(app, .Remove, 1, ""), "")
+			if !testing.expect(t, groups_wait_for_test(other)) do return
 			testing.expect_value(t, group_apply(other, .New, 0, "Work"), "")
+			if !testing.expect(t, groups_wait_for_test(app)) do return
 			testing.expect(t, group_apply(other, .Rename, 1, "Stale dialog") != "")
 			testing.expect_value(t, custom_group_name(app, path), "")
 			testing.expect_value(t, custom_group_name(app, "group://custom/2"), "Work")
 			testing.expect(t, fs.exists(a) && fs.exists(b))
 		})
+}
+
+@(private = "file")
+groups_wait_for_test :: proc(app: ^App) -> bool {
+	return testkit.await(app, proc(app: ^App) -> bool {
+			groups_follow(app)
+			return !groups_loading(app)
+		})
+}
+
+@(test)
+test_group_projection_finishes_inside_the_host_frame :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "classeur-group-wake")
+	app := app_open({headless = true, home = dir})
+	if !testing.expect(t, app != nil) do return
+	defer app_close(app)
+	app.main.before_input = proc(h: ^host.Host) {
+		h.before_input = nil
+		app := (^App)(h.user)
+		_    = config.set_string(&app.prefs, "side.groups", "1:1:4:Work0:")
+		assert(tasks.wait_rest(&app.edit_pool, 5 * time.Second))
+	}
+	app_frames(app)
+	app_frame(app)
+	testing.expect(t, !groups_loading(app) && custom_group_name(app, "group://custom/1") == "Work",
+		"the frame that consumed the worker wake must apply its groups")
+}
+
+@(test)
+test_group_projection_retries_refused_admission :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "classeur-group-admission")
+	app := app_open({headless = true, home = dir})
+	if !testing.expect(t, app != nil) do return
+	defer app_close(app)
+	_ = config.set_string(&app.prefs, "side.groups", "1:1:4:Work0:")
+	if !testing.expect(t, groups_wait_for_test(app)) do return
+	if !testing.expect(t, tasks.stop(&app.edit_pool)) do return
+	_ = config.set_string(&app.prefs, "side.groups", "1:1:4:Home0:")
+	testing.expect_value(t, custom_group_name(app, "group://custom/1"), "Work")
+	app.edit_pool = {}
+	tasks.start(&app.edit_pool, {threads = 1, submission_capacity = 1})
+	due := app.groups.projection.retry_at
+	if !testing.expect(t, due > 0) do return
+	groups_follow(app, now = due - 1)
+	testing.expect(t, !app.groups.projection.busy, "no submission before the retry timer")
+	groups_follow(app, now = due)
+	if !testing.expect(t, groups_wait_for_test(app), "a refused projection is retried when admission recovers") do return
+	testing.expect_value(t, custom_group_name(app, "group://custom/1"), "Home")
+}
+
+@(test)
+test_group_projection_rejects_a_partial_list :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "classeur-group-partial")
+	app := app_open({headless = true, home = dir})
+	if !testing.expect(t, app != nil) do return
+	defer app_close(app)
+	_ = config.set_string(&app.prefs, "side.groups", "1:1:4:Work0:")
+	if !testing.expect(t, groups_wait_for_test(app)) do return
+	_ = config.set_string(&app.prefs, "side.groups", "2:1:4:Home0:2:5:oops")
+	if !testing.expect(t, groups_wait_for_test(app)) do return
+	testing.expect_value(t, custom_group_name(app, "group://custom/1"), "Work")
+	testing.expect(t, group_apply(app, .New, 0, "Other") != "", "a stale list cannot replace the canonical value")
+	_ = config.set_string(&app.prefs, "side.groups", "1:1:4:Home0:")
+	if !testing.expect(t, groups_wait_for_test(app)) do return
+	testing.expect_value(t, custom_group_name(app, "group://custom/1"), "Home")
+}
+
+@(test)
+test_group_projection_retries_copy_failure :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "classeur-group-copy")
+	app := app_open({headless = true, home = dir})
+	if !testing.expect(t, app != nil) do return
+	defer app_close(app)
+	_ = config.set_string(&app.prefs, "side.groups", "1:1:4:Work0:")
+	if !testing.expect(t, groups_wait_for_test(app)) do return
+	next := "1:1:4:Home0:"
+	app.groups.saving = true
+	_ = config.set_string(&app.prefs, "side.groups", next)
+	app.groups.saving = false
+	probe := Group_Allocation_Probe {remaining = 0, backing = os.heap_allocator()}
+	groups_ask(app, next, group_probe_allocator(&probe))
+	due := app.groups.projection.retry_at
+	if !testing.expect(t, !app.groups.projection.busy && due > 0, "a failed copy does not submit empty text") do return
+	testing.expect_value(t, custom_group_name(app, "group://custom/1"), "Work")
+	groups_follow(app, now = due)
+	if !testing.expect(t, groups_wait_for_test(app)) do return
+	testing.expect_value(t, custom_group_name(app, "group://custom/1"), "Home")
+}
+
+@(private = "file")
+Group_Allocation_Probe :: struct {
+	remaining: int,
+	once:      bool,
+	backing:   Allocator,
+}
+
+@(private = "file")
+group_probe_allocator :: proc(probe: ^Group_Allocation_Probe) -> Allocator {
+	return { data = probe, procedure = transmute(rawptr) proc(data: rawptr, mode: memory.Allocator_Mode,
+			size, alignment: int, old: rawptr, old_size: int, location: Source_Place) -> ([]byte, memory.Allocator_Error) {
+			probe := (^Group_Allocation_Probe)(data)
+			if mode == .Allocate || mode == .Allocate_Non_Zeroed || mode == .Resize || mode == .Resize_Non_Zeroed {
+				if probe.remaining == 0 {
+					if probe.once { probe.remaining = -1 }
+					return nil, .Out_Of_Memory
+				}
+				if probe.remaining > 0 { probe.remaining -= 1 }
+			}
+			call := transmute(memory.Allocator_Proc) probe.backing.procedure
+			return call(probe.backing.data, mode, size, alignment, old, old_size, location)
+		}}
+}
+
+@(test)
+test_group_projection_releases_failed_parse_allocations :: proc(t: ^testing.T) {
+	heap    := os.heap_allocator()
+	path    := testkit.temp_folder(t, "classeur-group-parse")
+	profile := fmt.temp("1:1:4:Work1:{}:{}", len(path), path)
+	// One group and one shortcut must fit well below this number of allocations.
+	ALLOCATION_PROBE_LIMIT :: 32
+
+	for allowed in 0..<ALLOCATION_PROBE_LIMIT {
+		tracker := memory.tracking_allocator_make(heap, heap)
+		defer memory.tracking_allocator_destroy(&tracker)
+		probe        := Group_Allocation_Probe {remaining = allowed, once = true, backing = memory.tracking_allocator(&tracker)}
+		list, result := groups_parse_checked(profile, group_probe_allocator(&probe))
+		if result == .Ready {
+			if testing.expect(t, list.list.count == 1 && list.list.data[0].paths.count == 1) {
+				testing.expect_value(t, list.list.data[0].paths.data[0], path)
+			}
+			groups_clear(&list)
+		} else {
+			testing.expect_value(t, result, Group_Parse_Result.Allocation_Failed)
+			testing.expect(t, list.list.data == nil && list.list.count == 0, "no partial group list escapes the parser")
+		}
+		leaks := memory.tracking_allocator_leaks(&tracker, context.temp_allocator) or_else nil
+		testing.expect(t, len(leaks) == 0 && len(memory.tracking_allocator_bad_frees(&tracker)) == 0)
+		if result == .Ready && probe.remaining >= 0 do return
+	}
+
+	testing.fail_now(t, "the parser did not succeed after the allocation refusals")
 }

@@ -194,7 +194,7 @@ instance_queue_dispatch :: proc(hub: ^App_Hub) {
 			queue.window = app.window_id
 			return
 		}
-		if !app.headless && !platform.is_closed(app.main.win) { platform.raise_window_token(app.main.win, request.token) }
+		if !queue.closing.load(.Acquire) && !app.headless && !platform.is_closed(app.main.win) { platform.raise_window_token(app.main.win, request.token) }
 	}
 	queue.next, queue.window = 0, 0
 	queue.read.store(cursor + 1, .Release)

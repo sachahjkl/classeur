@@ -951,6 +951,9 @@ fr Groupe introuvable
 en This group is empty
 fr Ce groupe est vide
 
+en The groups are still loading.
+fr Les groupes sont en cours de chargement.
+
 en This group no longer exists.
 fr Ce groupe n’existe plus.
 
@@ -968,6 +971,9 @@ fr Saisissez le chemin absolu du dossier.
 
 en This folder is already in the group.
 fr Ce dossier fait déjà partie du groupe.
+
+en The groups could not be loaded.
+fr Impossible de charger les groupes.
 
 en Open the section
 fr Déplier la section
@@ -1680,6 +1686,9 @@ fr Un nouveau panneau à droite
 
 en A new panel below
 fr Un nouveau panneau en bas
+
+en Another tab is waiting for a window.
+fr Un autre onglet attend l’ouverture d’une fenêtre.
 
 en Undone: the rename.
 fr Annulé : le renommage.

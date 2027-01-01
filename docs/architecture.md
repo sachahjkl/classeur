@@ -63,8 +63,9 @@ The frame reads visible rows and follows parent indices for the selected path.
   a failure comes back to be said. An elevated classeur (administrator, root) starts none of them: the toolkit refuses
   (`base.restricted`), and the message says that reason, not a missing application. The files written as the window runs (the session, the layouts) are
   each a `store.Writer` (trame:store: its own thread, the latest text wins), the preferences a `config.User_Writer`.
-  A startup worker prepares preferences and view state before the first host opens. Secondary windows take a copy of
-  the live profile and keep their view state in memory. A separate task reads the session and layouts while the window
+  A startup worker prepares preferences and view state before the first host opens. A secondary window takes a prepared
+  registry and sidebar groups. A worker prepares the next registry. Secondary windows keep their view state in memory.
+  A separate task reads the session and layouts while the window
   shows its starting tab (`app.start_read`, src/md/features/session.md).
 - The tests wait for the answers with `wait_read` (`app.answers_due`).
 

@@ -53,6 +53,12 @@ through the system handoff. The shadow margin belongs to the capture, not the vi
 - `App_Hub` holds the process's `host.Shared`, its loaded icon and monospace font IDs, and the list of open `^App` windows.
 - `App.shared` points to `hub.shared` (or to `App.shared_own` when a test opens one window without a hub).
 - Tearing off a tab (`tab_window`) moves the `^Tab` directly into a new window on `hub.shared`. The new window shows the tab's loaded listing at once and keeps its selection, scroll, history, filter, sort, and zoom. The [folder watch](folder-watch.md) refreshes the listing after the move.
+- Keep the source panel and tab intact until the destination host accepts the open. A deferred, refused or
+  cancelled open leaves the source focus, selection and pending reads in place. A panel index cannot restore
+  ownership after a split closes because another panel can already occupy that index.
+- Use the source window's preference profile. After the host accepts, adopt the tab with the destination's
+  read and watch state, then remove the source slot before showing the window. Closing an empty source panel
+  keeps focus on the same surviving panel when possible.
 - `New window` (`Ctrl+N`) opens a new `^App` on `hub.shared` at the home folder.
 - On systems with a built-in installer, keep an explicit Setup request on its window until the next build.
   Opening the dialog needs that window's active UI state. A launch or a test can run outside any build.
@@ -144,12 +150,25 @@ An unavailable token must not prevent opening the folder.
   Start loading the driver after those restrictions apply. Overlap it with task pool and first-window preparation.
 - Prepare DevTools once, on that worker. Only the first window can claim it. If no host opens,
   the shutdown worker releases the unused server. Secondary windows never compete for the same port.
-- Before the first host opens, a startup worker reads the profile and view state into the new window's final
-  storage. The view store's writer keeps an address in that storage, so the interface must not move it after
-  initialization. Register views and preference observers on the interface thread after the worker finishes.
-- When a hub already has a window, skip the startup join. Initialize views in memory and rebuild the new registry
-  from the process user layer, including values that the writer has not saved yet. This preserves
-  the last saved view positions for the primary window and keeps each window's command-line overrides separate.
+- Before the first host opens, its file worker reads the profile and view state and resolves the session and layout paths.
+  The worker starts the writers in their final storage. The writers borrow the profile or window at a stable address.
+  Register views and preference observers on the interface thread after the worker finishes.
+- The startup worker prepares one spare registry and its parsed groups. The spare does not count as a window.
+  A secondary window takes them and initializes its views in memory. It does not read the file or rebuild the registry.
+- The live profile owns the writer. Replay an ordinary edit into a ready spare and check the stored user value.
+  If the copy fails, the groups change or the spare is missing, capture the canonical profile in bounded batches.
+  A worker loads the capture, verifies its complete export and parses the groups. Only the current revision can replace the spare.
+- Run spare preparation on the existing chores. A failed export cannot produce a window with default settings.
+  Retire a refused window's registry on a worker. If no worker accepts it, keep it until the profile closes.
+- When a request finds no spare, the source retains the request by tab identifier or as a new-window request.
+  Keep the tab in place until the spare is ready. If another tab requests a window, report the refusal.
+  Check admission once per request. A refusal ends that request. Only an explicit new request can retry a failed preparation.
+  A completed preparation wakes a surviving window. A source cannot open a window once it accepts a close request,
+  even before the next native poll reports the close.
+  Closing a source drops its requests. Closing the last window joins preparation on the shutdown worker.
+- Parse changes to sidebar groups on workers. A window takes the latest parsed list and keeps its fold state locally.
+  A group edit cannot overwrite a newer list that is still being prepared.
+  Consume the result after the Host frame, which can drain its wake. Check spare preparation there too.
 
 ### Worker admission
 
@@ -186,14 +205,17 @@ A clean exit then left a live session marker. The next launch reported a crash d
   A refused submission leaves the job with the caller. An accepted job runs once or releases its reserved reply on the worker.
 - Stop direct producers before discarding closed posts or freeing their dependencies. Save the frozen session and layouts
   while those dependencies remain alive. Flush the profile only after its last window detaches. Destroy it after the joins.
+- If the first host refuses to open, keep the prepared window and its profile until the shutdown worker joins the
+  writers under the same deadline. No view or startup read ran, so close the writers without exporting window state.
 - Detach DevTools after the last build while the window still owns its state. Keep the server for the shutdown worker.
   The worker can join its clients without holding up input in the other windows.
 - Close all read pools with a short, shared first pass. Join any remaining workers again before cleanup.
   The outer window deadline still bounds both passes. A late read keeps its resources until it returns or the process exits.
 - Close native panels and detach Setup before destroying views. The setup worker holds the address of the dialog.
   Keep the installation at that address through the final join. Release the profile before launching an installed copy.
-- After the last close, use Trame's native shutdown pump for the window workers and the instance cleanup.
-  Both waits use the remaining time from one deadline. No retiring host starts another build.
+- Arm Trame's shutdown watchdog before hiding or retiring the last group of windows. The native pump
+  inherits that deadline for both the window workers and the instance cleanup. The same watchdog
+  covers native host destruction between those phases. No retiring host starts another build.
   The final worker waits for the remaining host and detached view borrows after the application workers stop.
   The interface does not reap hosts during that wait. Destroy native hosts on the interface thread after it returns.
   If Trame refuses a worker, the caller still owns the shutdown data. Exit with failure before unwinding the process.

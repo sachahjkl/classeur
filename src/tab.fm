@@ -1393,17 +1393,11 @@ panel_go :: proc(app: ^App, panel: ^Panel, path: string) {
 
 // Moves a live tab into another window. Keep its listing, selection, scroll, history, filter, sort and zoom.
 tab_adopt :: proc(app: ^App, p: ^Panel, t: ^Tab, at: int = -1) {
-	if t.walk != nil {
-		intrinsics.atomic_store(&t.walk.cancel, true)
-		t.walk = nil
-	}
+	tab_leave_window(t)
 	app.next_tab_id += 1
 	t.id       = app.next_tab_id
 	t.serial  += 1
 	t.measured = 0
-	t.selection_summary = nil
-	t.inversion         = {}
-	t.selection_summary_version, t.selection_summary_rows = 0, 0
 	t.vl.key   = 0
 	t.cols_key = 0
 	t.folder.group_tz = app.tz // (the old window may close and destroy its tz)
@@ -1422,6 +1416,13 @@ tab_detach :: proc(app: ^App, p: ^Panel, i: int) -> ^Tab {
 	t := p.tabs.data[i]
 	// Posts to the old window can arrive while no panel owns this tab.
 	t.serial += 1
+	tab_leave_window(t)
+	tab_unlink(app, p, i)
+	return t
+}
+
+@(private = "file")
+tab_leave_window :: proc(t: ^Tab) {
 	if prior := t.selection_load; prior != nil && prior.refresh { t.reload_due = true }
 	tab_load_discard_result(t)
 	if t.walk != nil {
@@ -1431,6 +1432,11 @@ tab_detach :: proc(app: ^App, p: ^Panel, i: int) -> ^Tab {
 	t.selection_summary = nil
 	t.inversion         = {}
 	t.selection_summary_version, t.selection_summary_rows = 0, 0
+}
+
+// Remove the source slot without changing the live tab or its new read.
+tab_unlink :: proc(app: ^App, p: ^Panel, i: int) {
+	t := p.tabs.data[i]
 	if t.kind == .Settings && p.active == i { p.active = panel_location_index(p) }
 	collections.ordered_remove(&p.tabs, i)
 	session_changed(app)
@@ -1438,7 +1444,6 @@ tab_detach :: proc(app: ^App, p: ^Panel, i: int) -> ^Tab {
 	if p.active > i { p.active -= 1 }
 	if p.active >= p.tabs.count { p.active = p.tabs.count - 1 }
 	if p.tabs.count == 0 && app.panels.count > 1 { panel_close(app, p) }
-	return t
 }
 
 tab_close :: proc(app: ^App, p: ^Panel, i: int) {
@@ -1480,6 +1485,7 @@ panel_close :: proc(app: ^App, p: ^Panel) {
 		collections.ordered_remove(&app.panels, i)
 		session_changed(app)
 		panel_destroy(p, app)
+		if app.focus > i { app.focus -= 1 }
 		if app.focus >= app.panels.count { app.focus = app.panels.count - 1 }
 		return
 	}

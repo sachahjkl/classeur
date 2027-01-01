@@ -50,12 +50,11 @@ App_Hub :: struct {
 	update_wake:    Atomic(^ui.Task_Box),
 	poll_updates:   bool,
 	retiring:       ^Window_Close,
-	shutdown_deadline: time.Monotonic_Instant,
-	unopened_profile:  ^Preference_Profile,
-	unopened_storage:  ui.Storage_Close,
-	private_root:      string, // borrowed for an explicit --window process
-	windows: collections.Array(^App),
-	hosts:   collections.Array(^host.Host), // the wait set changes only when a window joins or leaves
+	withdrawn:      bool, // final shutdown withdrew every host
+	unopened:       ^App, // first host refused; its writers still borrow this storage
+	private_root:   string, // borrowed for an explicit --window process
+	windows:        collections.Array(^App),
+	hosts: collections.Array(^host.Host), // the wait set changes only when a window joins or leaves
 	next_window_id:   u64,
 	drag_source:      ^App, // only during the system drag, including synchronous drops
 	drag_tab:         u64,
@@ -93,6 +92,7 @@ App :: struct {
 	document_active: ^Document_Batch,
 	document_busy, document_cancel: bool, // cancel is atomic
 	closing:         bool,
+	close_requested: bool, // a close command awaits the native pump
 	answers_due:     int, // worker answers still due
 	steps\ _due:     int, // the changes on the edits' worker whose step of the undo is not there yet
 	places_asked:    u64, // the last read of the places asked (an older answer is dropped)
@@ -243,9 +243,10 @@ App :: struct {
 	announcer:     ui.Announcer, // where a finished act is said (announce): general.messages
 	system_thumbs: bool, // the system's thumbnails are asked (desktop.thumbnail: its cache, its thumbnailers);
 	// off headless, so a test never reaches the person's cache (one turns it on with its own)
-	session_path: string, // owned: the tests' session file ("": the person's, none when headless)
-	standalone:   bool, // a window of a torn-off tab: no session
-	exe: string, // owned: this program's file, read at the start (after an update puts a new one in
+	session_override: string, // owned: an explicit test profile
+	session_path, layouts_path: string, // owned: the resolved paths for both reads and writes
+	standalone: bool, // a window of a torn-off tab: no session
+	exe:        string, // owned: this program's file, read at the start (after an update puts a new one in
 	// its place, Linux reads the running one as "<path> (deleted)")
 	tab_out:      u64, // a tab dragged out of the window: the drag of the system starts after this frame
 	tab_out_home: bool, // that drag came back and was dropped in this window
@@ -256,7 +257,6 @@ App :: struct {
 	tab_preview_drawn: bool, // repaint once after the pointer leaves
 	session_writer:    store.Writer, // the files written as the window runs, each by a thread of its own: the window
 	profile:         ^Preference_Profile,
-	prefs_seen:      u64,
 	prefs_apply_due: bool,
 	private_profile: bool, // an explicit --window process never writes the shared profile
 	placement:       prefs_page.Placement_Keeper, // the window's place, the toolkit's window.placement
@@ -275,15 +275,16 @@ App :: struct {
 	session_seen_revision: u64,
 	session_snapshots:     u64, // captures started by frame persistence
 	session_changed_ms:    f64, // when it changed
-	start_read:    Start_Read, // the start's read of the session and the layouts (the session module start read request)
-	start_panels:  string, // owned: the start's panels as text, while Reading (changed: the session is dropped)
-	start_folders: collections.Array(string), // owned: the command line's folders, while Reading (beside a restored session)
-	start_acted:   bool, // a key or a press came while Reading (the session's panels are dropped)
-	start_gate:    ^sync.Sema, // the tests: the start's read waits for it (a late answer made certain)
-	tab_image:     platform.Drag_Image, // owned: the dragged tab's picture, read back from the renderer (tab_drag_poll)
-	opened:        collections.Array(string), // headless: what open_system would have opened (owned)
-	launched_on:   int, // atomic: the thread that last started a program (launch: a worker, never this one)
-	window_fails:  bool, // the tests: a tab's window of its own fails to start (tab_window)
+	start_read:        Start_Read, // the start's read of the session and the layouts (the session module start read request)
+	start_read_posted: sync.Futex, // One after the worker posts the initial reply.
+	start_panels:      string, // owned: the start's panels as text, while Reading (changed: the session is dropped)
+	start_folders:     collections.Array(string), // owned: the command line's folders, while Reading (beside a restored session)
+	start_acted:       bool, // a key or a press came while Reading (the session's panels are dropped)
+	start_gate:        ^sync.Sema, // the tests: the start's read waits for it (a late answer made certain)
+	tab_image:         platform.Drag_Image, // owned: the dragged tab's picture, read back from the renderer (tab_drag_poll)
+	opened:       collections.Array(string), // headless: what open_system would have opened (owned)
+	launched_on:  int, // atomic: the thread that last started a program (launch: a worker, never this one)
+	window_fails: bool, // the tests: a tab's window of its own fails to start (tab_window)
 }
 
 WINDOW_SIZE :: [1180, 720]
@@ -303,11 +304,13 @@ Open_Options :: struct {
 	pref_args:  []string, // the command line's `--pref name=value`: for this run only, over the person's file
 	launch_preview: bool, // the hub will apply the full command line after the session read
 	profile_source: ^App, // the live window that asked to open this one
-	start_gate:     ^sync.Sema, // the tests: the start's read of the session waits until it is posted (nil: it does not)
+	host\  _gate:   proc(^App) -> bool, // tests can refuse the host after file preparation
+	start\ _gate:   ^sync.Sema, // the tests: the start's read of the session waits until it is posted (nil: it does not)
 }
 
 // Opens a window on `hub`, registers it, and shows it (when not headless).
 hub_open_window :: proc(hub: ^App_Hub, o: Open_Options, show := true) -> ^App {
+	if hub.withdrawn || hub.unopened != nil do return nil
 	if hub.windows.allocator.procedure == nil { hub.windows = collections.array_make(^App, 0, os.heap_allocator()) }
 	if hub.hosts.allocator.procedure == nil { hub.hosts.allocator = os.heap_allocator() }
 	if collections.array_reserve(&hub.windows, hub.windows.count + 1) != .None ||
@@ -318,6 +321,7 @@ hub_open_window :: proc(hub: ^App_Hub, o: Open_Options, show := true) -> ^App {
 	if app == nil do return nil
 	_ = collections.append(&hub.windows, app)
 	_ = collections.append(&hub.hosts, &app.main)
+	if app.profile.spare.owner == nil { preference_spare_wake_on(&app.profile.spare, app) }
 	if show && !app.headless {
 		platform.show_window(app.main.win)
 		platform.raise_window(app.main.win)
@@ -332,6 +336,7 @@ hub_remove_window :: proc(hub: ^App_Hub, index: int) -> ^App {
 		next: ^App
 
 		for other in collections.to_slice(&hub.windows) {
+			if hub.withdrawn do break
 			if other == w || platform.is_closed(other.main.win) do continue
 			next = other
 			break
@@ -343,14 +348,24 @@ hub_remove_window :: proc(hub: ^App_Hub, index: int) -> ^App {
 			if next != nil { hub_instance_wake_on(hub, next) }
 		}
 	}
-	w.main.win.on_frame = nil
-	if !w.headless {
-		if !w.standalone { prefs_page.placement_keep(&w.placement, &w.prefs, w.main.win) }
-		host.host_hide(&w.main)
-	}
 	if w.restart { hub.restart = true }
 	collections.ordered_remove(&hub.windows, index)
 	collections.ordered_remove(&hub.hosts, index)
+	if spare := &w.profile.spare; spare.owner == w {
+		next: ^App
+
+		for other in collections.to_slice(&hub.windows) {
+			if hub.withdrawn do break
+			if other.profile != w.profile || platform.is_closed(other.main.win) do continue
+			next = other
+			break
+		}
+
+		preference_spare_wake_on(spare, next)
+		if w.profile.writer_wake_window == w.window_id || w.profile.writer_wake_window == 0 {
+			prefs_writer_wake_on(w.profile, next)
+		}
+	}
 	return w
 }
 
@@ -395,6 +410,10 @@ hub_destroy :: proc(hub: ^App_Hub) {
 	for hub.windows.count > 0 { hub_retire_window(hub, hub.windows.count - 1) }
 
 	if hub.retiring != nil { hub_finish_windows_fixture(hub) }
+	if hub.unopened != nil {
+		window_close_fixture_run(hub.unopened, shutdown_deadline(), window_unopened_finish, hub.unopened)
+		hub.unopened = nil
+	}
 
 	collections.destroy(&hub.windows)
 	collections.destroy(&hub.hosts)
@@ -459,13 +478,9 @@ app_run :: proc(folders: []string, setup_asked := false, standalone := false, pr
 	if start.first[0] != "" { initial = start.first[:] }
 	result := run_windows(&hub, &launch,
 		{folders = initial, .standalone, .pref_args, launch_preview = start.first[0] != ""}, setup_asked)
-	ctx.logger     = {}
-	context        = ctx
-	program_logger = {}
-	devtools.stop_begin(launch.devtools)
 	finish := Instance_End {program = &launch.program, hub = &hub, server = start.server, .standalone,
 		unattached = launch.devtools, release_preload = result == .Failed}
-	if !shutdown_phase(hub.shutdown_deadline, instance_end_work, &finish) { os.exit(1) }
+	if !app_shutdown(&finish, shutdown_deadline()) { os.exit(1) }
 	if start.archive_root != "" { fs.take_out_root = "" }
 	return result
 }
@@ -475,11 +490,7 @@ run_windows :: proc(hub: ^App_Hub, launch: ^App_Start, options: Open_Options, se
 	server := launch.instance.server
 	app: ^App
 	if launch.ready { app = hub_open_window(hub, options, show = false) }
-	if app == nil {
-		hub.shutdown_deadline = shutdown_deadline()
-		instance_closing_begin(&hub.launches, server)
-		return .Failed
-	}
+	if app == nil do return .Failed
 	app.devtools, launch.devtools = launch.devtools, nil
 	if app.devtools != nil {
 		_ = devtools.start_from_env_async(app.devtools, app.main.win)
@@ -504,12 +515,9 @@ run_windows :: proc(hub: ^App_Hub, launch: ^App_Start, options: Open_Options, se
 	}
 	if !options.standalone { updates_start(app) }
 
-	for hub.windows.count > 0 {
+	for hub_has_open_windows(hub) {
 		hub_reap_windows(hub)
-		if !instance_queue_ready(hub) {
-			hub_wait(collections.to_slice(&hub.hosts),
-				hub.poll_launches || hub.poll_updates || hub.retiring != nil || instance_queue_pending(&hub.launches))
-		}
+		hub_wait_for_turn(hub)
 
 		for i := 0; i < hub.windows.count; i += 1 {
 			w := hub.windows.data[i]
@@ -517,29 +525,87 @@ run_windows :: proc(hub: ^App_Hub, launch: ^App_Start, options: Open_Options, se
 			app_frame(w)
 		}
 
-		open := false
-
-		for w in collections.to_slice(&hub.windows) {
-			if !platform.is_closed(w.main.win) { open = true; break }
-		}
-
-		if !open {
-			hub.shutdown_deadline = shutdown_deadline()
-			instance_closing_drain(hub, server, hub.shutdown_deadline)
-		} else {
-			instance_queue_dispatch(hub)
-		}
+		if !hub_has_open_windows(hub) do break
+		instance_queue_dispatch(hub)
+		if !hub_has_open_windows(hub) do break
 		hub_handoff_tick(hub)
 
 		for i := 0; i < hub.windows.count; {
 			w := hub.windows.data[i]
 			if !platform.is_closed(w.main.win) { i += 1; continue }
+			if !hub_has_open_windows(hub) do break
 			hub_retire_window(hub, i)
 		}
 	}
 
-	if !hub_finish_windows(hub, hub.shutdown_deadline) { os.exit(1) }
 	return .Done
+}
+
+hub_wait_for_turn :: proc(hub: ^App_Hub) {
+	if instance_queue_ready(hub) || hub_background_ready(hub) do return
+	first := hub.windows.data[0]
+	spare := &first.profile.spare
+	hub_wait(collections.to_slice(&hub.hosts),
+		hub.poll_launches || hub.poll_updates || hub.retiring != nil || instance_queue_pending(&hub.launches) ||
+		(spare.busy && spare.wake_missing) || prefs_retry_needs_poll(first))
+}
+
+@(private = "file")
+hub_has_open_windows :: proc(hub: ^App_Hub) -> bool {
+	for w in collections.to_slice(&hub.windows) {
+		if !platform.is_closed(w.main.win) do return true
+	}
+
+	return false
+}
+
+@(private = "file")
+hub_background_ready :: proc(hub: ^App_Hub) -> bool {
+	// A native callback can consume another Host's wake after that window has run its frame.
+	for app in collections.to_slice(&hub.windows) {
+		if platform.is_closed(app.main.win) do continue
+		if app.profile.writer_wake_due || app.profile.writer.failed.load(.Acquire) do return true
+		groups := &app.groups.projection
+		if groups.busy && groups.done.load(.Acquire) do return true
+		spare := &app.profile.spare
+		if spare.owner == app && spare.busy && spare.done.load(.Acquire) do return true
+	}
+
+	return false
+}
+
+@(private)
+app_shutdown :: proc(finish: ^Instance_End, deadline: time.Monotonic_Instant) -> bool {
+	if !platform.shutdown_begin(deadline) do return false
+	defer platform.shutdown_end()
+	hub := finish.hub
+
+	for app in collections.to_slice(&hub.windows) {
+		ui.use(&app.main.state)
+		options_leave(app)
+	}
+
+	instance_closing_drain(hub, finish.server, deadline)
+	hub_handoff_clear(hub)
+
+	for app in collections.to_slice(&hub.windows) {
+		ui.use(&app.main.state)
+		window_keep_placement(app)
+	}
+
+	hub.withdrawn = true
+	host.hosts_withdraw(&hub.shared)
+
+	for hub.windows.count > 0 { hub_retire_window(hub, 0) }
+
+	if hub.retiring != nil && !hub_finish_windows(hub) { os.exit(1) }
+	ctx       := context
+	ctx.logger = {}
+	context    = ctx
+	program_logger = {}
+	devtools.stop_begin(finish.unattached)
+	if !platform.run_shutdown(instance_end_work, finish) { os.exit(1) }
+	return true
 }
 
 @(private = "file")
@@ -585,7 +651,8 @@ window_files_prepare :: proc(app: ^App, pref_args: []string, profile_source: ^Ap
 		for window in collections.to_slice(&app.hub.windows) {
 			if profile_source != nil && window != profile_source do continue
 			if window.headless != app.headless do continue
-			if app.session_path != "" && window.session_path != app.session_path do continue
+			if app.session_override != "" && window.session_override != app.session_override do continue
+			if !preference_spare_take(app, window.profile) do return false
 			app.tz   = window.tz
 			app.home = home == "" ?strings.clone(window.home, heap) or_else "": fs.clean_path(expand_home(window, strings.trim_space(home)), heap)
 			app.exe  = strings.clone(window.exe, heap) or_else ""
@@ -599,11 +666,8 @@ window_files_prepare :: proc(app: ^App, pref_args: []string, profile_source: ^Ap
 				file_dialogs = strings.clone(window.files.file_dialogs, heap) or_else "",
 				allocator    = heap,
 			}
-			ui.views_init(&app.views, {}, heap)
 			app.private_profile = window.private_profile
 			app.standalone      = true
-			prefs_reconcile(window)
-			prefs_prepare(app, pref_args, window.profile)
 			return true
 		}
 
@@ -613,13 +677,13 @@ window_files_prepare :: proc(app: ^App, pref_args: []string, profile_source: ^Ap
 
 	// No host is live. A prior offscreen host can still have left the toolkit's thread marker set.
 	// Initialize Views in place because its store writer keeps a pointer into it.
-	Startup :: struct { app: ^App, args: []string, home: string }
-	startup        := Startup {app, pref_args, home}
+	Startup :: struct { app: ^App, args: []string, home: string, ready: bool }
+	startup        := Startup {.app, args = pref_args, .home}
 	worker_context := context
 	worker_context.allocator = heap
 	worker := thread.create_and_start_with_data(&startup, proc(data: rawptr) {
-			startup := (^Startup)(data)
-			window_files_read(startup.app, startup.args, startup.home)
+			startup      := (^Startup)(data)
+			startup.ready = window_files_read(startup.app, startup.args, startup.home)
 		}, worker_context)
 	if worker == nil {
 		log.error("classeur: could not start the window's file preparation worker")
@@ -627,11 +691,11 @@ window_files_prepare :: proc(app: ^App, pref_args: []string, profile_source: ^Ap
 	}
 	thread.join(worker)
 	thread.destroy(worker)
-	return true
+	return startup.ready
 }
 
 @(private = "file")
-window_files_read :: proc(app: ^App, pref_args: []string, home: string) {
+window_files_read :: proc(app: ^App, pref_args: []string, home: string) -> bool {
 	heap    := os.heap_allocator()
 	app.tz   = timefmt.local_offset_minutes()
 	app.home = home != "" ?fs.clean(home, heap): fs.home(heap)
@@ -640,13 +704,13 @@ window_files_read :: proc(app: ^App, pref_args: []string, home: string) {
 	app.zip.trash_path  = strings.clone(fs.trash_files_dir(), heap) or_else ""
 	app.zip.trash_ready = true
 	app.files = prefs_page.program_files(APP_FOLDER, memory = app.headless, allocator = heap)
-	if app.session_path != "" {
+	if app.session_override != "" {
 		memory.free(app.files.prefs, heap)
 		memory.free(app.files.views, heap)
 		memory.free(app.files.palette_choices, heap)
-		app.files.prefs = strings.concatenate([]string {app.session_path, ".prefs"}, heap) or_else ""
-		app.files.views = strings.concatenate([]string {app.session_path, ".views"}, heap) or_else ""
-		app.files.palette_choices = strings.concatenate([]string {app.session_path, ".choices"}, heap) or_else ""
+		app.files.prefs = strings.concatenate([]string {app.session_override, ".prefs"}, heap) or_else ""
+		app.files.views = strings.concatenate([]string {app.session_override, ".views"}, heap) or_else ""
+		app.files.palette_choices = strings.concatenate([]string {app.session_override, ".choices"}, heap) or_else ""
 	}
 	if app.standalone {
 		memory.free(app.files.views, heap)
@@ -654,8 +718,11 @@ window_files_read :: proc(app: ^App, pref_args: []string, home: string) {
 		app.files.views = ""
 		app.files.palette_choices = ""
 	}
+	if !prefs_read(app, pref_args) {
+		log.error("classeur: could not prepare the preference profile")
+		return false
+	}
 	ui.views_init(&app.views, {path = app.files.views}, heap)
-	prefs_read(app, pref_args)
 	if app.private_profile {
 		themes := ""
 		if app.hub != nil && app.hub.private_root != "" {
@@ -667,12 +734,54 @@ window_files_read :: proc(app: ^App, pref_args: []string, home: string) {
 		memory.free(app.files.file_dialogs, heap)
 		app.files.prefs, app.files.file_dialogs, app.files.themes = "", "", themes
 	}
+	if app.files.prefs != "" { config.user_writer_start(&app.profile.writer, &app.profile.user, app.files.prefs) }
+	if app.standalone do return true
+	if app.session_override != "" {
+		app.session_path = strings.clone(app.session_override, heap) or_else ""
+		app.layouts_path = strings.concatenate({app.session_override, ".layouts"}, heap) or_else ""
+	} else if app.files.config_dir != "" {
+		app.session_path = fs.join(app.files.config_dir, "session", heap)
+		app.layouts_path = fs.join(app.files.config_dir, "layouts", heap)
+	}
+	persistence_open(&app.session_snapshot, &app.session_writer, app.session_path, .Session)
+	persistence_open(&app.layout_snapshot, &app.layouts_writer, app.layouts_path, .Layouts)
+	return true
+}
+
+@(private)
+window_unopened_finish :: proc(data: rawptr) {
+	app := (^App)(data)
+	// No views were registered and no startup read was admitted.
+	ui.views_destroy(&app.views)
+	_ = persistence_close(app, export_final = false)
+	if !prefs_profile_stop(prefs_detach(app)) && app.hub != nil { app.hub.persistence_failed = true }
+	prefs_discard(app)
+	window_unopened_free(app)
+}
+
+window_unopened_free :: proc(app: ^App) {
+	groups_projection_destroy(&app.groups)
+	groups_free(app)
+	memory.free(app.zip.trash_path, os.heap_allocator())
+	window_paths_free(app)
+	memory.free(app, os.heap_allocator())
+}
+
+@(private = "file")
+window_paths_free :: proc(app: ^App) {
+	heap := os.heap_allocator()
+	prefs_page.program_files_destroy(&app.files)
+	memory.free(app.session_override, heap)
+	memory.free(app.session_path, heap)
+	memory.free(app.layouts_path, heap)
+	memory.free(app.exe, heap)
+	memory.free(app.home, heap)
 }
 
 // Opens the window and its first tabs. nil: no window (said why).
 app_open :: proc(o: Open_Options) -> ^App {
 	heap   := os.heap_allocator()
-	app    := (memory.new(App, heap) or_else nil)
+	app    := memory.new(App, heap) or { return nil }
 	app.hub = o.hub
 	if o.hub != nil {
 		app.shared = &o.hub.shared
@@ -682,39 +791,42 @@ app_open :: proc(o: Open_Options) -> ^App {
 		app.shared    = &app.shared_own
 		app.window_id = 1
 	}
-	first_window       := app.shared.main == nil
-	app.headless        = o.headless
-	app.system_thumbs   = !o.headless
-	app.session_path    = (strings.clone(o.session, heap) or_else "")
-	app.private_profile = o.standalone && (o.hub == nil || o.hub.windows.count == 0)
-	app.standalone      = o.standalone
-	app.wall_now        = i64(time.instant_to_unix_nanoseconds(time.instant_now()))
+	first_window        := app.shared.main == nil
+	app.headless         = o.headless
+	app.system_thumbs    = !o.headless
+	app.session_override = (strings.clone(o.session, heap) or_else "")
+	app.private_profile  = o.standalone && (o.hub == nil || o.hub.windows.count == 0)
+	app.standalone       = o.standalone
+	app.wall_now         = i64(time.instant_to_unix_nanoseconds(time.instant_now()))
 	app.batch.id_generator = random.splitmix64_from_seed(u64(app.wall_now) ~ app.window_id)
 
 	prepared := window_files_prepare(app, o.pref_args, o.profile_source, o.home)
 	platform.set_app_id(APP_NAME)
 	size := o.size != [2]int {}?o.size: WINDOW_SIZE
-	if !prepared || !host.host_open(&app.main, app.shared, { title = APP_TITLE, .size, integrated_title = !o.headless, headless = o.headless }, view_build, app) {
+	if !prepared || (o.host_gate != nil && !o.host_gate(app)) ||
+	!host.host_open(&app.main, app.shared, {title = APP_TITLE, .size, integrated_title = !o.headless, headless = o.headless}, view_build, app) {
 		if prepared {
 			log.error("classeur: no window")
-			profile := prefs_detach(app)
-			if app.hub != nil && app.hub.windows.count == 0 && !app.headless {
-				// The initial host failed. Finish the detached writes under the instance deadline.
-				ui.views_destroy_begin(&app.views, &app.hub.unopened_storage)
-				app.hub.unopened_profile = profile
-			} else {
-				ui.views_destroy(&app.views)
-				prefs_profile_stop(profile)
+			if app.profile.windows == 1 {
+				if app.hub != nil {
+					app.hub.unopened = app
+				} else {
+					window_close_fixture_run(app, shutdown_deadline(), window_unopened_finish, app)
+				}
+				return nil
 			}
-			prefs_discard(app)
+			spare := &app.profile.spare
+			_      = prefs_detach(app)
+			spare.rejected = app
+			preference_spare_submit(spare)
+			return nil
 		}
-		prefs_page.program_files_destroy(&app.files)
-		memory.free(app.session_path, heap)
-		memory.free(app.exe, heap)
-		memory.free(app.home, heap)
-		memory.free(app.zip.trash_path, heap)
-		memory.free(app, heap)
+		window_unopened_free(app)
 		return nil
+	}
+	if app.profile.windows > 1 {
+		preference_spare_submit(&app.profile.spare)
+		ui.views_init(&app.views, {}, heap)
 	}
 	ui.set_app_look(&app.shared.theme, ui.App_Look {
 			form = {
@@ -805,9 +917,6 @@ app_open :: proc(o: Open_Options) -> ^App {
 	app.side_open = {.Recents = false, .Bookmarks = true, .Storage = true, .Network = true, .Places = true}
 	jobs_start(app)
 	places_load(app)
-	// (the files written as the window runs: their paths known now, a test's included)
-	persistence_open(&app.session_snapshot, &app.session_writer, session_file(app), .Session)
-	persistence_open(&app.layout_snapshot, &app.layouts_writer, layouts_file(app), .Layouts)
 	// (the window where it was: the toolkit's window.placement; secondary windows let the compositor place them)
 	if !app.headless && !app.standalone { prefs_page.placement_restore(&app.placement, &app.prefs, app.main.win) }
 	// The start's tabs at once: the session's come back when a worker has read them (start_read_done), so a settings'
@@ -909,8 +1018,13 @@ app_frame :: proc(app: ^App) {
 	updates_follow(app)
 	clipboard_was_due := app.clipboard_write_due
 	host.host_frame(&app.main)
+	if app.closing || platform.is_closed(app.main.win) {
+		_ = window_requests_cancel_if_closing(app)
+		return
+	}
 	// host_frame restores the first window. Partial listings belong to the window just built.
 	ui.use(&app.main.state)
+	groups_follow(app)
 
 	for panel in collections.to_slice(&app.panels) {
 		if tab := panel_active_tab(panel); tab != nil { tab_walk_update(tab) }
@@ -930,13 +1044,16 @@ app_frame :: proc(app: ^App) {
 	app_tasks_flush(app)
 	if app.crumb_menu.anchor != 0 && app.crumb_menu.seen != app.frame { crumb_close(app) }
 	session_autosave(app, ui.now_ms())
-	prefs_tidy(app) // (each round, a frame drawn or not: a change made with no frame is written too)
-	drag_run(app) // (between frames: it blocks until the drop)
-	tab_out_run(app)
+	if !window_requests_cancel_if_closing(app) {
+		drag_run(app) // (between frames: it blocks until the drop)
+		if !window_requests_cancel_if_closing(app) { tab_out_run(app) }
+	}
+	if app.profile.spare.owner == app { preference_spare_poll(&app.profile.spare) }
 	app_open_requested_window(app)
 	// (the places' names are translated on the worker that reads them: a new language reads them again)
 	if app.places_language != i18n.version() { places_load(app) }
 	app_menu_update(app)
+	prefs_tidy(app) // Native drag and window creation can consume a saver wake before this point.
 }
 
 // The workers that read folders (the measures and the thumbnails have their own: MEASURE_THREADS, THUMB_THREADS), and
@@ -1178,7 +1295,7 @@ hub_drain_windows :: proc(data: rawptr) {
 	updates_stop(hub)
 }
 
-hub_finish_windows :: proc(hub: ^App_Hub, deadline: time.Monotonic_Instant, run: Shutdown_Run = platform.run_shutdown) -> bool {
+hub_finish_windows :: proc(hub: ^App_Hub, deadline: Maybe(time.Monotonic_Instant) = nil, run: Shutdown_Run = platform.run_shutdown) -> bool {
 	assert(hub.windows.count == 0, "last-window shutdown requires no live windows")
 	if !shutdown_phase(deadline, hub_drain_windows, hub, run) do return false
 	hub_release_windows(hub)
@@ -1262,13 +1379,20 @@ window_close_wait_host :: proc(data: rawptr) {
 }
 
 @(private = "file")
+window_keep_placement :: proc(app: ^App) {
+	if !app.headless && !app.standalone && (app.hub == nil || !app.hub.withdrawn) {
+		prefs_page.placement_keep(&app.placement, &app.prefs, app.main.win)
+	}
+}
+
+@(private = "file")
 window_close_prepare :: proc(close: ^Window_Close) {
 	app := close.app
 	ui.use(&app.main.state)
 	app.closing = true
+	options_leave(app)
+	window_keep_placement(app)
 	watcher_stop(app)
-	app.main.win.on_frame = nil
-	#if INSTANCE_CHECKED { platform.darwin_close_panels(app.main.win) }
 	app.batch_open_pending = nil
 	clipboard_close(app)
 	file_transfer_close(app, &app.drag_transfer)
@@ -1297,9 +1421,7 @@ window_close_prepare :: proc(close: ^Window_Close) {
 	ui.post_close(&app.main.state)
 	devtools.stop_begin(app.devtools, &app.main.state)
 	prefs_page.install_end_begin(&app.install)
-	if !app.headless && !app.standalone && platform.is_window_visible(app.main.win) {
-		prefs_page.placement_keep(&app.placement, &app.prefs, app.main.win)
-	}
+	prefs_page.standard_unwatch(&app.standard)
 	close.profile = prefs_detach(app)
 	// No view can build again. Detach the writes before handing them to the shutdown worker.
 	ui.file_pickers_destroy_begin(&app.main.state, &close.storage)
@@ -1341,6 +1463,8 @@ window_close_work :: proc(data: rawptr) {
 	goto_close_work(app)
 	crumb_menu_free(app, true)
 	ui.storage_close_finish(&close.storage)
+	groups_projection_destroy(&app.groups)
+	prefs_discard(app)
 	if !prefs_profile_stop(close.profile) { close.persistence_failed = true }
 	close.workers_ended = true
 }
@@ -1392,7 +1516,6 @@ app_free :: proc(app: ^App) {
 	batch_free(&app.batch)
 	band_free(&app.band)
 	layouts_free(&app.layouts)
-	memory.free(app.exe, heap)
 	tab_image_free(app)
 	collections.destroy(&app.tab_rects)
 	ui.table_layout_destroy(&app.columns)
@@ -1403,12 +1526,10 @@ app_free :: proc(app: ^App) {
 	zip_actions_free(&app.zip)
 	options_free(&app.options)
 	licence_close(app)
-	prefs_close(app)
-	prefs_page.program_files_destroy(&app.files)
-	ui.keymap_destroy(&app.keymap) // (after prefs_close: the standard watch writes its changes until then)
+	prefs_page.themes_file_destroy(&app.themes_file)
+	window_paths_free(app)
+	ui.keymap_destroy(&app.keymap)
 	memory.free(app.commands, heap)
-	memory.free(app.home, heap)
-	memory.free(app.session_path, heap)
 	memory.free(app.status, heap)
 	collections.destroy(&app.text_keys)
 	measures_free(app)
@@ -1440,7 +1561,9 @@ app_free :: proc(app: ^App) {
 // What each build is given: the palette and the base style.
 @(private = "file")
 app_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
-	app    := (^App)(h.user)
+	app := (^App)(h.user)
+	// A tab can leave between builds, before Trame drains the next import batch.
+	if app.options.shown { options_follow(app) }
 	s      := &app.settings
 	choice := ui.Theme_Choice {name = s.theme, mode = s.mode, finish = s.finish, glow = s.glow}
 	if ui.theme_show(&app.shared.theme, themes(app), choice, &app.theme_shown, render.blend_space(&app.shared.r)) {

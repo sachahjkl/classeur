@@ -23,13 +23,33 @@ The transport can wait for an endpoint before sending. It does not resend a reje
 Keep ownership of the profile through the final writes. Close admission before retiring the last window.
 The hub owns the updater's installation target through the final placement. Only the preferences and
 the counted wake link move when the active window changes. Recording a version never borrows a window.
-Hide the window and detach its views on the interface thread. Drain workers, writes and font borrows before
-destroying native hosts. Keep the shared renderer alive until every retiring host and detached view releases its borrows.
+Withdraw one Host when its retirement begins. At final shutdown, drain accepted launches while posts still work,
+then record the primary placement and withdraw the entire Shared. Keep the Hosts alive while their producers stop.
+Drain workers, writes and font borrows before destroying native hosts. Keep the shared renderer alive until every
+retiring host and detached view releases its borrows.
 Release the listener and its allocations after the last handler returns.
-Start one five-second monotonic budget when the last window closes, before draining accepted launches
-or preparing close workers. If the first window fails to open, start the budget before closing admission.
-Give each Trame shutdown wait the remaining budget. This includes worker preparation and all drains
-on Linux, Windows and macOS. Exit with the standard timeout status, 124, if the budget expires.
+
+Validate the initial sidebar groups before opening view storage or starting any writer.
+If allocation or parsing fails, the preparation worker releases both registries.
+The caller then owns only the unprepared window and its paths. An empty group list is valid
+only when parsing succeeds.
+
+Leave Settings in every window before the first post drain. A queued import reply must see its ticket cancelled.
+Refresh theme and animation strings at registry notification, even during projection. Native callbacks and
+drag frames can read them before the next application frame. Defer the full settings pass as usual.
+Each shared edit requests one writer turn, including placement after wake ownership moves.
+The turn clears the request. The saver wakes the window for further retries.
+
+Wait for the listener on the reserved shutdown worker. Its final publication needs no window pump.
+Dispatch admitted launches without raising a window. If the first read is pending, wait on its posted
+signal on that worker. Limit this wait to the restore grace within the original shutdown deadline.
+Drain the reply on the interface while the window still owns its posts.
+Leave the closed hosts in the hub when the last window closes. Arm one five-second monotonic watchdog
+before draining accepted launches, withdrawing hosts or preparing close workers. If the first host fails to
+open, arm it before closing admission and releasing the prepared profile.
+The native pump inherits this deadline. Keep the watchdog armed through native destruction and the
+instance worker. A refused admission consumes no state. A worker refusal leaves its phase available
+for retry under the same deadline. Expiry after admission exits with status 124.
 Launch a requested replacement only after releasing the profile and instance claim.
 
 On macOS, a failed handoff returns a failure to the launcher. It does not open a second writer.

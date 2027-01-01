@@ -111,6 +111,7 @@ jobs:
           run_tests drop_offer_ 4 ./build/classeurtool test src
           run_tests finder_ 7 check_finder
           run_tests zip_ 45
+          # Check the Darwin descriptor cases separately. A new portable test can mask a missing native test in the total.
           run_tests zip_darwin_ 12
           run_tests macos_menu_ 6
           run_tests macos_updates_ 3
@@ -118,13 +119,18 @@ jobs:
           run_tests test_instance_ 8
           run_tests test_launch_admission_ 1
           run_tests test_shutdown_admission_ 2
-          run_tests test_window_shutdown_ 5
-          run_tests test_frame_persistence_ 6
+          run_tests test_window_shutdown_ 14
+          run_tests test_frame_persistence_ 8
+          run_tests test_profile_read_ 1
+          run_tests test_group_projection_ 5
+          run_tests test_preference_reserve_ 3
+          run_tests test_settings_tab_leaves_ 1
+          run_tests test_settings_tab_commits_ 1
           run_tests test_task_admission_ 4
-          run_tests test_session 8
+          run_tests test_session 11
           run_tests test_setup_ 2
-          run_tests test_tab_window_ 2
-          run_tests test_secondary_window_ 1
+          run_tests test_tab_window_ 6
+          run_tests test_secondary_window_ 3
           run_tests test_window_commands 3
           run_tests test_goto 7
           run_tests test_address_ 3

@@ -65,7 +65,6 @@ Settings :: struct {
 	single_click:     bool,
 }
 
-@(private = "file")
 prefs_register :: proc(prefs: ^config.Prefs, words: ^memory.Growing_Arena, files: prefs_page.Program_Files = {}) {
 	words^       = memory.growing_arena_make(os.page_allocator())
 	defs        := [1][]config.Def {PREF_DEFS[:]}
@@ -76,36 +75,47 @@ prefs_register :: proc(prefs: ^config.Prefs, words: ^memory.Growing_Arena, files
 }
 
 Preference_Profile :: struct {
-	user:       config.Prefs,
-	words:      memory.Growing_Arena,
-	writer:     config.User_Writer,
+	user:        config.Prefs,
+	words:       memory.Growing_Arena,
+	writer:      config.User_Writer,
+	writer_wake: Atomic(platform.Wake_Target),
+	writer_wake_bound:  bool,
+	writer_wake_due:    bool,
+	writer_wake_window: u64,
 	windows:    int,
 	projecting: bool,
+	spare:      Preference_Spare,
 }
 
 // Only the first window's startup worker can open the profile file.
-prefs_read :: proc(app: ^App, pref_args: []string) {
-	profile := memory.new(Preference_Profile, os.heap_allocator()) or_else nil
+prefs_read :: proc(app: ^App, pref_args: []string) -> bool {
+	profile := memory.new(Preference_Profile, os.heap_allocator()) or { return false }
 	prefs_register(&profile.user, &profile.words, app.files)
-	prefs_prepare(app, pref_args, profile)
-}
-
-prefs_prepare :: proc(app: ^App, pref_args: []string, profile: ^Preference_Profile) {
-	app.profile      = profile
-	profile.windows += 1
-	prefs_register(&app.prefs, &app.prefs_words)
 	text := config.export(&profile.user, .Own, allocator = context.temp_allocator)
-	_     = config.load_text(&app.prefs, text, .User)
+	if text == "" {
+		_ = prefs_profile_stop(profile)
+		return false
+	}
+	app.profile, profile.windows = profile, 1
+	prefs_register(&app.prefs, &app.prefs_words)
+	_ = config.load_text(&app.prefs, text, .User)
 	_, problems := config.apply_args(&app.prefs, pref_args, context.temp_allocator)
 
 	for problem in collections.to_slice(&problems) { log.warn(problem) }
 
-	app.prefs_seen = app.prefs.user_version
+	contents, status := groups_parse_checked(config.string_of(&app.prefs, "side.groups"))
+	if status != .Ready {
+		_ = prefs_profile_stop(prefs_detach(app))
+		prefs_discard(app)
+		return false
+	}
+	app.groups.contents = contents
+	if app.hub != nil { preference_spare_start(&profile.spare, text) }
+	return true
 }
 
 // Only the last closing window hands the writer to its shutdown worker.
 prefs_detach :: proc(app: ^App) -> ^Preference_Profile {
-	prefs_reconcile(app)
 	profile         := app.profile
 	app.profile      = nil
 	profile.windows -= 1
@@ -115,13 +125,14 @@ prefs_detach :: proc(app: ^App) -> ^Preference_Profile {
 prefs_profile_stop :: proc(profile: ^Preference_Profile) -> bool {
 	if profile == nil do return true
 	saved := config.user_writer_stop(&profile.writer, &profile.user)
+	preference_spare_stop(&profile.spare)
 	config.prefs_destroy(&profile.user)
 	memory.destroy(&profile.words)
 	memory.free(profile, os.heap_allocator())
 	return saved
 }
 
-// Ordinary changes arrive here in edit order, regardless of which window draws or closes next.
+// The mutation order also governs edits hidden by a command-line override.
 @(private = "file")
 prefs_changed :: proc(user: rawptr, name: string, _: ^config.Prefs) {
 	app     := (^App)(user)
@@ -140,6 +151,9 @@ prefs_publish :: proc(app: ^App, name: string) {
 	version := profile.user.user_version
 	prefs_project(&profile.user, name, value, present)
 	if profile.user.user_version == version do return
+	profile.writer_wake_due = true
+	value, present = config.user_text(&profile.user, name)
+	preference_spare_edit(&profile.spare, name, value, present)
 	// Placement is sampled by its own window. Other windows only need the saved value at startup.
 	if app.hub == nil || name == prefs_page.PLACEMENT_PREF do return
 	profile.projecting = true
@@ -150,34 +164,29 @@ prefs_publish :: proc(app: ^App, name: string) {
 		window_version := other.prefs.version
 		prefs_project(&other.prefs, name, value, present)
 		if other.prefs.version == window_version do continue
-		if name == "side.groups" { groups_read(other, config.string_of(&other.prefs, name)) }
 		if name == "side.order" { side_order_read(other, config.string_of(&other.prefs, name)) }
 		other.prefs_apply_due = true
 		app_frames(other)
 	}
 }
 
-@(private = "file")
 prefs_project :: proc(prefs: ^config.Prefs, name, value: string, present: bool) {
-	if present { _ = config.set_from_string(prefs, name, value, .User) }
-	else { _ = config.reset(prefs, name) }
-}
-
-// Changes hidden under a command-line value and names not yet registered have no change notification.
-prefs_reconcile :: proc(app: ^App) {
-	if app.prefs.user_version == app.prefs_seen do return
-	app.prefs_seen = app.prefs.user_version
-
-	for preference in collections.to_slice(&app.prefs.entries) {
-		if preference.source > .User { prefs_publish(app, preference.def.name) }
-	}
-
-	for pending in app.prefs.pending.entries {
-		if pending.state == .Occupied && pending.value.has[.User] { prefs_publish(app, pending.key) }
+	if !present { _ = config.reset(prefs, name); return }
+	error := config.set_user_text(prefs, name, value)
+	if error == .None || error == .Unknown || error == .Locked do return
+	// A refused value cannot replace an effective User value until that layer is cleared.
+	if entry := config.ref_of(prefs, name); entry != config.NO_REF && config.entry(prefs, entry).source == .User {
+		_ = config.reset(prefs, name)
+		_ = config.set_user_text(prefs, name, value)
 	}
 }
 
 prefs_install :: proc(app: ^App) {
+	profile := app.profile
+	if profile.windows == 1 && profile.writer.open {
+		profile.writer_wake_bound = config.user_writer_set_wake(&profile.writer, prefs_writer_signal, profile, prefs_writer_release)
+		prefs_writer_wake_on(profile, app)
+	}
 	if r := config.ref_of(&app.prefs, prefs_page.SYSTEM_TITLE_PREF); r != config.NO_REF {
 		e := config.entry(&app.prefs, r)
 		// (offered where the system can draw a title bar: Windows, X11, a Wayland compositor with server-side ones;
@@ -192,22 +201,24 @@ prefs_install :: proc(app: ^App) {
 	// (the person's own themes, beside the preferences; none in the tests)
 	prefs_page.themes_file_init(&app.themes_file, app.files.themes, ui.THEMES)
 	emoji_apply(app)
-	groups_read(app, config.string_of(&app.prefs, "side.groups"))
 	settings_apply(app)
+	// Native and drag frames can bypass app_frame while a full settings update is pending.
+	_ = config.watch(&app.prefs, "appearance.", proc(user: rawptr, name: string, prefs: ^config.Prefs) {
+			app := (^App)(user)
+			switch name {
+			case prefs_page.THEME_PREF: app.settings.theme = config.string_of(prefs, name)
+			case "appearance.animations": app.settings.animations = config.string_of(prefs, name)
+			}
+		}, app)
 	// (the toolkit's settings to the toolkit, now and at each change: the feel, the zoom, the density, the corners, the
 	// motion, the scrolling, the text's rendering, the font families, live; classeur's own monospace face is the
 	// monospace setting's Default; the person's keys and aliases, keys.custom and keys.aliases, into the keymap and back)
 	prefs_page.standard_watch(&app.standard, &app.prefs, &app.main.state, {renderer = &app.shared.r, fonts = &app.shared.fonts, partial_redraw = &app.main.partial_redraw, pacer = &app.main.pacer, faces = ui.Text_Faces {.Interface = 0, .Mono = app.mono, .Prose = 0}, keymap = &app.keymap})
-	_ = config.watch(&app.prefs, "", prefs_changed, app)
-	if app.files.prefs != "" && app.profile.windows == 1 {
-		config.user_writer_start(&app.profile.writer, &app.profile.user, app.files.prefs)
-	}
-}
-
-prefs_close :: proc(app: ^App) {
-	prefs_page.standard_unwatch(&app.standard)
-	prefs_page.themes_file_destroy(&app.themes_file)
-	prefs_discard(app)
+	_ = config.watch(&app.prefs, "", prefs_changed, app, user_edits = true)
+	_ = config.watch(&app.prefs, "side.groups", proc(user: rawptr, name: string, prefs: ^config.Prefs) {
+			app := (^App)(user)
+			if name == "side.groups" && !app.groups.saving { groups_ask(app, config.string_of(prefs, name)) }
+		}, app)
 }
 
 prefs_discard :: proc(app: ^App) {
@@ -222,13 +233,47 @@ emoji_apply :: proc(app: ^App) {
 	if path := config.string_of(&app.prefs, prefs_page.EMOJI_FONT_PREF); path != "" { font.set_emoji_source(&app.shared.fonts, path) }
 }
 
+prefs_writer_wake_on :: proc(profile: ^Preference_Profile, app: ^App) {
+	if !profile.writer_wake_bound || app == nil do return
+	target := platform.wake_target_acquire(app.main.win)
+	if target == nil do return
+	profile.writer_wake_window = app.window_id
+	// The old window still owns its reference while the interface changes the route.
+	platform.wake_target_release(profile.writer_wake.exchange(target, .Acq_Rel))
+	// A saver signal can already hold the old target.
+	profile.writer_wake_due = profile.writer.failed.load(.Acquire) || profile.writer.version != profile.user.user_version
+}
+
+@(private = "file")
+prefs_writer_signal :: proc(data: rawptr) {
+	profile := (^Preference_Profile)(data)
+	target  := profile.writer_wake.exchange(nil, .Acq_Rel)
+	if target == nil do return
+	platform.wake_target_signal(target)
+	if _, restored := profile.writer_wake.compare_exchange(nil, target, .Release, .Relaxed); !restored {
+		platform.wake_target_release(target)
+	}
+}
+
+@(private = "file")
+prefs_writer_release :: proc(data: rawptr) {
+	profile := (^Preference_Profile)(data)
+	platform.wake_target_release(profile.writer_wake.exchange(nil, .Acq_Rel))
+}
+
+prefs_retry_needs_poll :: proc(app: ^App) -> bool {
+	profile := app.profile
+	return profile.writer.file.saver.thread != nil && profile.writer.version != profile.user.user_version &&
+	(profile.writer_wake_window != app.window_id || platform.is_closed(app.main.win))
+}
+
 // Each round of the loop: the user's changes since the last text handed to the writer's thread, which writes them (config.User_Writer:
 // the interface's thread never waits for the disk; many changes, one write).
 prefs_tidy :: proc(app: ^App) {
 	// (the window's place, the toolkit's window.placement, kept as it moves: a crash or an update's restart finds it)
 	if !app.headless && !app.standalone { prefs_page.placement_track(&app.placement, &app.prefs, app.main.win, ui.now_ms()) }
-	prefs_reconcile(app)
 	profile := app.profile
+	profile.writer_wake_due = false
 	config.user_writer_save(&profile.writer, &profile.user)
 	if config.user_writer_failed(&profile.writer) { say(app, i18n.tr("The settings cannot be written to {}"), app.files.prefs) }
 }

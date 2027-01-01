@@ -7,6 +7,7 @@ config :: #import "trame:config"
 font :: #import "trame:font"
 platform :: #import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
+#import "trame:testkit/update_fixture"
 ui :: #import "trame:ui"
 update :: #import "trame:update"
 
@@ -16,7 +17,7 @@ macos_updates_use_the_bundle_worker_and_preference :: proc(test: ^testing.T) {
 	defer memory.free(app, context.allocator)
 	hub: App_Hub
 	app.hub = &hub
-	prefs_read(app, nil)
+	if !testing.expect(test, prefs_read(app, nil)) do return
 	defer {
 		prefs_profile_stop(prefs_detach(app))
 		config.prefs_destroy(&app.prefs)
@@ -28,8 +29,18 @@ macos_updates_use_the_bundle_worker_and_preference :: proc(test: ^testing.T) {
 	testing.expect(test, !config.entry(&app.prefs, ref).def.hidden)
 	testing.expect_value(test, config.set_from_string(&app.prefs, prefs_page.UPDATE_AUTO_PREF, "false", .User), config.Set_Error.None)
 
+	pool := ui.chores()
+	if !testing.expect(test, pool != nil) do return
+	defer testing.expect(test, ui.chores_stop())
+	// Keep the worker from inspecting the executable before we observe policy publication.
+	sync.mutex_lock(&pool.lock)
 	updates_start(app)
+	queued := update_fixture.expect_start_queued(test, pool, hub.updates.updater)
+	sync.mutex_unlock(&pool.lock)
 	defer updates_stop(&hub)
+	if !queued do return
+	update_fixture.expect_started(test, pool, hub.updates.updater)
+	testing.expect(test, hub.updates.mode_set)
 	if !testing.expect(test, has_updater(app)) do return
 	testing.expect_value(test, update.PLATFORM, update.PLATFORM_MACOS_ARM64)
 	testing.expect_value(test, hub.updates.folder, update.latest_release_folder("sachahjkl/classeur", context.temp_allocator))

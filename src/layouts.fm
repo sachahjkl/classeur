@@ -15,7 +15,6 @@ i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 store :: #import "trame:store"
 ui :: #import "trame:ui"
-fs :: #import "fs"
 
 Layout :: struct {
 	name, text: string, // owned
@@ -37,13 +36,6 @@ layouts_free :: proc(l: ^Layouts) {
 	collections.destroy(&l.list)
 	ui.line_edit_destroy(&l.field)
 	l^ = {}
-}
-
-layouts_file :: proc(app: ^App) -> string {
-	if app.standalone do return ""
-	if app.session_path != "" { return strings.concatenate([]string { app.session_path, ".layouts" }, context.temp_allocator) or_else "" }
-	if app.files.config_dir == "" do return ""
-	return fs.join(app.files.config_dir, "layouts", context.temp_allocator)
 }
 
 // The layouts of the file's text. Read at the start by the session's worker (the session module start read request), never on
@@ -109,7 +101,7 @@ layouts_save :: proc(app: ^App) {
 @(nonblocking)
 layouts_flush :: proc(app: ^App) {
 	p := &app.layout_snapshot
-	if !persistence_allowed(app) || p.published == p.revision || app.layouts_writer.saver.thread == nil do return
+	if !persistence_allowed(app, p) || p.published == p.revision || app.layouts_writer.saver.thread == nil do return
 	persistence_offer(app, p)
 }
 

@@ -21,8 +21,13 @@ REPOSITORY_URL :: "https://github.com/sachahjkl/classeur"
 ////////////////////////////////
 // Quit and restart
 
-// As the window's close: app_run's loop ends, the session is saved.
-act_app_quit :: proc(app: ^App) { platform.request_close(app.main.win) }
+// The native pump applies the close on its next poll. Stop admitting windows now.
+act_app_quit :: proc(app: ^App) {
+	if !app.close_requested && platform.request_close(app.main.win) {
+		app.close_requested = true
+		_ = window_requests_cancel_if_closing(app)
+	}
+}
 
 // The new copy starts once this one has ended (app_run's end): until then this one holds the single instance, and a copy
 // started before would hand its start to it and end. The session saved at the close brings the tabs back.
@@ -41,13 +46,17 @@ act_app_new_window :: proc(app: ^App) {
 }
 
 app_open_requested_window :: proc(app: ^App) {
+	if window_requests_cancel_if_closing(app) do return
 	if id := app.tab_window_due; id != 0 {
+		// tab_window consumes a refusal once and queues the tab again only while preparation is pending.
 		app.tab_window_due = 0
 		if tab := find_tab(app, id); tab != nil { tab_window(app, tab) }
 	}
 	if !app.open_window_due do return
+	admission := preference_admission(app)
+	if admission == .Deferred do return
 	app.open_window_due = false
-	if app.window_fails {
+	if app.window_fails || admission == .Refused {
 		say(app, i18n.tr("No window could be started."))
 		app_frames(app)
 		return
@@ -61,6 +70,12 @@ app_open_requested_window :: proc(app: ^App) {
 	}
 	if app.headless { _ = collections.append(&app.opened, strings.concatenate([]string { "window:", app.home }, os.heap_allocator()) or_else "") }
 	app_frames(app)
+}
+
+window_requests_cancel_if_closing :: proc(app: ^App) -> bool {
+	if !app.close_requested && !app.closing && !platform.is_closed(app.main.win) do return false
+	app.tab_window_due, app.open_window_due = 0, false
+	return true
 }
 
 act_app_minimize :: proc(app: ^App) { platform.minimize(app.main.win) }

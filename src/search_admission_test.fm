@@ -42,6 +42,7 @@ test_session_read_refusal_preserves_files :: proc(t: ^testing.T) {
 			if !testing.expect(t, app != nil, "the window opened") do return
 			if search_admission_stop_reads(t, app) {
 				app.session_path = strings.clone(path, context.allocator) or_else ""
+				app.layouts_path = strings.clone(layout_path, context.allocator) or_else ""
 				persistence_open(&app.session_snapshot, &app.session_writer, path, .Session)
 				persistence_open(&app.layout_snapshot, &app.layouts_writer, layout_path, .Layouts)
 				answers := app.answers_due

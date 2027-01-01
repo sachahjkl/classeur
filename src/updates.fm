@@ -6,7 +6,6 @@
 
 #import "std:collections"
 config :: #import "trame:config"
-platform :: #import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
 ui :: #import "trame:ui"
 update :: #import "trame:update"
@@ -101,15 +100,15 @@ updates_follow :: proc(app: ^App) {
 
 // The new program takes over: started once this one has ended (it holds the single instance until then).
 updates_restart :: proc(app: ^App) {
-	app.restart = true
 	app_request_process_close(app)
+	if app.close_requested { app.restart = true }
 }
 
 app_request_process_close :: proc(app: ^App) {
 	if app.hub != nil {
-		for window in collections.to_slice(&app.hub.windows) { platform.request_close(window.main.win) }
+		for window in collections.to_slice(&app.hub.windows) { act_app_quit(window) }
 
 		return
 	}
-	platform.request_close(app.main.win)
+	act_app_quit(app)
 }

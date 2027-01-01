@@ -16,8 +16,9 @@ Persistence_Kind :: enum { Session, Layouts }
 // The interface owns the cursor and revisions. The lease transfers the two arrays and the
 // growth request to the saver. Records refer to byte offsets, including across worker growth.
 Persistence :: struct {
-	enabled: bool,
-	kind:    Persistence_Kind,
+	enabled:     bool,
+	read_failed: bool,
+	kind:        Persistence_Kind,
 	revision, published: u64,
 	capturing: u64,
 	cursor:    Save_Cursor,
@@ -96,7 +97,9 @@ persistence_destroy :: proc(p: ^Persistence) {
 	collections.destroy(&p.bytes)
 }
 
-persistence_allowed :: proc(app: ^App) -> bool { return app.start_read == .Applied || app.start_read == .Dropped }
+persistence_allowed :: proc(app: ^App, snapshot: ^Persistence) -> bool {
+	return !snapshot.read_failed && (app.start_read == .Applied || app.start_read == .Dropped)
+}
 
 session_changed :: proc(app: ^App) { app.session_snapshot.revision += 1 }
 
@@ -209,14 +212,14 @@ saved_string :: proc(p: ^Persistence, span: [2]int) -> string {
 	return transmute(string) p.bytes.data[span[0]:span[0] + span[1]]
 }
 
-persistence_close :: proc(app: ^App) -> bool {
-	allowed := persistence_allowed(app)
-	session_required := allowed && app.session_snapshot.enabled
-	layouts_required := allowed && app.layout_snapshot.enabled && app.layout_snapshot.revision != 0
-	session_put      := !session_required || session_save_final(app)
-	session_ok       := store.writer_close(&app.session_writer)
-	layouts_put      := !layouts_required || layouts_save_final(app)
-	layouts_ok       := store.writer_close(&app.layouts_writer)
+persistence_close :: proc(app: ^App, export_final := true) -> bool {
+	session_required := export_final && persistence_allowed(app, &app.session_snapshot) && app.session_snapshot.enabled
+	layouts_required := export_final && persistence_allowed(app, &app.layout_snapshot) && app.layout_snapshot.enabled &&
+	app.layout_snapshot.revision != 0
+	session_put := !session_required || session_save_final(app)
+	session_ok  := store.writer_close(&app.session_writer)
+	layouts_put := !layouts_required || layouts_save_final(app)
+	layouts_ok  := store.writer_close(&app.layouts_writer)
 	persistence_destroy(&app.session_snapshot)
 	persistence_destroy(&app.layout_snapshot)
 	return (!session_required || session_put && session_ok) && (!layouts_required || layouts_put && layouts_ok)

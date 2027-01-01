@@ -1,0 +1,229 @@
+#module classeur
+
+#import "std:memory"
+#import "std:os"
+#import "std:sync"
+config :: #import "trame:config"
+tasks :: #import "trame:tasks"
+ui :: #import "trame:ui"
+
+@(private = "file")
+Prepared_Preferences :: struct {
+	prefs:  config.Prefs,
+	words:  memory.Growing_Arena,
+	groups: Group_List,
+}
+
+@(private = "file")
+Preference_Preparation :: enum { Collect, Prepare }
+
+Preference_Spare :: struct {
+	queue:      ^tasks.Pool,
+	submission: tasks.Reserved_Submission,
+	enabled, busy, wake_missing: bool,
+	valid, invalid, waiting, failure_due: bool,
+	revision, captured: u64,
+	ready:     Prepared_Preferences,
+	owner:     ^App,
+	wake:      Atomic(^ui.Task_Box),
+	done:      Atomic(bool),
+	join_lock: sync.Mutex,
+	joined:    sync.Cond,
+
+	// Only the preparation job owns these fields while busy, until it publishes done.
+	operation: Preference_Preparation,
+	capture:   config.Export_Capture,
+	result:    Prepared_Preferences,
+	retired:   Prepared_Preferences,
+	rejected:  ^App,
+	status:    Group_Parse_Result,
+}
+
+@(private = "file")
+prepared_preferences_destroy :: proc(prepared: ^Prepared_Preferences) {
+	config.prefs_destroy(&prepared.prefs)
+	memory.destroy(&prepared.words)
+	groups_clear(&prepared.groups)
+	prepared^ = {}
+}
+
+@(private = "file")
+prepared_preferences_load :: proc(out: ^Prepared_Preferences, text: string) -> (status: Group_Parse_Result) {
+	if text == "" do return .Allocation_Failed
+	prefs_register(&out.prefs, &out.words)
+	defer if status != .Ready { prepared_preferences_destroy(out) }
+	_ = config.load_text(&out.prefs, text, .User)
+	// Own exports have a canonical order. Verify that every value survived the load, including unknown names.
+	if config.export(&out.prefs, .Own, allocator = context.temp_allocator) != text do return .Allocation_Failed
+	out.groups, status = groups_parse_checked(config.string_of(&out.prefs, "side.groups"))
+	return
+}
+
+preference_spare_start :: proc(spare: ^Preference_Spare, text: string) {
+	status := prepared_preferences_load(&spare.ready, text)
+	spare.valid, spare.invalid = status == .Ready, status == .Invalid
+	spare.enabled = true
+	spare.queue   = ui.chores()
+}
+
+preference_spare_edit :: proc(spare: ^Preference_Spare, name, value: string, present: bool) {
+	if !spare.enabled do return
+	spare.revision += 1
+	spare.invalid, spare.failure_due = false, false
+	if spare.valid && name != "side.groups" {
+		prefs_project(&spare.ready.prefs, name, value, present)
+		replayed, exists := config.user_text(&spare.ready.prefs, name)
+		if exists == present && replayed == value do return
+	}
+	spare.valid = false
+	preference_spare_submit(spare)
+}
+
+preference_spare_wake_on :: proc(spare: ^Preference_Spare, app: ^App) {
+	spare.owner = app
+	link       := ui.task_link(&app.main.state) if app != nil else nil
+	spare.wake_missing = link == nil
+	ui.task_link_release(spare.wake.exchange(link, .Acq_Rel))
+	// A completion can have taken the previous link just before the change of owner.
+	if app != nil && spare.done.load(.Acquire) { app_frames(app) }
+}
+
+@(private = "file")
+preference_spare_work :: proc(data: rawptr) {
+	spare := (^Preference_Spare)(data)
+	preference_rejected_free(spare)
+	prepared_preferences_destroy(&spare.retired)
+	spare.status = .Allocation_Failed
+	switch spare.operation {
+	case .Collect:
+		if config.export_capture_collect(&spare.capture) { spare.status = .Ready }
+	case .Prepare:
+		prepared_preferences_destroy(&spare.result)
+		text, complete := config.export_capture_encode(&spare.capture, context.temp_allocator)
+		if complete { spare.status = prepared_preferences_load(&spare.result, text) }
+		config.export_capture_destroy(&spare.capture)
+	}
+	preference_spare_complete(spare)
+}
+
+@(private = "file")
+preference_spare_dropped :: proc(data: rawptr) {
+	spare       := (^Preference_Spare)(data)
+	spare.status = .Allocation_Failed
+	preference_spare_complete(spare)
+}
+
+@(private = "file")
+preference_spare_complete :: proc(spare: ^Preference_Spare) {
+	// Only the shutdown worker waits for the last access to the profile.
+	sync.mutex_lock(&spare.join_lock)
+	defer sync.mutex_unlock(&spare.join_lock)
+	spare.done.store(true, .Release)
+	sync.cond_signal(&spare.joined)
+	link := spare.wake.exchange(nil, .Acq_Rel)
+	if link == nil do return
+	ui.task_link_wake(link)
+	if _, restored := spare.wake.compare_exchange(nil, link, .Release, .Relaxed); !restored { ui.task_link_release(link) }
+}
+
+preference_spare_submit :: proc(spare: ^Preference_Spare) {
+	if spare.busy || spare.owner == nil do return
+	config.export_capture_destroy(&spare.capture)
+	config.export_capture_begin(&spare.owner.profile.user, .Own, os.heap_allocator(), &spare.capture)
+	spare.captured = spare.revision
+	preference_spare_advance(spare)
+}
+
+@(private = "file")
+preference_spare_advance :: proc(spare: ^Preference_Spare) {
+	step := config.export_capture_step(&spare.capture, &spare.owner.profile.user)
+	if step == .Changed {
+		spare.failure_due = spare.waiting
+		return
+	}
+	spare.operation  = .Prepare if step == .Ready else .Collect
+	spare.submission = {work = preference_spare_work, data = spare, on_drop = preference_spare_dropped}
+	spare.busy       = tasks.submit_reserved(spare.queue, &spare.submission)
+	if !spare.busy { spare.failure_due = spare.waiting }
+}
+
+preference_spare_poll :: proc(spare: ^Preference_Spare) {
+	if !spare.busy || !spare.done.load(.Acquire) do return
+	spare.done.store(false, .Relaxed)
+	spare.busy = false
+	if spare.owner == nil do return
+	if spare.captured != spare.revision {
+		preference_spare_submit(spare)
+		return
+	}
+	if spare.status != .Ready {
+		spare.invalid     = spare.status == .Invalid
+		spare.failure_due = spare.waiting && !spare.invalid
+		return
+	}
+	if spare.operation == .Collect {
+		preference_spare_advance(spare)
+		return
+	}
+	spare.retired, spare.ready, spare.result = spare.ready, spare.result, {}
+	spare.valid = true
+}
+
+Preference_Admission :: enum { Ready, Deferred, Refused }
+
+preference_admission :: proc(app: ^App) -> Preference_Admission {
+	if app.hub == nil do return .Ready
+	spare := &app.profile.spare
+	preference_spare_poll(spare)
+	if spare.valid {
+		spare.waiting = false
+		return .Ready
+	}
+	if spare.busy {
+		spare.waiting = true
+		return .Deferred
+	}
+	if spare.failure_due || spare.invalid {
+		spare.waiting, spare.failure_due = false, false
+		return .Refused
+	}
+	preference_spare_submit(spare)
+	spare.waiting, spare.failure_due = spare.busy, false
+	if spare.busy do return .Deferred
+	return .Refused
+}
+
+preference_spare_take :: proc(app: ^App, profile: ^Preference_Profile) -> bool {
+	spare := &profile.spare
+	preference_spare_poll(spare)
+	if !spare.valid do return false
+	app.profile, profile.windows = profile, profile.windows + 1
+	app.prefs, app.prefs_words, app.groups.contents = spare.ready.prefs, spare.ready.words, spare.ready.groups
+	spare.ready, spare.valid = {}, false
+	spare.waiting = false
+	return true
+}
+
+@(private = "file")
+preference_rejected_free :: proc(spare: ^Preference_Spare) {
+	if app := spare.rejected; app != nil {
+		prefs_discard(app)
+		window_unopened_free(app)
+		spare.rejected = nil
+	}
+}
+
+preference_spare_stop :: proc(spare: ^Preference_Spare) {
+	if !spare.enabled do return
+	sync.mutex_lock(&spare.join_lock)
+
+	for spare.busy && !spare.done.load(.Acquire) { sync.cond_wait(&spare.joined, &spare.join_lock) }
+
+	sync.mutex_unlock(&spare.join_lock)
+	ui.task_link_release(spare.wake.exchange(nil, .Acq_Rel))
+	preference_rejected_free(spare)
+	config.export_capture_destroy(&spare.capture)
+	prepared_preferences_destroy(&spare.ready)
+	prepared_preferences_destroy(&spare.result)
+	prepared_preferences_destroy(&spare.retired)
+}

@@ -34,14 +34,6 @@ store :: #import "trame:store"
 ui :: #import "trame:ui"
 fs :: #import "fs"
 
-// Where the session is kept: <config>/FromentSoftware/Classeur/session, unless the tests gave theirs.
-session_file :: proc(app: ^App, allocator: Allocator = context.temp_allocator) -> string {
-	if app.standalone do return ""
-	if app.session_path != "" { return (strings.clone(app.session_path, allocator) or_else "") }
-	if app.files.config_dir == "" do return ""
-	return fs.join(app.files.config_dir, "session", allocator)
-}
-
 // The last admissible session is written on the shutdown worker, after its window has stopped.
 session_save_final :: proc(app: ^App) -> bool {
 	builder := strings.builder_make(0, context.temp_allocator)
@@ -63,7 +55,7 @@ SESSION_SETTLE_MS :: 400
 @(nonblocking)
 session_autosave :: proc(app: ^App, now: f64) {
 	p := &app.session_snapshot
-	if !persistence_allowed(app) || app.session_writer.saver.thread == nil || p.published == p.revision || ui.active_key() != 0 do return
+	if !persistence_allowed(app, p) || app.session_writer.saver.thread == nil || p.published == p.revision || ui.active_key() != 0 do return
 	if app.session_seen_revision != p.revision {
 		app.session_seen_revision = p.revision
 		app.session_changed_ms    = now
@@ -282,19 +274,17 @@ Start_Read_Job :: struct {
 	app:   ^App,
 	reply: ^ui.Task_Reply,
 	gate:  ^sync.Sema, // the tests: waited for before the read
-	session_path: string, // owned ("": none)
-	layouts_path: string, // owned ("": none)
-	panels:       string, // owned: the session's focus, panel and tab lines
-	bookmarks:    collections.Array(string), // owned
-	recents:      collections.Array(string), // owned
-	layouts:      collections.Array(Layout),
+	session_failed, layouts_failed: bool,
+	panels:    string, // owned: the session's focus, panel and tab lines
+	bookmarks: collections.Array(string), // owned
+	recents:   collections.Array(string), // owned
+	layouts:   collections.Array(Layout),
 }
 
 // Asks a worker to read the session and the layouts; the start's panels are shown meanwhile. `folders`: the command
 // line's, opened again beside a restored session (their priority over it, as when the read was synchronous).
 start_read_ask :: proc(app: ^App, folders: []string) {
-	session_path, layouts_path := session_file(app), layouts_file(app)
-	if session_path == "" && layouts_path == "" {
+	if app.session_path == "" && app.layouts_path == "" {
 		app.start_read = .Applied // (nothing to read: a test's window with no session file)
 		return
 	}
@@ -302,10 +292,7 @@ start_read_ask :: proc(app: ^App, folders: []string) {
 	heap := os.heap_allocator()
 	r    := memory.new(Start_Read_Job, heap) or { return }
 	r^    = {.app, reply = app_reply_reserve(app), gate = app.start_gate}
-	r.session_path = strings.clone(session_path, heap) or_else ""
-	r.layouts_path = strings.clone(layouts_path, heap) or_else ""
-	if r.reply == nil || r.session_path != session_path || r.layouts_path != layouts_path ||
-	!app_task_submit(app, &app.pool, start_read_run, r, drop = start_read_free) {
+	if r.reply == nil || !app_task_submit(app, &app.pool, start_read_run, r, drop = start_read_drop) {
 		start_read_free(r)
 		return
 	}
@@ -322,15 +309,51 @@ start_read_ask :: proc(app: ^App, folders: []string) {
 start_read_run :: proc(data: rawptr) {
 	r := (^Start_Read_Job)(data)
 	if r.gate != nil { sync.sema_wait(r.gate) }
-	if r.session_path != "" {
-		if text, ok := fsx.read_all(r.session_path, context.temp_allocator); ok { session_parse(r, string(text)) }
+	// The close joins the read pool before releasing these paths.
+	if path := r.app.session_path; path != "" {
+		text, ok        := start_read_file(path)
+		r.session_failed = !ok
+		if ok { session_parse(r, text) }
 	}
-	if r.layouts_path != "" {
-		if text, ok := fsx.read_all(r.layouts_path, context.temp_allocator); ok { r.layouts = layouts_parse(string(text)) }
+	if path := r.app.layouts_path; path != "" {
+		text, ok        := start_read_file(path)
+		r.layouts_failed = !ok
+		if ok { r.layouts = layouts_parse(text) }
 	}
+	posted := &r.app.start_read_posted
 	reply  := r.reply
 	r.reply = nil
 	_       = ui.task_reply_post(reply, start_read_done, r, start_read_free)
+	start_read_signal(posted)
+}
+
+@(private = "file")
+start_read_file :: proc(path: string) -> (string, bool) {
+	// A dangling link or a failed metadata query cannot prove that the profile file is absent.
+	_, status := os.lstat(path, context.temp_allocator)
+	if status != .None do return "", status == .Not_Found
+	text, ok := fsx.read_all(path, context.temp_allocator)
+	if !ok do return "", false
+	if len(text) == 0 {
+		// The bounded Trame read can return an empty slice when its allocation fails.
+		info, confirmed := os.stat(path, context.temp_allocator)
+		if confirmed != .None || info.size != 0 do return "", false
+	}
+	return string(text), true
+}
+
+@(private = "file")
+start_read_signal :: proc(posted: ^sync.Futex) {
+	posted.store(1, .Release)
+	sync.futex_signal(posted)
+}
+
+@(private = "file")
+start_read_drop :: proc(data: rawptr) {
+	r      := (^Start_Read_Job)(data)
+	posted := &r.app.start_read_posted
+	start_read_free(data)
+	start_read_signal(posted)
 }
 
 // On the worker: the session's lines sorted out (a line not understood is skipped).
@@ -364,7 +387,9 @@ start_read_done :: proc(data: rawptr, _: u64) {
 	app := r.app
 	defer start_read_free(r)
 	app.answers_due -= 1
-	app.start_read   = .Applied
+	app.session_snapshot.read_failed = r.session_failed
+	app.layout_snapshot.read_failed  = r.layouts_failed
+	app.start_read = .Applied
 	if r.panels != "" {
 		b := strings.builder_make(0, context.temp_allocator)
 		panels_text(app, &b)
@@ -432,8 +457,6 @@ start_read_free :: proc(data: rawptr) {
 	r    := (^Start_Read_Job)(data)
 	heap := os.heap_allocator()
 	if r.reply != nil { ui.task_reply_release(r.reply) }
-	memory.free(r.session_path, heap)
-	memory.free(r.layouts_path, heap)
 	memory.free(r.panels, heap)
 
 	for p in collections.to_slice(&r.bookmarks) { memory.free(p, heap) }

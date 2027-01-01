@@ -5,6 +5,8 @@ flat surfaces and checkboxes. Keep the person's finish and rounding choices. Fil
 Each window has one live Settings tab. Its entry points bring it to the active panel.
 The tab has no location, so file commands cannot act on it. Close or go back to return to the
 previous tab with its history and selection intact. Settings never enter sessions, layouts or closed-tab history.
+Leave the Settings page when its last visible panel goes away or its window closes. Commit pending field edits
+and cancel the remaining import rows. Moving the Settings tab between panels keeps the same page and import.
 
 classeur is a file manager: tabs in panels, a command palette, fast search, an inspector, keyboard first. Its model is
 File Pilot. This folder follows <https://srcmd.org>: it records why the code has its shape, the decisions, the refused
