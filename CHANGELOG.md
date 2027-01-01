@@ -3,6 +3,17 @@
 All notable changes to classeur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.70.3] - 2027-01-01 12:48
+
+### Added
+- **Seven-day trial.** The Licence page shows the time left. You can still save your work and close the application after the trial ends.
+
+### Changed
+- **Mac installation.** Finder shows Classeur beside the Applications folder. The background shows where to drag the app.
+
+### Fixed
+- **Single-line fields.** Text stays visible as you type. On Windows, the caret and selection stay aligned with the text while fonts load.
+
 ## [0.70.2] - 2027-01-01 05:17
 
 ### Fixed
@@ -1086,6 +1097,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   window per person: a second `classeur <folder>` opens a tab in it.
 - Options (Ctrl+,): the theme, the font size, hidden files, extensions, folders first, single click, the measures.
 
+[0.70.3]: https://github.com/sachahjkl/classeur/releases/tag/v0.70.3
 [0.70.2]: https://github.com/sachahjkl/classeur/releases/tag/v0.70.2
 [0.70.1]: https://github.com/sachahjkl/classeur/releases/tag/v0.70.1
 [0.70.0]: https://github.com/sachahjkl/classeur/releases/tag/v0.70.0
