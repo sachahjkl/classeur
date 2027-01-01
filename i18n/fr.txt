@@ -951,9 +951,6 @@ fr Groupe introuvable
 en This group is empty
 fr Ce groupe est vide
 
-en The groups are still loading.
-fr Les groupes sont en cours de chargement.
-
 en This group no longer exists.
 fr Ce groupe n’existe plus.
 
@@ -966,14 +963,17 @@ fr Saisissez le nom du groupe sur une seule ligne.
 en This group name is already in use.
 fr Ce nom de groupe est déjà utilisé.
 
+en The groups could not be loaded.
+fr Impossible de charger les groupes.
+
 en Enter an absolute folder path.
 fr Saisissez le chemin absolu du dossier.
 
 en This folder is already in the group.
 fr Ce dossier fait déjà partie du groupe.
 
-en The groups could not be loaded.
-fr Impossible de charger les groupes.
+en The groups are still loading.
+fr Les groupes sont en cours de chargement.
 
 en Open the section
 fr Déplier la section
