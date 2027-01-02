@@ -3,6 +3,11 @@
 All notable changes to classeur are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.70.5] - 2027-01-02 12:31
+
+### Changed
+- **Manage your licence in Settings.** Select the trial status to open Licence. You can replace your licence or confirm its removal. If verification fails, your current licence stays active.
+
 ## [0.70.4] - 2027-01-01 14:20
 
 ### Changed
@@ -1102,6 +1107,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   window per person: a second `classeur <folder>` opens a tab in it.
 - Options (Ctrl+,): the theme, the font size, hidden files, extensions, folders first, single click, the measures.
 
+[0.70.5]: https://github.com/sachahjkl/classeur/releases/tag/v0.70.5
 [0.70.4]: https://github.com/sachahjkl/classeur/releases/tag/v0.70.4
 [0.70.3]: https://github.com/sachahjkl/classeur/releases/tag/v0.70.3
 [0.70.2]: https://github.com/sachahjkl/classeur/releases/tag/v0.70.2
