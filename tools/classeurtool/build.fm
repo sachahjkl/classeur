@@ -80,8 +80,13 @@ check_cmd :: proc(_: []string) -> cli.Exit {
 	return toolbox.ended(classeur_check())
 }
 
+@(private = "file")
+RELEASE_DEFINES := ["TRAME_DEBUG_WINDOW=false", "TRAME_DEVTOOLS=false", "DEBUG=false"]
+
 classeur_build :: proc(release: bool = false, debug: bool = false) -> bool {
-	return toolbox.program_build({project = project()}, release, debug)
+	p := project()
+	if release { p.defines = RELEASE_DEFINES[:] }
+	return toolbox.program_build({project = p}, release, debug)
 }
 
 @(private)
